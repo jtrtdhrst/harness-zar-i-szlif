@@ -309,8 +309,11 @@ def refresh_bgh_reader():
 
 
 
-# An opt-in phase of the EXISTING 15-minute native role rotator, not a new
-# credential controller. All five agent identities and grant roles are pinned.
+# An opt-in phase of the EXISTING 15-minute native role rotator.
+# Only two actually isolated Docker implementers may receive task GH_TOKEN.
+# CHO/CTO/COO currently execute on an unisolated local terminal, as proved
+# by the COO live canary. No reviewer/release token projection path exists
+# here until safe runtime and independent cross-project denial are verified.
 AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
 AGENT_WORKSPACE_ID = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
 AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
@@ -319,27 +322,9 @@ AGENT_BINDINGS = {
     "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
     "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
 }
-# CHO, CTO and COO currently use the Hermes default/local terminal; NEVER
-# project reviewer or release grants to those sessions until independently
-# proven rootless Docker isolation and per-role transport configuration.
-PRIVILEGED_AGENT_BINDINGS = {
-    "19eb944f-ff52-4fbd-ba67-56924764591b": {"GH_TOKEN": "reviewer-harness"},
-    "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {"GH_TOKEN": "reviewer-product"},
-    "774ab8a9-4e60-42a1-af03-c1c09860c15f": {
-        "GH_TOKEN_HARNESS": "release-harness",
-        "GH_TOKEN_PRODUCT": "release-product",
-    },
-}
-PRIVILEGED_AGENT_GATE = "MULTICA_AGENT_REVIEW_RELEASE_ROTATION_ENABLED"
-
-
 def _selected_agent_bindings():
-    gate = os.environ.get(PRIVILEGED_AGENT_GATE, "false")
-    if gate not in ("true", "false"):
-        raise RuntimeError("Invalid privileged agent grant gate")
-    if gate != "true":
-        return dict(AGENT_BINDINGS)
-    return {**AGENT_BINDINGS, **PRIVILEGED_AGENT_BINDINGS}
+    # No role escalation by environment variable or operator misconfiguration.
+    return dict(AGENT_BINDINGS)
 
 
 def _native_agent_cli(*parts, stdin_json=None):
