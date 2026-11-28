@@ -1,0 +1,73 @@
+name: One-time verified historical branch cleanup
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/one-shot-branch-cleanup-20261128.yml
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  delete-verified-refs:
+    if: github.repository == 'jtrtdhrst/harness-zar-i-szlif'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Atomically delete only SHA-pinned, proven redundant branches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_REPO" == "jtrtdhrst/harness-zar-i-szlif" ]]
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          open_heads="$(gh api "repos/$TARGET_REPO/pulls?state=open&per_page=100" | jq -r '.[].head.ref')"
+          removed=0
+          while IFS='|' read -r branch expected_sha merged_pr; do
+            [[ "$expected_sha" =~ ^[a-f0-9]{40}$ ]]
+            [[ "$branch" != main && "$branch" != -* && "$branch" != *".."* ]]
+            ref="refs/heads/$branch"
+            current="$(git ls-remote --heads origin "$ref" | awk '{print $1}')"
+            if [[ -z "$current" ]]; then
+              echo "Already absent: $branch"
+              continue
+            fi
+            [[ "$current" == "$expected_sha" ]] || { echo "::error::SHA changed: $branch"; exit 1; }
+            if grep -Fqx "$branch" <<<"$open_heads"; then
+              echo "::error::Active PR still references $branch"
+              exit 1
+            fi
+            if [[ "$merged_pr" == "ancestor" ]]; then
+              git cat-file -e "$expected_sha^{commit}"
+              git merge-base --is-ancestor "$expected_sha" "$GITHUB_SHA" || {
+                echo "::error::Not an ancestor of main: $branch"; exit 1;
+              }
+            else
+              detail="$(gh api "repos/$TARGET_REPO/pulls/$merged_pr")"
+              jq -e --arg b "$branch" --arg s "$expected_sha" \
+                '(.merged == true) and (.head.ref == $b) and (.head.sha == $s) and (.base.ref == "main")' \
+                <<<"$detail" >/dev/null || {
+                  echo "::error::Merged PR provenance mismatch: $branch"; exit 1;
+                }
+            fi
+            git push --porcelain --force-with-lease="$ref:$expected_sha" origin ":$ref"
+            [[ -z "$(git ls-remote --heads origin "$ref")" ]] || {
+              echo "::error::Deletion readback failed: $branch"; exit 1;
+            }
+            echo "Deleted and verified: $branch"
+            removed=$((removed + 1))
+          done <<'VERIFIED_BRANCHES'
+          fix/delivery-auto-main-ci-and-failure-report-20261120|3f4788b6645fef045a26833b10c2e7224a605d11|202
+          fix/repowise-knowledge-fidelity-20261121|3d6fc882d37d0f4896be85a222056b8e8e9733d9|208
+          fix/zari263-github-app-scoped-auth-20261121|928aab1882002dfdfd10ed7cf4f9f0db74716243|212
+          task/zari-265|e533dfb17ba630977e391672fe55382aecb0fcc8|206
+          fix/global-multica-hermes-execution-path-20261125|e44952c97397f78fc47e8062793b4f8fc9ece1bc|ancestor
+          VERIFIED_BRANCHES
+          echo "Verified historical branch deletions: $removed"
