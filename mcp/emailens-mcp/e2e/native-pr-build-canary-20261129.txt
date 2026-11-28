@@ -1,0 +1,2 @@
+ZARI-334: required PR baseline native changed-source-root Docker build canary.
+No executable code, no runtime behavior, no secret.
