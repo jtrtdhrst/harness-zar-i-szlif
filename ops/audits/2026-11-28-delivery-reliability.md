@@ -52,6 +52,31 @@ not retroactive approval of releases.
    This may reflect service-specific policy; do not blanket-enable resources
    without source identity, authorization and a functional E2E contract.
 
+## Post-merge execution evidence (same-day retest)
+
+* Squash merge of PR #277 produced Harness main SHA
+  `d197db4f5af0ea6a80a8efee63de57740f5daa11`.
+* Native GitHub main workflow 46160789712 passed and published/attested
+  both Emailens and Ubuntu MCP OCI images. That success did not promote the
+  image-only Compose production instances.
+* Native Coolify GitHub webhook **did** trigger the relevant Git-backed
+  candidates at the same exact SHA: deployment #678 Ubuntu and #679 Emailens.
+  Both rolled back, proving the trigger works while readiness is still blocked.
+* Ubuntu #678: startup `ENOENT` opening
+  `/bridge-config/bridge-bearer-token`. Its Coolify candidate has zero
+  persisted storages; the candidate must receive an independent, protected
+  file mount before it can start. Do not copy a production token into staging.
+* Emailens #679: startup refuses to serve without
+  `EMAILENS_BRIDGE_TOKEN`. Configure a dedicated protected candidate
+  environment value. Do not replace it with an empty token or disable auth.
+* Trusted-main `Release Lanes Policy` run 46160789645 failed because the
+  newly introduced PR-only health image workflow was absent from the narrow
+  `test_non_mcp_build_guard.py` inventory. Correct this in the owned guard
+  and execute it at required PR baseline rather than weakening the policy.
+* These are distinct lifecycle states: image build **PASS**;
+  webhook dispatch **PASS**; authenticated candidate startup **FAIL**;
+  service promotion and production MCP functional E2E **NOT VERIFIED**.
+
 ## Acceptance contract
 
 * PR/head: changed service root selected, validations green, merge to trusted
