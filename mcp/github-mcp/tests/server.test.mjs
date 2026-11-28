@@ -574,7 +574,7 @@ test('GitHub App role token file is validated, rotated and fail-closed', {skip:p
  const {tmpdir}=await import('node:os');const {join}=await import('node:path');
  const dir=mkdtempSync(join(tmpdir(),'github-ops-role-')),file=join(dir,'reader.json');
  const seen=[];
- const role=(token,permissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'})=>({
+ const role=(token,permissions={actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'})=>({
   token,role:'github-ops-reader',app_id:5398752,installation_id:173456397,
   expires_at:new Date(Date.now()+2400000).toISOString(),
   repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions});
@@ -596,7 +596,7 @@ test('GitHub App role token file is validated, rotated and fail-closed', {skip:p
   write(role('y'.repeat(50)));
   assert.equal((await send(base)).structuredContent.full_name,REPO);
   assert.deepEqual(seen,['Bearer '+'x'.repeat(50),'Bearer '+'y'.repeat(50)]);
-  write(role('z'.repeat(50),{actions:'write',administration:'read',contents:'read',deployments:'read',metadata:'read'}));
+  write(role('z'.repeat(50),{actions:'write',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'}));
   assert.match((await send(base)).content[0].text,/AUTH_SCOPE_INVALID/);
   assert.equal((await (await fetch(base+'/health')).json()).ready,false);
   assert.equal(seen.length,2);
@@ -796,7 +796,7 @@ test('parity image reader serves both legacy repositories, rejects third and all
  const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
  const {tmpdir}=await import('node:os'),{join}=await import('node:path');
  const dir=mkdtempSync(join(tmpdir(),'github-ops-parity-reader-')),file=join(dir,'reader.json');
- const permissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'};
+ const permissions={actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'};
  const repos=[REPO,'jtrtdhrst/zar-i-szlif'];
  const role=(token,patch={})=>({token,role:'github-ops-reader-image',
    app_id:5398752,installation_id:173456397,
@@ -831,7 +831,9 @@ test('parity image reader serves both legacy repositories, rejects third and all
    for(const altered of [
      {repositories:[REPO]},
      {permissions:{...permissions,issues:'read'}},
-     {permissions:{actions:'read',contents:'read',deployments:'read',metadata:'read'}},
+     {permissions:{...permissions,pull_requests:'write'}},
+     {permissions:{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'}},
+     {permissions:{actions:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'}},
      {role:'github-ops-reader'},
    ]){
      put(role('q'.repeat(50),altered));
