@@ -198,5 +198,82 @@ class ScopedRotationTests(unittest.TestCase):
                          "false")
 
 
+    def test_tracked_systemd_unit_reuses_only_existing_rotator_and_timer(self):
+        unit = SOURCE.parents[2] / "systemd" / "github-ops-reader-refresh.service"
+        content = unit.read_text()
+        self.assertIn("Environment=MULTICA_AGENT_GH_ROTATION_ENABLED=true", content)
+        self.assertIn("Environment=GITHUB_OPS_WRITER_MINT_ENABLED=false", content)
+        self.assertEqual(content.count("ExecStart="), 1)
+        self.assertEqual(content.count("ExecStartPost="), 1)
+        self.assertIn("multica-zar-github-app-refresh.py --github-ops-reader-only", content)
+        self.assertNotIn("agent-grant.timer", content)
+
+    def test_full_refresh_projects_only_when_opted_in_under_existing_lock(self):
+        import fcntl
+        import tempfile
+
+        # All provider calls and persistent writes are mocked; lock is real.
+        expected_grants = valid_grants()
+        role_names = sorted(expected_grants)
+        with tempfile.TemporaryDirectory() as temp:
+            protected = Path(temp) / "roles"
+            protected.mkdir(mode=0o700)
+            native_calls = []
+            def projected(grants):
+                self.assertEqual(set(grants), set(role_names))
+                self.assertEqual({k: v["token"] for k, v in grants.items()},
+                                 {k: v["token"] for k, v in expected_grants.items()})
+                native_calls.append(True)
+                return 5
+            env = {
+                "MULTICA_AGENT_GH_ROTATION_ENABLED": "true",
+                "GITHUB_OPS_WRITER_MINT_ENABLED": "false",
+                "GITHUB_OPS_IMAGE_APP_UUID": "",
+                "GITHUB_OPS_IMAGE_READER_VOLUME": "",
+            }
+            with (patch.object(m, "DEST", protected),
+                  patch.object(m, "selected_roles", return_value=role_names),
+                  patch.object(m, "mint", side_effect=lambda role: expected_grants[role]),
+                  patch.object(m, "write_token"),
+                  patch.object(m, "cleanup_failed_writer"),
+                  patch.object(m, "project_scoped_agent_grants", side_effect=projected),
+                  patch.dict(os.environ, env),
+                  contextlib.redirect_stdout(io.StringIO()) as out):
+                self.assertEqual(m._refresh_core(), 0)
+            receipt = json.loads(out.getvalue())
+            self.assertTrue(receipt["refreshed"])
+            self.assertEqual(receipt["agents_projected"], 5)
+            self.assertFalse(receipt["writer_mint_enabled"])
+            self.assertFalse(receipt["writer_ready"])
+            self.assertEqual(len(native_calls), 1)
+            self.assertFalse(any(v["token"] in out.getvalue()
+                                 for v in expected_grants.values()))
+
+    def test_disabled_gate_skips_native_projection_but_keeps_minting(self):
+        import tempfile
+
+        grants = valid_grants()
+        with tempfile.TemporaryDirectory() as temp:
+            protected = Path(temp) / "roles"
+            protected.mkdir(mode=0o700)
+            with (patch.object(m, "DEST", protected),
+                  patch.object(m, "selected_roles", return_value=list(grants)),
+                  patch.object(m, "mint", side_effect=lambda role: grants[role]),
+                  patch.object(m, "write_token"),
+                  patch.object(m, "cleanup_failed_writer"),
+                  patch.object(m, "project_scoped_agent_grants") as projector,
+                  patch.dict(os.environ, {
+                      "MULTICA_AGENT_GH_ROTATION_ENABLED": "false",
+                      "GITHUB_OPS_WRITER_MINT_ENABLED": "false",
+                      "GITHUB_OPS_IMAGE_APP_UUID": "",
+                      "GITHUB_OPS_IMAGE_READER_VOLUME": "",
+                  }),
+                  contextlib.redirect_stdout(io.StringIO()) as out):
+                self.assertEqual(m._refresh_core(), 0)
+            self.assertEqual(json.loads(out.getvalue())["agents_projected"], 0)
+            projector.assert_not_called()
+
+
+
 if __name__ == "__main__":
     unittest.main()
