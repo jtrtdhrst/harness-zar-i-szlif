@@ -21,6 +21,8 @@ Katalog `mcp/` zawiera tylko serwery MCP i ich kod/proxy bezpieczeństwa. Usług
 
 **Źródła i obrazy to różne rzeczy:** [ops/mcp-images/catalog.json](../ops/mcp-images/catalog.json) zapisuje rzeczywiste obrazy i UUID; jeśli brak niezależnie potwierdzonego manifest digest/SHA, wydanie pozostaje niezweryfikowane.
 
+**Historia migracji:** Kod dawnego Qdrant MCP został wycofany; nie jest serwerem MCP ani katalogiem buildu. Działa odrębna baza Qdrant DB, której dane i kontener nie podlegają tej zmianie. PR #132 dotyczył Hindsight. Żaden automatyczny release nie wynika z przeniesienia tych plików. Sekrety OAuth i dane banków Hindsight pozostają po stronie Coolify.
+
 **Historia migracji:** Hindsight MCP (PR #132) jest oddzielnym komponentem i zachowuje swoje niezależne sekrety i dane.
 
 ## Production migration evidence — 2026-11-24
