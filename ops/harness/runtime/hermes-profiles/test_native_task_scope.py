@@ -1,0 +1,69 @@
+"""Fail-closed validation for native, per-role Hermes Docker configuration."""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parent
+ROLES = ("harness-engineer", "engineer")
+FORWARD = (
+    "MULTICA_AGENT_ID",
+    "MULTICA_TASK_ID",
+    "MULTICA_TOKEN",
+    "MULTICA_WORKSPACE_ID",
+    "GH_TOKEN",
+)
+PUBLIC_ENV = {
+    "MULTICA_CLI_PATH": "/usr/local/bin/multica",
+    "MULTICA_SERVER_URL": "https://multica.zariszlif.pl",
+}
+
+
+class NativeTaskConfigTest(unittest.TestCase):
+    def test_role_scoped_docker_config(self):
+        for role in ROLES:
+            with self.subTest(role=role):
+                config = (ROOT / f"{role}.config.yaml").read_text()
+                self.assertIn("  provider: openai-codex\n", config)
+                self.assertIn("gpt-6-luna", config)
+                self.assertIn("  backend: docker\n", config)
+                self.assertIn("  docker_image_pinned: true\n", config)
+                self.assertIn("  docker_mount_cwd_to_workspace: true\n", config)
+                self.assertIn("  docker_volumes: []\n", config)
+                self.assertIn("  docker_extra_args: []\n", config)
+                self.assertIn("  container_persistent: false\n", config)
+                self.assertNotIn("docker_shared_container_key:", config)
+                m = re.search(
+                    r"(?m)^  docker_forward_env:\n((?:    - [A-Z_]+\n)+)",
+                    config,
+                )
+                self.assertIsNotNone(m)
+                actual = tuple(
+                    line.strip()[2:].strip() for line in m.group(1).splitlines()
+                )
+                self.assertEqual(actual, FORWARD)
+                e = re.search(
+                    r"(?m)^  docker_env:\n((?:    [A-Z_]+: [^\n]+\n)+)",
+                    config,
+                )
+                self.assertIsNotNone(e)
+                env = dict(
+                    line.strip().split(": ", 1)
+                    for line in e.group(1).splitlines()
+                )
+                self.assertEqual(env, PUBLIC_ENV)
+                self.assertNotRegex(
+                    config,
+                    r"(?i)(gh[spu]_[a-z0-9]{15,}|github_pat_[a-z0-9]+)",
+                )
+                self.assertNotRegex(
+                    config,
+                    r"(?im)^\s*(?:GH_TOKEN|GITHUB_TOKEN|PASSWORD|API_KEY):\s*\S",
+                )
+
+    def test_only_two_role_profiles(self):
+        names = sorted(path.name for path in ROOT.glob("*.config.yaml"))
+        self.assertEqual(names, sorted(f"{role}.config.yaml" for role in ROLES))
+
+
+if __name__ == "__main__":
+    unittest.main()
