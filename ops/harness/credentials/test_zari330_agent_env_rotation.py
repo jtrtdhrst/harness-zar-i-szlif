@@ -31,7 +31,7 @@ spec.loader.exec_module(m)
 
 
 def valid_grants():
-    roles = {role for scopes in m.AGENT_BINDINGS.values() for role in scopes.values()}
+    roles = {role for scopes in m._selected_agent_bindings().values() for role in scopes.values()}
     expiry = (datetime.datetime.now(datetime.timezone.utc) +
               datetime.timedelta(minutes=47)).isoformat()
     return {
@@ -55,8 +55,18 @@ class NativeAgentSimulator:
                 "HERMES_OTEL_AGENT_NAME": agent_id[:8],
                 "OTHER_SECRET": "original-private-value-" + agent_id[:8],
                 "GH_TOKEN": "expired-but-existing-secret-" + agent_id[:8],
+                "TERMINAL_ENV": "docker",
+                "DOCKER_HOST": "unix:///run/user/997/docker.sock",
+                "TERMINAL_DOCKER_VOLUMES": "[]",
+                "TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES": "false",
+                "TERMINAL_DOCKER_IMAGE_PINNED": "1",
+                "TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE": "true",
+                "TERMINAL_DOCKER_FORWARD_ENV": json.dumps([
+                    "MULTICA_TOKEN", "MULTICA_TASK_ID", "GH_TOKEN",
+                    "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
+                ]),
             }
-            for agent_id in m.AGENT_BINDINGS
+            for agent_id in {**m.AGENT_BINDINGS, **m.PRIVILEGED_AGENT_BINDINGS}
         }
         self.initial = {a: dict(e) for a, e in self.state.items()}
         self.calls = []
@@ -107,12 +117,13 @@ class ScopedRotationTests(unittest.TestCase):
         self.addCleanup(lambda: [item.stop() for item in reversed(self.patches)])
 
     def test_roles_are_exact_single_repo_no_generic_writer(self):
-        self.assertEqual(len(m.AGENT_BINDINGS), 5)
+        self.assertEqual(len(m.AGENT_BINDINGS), 2)
+        self.assertEqual(len(m.PRIVILEGED_AGENT_BINDINGS), 3)
         expected_roles = {
             "implementer-harness", "implementer-product", "reviewer-harness",
             "reviewer-product", "release-harness", "release-product",
         }
-        self.assertEqual({v for env in m.AGENT_BINDINGS.values()
+        self.assertEqual({v for env in {**m.AGENT_BINDINGS, **m.PRIVILEGED_AGENT_BINDINGS}.values()
                           for v in env.values()}, expected_roles)
         for role in expected_roles:
             self.assertEqual(len(m.ROLE_REPOS[role]), 1)
@@ -124,9 +135,9 @@ class ScopedRotationTests(unittest.TestCase):
         visible = io.StringIO()
         with contextlib.redirect_stdout(visible):
             count = m.project_scoped_agent_grants(self.grants)
-        self.assertEqual(count, 5)
+        self.assertEqual(count, 2)
         self.assertEqual(visible.getvalue(), "")
-        self.assertEqual(len(self.native.calls), 5)
+        self.assertEqual(len(self.native.calls), 2)
         for agent_id, variables in m.AGENT_BINDINGS.items():
             actual = self.native.state[agent_id]
             for name, role in variables.items():
@@ -159,8 +170,37 @@ class ScopedRotationTests(unittest.TestCase):
                 self.assertEqual(self.native.calls, [])
                 self.assertEqual(self.native.state, self.native.initial)
 
+    def test_current_local_profiles_never_receive_release_or_review_grants(self):
+        self.assertEqual(len(m._selected_agent_bindings()), 2)
+        with patch.dict(os.environ, {m.PRIVILEGED_AGENT_GATE: "true"}):
+            self.assertEqual(len(m._selected_agent_bindings()), 5)
+            grants = valid_grants()
+            self.assertEqual(len(grants), 6)
+            for agent_id in m.PRIVILEGED_AGENT_BINDINGS:
+                self.native.state[agent_id]["TERMINAL_ENV"] = "local"
+                with self.assertRaisesRegex(RuntimeError, "isolation"):
+                    m.project_scoped_agent_grants(grants)
+                self.assertEqual(self.native.calls, [])
+                self.native.state[agent_id]["TERMINAL_ENV"] = "docker"
+
+    def test_missing_docker_forwarding_denies_entire_batch_before_writes(self):
+        agent_id = list(m.AGENT_BINDINGS)[0]
+        self.native.state[agent_id]["TERMINAL_DOCKER_FORWARD_ENV"] = "[]"
+        with self.assertRaisesRegex(RuntimeError, "forwarded"):
+            m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(self.native.calls, [])
+
+    def test_optional_privileged_grants_are_opt_in_and_actually_sandboxed(self):
+        with patch.dict(os.environ, {m.PRIVILEGED_AGENT_GATE: "true"}):
+            grants = valid_grants()
+            self.assertEqual(m.project_scoped_agent_grants(grants), 5)
+            self.assertEqual(len(self.native.calls), 5)
+            for agent_id, targets in m.PRIVILEGED_AGENT_BINDINGS.items():
+                for key, role in targets.items():
+                    self.assertEqual(self.native.state[agent_id][key], grants[role]["token"])
+
     def test_missing_grant_denied_before_write(self):
-        del self.grants["reviewer-harness"]
+        del self.grants["implementer-product"]
         with self.assertRaisesRegex(RuntimeError, "Missing"):
             m.project_scoped_agent_grants(self.grants)
         self.assertEqual(self.native.calls, [])
@@ -266,7 +306,7 @@ class ScopedRotationTests(unittest.TestCase):
         def agent_projected(grants):
             self.assertEqual(set(grants), set(role_grants))
             events.append("agents_projected")
-            return 5
+            return 2
 
         legacy_projector = {
             "PERMISSIONS": m.ROLE_PERMISSIONS["github-ops-reader"],
@@ -303,7 +343,7 @@ class ScopedRotationTests(unittest.TestCase):
                 self.assertEqual(m._refresh_core(reader_only=True), 0)
             receipt = json.loads(out.getvalue())
             self.assertTrue(receipt["reader_refreshed"])
-            self.assertEqual(receipt["agents_projected"], 5)
+            self.assertEqual(receipt["agents_projected"], 2)
             self.assertEqual(events[-1], "agents_projected")
             self.assertEqual(events.count("image_or_legacy_reader_projected"), 2)
             self.assertEqual(events.count("legacy_reader_projected"), 1)
