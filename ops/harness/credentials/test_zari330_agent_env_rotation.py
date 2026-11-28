@@ -319,5 +319,39 @@ class ScopedRotationTests(unittest.TestCase):
 
 
 
+    @unittest.skipUnless(os.geteuid() == 0, "Root-owned grant fixture only")
+    def test_role_grant_files_refuse_symlink_loose_mode_and_wrong_scope(self):
+        import tempfile
+
+        grants = valid_grants()
+        with tempfile.TemporaryDirectory() as temp:
+            protected = Path(temp) / "roles"
+            protected.mkdir(mode=0o700)
+            for role, grant in grants.items():
+                path = protected / (role + ".json")
+                path.write_text(json.dumps(grant))
+                path.chmod(0o600)
+            with patch.object(m, "DEST", protected):
+                result = m._load_scoped_agent_grants()
+                self.assertEqual(set(result), set(grants))
+                role = "implementer-harness"
+                path = protected / (role + ".json")
+                path.chmod(0o644)
+                with self.assertRaisesRegex(RuntimeError, "Untrusted"):
+                    m._load_scoped_agent_grants()
+                path.chmod(0o600)
+                path.unlink()
+                path.symlink_to(protected / "implementer-product.json")
+                with self.assertRaises(OSError):
+                    m._load_scoped_agent_grants()
+                path.unlink()
+                invalid = dict(grants[role])
+                invalid["repositories"] = ["jtrtdhrst/zar-i-szlif"]
+                path.write_text(json.dumps(invalid))
+                path.chmod(0o600)
+                with self.assertRaisesRegex(RuntimeError, "scope mismatch"):
+                    m._load_scoped_agent_grants()
+
+
 if __name__ == "__main__":
     unittest.main()
