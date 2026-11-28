@@ -13,3 +13,7 @@ Acceptance conditions:
 5. A separate real Multica/Hermes agent run must independently demonstrate GitHub write access; commits made through an operator connector do not establish agent authorization.
 
 This is a source-root trigger fixture, not a new deployment controller or a change to upstream Multica.
+
+## Repeatable smoke event: 2026-11-28
+
+The documentation-only change in this owned source root deliberately exercises source-path filtering on a `main` merge without altering application code, privileges or the runtime. Capture independently: PR checks, merged SHA, actual `publish` job + digest, Coolify webhook deployment with the same SHA, candidate container health, and any distinct immutable production promotion evidence. No candidate result substitutes for production E2E or authenticated agent GitHub write authorization.
