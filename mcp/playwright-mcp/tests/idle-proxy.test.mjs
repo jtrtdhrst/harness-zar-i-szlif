@@ -317,6 +317,35 @@ test("negative control: a genuinely idle backend is still stopped", async () => 
 });
 
 
+test("valid proxy token is never forwarded to browser backend on POST, GET or DELETE", async () => {
+  const p = await startProxy();
+  try {
+    const init = await mcp(p.port, {
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "auth-boundary-fixture", version: "1" } },
+    });
+    assert.equal(init.status, 200);
+    assert.equal(init.headers["x-stub-auth-present"], "false", "POST forwarded the Bearer secret");
+    const sid = init.headers["mcp-session-id"];
+    assert.ok(sid);
+    const listing = await mcp(p.port, { sid, method: "tools/list" });
+    assert.equal(listing.status, 200);
+    assert.equal(listing.headers["x-stub-auth-present"], "false", "POST with session leaked secret");
+    const get = await new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: p.port, method: "GET", path: "/mcp",
+        headers: { authorization: "Bearer " + TEST_TOKEN, "mcp-session-id": sid, accept: "text/event-stream" }, agent: false },
+        (res) => { const observation = { status: res.statusCode, exposed: res.headers["x-stub-auth-present"] }; res.destroy(); resolve(observation); });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(get.status, 200);
+    assert.equal(get.exposed, "false", "GET stream leaked the Bearer secret");
+    const del = await jsonRequest(p.port, { method: "DELETE", headers: { "mcp-session-id": sid } });
+    assert.equal(del.status, 200);
+    assert.equal(del.headers["x-stub-auth-present"], "false", "DELETE leaked the Bearer secret");
+  } finally { await p.stop(); }
+});
+
 test("missing, malformed or incorrect token cannot start a browser backend", async () => {
   const p = await startProxy();
   try {

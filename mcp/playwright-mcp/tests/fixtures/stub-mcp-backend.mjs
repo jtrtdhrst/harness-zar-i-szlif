@@ -132,6 +132,8 @@ function handleGet(req, res) {
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
   if (path !== "/mcp") return json(res, 404, { error: "not found" });
+  // Test-only observation: expose the presence, never the value, of a leaked credential.
+  res.setHeader("x-stub-auth-present", String(Boolean(req.headers.authorization)));
   if (req.method === "POST") {
     handlePost(req, res).catch(() => {
       if (!res.headersSent) json(res, 500, { error: "internal" });

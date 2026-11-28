@@ -162,6 +162,9 @@ async function handleMcp(clientReq, clientRes, chunks) {
       const be = backend;
       const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" };
       delete headers["content-length"];
+      // Consume transport authentication at the proxy trust boundary only.
+      delete headers.authorization;
+      delete headers["proxy-authorization"];
       inFlight++;
       let released = false;
       const release = () => { if (released) return; released = true; inFlight--; };
@@ -249,7 +252,12 @@ function handler(clientReq, clientRes) {
         // POST deadline on it severed live event channels and dropped
         // `openStreams` to 0, which then let the idle watcher kill a backend
         // whose browser context was still in use.
-        headers: { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" } },
+        headers: (() => {
+          const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" };
+          delete headers.authorization;
+          delete headers["proxy-authorization"];
+          return headers;
+        })() },
         (bRes) => {
           const h = { ...bRes.headers }; delete h["connection"]; delete h["transfer-encoding"];
           clientRes.writeHead(bRes.statusCode, h);
