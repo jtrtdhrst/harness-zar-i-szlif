@@ -31,7 +31,10 @@ class ScheduledReaderIsolation(unittest.TestCase):
             "ExecStart=/usr/bin/python3 /usr/local/libexec/"
             "multica-zar-github-app-refresh.py\n", unit
         )
-        self.assertNotIn("--github-ops-reader-only", unit)
+        self.assertIn(
+            "ExecStartPost=/usr/bin/python3 /usr/local/libexec/"
+            "multica-zar-github-app-refresh.py --github-ops-reader-only\n", unit
+        )
         self.assertIn("Environment=GITHUB_OPS_WRITER_MINT_ENABLED=false", unit)
         self.assertNotIn("GITHUB_OPS_WRITER_MINT_ENABLED=true", unit)
         self.assertIn("Environment=GITHUB_OPS_IMAGE_APP_UUID="
@@ -39,7 +42,9 @@ class ScheduledReaderIsolation(unittest.TestCase):
         self.assertIn("Environment=GITHUB_OPS_IMAGE_READER_VOLUME="
                       "sf67p2qio3qf31dwvkp5gcfw-sf67p2qio3qf31dwvkp5gcfw-"
                       "github-ops-image-reader", unit)
-        self.assertNotIn("ExecStartPost=", unit)
+        self.assertEqual(unit.count("ExecStartPost="), 1)
+        self.assertLess(unit.index("ExecStart="), unit.index("ExecStartPost="))
+        self.assertNotIn("GITHUB_OPS_WRITER_MINT_ENABLED=true", unit)
         self.assertNotIn("github-ops-token-project.py", unit)
         timer = (SYSTEMD.parent / "github-ops-reader-refresh.timer").read_text()
         self.assertIn("OnUnitActiveSec=15min", timer)
