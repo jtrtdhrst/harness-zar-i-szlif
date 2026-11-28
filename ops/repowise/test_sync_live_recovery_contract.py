@@ -64,7 +64,10 @@ class RepoWiseLiveRecoveryContract(unittest.TestCase):
     def test_scheduled_sync_reuses_exact_native_service_and_no_custom_daemon(self):
         timer = TIMER.read_text(encoding="utf-8")
         service = SERVICE.read_text(encoding="utf-8")
-        self.assertIn("OnUnitActiveSec=15min", timer)
+        self.assertIn("OnActiveSec=15min", timer)
+        self.assertIn("OnUnitInactiveSec=15min", timer)
+        self.assertNotIn("OnUnitActiveSec=", timer)
+        self.assertNotIn("Persistent=true", timer)
         self.assertIn("Unit=repowise-github-sync.service", timer)
         self.assertIn("ExecStart=/opt/repowise-knowledge/sync-from-github.sh", service)
         self.assertIn("TimeoutStartSec=1800", service)
