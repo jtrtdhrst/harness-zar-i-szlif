@@ -20,6 +20,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("mcp-images-ghcr.yml", "build-and-push"),
     ("coolify-mcp-ci.yml", "verify"),
     ("coolify-mcp-ci.yml", "publish"),
+    ("native-coolify-health-ci.yml", "image-health-tools"),
     ("owned-runtime-images-ghcr.yml", "source-regressions"),
     ("owned-runtime-images-ghcr.yml", "publish"),
     ("source-build-roots-pr.yml", "verify-owned-source"),
@@ -158,6 +159,29 @@ def compliant(workflow_name, job):
                 and "curl -X PATCH" not in job)
     if workflow_name in AUTO_MCP_IMAGE_WORKFLOWS:
         return True
+    if workflow_name == "native-coolify-health-ci.yml":
+        # Hosted PR-only health image smoke: exactly two owned MCP source
+        # contexts, no registry/deploy credentials and no production Docker.
+        required = (
+            "    runs-on: ubuntu-latest",
+            "actions/checkout@v4",
+            "persist-credentials: false",
+            "docker build --pull -f mcp/emailens-mcp/Dockerfile -t native-emailens-health:pr mcp/emailens-mcp",
+            "docker build --pull -f mcp/ubuntu-mcp/Dockerfile -t native-ubuntu-health:pr mcp/ubuntu-mcp",
+            "docker run --rm --network none --entrypoint curl",
+            "docker image inspect native-emailens-health:pr",
+            "docker image inspect native-ubuntu-health:pr",
+        )
+        forbidden = (
+            "self-hosted", "/var/run/docker.sock", "/api/v1/deploy",
+            "curl -X PATCH", "curl -X POST", "coolify deploy",
+            "docker push ", "packages: write", "id-token: write",
+            "attestations: write", "docker/build-push-action@",
+        )
+        return (all(token in job for token in required)
+                and not any(token.lower() in job.lower() for token in forbidden)
+                and job.count("docker build --pull") == 2
+                and job.count("--network none") == 1)
     if workflow_name == "source-build-roots-pr.yml":
         # Premerge source verification is disposable GitHub-hosted, read-only
         # to packages, and builds declared owned contexts only.
@@ -221,6 +245,31 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                                 f"{workflow.name}/{job_name} can build outside local manual release")
         self.assertEqual(observed, EXPECTED_DOCKER_BUILD_JOBS,
                          "Docker build workflow inventory changed without explicit review")
+
+    def test_native_coolify_http_image_smoke_is_bounded(self):
+        source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
+        header = source.split("\njobs:\n", 1)[0]
+        self.assertIn("  pull_request:", header)
+        self.assertNotIn("  push:", header)
+        self.assertIn("      - 'mcp/emailens-mcp/**'", header)
+        self.assertIn("      - 'mcp/ubuntu-mcp/**'", header)
+        self.assertIn("permissions:\n  contents: read", header)
+        job = dict(image_build_jobs(source))["image-health-tools"]
+        self.assertTrue(compliant("native-coolify-health-ci.yml", job))
+        for original, replacement in (
+            ("    runs-on: ubuntu-latest", "    runs-on: self-hosted"),
+            ("mcp/emailens-mcp/Dockerfile", "Dockerfile"),
+            ("mcp/ubuntu-mcp/Dockerfile", "Dockerfile"),
+            ("--network none", "--network host"),
+            ("persist-credentials: false", "persist-credentials: true"),
+        ):
+            self.assertFalse(compliant("native-coolify-health-ci.yml",
+                                      job.replace(original, replacement, 1)),
+                             f"Unsafe native Coolify health CI mutation accepted: {original}")
+        for forbidden in ("docker push unsafe:latest", "packages: write",
+                          "coolify deploy", "/var/run/docker.sock"):
+            self.assertFalse(compliant("native-coolify-health-ci.yml",
+                                      job + "\n" + forbidden))
 
     def test_coolify_mcp_pr_image_smoke_is_readonly_and_path_scoped(self):
         source = (WORKFLOWS / "coolify-mcp-ci.yml").read_text(encoding="utf8")

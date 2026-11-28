@@ -52,3 +52,4 @@ jobs:
           # <1 second locally and are not a replacement for service-specific CI.
           python3 -m unittest discover -s scripts -p test_service_build_roots.py -v
           python3 -m unittest discover -s scripts -p test_mcp_build_contract.py -v
+          python3 -m unittest discover -s scripts -p test_non_mcp_build_guard.py -v
