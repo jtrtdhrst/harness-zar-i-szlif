@@ -181,6 +181,12 @@ class McpSourceBuildContract(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     self.assert_repowise_doc_parity(doc.replace(original, replacement, 1))
 
+    def test_active_mcp_readme_cannot_list_retired_qdrant_mcp(self):
+        """Retired source must not reappear as a live MCP in the operator inventory."""
+        inventory = (ROOT / "mcp/README.md").read_text(encoding="utf-8")
+        self.assertNotIn("| [qdrant-mcp]", inventory)
+        self.assertIn("Qdrant DB", inventory)
+
     def test_retired_qdrant_mcp_is_excluded_from_every_build_lane(self):
         services = owned_services()
         self.assertNotIn("qdrant-mcp", services)
