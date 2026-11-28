@@ -493,4 +493,25 @@ done
 VERIFIED=1
 PROMOTED=0
 unset REPOWISE_API_KEY REPOWISE_EMBEDDER
-echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA stage=$STAGE backup=$BACKUP"
+# The run is fully admitted and independently verified: staging is disposable.
+# Rollback uses only the separately persisted backup snapshot, never staging.
+# Do NOT remove staging on any early failure, stage-only run or failed rollback.
+[[ "$STAGE" == "$BASE/staging-sync-$STAMP-${BASHPID}" ]] || fail "stage-cleanup-path-mismatch"
+[[ -d "$STAGE" && ! -L "$STAGE" ]] || fail "stage-cleanup-unsafe-directory"
+[[ -f "$BACKUP/manifest.json" && ! -L "$BACKUP/manifest.json" ]] || fail "stage-cleanup-no-rollback-manifest"
+python3 - "$STAGE" "$BACKUP" "$LIVE" <<'PY'
+import json
+import pathlib
+import sys
+stage, backup, live = map(pathlib.Path, sys.argv[1:])
+manifest = json.loads((backup / "manifest.json").read_text())
+if (manifest.get("version") != 1
+        or manifest.get("stage_root") != str(stage)
+        or manifest.get("live_root") != str(live)
+        or not all((backup / repo / ".repowise/wiki.db").is_file() for repo in ("harness", "product"))):
+    raise SystemExit("stage-cleanup-rollback-contract-failed")
+PY
+rm -rf --one-file-system -- "$STAGE"
+[[ ! -e "$STAGE" ]] || fail "stage-cleanup-incomplete"
+echo "SYNC_STAGE_PRUNED verified=1 rollback=$BACKUP"
+echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA backup=$BACKUP"
