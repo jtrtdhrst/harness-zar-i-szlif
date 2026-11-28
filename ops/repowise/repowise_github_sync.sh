@@ -23,7 +23,13 @@ STAGE=$BASE/staging-sync-$STAMP-$$
 BACKUP=$BASE/rollback/sync-$STAMP-$$
 DECISIONS_REL=.repowise/decisions.yaml
 DECISIONS_SAVE=$BACKUP/preserved-harness-decisions.yaml
-TEST_MCP=repowise-stage-smoke-$STAMP-$$
+TEST_MCP=repowise-stage-smoke-$STAMP-$
+# A deterministic name lets TERM/INT cleanup stop the Docker-daemon-owned
+# indexer even when systemd kills the attached docker CLI.
+INDEX_RUNNER=repowise-indexer-$STAMP-$
+SYNC_SNAPSHOT_LAGGED=0
+SYNC_LATEST_PRODUCT_SHA=
+SYNC_LATEST_HARNESS_SHA=
 INDEX_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$MCP")
 
 PRODUCT_SHA=
@@ -193,7 +199,10 @@ restore_live_sources() {
 }
 
 run_indexer() {
-  docker run --rm --network none --memory=6g --memory-swap=7g --cpus=2 \
+  [[ "$INDEX_RUNNER" == repowise-indexer-"$STAMP"-"$" ]] || fail "index-runner-identity-drift"
+  if docker inspect "$INDEX_RUNNER" >/dev/null 2>&1; then fail "index-runner-name-collision"; fi
+  docker run --rm --network none --name "$INDEX_RUNNER" --label "zari.stage.path=$STAGE" \
+    --memory=6g --memory-swap=7g --cpus=2 \
     --mount "type=bind,source=$STAGE,target=/workspace" \
     --workdir /workspace --entrypoint /usr/bin/env "$INDEX_IMAGE" \
     -i HOME=/tmp PATH="$IMAGE_PATH" REPOWISE_TELEMETRY_DISABLED=1 \
@@ -237,8 +246,22 @@ stop_consumers() {
 
 cleanup() {
   local rc=$?
-  trap - EXIT
+  local runner_stage=""
+  trap - EXIT TERM INT
   set +e
+  # docker run --rm only removes the container after its process exits. If
+  # systemd terminates the Docker CLI, its Docker-daemon-owned indexer can
+  # continue in the background unless we stop the exact scoped container.
+  if docker inspect "$INDEX_RUNNER" >/dev/null 2>&1; then
+    runner_stage=$(docker inspect "$INDEX_RUNNER" --format '{{index .Config.Labels "zari.stage.path"}}' 2>/dev/null)
+    if [[ "$runner_stage" == "$STAGE" ]]; then
+      docker rm -f "$INDEX_RUNNER" >/dev/null 2>&1 || rc=1
+      echo "SYNC_INDEX_RUNNER_CLEANED name=$INDEX_RUNNER"
+    else
+      echo "SYNC_CRITICAL refusing to stop indexer with foreign stage label" >&2
+      rc=1
+    fi
+  fi
   if [[ $TEST_CREATED == 1 ]]; then docker rm -f "$TEST_MCP" >/dev/null 2>&1; fi
   if [[ $PROMOTED == 1 && $VERIFIED != 1 ]]; then
     echo "SYNC_RECOVERY post-promotion verification failed; restoring backup=$BACKUP" >&2
@@ -265,6 +288,8 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 [[ -x $INDEX_TOOL && -x $MCP_SMOKE && -x $SEED_GATE ]] || fail "missing sync helper"
 fetch_main
@@ -311,8 +336,26 @@ run_indexer repowise update --workspace --no-cost-tracking --no-agents --index-o
 run_indexer repowise update --workspace --no-cost-tracking --no-agents --index-only --progress json
 python3 "$INDEX_TOOL" shard --stage-root "$STAGE"
 python3 "$INDEX_TOOL" validate --root "$STAGE"
+# GitHub main is allowed to move FORWARD during a long staged index. Preserve
+# the fully validated initial snapshot, publish it as an explicitly lagged
+# knowledge index, and let the existing native timer catch up. A rewrite or
+# missing ancestry fails closed; do not substitute new refs for staged bytes.
 fetch_main
-[[ $PRODUCT_SHA == $INITIAL_PRODUCT_SHA && $HARNESS_SHA == $INITIAL_HARNESS_SHA ]] || fail "main-moved-during-stage"
+SYNC_LATEST_PRODUCT_SHA=$PRODUCT_SHA
+SYNC_LATEST_HARNESS_SHA=$HARNESS_SHA
+if [[ $PRODUCT_SHA != $INITIAL_PRODUCT_SHA || $HARNESS_SHA != $INITIAL_HARNESS_SHA ]]; then
+  for repo in product harness; do
+    initial=$INITIAL_PRODUCT_SHA
+    latest=$SYNC_LATEST_PRODUCT_SHA
+    [[ $repo == harness ]] && { initial=$INITIAL_HARNESS_SHA; latest=$SYNC_LATEST_HARNESS_SHA; }
+    git --git-dir="$MIRRORS/$repo.git" merge-base --is-ancestor "$initial" "$latest" ||
+      fail "main-non-fast-forward-during-stage repo=$repo"
+  done
+  SYNC_SNAPSHOT_LAGGED=1
+  echo "SYNC_MAIN_ADVANCED_STAGE_VALIDATED product=$INITIAL_PRODUCT_SHA harness=$INITIAL_HARNESS_SHA newest_product=$SYNC_LATEST_PRODUCT_SHA newest_harness=$SYNC_LATEST_HARNESS_SHA"
+fi
+PRODUCT_SHA=$INITIAL_PRODUCT_SHA
+HARNESS_SHA=$INITIAL_HARNESS_SHA
 check_live_worktrees
 
 export REPOWISE_API_KEY="$(docker inspect "$MCP" --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^REPOWISE_API_KEY=//p')"
@@ -514,4 +557,7 @@ PY
 rm -rf --one-file-system -- "$STAGE"
 [[ ! -e "$STAGE" ]] || fail "stage-cleanup-incomplete"
 echo "SYNC_STAGE_PRUNED verified=1 rollback=$BACKUP"
+if [[ $SYNC_SNAPSHOT_LAGGED == 1 ]]; then
+  echo "SYNC_SNAPSHOT_LAGGED published_product=$PRODUCT_SHA published_harness=$HARNESS_SHA latest_product=$SYNC_LATEST_PRODUCT_SHA latest_harness=$SYNC_LATEST_HARNESS_SHA; native timer will retry"
+fi
 echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA backup=$BACKUP"
