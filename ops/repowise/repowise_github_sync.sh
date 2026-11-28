@@ -557,7 +557,7 @@ PY
 rm -rf --one-file-system -- "$STAGE"
 [[ ! -e "$STAGE" ]] || fail "stage-cleanup-incomplete"
 echo "SYNC_STAGE_PRUNED verified=1 rollback=$BACKUP"
-if [[ $SYNC_SNAPSHOT_LAGGED == 1 ]]; then
+if [[ ${SYNC_SNAPSHOT_LAGGED:-0} == 1 ]]; then
   echo "SYNC_SNAPSHOT_LAGGED published_product=$PRODUCT_SHA published_harness=$HARNESS_SHA latest_product=$SYNC_LATEST_PRODUCT_SHA latest_harness=$SYNC_LATEST_HARNESS_SHA; native timer will retry"
 fi
 echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA backup=$BACKUP"
