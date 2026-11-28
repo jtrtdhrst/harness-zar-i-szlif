@@ -11,6 +11,20 @@ import unittest
 from unittest.mock import patch, Mock
 
 SOURCE = Path(__file__).resolve().parent / "multica-zar-github-app-refresh.py"
+
+# The production rotator remains root-only. GitHub-hosted CI creates an
+# ephemeral owner-simulated root-only fixture without weakening source ACL.
+_REAL_FSTAT = os.fstat
+
+
+def _root_owned_fixture_stat(fd):
+    st = _REAL_FSTAT(fd)
+    values = list(st)
+    values[4] = 0
+    values[5] = 0
+    return os.stat_result(values)
+
+
 spec = importlib.util.spec_from_file_location("zari330_agent_grant_rotation", SOURCE)
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -215,6 +229,7 @@ class ScopedRotationTests(unittest.TestCase):
             protected = Path(temp) / "roles"
             protected.mkdir(mode=0o700)
             with (patch.object(m, "DEST", protected),
+                  patch.object(m.os, "fstat", side_effect=_root_owned_fixture_stat),
                   patch.object(m, "selected_roles", return_value=list(grants)),
                   patch.object(m, "mint", side_effect=lambda role: grants[role]),
                   patch.object(m, "write_token"),
@@ -274,6 +289,7 @@ class ScopedRotationTests(unittest.TestCase):
             protected = Path(temp) / "roles"
             protected.mkdir(mode=0o700)
             with (patch.object(m, "DEST", protected),
+                  patch.object(m.os, "fstat", side_effect=_root_owned_fixture_stat),
                   patch.object(m, "mint", side_effect=reader_grant),
                   patch.object(m, "write_token"),
                   patch.object(runpy, "run_path", side_effect=resolve),
@@ -300,6 +316,7 @@ class ScopedRotationTests(unittest.TestCase):
             protected = Path(temp) / "roles"
             protected.mkdir(mode=0o700)
             with (patch.object(m, "DEST", protected),
+                  patch.object(m.os, "fstat", side_effect=_root_owned_fixture_stat),
                   patch.object(m, "selected_roles", return_value=list(grants)),
                   patch.object(m, "mint", side_effect=lambda role: grants[role]),
                   patch.object(m, "write_token"),
