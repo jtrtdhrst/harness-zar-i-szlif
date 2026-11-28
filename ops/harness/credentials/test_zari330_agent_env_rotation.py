@@ -208,46 +208,87 @@ class ScopedRotationTests(unittest.TestCase):
         self.assertIn("multica-zar-github-app-refresh.py --github-ops-reader-only", content)
         self.assertNotIn("agent-grant.timer", content)
 
-    def test_full_refresh_projects_only_when_opted_in_under_existing_lock(self):
-        import fcntl
+    def test_full_refresh_never_blocks_reader_phase_on_agent_projection(self):
         import tempfile
-
-        # All provider calls and persistent writes are mocked; lock is real.
-        expected_grants = valid_grants()
-        role_names = sorted(expected_grants)
+        grants = valid_grants()
         with tempfile.TemporaryDirectory() as temp:
             protected = Path(temp) / "roles"
             protected.mkdir(mode=0o700)
-            native_calls = []
-            def projected(grants):
-                self.assertEqual(set(grants), set(role_names))
-                self.assertEqual({k: v["token"] for k, v in grants.items()},
-                                 {k: v["token"] for k, v in expected_grants.items()})
-                native_calls.append(True)
-                return 5
-            env = {
-                "MULTICA_AGENT_GH_ROTATION_ENABLED": "true",
-                "GITHUB_OPS_WRITER_MINT_ENABLED": "false",
-                "GITHUB_OPS_IMAGE_APP_UUID": "",
-                "GITHUB_OPS_IMAGE_READER_VOLUME": "",
-            }
             with (patch.object(m, "DEST", protected),
-                  patch.object(m, "selected_roles", return_value=role_names),
-                  patch.object(m, "mint", side_effect=lambda role: expected_grants[role]),
+                  patch.object(m, "selected_roles", return_value=list(grants)),
+                  patch.object(m, "mint", side_effect=lambda role: grants[role]),
                   patch.object(m, "write_token"),
                   patch.object(m, "cleanup_failed_writer"),
-                  patch.object(m, "project_scoped_agent_grants", side_effect=projected),
-                  patch.dict(os.environ, env),
+                  patch.object(m, "project_scoped_agent_grants") as projector,
+                  patch.dict(os.environ, {
+                      "MULTICA_AGENT_GH_ROTATION_ENABLED": "true",
+                      "GITHUB_OPS_WRITER_MINT_ENABLED": "false",
+                      "GITHUB_OPS_IMAGE_APP_UUID": "",
+                      "GITHUB_OPS_IMAGE_READER_VOLUME": "",
+                  }),
                   contextlib.redirect_stdout(io.StringIO()) as out):
                 self.assertEqual(m._refresh_core(), 0)
+            self.assertTrue(json.loads(out.getvalue())["refreshed"])
+            projector.assert_not_called()
+
+    def test_existing_reader_post_phase_rotates_before_agent_credentials(self):
+        import runpy
+        import tempfile
+        role_grants = valid_grants()
+        events = []
+        expiry = (datetime.datetime.now(datetime.timezone.utc) +
+                  datetime.timedelta(minutes=45)).isoformat()
+
+        def reader_grant(role):
+            return {
+                "role": role, "token": "t" * 60,
+                "expires_at": expiry, "app_id": m.APP_ID,
+                "installation_id": m.INSTALLATION_ID,
+                "permissions": dict(m.ROLE_PERMISSIONS[role]),
+                "repositories": sorted(m.REPOS),
+            }
+
+        def agent_projected(grants):
+            self.assertEqual(set(grants), set(role_grants))
+            events.append("agents_projected")
+            return 5
+
+        legacy_projector = {
+            "PERMISSIONS": m.ROLE_PERMISSIONS["github-ops-reader"],
+            "REPOS": set(m.REPOS), "NODE_GID": 1000,
+            "SOURCE": Path("/unused/reader"), "TARGET": Path("/unused/target"),
+            "check_dir": Mock(),
+            "project": lambda *args: events.append("legacy_reader_projected"),
+        }
+        image_volume = {
+            "PERMISSIONS": m.ROLE_PERMISSIONS["github-ops-reader-image"],
+            "REPOS": list(m.REPOS),
+            "validated_volume": lambda *args: Path("/unused/volume"),
+            "project": lambda *args: events.append("image_or_legacy_reader_projected"),
+        }
+
+        def resolve(path):
+            return image_volume if "image-reader-project" in str(path) else legacy_projector
+
+        with tempfile.TemporaryDirectory() as temp:
+            protected = Path(temp) / "roles"
+            protected.mkdir(mode=0o700)
+            with (patch.object(m, "DEST", protected),
+                  patch.object(m, "mint", side_effect=reader_grant),
+                  patch.object(m, "write_token"),
+                  patch.object(runpy, "run_path", side_effect=resolve),
+                  patch.object(m, "_load_scoped_agent_grants", return_value=role_grants),
+                  patch.object(m, "project_scoped_agent_grants", side_effect=agent_projected),
+                  patch.dict(os.environ, {"MULTICA_AGENT_GH_ROTATION_ENABLED": "true",
+                                          "GITHUB_OPS_WRITER_MINT_ENABLED": "false"}),
+                  contextlib.redirect_stdout(io.StringIO()) as out):
+                self.assertEqual(m._refresh_core(reader_only=True), 0)
             receipt = json.loads(out.getvalue())
-            self.assertTrue(receipt["refreshed"])
+            self.assertTrue(receipt["reader_refreshed"])
             self.assertEqual(receipt["agents_projected"], 5)
-            self.assertFalse(receipt["writer_mint_enabled"])
-            self.assertFalse(receipt["writer_ready"])
-            self.assertEqual(len(native_calls), 1)
-            self.assertFalse(any(v["token"] in out.getvalue()
-                                 for v in expected_grants.values()))
+            self.assertEqual(events[-1], "agents_projected")
+            self.assertEqual(events.count("image_or_legacy_reader_projected"), 2)
+            self.assertEqual(events.count("legacy_reader_projected"), 1)
 
     def test_disabled_gate_skips_native_projection_but_keeps_minting(self):
         import tempfile
@@ -270,7 +311,8 @@ class ScopedRotationTests(unittest.TestCase):
                   }),
                   contextlib.redirect_stdout(io.StringIO()) as out):
                 self.assertEqual(m._refresh_core(), 0)
-            self.assertEqual(json.loads(out.getvalue())["agents_projected"], 0)
+            self.assertTrue(json.loads(out.getvalue())["refreshed"])
+            self.assertNotIn("agents_projected", json.loads(out.getvalue()))
             projector.assert_not_called()
 
 
