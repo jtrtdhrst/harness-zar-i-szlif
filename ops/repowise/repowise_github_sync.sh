@@ -23,10 +23,10 @@ STAGE=$BASE/staging-sync-$STAMP-$$
 BACKUP=$BASE/rollback/sync-$STAMP-$$
 DECISIONS_REL=.repowise/decisions.yaml
 DECISIONS_SAVE=$BACKUP/preserved-harness-decisions.yaml
-TEST_MCP=repowise-stage-smoke-$STAMP-$
+TEST_MCP=repowise-stage-smoke-$STAMP-$$
 # A deterministic name lets TERM/INT cleanup stop the Docker-daemon-owned
 # indexer even when systemd kills the attached docker CLI.
-INDEX_RUNNER=repowise-indexer-$STAMP-$
+INDEX_RUNNER=repowise-indexer-$STAMP-$$
 SYNC_SNAPSHOT_LAGGED=0
 SYNC_LATEST_PRODUCT_SHA=
 SYNC_LATEST_HARNESS_SHA=
@@ -199,7 +199,7 @@ restore_live_sources() {
 }
 
 run_indexer() {
-  [[ "$INDEX_RUNNER" == repowise-indexer-"$STAMP"-"$" ]] || fail "index-runner-identity-drift"
+  [[ "$INDEX_RUNNER" == repowise-indexer-"$STAMP"-"$$" ]] || fail "index-runner-identity-drift"
   if docker inspect "$INDEX_RUNNER" >/dev/null 2>&1; then fail "index-runner-name-collision"; fi
   docker run --rm --network none --name "$INDEX_RUNNER" --label "zari.stage.path=$STAGE" \
     --memory=6g --memory-swap=7g --cpus=2 \
