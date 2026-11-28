@@ -26,6 +26,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("source-build-roots-pr.yml", "build-all-15-owned-sources"),
     ("vendor-repowise-source.yml", "verify-immutable-source-and-build"),
     ("vendor-repowise-source.yml", "publish-reviewed-main-image"),
+    ("native-coolify-health-ci.yml", "image-health-tools"),
 }
 DOCKER_BUILD = re.compile(r"\bdocker\s+build\b|docker/build-push-action@|buildah\s+bud\b")
 
@@ -156,6 +157,29 @@ def compliant(workflow_name, job):
                 and "self-hosted" not in job
                 and "/api/v1/deploy" not in job.lower()
                 and "curl -X PATCH" not in job)
+    if workflow_name == "native-coolify-health-ci.yml":
+        # PR-only, hosted, unprivileged smoke of exactly two owned MCP roots.
+        # Neither a workflow_dispatch nor a main push may build/publish here.
+        forbidden = (
+            "self-hosted", "/var/run/docker.sock", "docker push ",
+            "buildah push", "packages: write", "id-token: write",
+            "attestations: write", "docker/login-action", "secrets.",
+            "docker/build-push-action@", "/api/v1/deploy",
+            "curl -X PATCH", "curl -X POST", "coolify deploy",
+        )
+        required = (
+            "    if: github.event_name == 'pull_request'",
+            "    runs-on: ubuntu-latest",
+            "persist-credentials: false",
+            "docker build --pull -f mcp/emailens-mcp/Dockerfile -t native-emailens-health:pr mcp/emailens-mcp",
+            "docker build --pull -f mcp/ubuntu-mcp/Dockerfile -t native-ubuntu-health:pr mcp/ubuntu-mcp",
+            "docker run --rm --network none --entrypoint curl",
+            "docker image inspect native-emailens-health:pr",
+            "docker image inspect native-ubuntu-health:pr",
+        )
+        return (all(value in job for value in required)
+                and not any(value.lower() in job.lower() for value in forbidden)
+                and len(re.findall(r"\\bdocker\\s+build\\b", job)) == 2)
     if workflow_name in AUTO_MCP_IMAGE_WORKFLOWS:
         return True
     if workflow_name == "source-build-roots-pr.yml":
@@ -221,6 +245,38 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                                 f"{workflow.name}/{job_name} can build outside local manual release")
         self.assertEqual(observed, EXPECTED_DOCKER_BUILD_JOBS,
                          "Docker build workflow inventory changed without explicit review")
+
+    def test_native_health_smoke_is_pr_only_and_has_no_release_credentials(self):
+        source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
+        header = source.split("\\njobs:\\n", 1)[0]
+        self.assertIn("  pull_request:", header)
+        self.assertIn("    branches: [main]", header)
+        self.assertIn("'mcp/emailens-mcp/**'", header)
+        self.assertIn("'mcp/ubuntu-mcp/**'", header)
+        self.assertNotIn("workflow_dispatch", header)
+        self.assertNotIn("  push:", header)
+        self.assertIn("permissions:\\n  contents: read", header)
+        self.assertNotIn("packages: write", header)
+        jobs = dict(image_build_jobs(source))
+        self.assertEqual(set(jobs), {"image-health-tools"})
+        job = jobs["image-health-tools"]
+        self.assertTrue(compliant("native-coolify-health-ci.yml", job))
+        mutations = (
+            ("    if: github.event_name == 'pull_request'", "    if: always()"),
+            ("    runs-on: ubuntu-latest", "    runs-on: [self-hosted, linux]"),
+            ("mcp/emailens-mcp/Dockerfile", "Dockerfile"),
+            ("mcp/ubuntu-mcp/Dockerfile", "Dockerfile"),
+            ("docker run --rm --network none --entrypoint curl", "docker run --rm --entrypoint curl"),
+        )
+        for old, new in mutations:
+            with self.subTest(mutation=old):
+                self.assertFalse(compliant("native-coolify-health-ci.yml", job.replace(old, new, 1)))
+        for injected in ("docker push ghcr.io/example/image:latest",
+                         "packages: write", "curl -X POST /api/v1/deploy",
+                         "docker build -f Dockerfile .",
+                         "secrets.UNSCOPED_ACCESS_TOKEN"):
+            with self.subTest(injected=injected):
+                self.assertFalse(compliant("native-coolify-health-ci.yml", job + "\\n" + injected))
 
     def test_coolify_mcp_pr_image_smoke_is_readonly_and_path_scoped(self):
         source = (WORKFLOWS / "coolify-mcp-ci.yml").read_text(encoding="utf8")
