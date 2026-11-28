@@ -179,7 +179,7 @@ def compliant(workflow_name, job):
         )
         return (all(value in job for value in required)
                 and not any(value.lower() in job.lower() for value in forbidden)
-                and len(re.findall(r"\\bdocker\\s+build\\b", job)) == 2)
+                and len(re.findall(r"\bdocker\s+build\b", job)) == 2)
     if workflow_name in AUTO_MCP_IMAGE_WORKFLOWS:
         return True
     if workflow_name == "source-build-roots-pr.yml":
@@ -248,14 +248,14 @@ class NonMcpBuildGuardTests(unittest.TestCase):
 
     def test_native_health_smoke_is_pr_only_and_has_no_release_credentials(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
-        header = source.split("\\njobs:\\n", 1)[0]
+        header = source.split("\njobs:\n", 1)[0]
         self.assertIn("  pull_request:", header)
         self.assertIn("    branches: [main]", header)
         self.assertIn("'mcp/emailens-mcp/**'", header)
         self.assertIn("'mcp/ubuntu-mcp/**'", header)
         self.assertNotIn("workflow_dispatch", header)
         self.assertNotIn("  push:", header)
-        self.assertIn("permissions:\\n  contents: read", header)
+        self.assertIn("permissions:\n  contents: read", header)
         self.assertNotIn("packages: write", header)
         jobs = dict(image_build_jobs(source))
         self.assertEqual(set(jobs), {"image-health-tools"})
@@ -276,7 +276,7 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                          "docker build -f Dockerfile .",
                          "secrets.UNSCOPED_ACCESS_TOKEN"):
             with self.subTest(injected=injected):
-                self.assertFalse(compliant("native-coolify-health-ci.yml", job + "\\n" + injected))
+                self.assertFalse(compliant("native-coolify-health-ci.yml", job + "\n" + injected))
 
     def test_coolify_mcp_pr_image_smoke_is_readonly_and_path_scoped(self):
         source = (WORKFLOWS / "coolify-mcp-ci.yml").read_text(encoding="utf8")
