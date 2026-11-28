@@ -259,12 +259,12 @@ class NonMcpBuildGuardTests(unittest.TestCase):
 
     def test_native_coolify_health_pr_builder_is_mcp_only_and_unprivileged(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
-        header = source.split("\\njobs:\\n", 1)[0]
+        header = source.split("\njobs:\n", 1)[0]
         jobs = dict(image_build_jobs(source))
         self.assertEqual(set(jobs), {"image-health-tools"})
         self.assertIn("pull_request:", header)
-        self.assertIn("permissions:\\n  contents: read", header)
-        self.assertNotIn("push:\\n", header)
+        self.assertIn("permissions:\n  contents: read", header)
+        self.assertNotIn("push:\n", header)
         body = jobs["image-health-tools"]
         self.assertTrue(compliant("native-coolify-health-ci.yml", body))
         for original, replacement in (
@@ -284,7 +284,7 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             "packages: write",
             "curl -X POST https://coolify.invalid/api/v1/deploy",
         ):
-            self.assertFalse(compliant("native-coolify-health-ci.yml", body + "\\n" + injected))
+            self.assertFalse(compliant("native-coolify-health-ci.yml", body + "\n" + injected))
 
     def test_coolify_mcp_pr_image_smoke_is_readonly_and_path_scoped(self):
         source = (WORKFLOWS / "coolify-mcp-ci.yml").read_text(encoding="utf8")
