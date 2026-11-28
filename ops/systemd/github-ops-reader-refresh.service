@@ -18,3 +18,7 @@ Environment=GITHUB_OPS_IMAGE_READER_VOLUME=sf67p2qio3qf31dwvkp5gcfw-sf67p2qio3qf
 # Full mode refreshes existing per-repository implementer/reviewer/release roles.
 # The GitHub Ops writer role stays excluded by the explicit false gate above.
 ExecStart=/usr/bin/python3 /usr/local/libexec/multica-zar-github-app-refresh.py
+# Full role mint alone does not publish the BGH reader to its Coolify token volume.
+# The native reader-only phase atomically projects the reader and image-reader
+# grants under the same validated root-owned refresh lock. Failure fails the unit.
+ExecStartPost=/usr/bin/python3 /usr/local/libexec/multica-zar-github-app-refresh.py --github-ops-reader-only
