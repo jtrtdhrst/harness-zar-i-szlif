@@ -43,3 +43,7 @@ For every affected, release-authorized service, the native delivery path must sh
 Native RepoWise decision candidate `30f63a49fe8c9719f9d492e1e509f101` records this diagnosis as **proposed**, not accepted owner policy. The accepted release contract, if present, remains authoritative; do not auto-confirm inferred decisions. Source SHA indexes were checked in RepoWise on 2026-11-28 (Harness `ffa4e1cdbc71a3dce5205993ebb14ec466dbd0ec`, Product `1072c128bed610816ca4c32296002b4a2425d759`). Reindex after the documentation merges.
 
 This file contains no credentials and does not authorize deploying, bypassing review or modifying application source.
+
+## OCI documentation-only regression
+
+GitHub Actions run [46165184103](https://github.com/jtrtdhrst/harness-zar-i-szlif/actions/runs/46165184103) incorrectly published a new RepoWise publisher OCI image for the documentation-only merge of PR #284. PR #285 changed the native source-root selector to exclude Markdown files and added mixed-source regression tests. This paragraph is a **real post-fix Markdown-only canary**: a successful workflow must skip the image publication job while still running GitHub PR and checkout gates. Verify the actual post-merge job conclusions before accepting the fix.
