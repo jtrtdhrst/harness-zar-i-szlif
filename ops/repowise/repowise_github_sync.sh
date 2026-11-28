@@ -496,7 +496,7 @@ unset REPOWISE_API_KEY REPOWISE_EMBEDDER
 # The run is fully admitted and independently verified: staging is disposable.
 # Rollback uses only the separately persisted backup snapshot, never staging.
 # Do NOT remove staging on any early failure, stage-only run or failed rollback.
-[[ "$STAGE" == "$BASE/staging-sync-$STAMP-$" ]] || fail "stage-cleanup-path-mismatch"
+[[ "$STAGE" == "$BASE/staging-sync-$STAMP-${BASHPID}" ]] || fail "stage-cleanup-path-mismatch"
 [[ -d "$STAGE" && ! -L "$STAGE" ]] || fail "stage-cleanup-unsafe-directory"
 [[ -f "$BACKUP/manifest.json" && ! -L "$BACKUP/manifest.json" ]] || fail "stage-cleanup-no-rollback-manifest"
 python3 - "$STAGE" "$BACKUP" "$LIVE" <<'PY'
