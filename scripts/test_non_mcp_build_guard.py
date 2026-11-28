@@ -170,6 +170,7 @@ def compliant(workflow_name, job):
         if any(term in job.lower() for term in forbidden):
             return False
         required = (
+            "    if: github.event_name == 'pull_request' && github.base_ref == 'main'",
             "    runs-on: ubuntu-latest",
             "    timeout-minutes: 25",
             "actions/checkout@v4",
@@ -268,6 +269,7 @@ class NonMcpBuildGuardTests(unittest.TestCase):
         body = jobs["image-health-tools"]
         self.assertTrue(compliant("native-coolify-health-ci.yml", body))
         for original, replacement in (
+            ("github.event_name == 'pull_request'", "github.event_name == 'push'"),
             ("runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]"),
             ("mcp/emailens-mcp/Dockerfile", "ops/foreign/Dockerfile"),
             ("mcp/ubuntu-mcp/Dockerfile", "ops/foreign/Dockerfile"),
