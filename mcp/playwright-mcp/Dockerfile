@@ -18,3 +18,7 @@ COPY idle-proxy.cjs ./
 
 EXPOSE 8932 8761
 ENTRYPOINT ["node", "/app/idle-proxy.cjs"]
+
+
+# A missing/weak MCP_AUTH_TOKEN makes /healthz return 503 (fail closed).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD node -e "require('http').get('http://127.0.0.1:8932/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
