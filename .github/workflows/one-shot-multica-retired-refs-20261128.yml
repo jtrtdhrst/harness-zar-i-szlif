@@ -1,0 +1,69 @@
+name: One-time Multica-disposition branch archive
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/one-shot-multica-retired-refs-20261128.yml]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  archive-retired:
+    if: github.repository == 'jtrtdhrst/harness-zar-i-szlif'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Verify closed PR, preserve immutable tag, delete exact old head
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$REPOSITORY" == jtrtdhrst/harness-zar-i-szlif ]]
+          open_heads="$(gh api "repos/$REPOSITORY/pulls?state=open&per_page=100" | jq -r '.[].head.ref')"
+          count=0
+          while IFS='|' read -r branch expected_sha archive_tag pr_number; do
+            [[ "$expected_sha" =~ ^[a-f0-9]{40}$ ]]
+            [[ "$archive_tag" == archive/2026-11-28/* ]]
+            [[ "$branch" != main && "$branch" != hold/* ]]
+            ref="refs/heads/$branch"
+            tagref="refs/tags/$archive_tag"
+            current="$(git ls-remote --heads origin "$ref" | awk '{print $1}')"
+            if [[ -z "$current" ]]; then
+              echo "Already absent: $branch"
+              continue
+            fi
+            [[ "$current" == "$expected_sha" ]] || { echo "::error::Changed SHA for $branch"; exit 1; }
+            if grep -Fqx "$branch" <<< "$open_heads"; then
+              echo "::error::Branch has an open PR: $branch"; exit 1
+            fi
+            response="$(gh api "repos/$REPOSITORY/pulls/$pr_number")"
+            jq -e --arg b "$branch" --arg s "$expected_sha" \
+              '.state == "closed" and .head.ref == $b and .head.sha == $s and .base.ref == "main"' \
+              <<< "$response" >/dev/null || { echo "::error::PR archive provenance mismatch"; exit 1; }
+            git cat-file -e "$expected_sha^{commit}"
+            present="$(git ls-remote --tags --refs origin "$tagref" | awk '{print $1}')"
+            if [[ -z "$present" ]]; then
+              git tag "$archive_tag" "$expected_sha"
+              git push origin "$tagref:$tagref"
+              present="$(git ls-remote --tags --refs origin "$tagref" | awk '{print $1}')"
+            fi
+            [[ "$present" == "$expected_sha" ]] || { echo "::error::Archive tag mismatch"; exit 1; }
+            git push --porcelain --force-with-lease="$ref:$expected_sha" origin ":$ref"
+            [[ -z "$(git ls-remote --heads origin "$ref")" ]] || { echo "::error::Delete readback failed"; exit 1; }
+            echo "Archived $branch -> $archive_tag"
+            count=$((count+1))
+          done <<'RETIRE'
+          fix/P8-promotion-readback-P7-docs|526a7ad3e0beb01ce1b888002ca1477a617120a3|archive/2026-11-28/retired-product-promotion-pr75|75
+          operator/zari-240-coolify-credential-rotation-gate|af5924daf2d43b09728abe6ba00e7c0cc29c5b5f|archive/2026-11-28/retired-three-controller-pr160|160
+          fix/zari-314-immutable-reader-rotation|634af517afe2a024d9e2cd1670b3520818256653|archive/2026-11-28/cancelled-zari314-pr249|249
+          task/zari-213-persisted-hold-transition|128c5ebce22dd3e26fe27507134fda7d8026d65e|archive/2026-11-28/superseded-hold-pr243|243
+          RETIRE
+          echo "Archived and deleted $count historical refs"
