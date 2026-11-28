@@ -4,7 +4,7 @@
 A deployment controller must FIRST independently verify the GitHub merged PR,
 exact head/merge SHAs and required CI. This module verifies the real persisted
 Multica reviewer comment, reviewer task identity, producer task identity and
-issue state (done or in_review); it never deploys.
+issue state (done, in_review, or awaiting_deployment); it never deploys.
 """
 import argparse
 from pathlib import Path
@@ -215,7 +215,7 @@ def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
     enforce_persistent_security_hold(db_container)
     if not isinstance(row, dict):
         raise Denied("missing_or_ambiguous_issue")
-    if row.get("issue_status") not in ("done", "in_review"):
+    if row.get("issue_status") not in ("done", "in_review", "awaiting_deployment"):
         raise Denied("issue_not_reviewable")
     if issue_ref is not None and row.get("issue_number") != int(ISSUE_REF.fullmatch(issue_ref).group(1)):
         raise Denied("issue_reference_mismatch")

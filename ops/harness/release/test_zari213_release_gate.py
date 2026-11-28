@@ -69,9 +69,16 @@ class RepoAdmissionTests(unittest.TestCase):
             }],
         }
 
-    def test_blocked_issue_status_denied_even_after_hold_clear(self):
-        with self.assertRaisesRegex(gate.Denied, "issue_not_reviewable"):
-            gate.verify(self.approval_row(status="blocked"), HARNESS, 215, HEAD, MERGE, "ZARI-213", "fake")
+    def test_unreviewed_issue_statuses_denied_even_after_hold_clear(self):
+        for status in ("todo", "in_progress", "blocked"):
+            with self.subTest(status=status), self.assertRaisesRegex(gate.Denied, "issue_not_reviewable"):
+                gate.verify(self.approval_row(status=status), HARNESS, 215, HEAD, MERGE, "ZARI-213", "fake")
+
+    def test_awaiting_deployment_issue_status_admitted_after_hold_clear(self):
+        with patch.object(gate, "task_record", return_value={"agent_id": CTO, "issue_id": "01a1e0ac-5d9e-7c46-8add-67be5ff69dcc", "status": "completed"}):
+            outcome = gate.verify(self.approval_row(status="awaiting_deployment"), HARNESS, 215, HEAD, MERGE, "ZARI-213", "fake")
+        self.assertTrue(outcome["verified"])
+        self.assertEqual(outcome["issue_status"], "awaiting_deployment")
 
     def test_independent_exact_sha_review_can_pass(self):
         with patch.object(gate, "task_record", return_value={"agent_id": CTO, "issue_id": "01a1e0ac-5d9e-7c46-8add-67be5ff69dcc", "status": "completed"}):
