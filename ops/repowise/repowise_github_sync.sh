@@ -291,6 +291,33 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+# A previously published index can be behind a fast-forwarded live Git checkout
+# after an interrupted promotion. Verify the index against its OWN recorded SHA,
+# never trust an advanced checkout as proof that the database was reindexed.
+read_indexed_baseline() {
+  local repo=$1 live_sha=$2 indexed
+  indexed=$(python3 - "$LIVE/$repo/.repowise/state.json" <<'STATEPY'
+import json, re, sys
+from pathlib import Path
+try:
+    value = json.loads(Path(sys.argv[1]).read_text())['last_sync_commit']
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(3)
+if not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{40}', value):
+    sys.exit(3)
+print(value)
+STATEPY
+  ) || fail "invalid-indexed-commit repo=$repo"
+  [[ $indexed =~ ^[0-9a-f]{40}$ ]] || fail "invalid-indexed-commit repo=$repo"
+  git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" merge-base --is-ancestor "$indexed" "$live_sha" ||
+    fail "indexed-commit-not-ancestor repo=$repo"
+  git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" diff --quiet ||
+    fail "dirty-live-source repo=$repo"
+  git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" diff --cached --quiet ||
+    fail "dirty-live-index repo=$repo"
+  printf '%s\n' "$indexed"
+}
+
 [[ -x $INDEX_TOOL && -x $MCP_SMOKE && -x $SEED_GATE ]] || fail "missing sync helper"
 fetch_main
 # Capture exact internally consistent live baseline. GitHub main may legitimately
@@ -298,7 +325,19 @@ fetch_main
 BASELINE_PRODUCT_SHA=$(git -c "safe.directory=$LIVE/product" -C "$LIVE/product" rev-parse HEAD)
 BASELINE_HARNESS_SHA=$(git -c "safe.directory=$LIVE/harness" -C "$LIVE/harness" rev-parse HEAD)
 [[ $BASELINE_PRODUCT_SHA =~ ^[0-9a-f]{40}$ && $BASELINE_HARNESS_SHA =~ ^[0-9a-f]{40}$ ]] || fail "invalid-live-baseline-sha"
-python3 "$INDEX_TOOL" check-live --product-sha "$BASELINE_PRODUCT_SHA" --harness-sha "$BASELINE_HARNESS_SHA" || fail "inconsistent-live-baseline"
+INDEXED_PRODUCT_SHA=$(read_indexed_baseline product "$BASELINE_PRODUCT_SHA")
+INDEXED_HARNESS_SHA=$(read_indexed_baseline harness "$BASELINE_HARNESS_SHA")
+# Existing check-live still verifies each SQLite index's repo identity and
+# indexed commit, FTS/namespace consistency, and workspace artifacts.
+if ! python3 "$INDEX_TOOL" check-live --product-sha "$INDEXED_PRODUCT_SHA" --harness-sha "$INDEXED_HARNESS_SHA"; then
+  # The workspace metadata may also lag a fully validated, fast-forwarded wiki
+  # index. Admit only a read-only, exact-SHA coherent seed; reindex in stage.
+  python3 "$INDEX_TOOL" check-recoverable-workspace --product-sha "$INDEXED_PRODUCT_SHA" --harness-sha "$INDEXED_HARNESS_SHA" ||
+    fail "inconsistent-live-baseline"
+fi
+if [[ $INDEXED_PRODUCT_SHA != "$BASELINE_PRODUCT_SHA" || $INDEXED_HARNESS_SHA != "$BASELINE_HARNESS_SHA" ]]; then
+  echo "SYNC_RECOVERABLE_SOURCE_DRIFT product_index=$INDEXED_PRODUCT_SHA product_git=$BASELINE_PRODUCT_SHA harness_index=$INDEXED_HARNESS_SHA harness_git=$BASELINE_HARNESS_SHA"
+fi
 INITIAL_PRODUCT_SHA=$PRODUCT_SHA
 INITIAL_HARNESS_SHA=$HARNESS_SHA
 check_live_worktrees
