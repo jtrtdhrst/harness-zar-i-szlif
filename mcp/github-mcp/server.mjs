@@ -233,9 +233,9 @@ async function scopedTokenFromFile(path, expectedRole='github-ops-reader'){
        expected.some(r=>!v.repositories.includes(r)))
       throw error('AUTH_SCOPE_INVALID','GitHub installation repository scope invalid');
     const allowedPermissions={
-      'github-ops-reader':{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'},
+      'github-ops-reader':{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},
       'github-ops-reader-harness':{contents:'read',metadata:'read'},
-      'github-ops-reader-image':{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'},
+      'github-ops-reader-image':{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},
       'github-ops-writer':{actions:'write',contents:'write',pull_requests:'write',metadata:'read'},
     };
     const required=allowedPermissions[expectedRole];
