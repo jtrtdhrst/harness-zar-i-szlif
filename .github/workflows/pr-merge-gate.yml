@@ -16,7 +16,7 @@ jobs:
   pr-baseline:
     name: PR baseline
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - name: Checkout untrusted source without persisted credentials
         uses: actions/checkout@v4
@@ -43,3 +43,33 @@ jobs:
               *.mjs|*.cjs) node --check "$file" ;;
             esac
           done < <(git diff --name-only -z --diff-filter=ACMR HEAD^1 HEAD -- . ':(exclude)apps/repowise/**')
+
+      - name: Build and test changed owned source roots
+        shell: bash
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          # This PR gate executes only on disposable GitHub-hosted runners,
+          # with read-only permissions and no production deployment secrets.
+          roots="$(printf '%s\n' "$changed" | awk -F/ '$1 == "mcp" && NF >= 3 {print $2}' | sort -u)"
+          if printf '%s\n' "$changed" | grep -Fxq '.github/workflows/pr-merge-gate.yml'; then
+            roots="$(printf '%s\ngithub-mcp\n' "$roots" | sort -u)"
+          fi
+          while IFS= read -r component; do
+            [[ -n "$component" ]] || continue
+            [[ "$component" =~ ^[a-z0-9-]+$ ]] || { echo "Unsafe MCP root" >&2; exit 1; }
+            root="mcp/$component"
+            test -f "$root/Dockerfile" || { echo "Missing owned Dockerfile: $root" >&2; exit 1; }
+            echo "Building and running Dockerfile-defined tests for $root"
+            docker build --pull -f "$root/Dockerfile" -t "premerge-$component:$GITHUB_SHA" "$root"
+          done <<< "$roots"
+          if printf '%s\n' "$changed" | grep -Eq '^integrations/hermes-paperclip/gateway/'; then
+            echo "Building pinned Hermes Gateway candidate"
+            docker build --pull -f integrations/hermes-paperclip/gateway/Dockerfile \
+              -t "premerge-hermes:$GITHUB_SHA" integrations/hermes-paperclip/gateway
+            docker run --rm --network none --read-only \
+              --mount "type=bind,src=$PWD/integrations/hermes-paperclip/gateway/tests,dst=/tests,readonly" \
+              -e PYTHONPATH=/opt/hermes:/opt/hermes/gateway \
+              -w /opt/hermes --entrypoint python3 "premerge-hermes:$GITHUB_SHA" \
+              -m unittest discover -s /tests -p 'test_*.py' -v
+          fi
