@@ -7,6 +7,10 @@ Integration testing still requires a staged run and actual MCP readback.
 from pathlib import Path
 import subprocess
 import unittest
+import tempfile
+import json
+import sqlite3
+import importlib.util
 
 ROOT = Path(__file__).resolve().parent
 SYNC = ROOT / "repowise_github_sync.sh"
@@ -97,6 +101,127 @@ class RepoWiseLiveRecoveryContract(unittest.TestCase):
         self.assertIn("TimeoutStartSec=1800", service)
         self.assertIn("ProtectSystem=strict", service)
         self.assertIn("NoNewPrivileges=true", service)
+
+
+class RepoWiseIndexedBaselineRecovery(unittest.TestCase):
+    """Exercise safe fast-forward recovery with isolated temporary Git repositories."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="repowise-ff-regression-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "harness"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        (self.repo / "tracked.txt").write_text("base\n")
+        self.git("add", "tracked.txt")
+        self.git("-c", "user.email=test@example.invalid", "-c", "user.name=Test", "commit", "-qm", "base")
+        self.indexed = self.git("rev-parse", "HEAD").stdout.strip()
+        (self.repo / "tracked.txt").write_text("advanced\n")
+        self.git("add", "tracked.txt")
+        self.git("-c", "user.email=test@example.invalid", "-c", "user.name=Test", "commit", "-qm", "advance")
+        self.advanced = self.git("rev-parse", "HEAD").stdout.strip()
+        state = self.repo / ".repowise/state.json"
+        state.parent.mkdir()
+        state.write_text(json.dumps({"last_sync_commit": self.indexed}))
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True)
+
+    def probe(self):
+        code = SYNC.read_text(encoding="utf-8")
+        func = code.split("read_indexed_baseline() {", 1)[1].split("\n}\n", 1)[0]
+        runner = (
+            'set -Eeuo pipefail\n'
+            'fail() { echo "$1" >&2; exit 83; }\n'
+            'LIVE="$1"\n'
+            'read_indexed_baseline() {' + func + '\n}\n'
+            'read_indexed_baseline harness "$2"\n'
+        )
+        return subprocess.run(
+            ["bash", "-c", runner, "unit-test", str(self.root), self.advanced],
+            capture_output=True, text=True,
+        )
+
+    def test_fast_forwarded_source_with_older_coherent_index_is_admitted(self):
+        result = self.probe()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), self.indexed)
+
+    def test_dirty_live_tracked_source_is_denied(self):
+        (self.repo / "tracked.txt").write_text("unsaved edit\n")
+        result = self.probe()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("dirty-live-source", result.stderr)
+
+    def test_unknown_or_nonancestor_index_commit_is_denied(self):
+        (self.repo / ".repowise/state.json").write_text(json.dumps({"last_sync_commit": "0" * 40}))
+        result = self.probe()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("indexed-commit-not-ancestor", result.stderr)
+
+    def test_corrupt_state_is_denied(self):
+        (self.repo / ".repowise/state.json").write_text("not json")
+        result = self.probe()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid-indexed-commit", result.stderr)
+
+    def test_live_sqlite_identity_gate_still_requires_indexed_sha(self):
+        code = SYNC.read_text(encoding="utf-8")
+        self.assertIn('check-live --product-sha "$INDEXED_PRODUCT_SHA" --harness-sha "$INDEXED_HARNESS_SHA"', code)
+        self.assertIn('fail "inconsistent-live-baseline"', code)
+        self.assertLess(code.index('check-live --product-sha "$INDEXED_PRODUCT_SHA"'), code.index('SYNC_STAGE_BEGIN'))
+
+
+class RepoWiseTombstoneBaselineContract(unittest.TestCase):
+    """Exact active-page validation; retired pages stay in SQL but not FTS."""
+
+    @classmethod
+    def setUpClass(cls):
+        source = ROOT / "repowise_sync_index.py"
+        spec = importlib.util.spec_from_file_location("repowise_sync_index_probe", source)
+        cls.index = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.index)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="repowise-fts-regression-")
+        self.addCleanup(self.tmp.cleanup)
+        self.dbfile = Path(self.tmp.name) / "wiki.db"
+        self.db = sqlite3.connect(self.dbfile)
+        self.addCleanup(self.db.close)
+        self.db.execute("CREATE TABLE repositories (id TEXT,name TEXT,local_path TEXT,head_commit TEXT)")
+        self.db.execute("CREATE TABLE wiki_pages (id TEXT,repository_id TEXT,freshness_status TEXT,title TEXT,content TEXT,summary TEXT,target_path TEXT,metadata_json TEXT,digest TEXT)")
+        self.db.execute("CREATE TABLE wiki_symbols (id TEXT,repository_id TEXT)")
+        self.db.execute(self.index.FTS_DDL)
+        self.sha = "a" * 40
+        self.db.execute("INSERT INTO repositories VALUES (?,?,?,?)", ("r1","harness","/workspace/harness",self.sha))
+        for item,status in [("active","fresh"),("old","tombstone"),("review","stale")]:
+            self.db.execute("INSERT INTO wiki_pages VALUES (?,?,?,?,?,?,?,?,?)",
+                            (item,"r1",status,item,"content","summary","src/a.py","{}","digest"))
+        self.db.commit()
+
+    def test_tombstones_are_excluded_from_fts_rebuild(self):
+        self.db.execute(self.index.FTS_INSERT, ("r1",))
+        self.db.commit()
+        ids = {row[0] for row in self.db.execute("SELECT page_id FROM page_fts")}
+        self.assertEqual(ids, {"active", "review"})
+        self.assertEqual(self.index.check_wiki(self.dbfile, "harness", self.sha, full=False)["pages"], 2)
+
+    def test_orphan_tombstone_fts_entry_fails_closed(self):
+        self.db.execute(self.index.FTS_INSERT, ("r1",))
+        self.db.execute("INSERT INTO page_fts(page_id,title) VALUES (?,?)", ("old","old"))
+        self.db.commit()
+        with self.assertRaisesRegex(RuntimeError, "page/FTS mismatch"):
+            self.index.check_wiki(self.dbfile, "harness", self.sha, full=False)
+
+    def test_recovery_validates_sql_yaml_sha_ancestry_and_no_writes(self):
+        source = (ROOT / "repowise_sync_index.py").read_text()
+        region = source.split("def check_recoverable_workspace(",1)[1].split("\ndef check_live(",1)[0]
+        for required in ("check_wiki(", "last_sync_commit", "by_alias[repo][2] != old",
+                         "merge-base", "--is-ancestor", "WS_ARTIFACTS"):
+            self.assertIn(required, region)
+        self.assertNotIn(".execute('UPDATE", region)
+        self.assertNotIn(".execute('DELETE", region)
 
 
 if __name__ == "__main__":
