@@ -61,6 +61,30 @@ class RepoWiseLiveRecoveryContract(unittest.TestCase):
         self.assertIn("SYNC_DOCTOR_EXIT_NONZERO", self.code)
         self.assertLess(self.code.index("SYNC_STORE_OK"), self.code.index('fail "sync-store-reconciliation-failed repo=$repo"'))
 
+    def test_direct_fetch_has_exact_two_public_repositories_without_legacy_credentials(self):
+        body = self.code.split("fetch_main() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("https://github.com/jtrtdhrst/zar-i-szlif.git", body)
+        self.assertIn("https://github.com/jtrtdhrst/harness-zar-i-szlif.git", body)
+        self.assertIn('fail "repository-outside-canonical-allowlist"', body)
+        self.assertIn('git -c credential.helper= -c core.askpass=/bin/false', body)
+        self.assertIn("-c http.extraheader=", body)
+        self.assertIn('GIT_TERMINAL_PROMPT=0', self.code)
+        self.assertIn('git --git-dir="$mirror" rev-parse --is-bare-repository', body)
+        self.assertIn('[[ -d "$mirror" && ! -L "$mirror" ]]', body)
+        self.assertIn('[[ $done == 1 ]] || fail "github-fetch repo=$repo"', body)
+        self.assertNotIn("git-credential-github-app", self.code)
+        self.assertNotIn("docker exec \"$OPENCODE\"", self.code)
+        self.assertNotIn("miloszspyrka-code", body)
+
+    def test_sync_service_does_not_depend_on_obsolete_token_refresh(self):
+        service = SERVICE.read_text(encoding="utf-8")
+        self.assertIn("Wants=docker.service", service)
+        self.assertIn("After=docker.service", service)
+        self.assertNotIn("opencode-github-token-sync", service)
+        self.assertIn("NoNewPrivileges=true", service)
+        self.assertIn("ProtectSystem=strict", service)
+        self.assertIn("ReadWritePaths=/opt/repowise-knowledge /home/opencode/projects/repowise-mirrors", service)
+
     def test_scheduled_sync_reuses_exact_native_service_and_no_custom_daemon(self):
         timer = TIMER.read_text(encoding="utf-8")
         service = SERVICE.read_text(encoding="utf-8")

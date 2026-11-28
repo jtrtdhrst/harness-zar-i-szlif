@@ -16,7 +16,6 @@ STATUS=$BASE/github-main.json
 LIVE=/var/lib/docker/volumes/oea9obpkhzbgkmipxwqmz2hj-repowise-workspace/_data
 VOLUME=oea9obpkhzbgkmipxwqmz2hj-repowise-workspace
 MIRRORS=/home/opencode/projects/repowise-mirrors
-OPENCODE=opencode-26aqp0flyvdinjn6dklxnb1c
 MCP=repowise-mcp-lecwi3emh9hjxir7gphmalie
 STAGE_ONLY=${REPOWISE_SYNC_STAGE_ONLY:-0}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -56,12 +55,27 @@ PY
 }
 
 fetch_main() {
-  local repo mirror attempt done
+  # Both allowed repositories are public. The canonical GitHub HTTPS URL is
+  # pinned per repo: no stale OpenCode container, legacy token sync, user
+  # credential helper, or redirect through the former repository owner.
+  # A future private-repo migration must install a separately reviewed,
+  # scoped read-only GitHub App grant; this fetch fails closed until then.
+  local repo mirror repo_url attempt done
   for repo in product harness; do
     mirror=$MIRRORS/$repo.git
+    case "$repo" in
+      product) repo_url=https://github.com/jtrtdhrst/zar-i-szlif.git ;;
+      harness) repo_url=https://github.com/jtrtdhrst/harness-zar-i-szlif.git ;;
+      *) fail "repository-outside-canonical-allowlist" ;;
+    esac
+    [[ -d "$mirror" && ! -L "$mirror" ]] || fail "untrusted-git-mirror repo=$repo"
+    [[ $(git --git-dir="$mirror" rev-parse --is-bare-repository) == true ]] ||
+      fail "not-a-bare-git-mirror repo=$repo"
     done=0
     for attempt in 1 2 3; do
-      if docker exec "$OPENCODE" sh -lc "set -eu; M=$mirror; GIT_TERMINAL_PROMPT=0 timeout 100 git -c credential.helper=/root/.config/opencode/bin/git-credential-github-app --git-dir=\"\$M\" fetch --quiet --depth=50 origin +refs/heads/main:refs/heads/main"; then
+      if timeout 100 git -c credential.helper= -c core.askpass=/bin/false \
+          -c http.extraheader= --git-dir="$mirror" fetch --quiet --depth=50 \
+          "$repo_url" +refs/heads/main:refs/heads/main; then
         done=1
         break
       fi
