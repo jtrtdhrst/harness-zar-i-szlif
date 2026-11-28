@@ -196,7 +196,7 @@ function assertBranch(branch){
   if(typeof branch!=='string'||!(/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,120}$/).test(branch) || branch.includes('..') || branch.includes('//') || branch.endsWith('.lock') || branch==='ZARI-155' || /(^|\/)(main|master|ci-approved|release|production|prod|hold|archive|staging|hotfix|deploy|operator)(\/|$)/i.test(branch))throw error('BRANCH_DENIED','Unsafe or protected branch name');
   return branch;
 }
-async function scopedTokenFromFile(path, expectedRole='github-ops-reader'){
+async function scopedTokenFromFile(path, expectedRole='github-ops-reader', {includeScope=false}={}){
   try {
     // Open with O_NOFOLLOW, then validate the very inode we read. This avoids
     // a path-substitution race between a separate lstat() and readFile().
@@ -239,9 +239,19 @@ async function scopedTokenFromFile(path, expectedRole='github-ops-reader'){
       'github-ops-writer':{actions:'write',contents:'write',pull_requests:'write',metadata:'read'},
     };
     const required=allowedPermissions[expectedRole];
-    if(!required || !v.permissions || Object.keys(v.permissions).length!==Object.keys(required).length || Object.entries(required).some(([k,x])=>v.permissions[k]!==x))
+    // Two-phase native rollout: the existing source-pinned Coolify service may
+    // run before the host's independently gated credential rotator is upgraded.
+    // Only exact legacy READ-only grants for the two parity readers are accepted
+    // temporarily. The merge/PR provenance operations still fail closed at the
+    // GitHub provider until Pull requests:read is actually granted.
+    const legacyRole=['github-ops-reader','github-ops-reader-image'].includes(expectedRole);
+    const legacy=legacyRole?{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'}:null;
+    const matches=permissions=>Boolean(permissions&&v.permissions&&
+      Object.keys(v.permissions).length===Object.keys(permissions).length&&
+      Object.entries(permissions).every(([k,x])=>v.permissions[k]===x));
+    if(!matches(required)&&!matches(legacy))
       throw error('AUTH_SCOPE_INVALID','GitHub installation permission scope invalid');
-    return v.token;
+    return includeScope?{token:v.token,pr_provenance_reader_ready:legacyRole&&matches(required)}:v.token;
   } catch(e) {
     if(e.code?.startsWith('AUTH_'))throw e;
     if(e.code==='ELOOP')
@@ -699,9 +709,10 @@ export function makeServer(config={}) {
   const server=http.createServer(async(req,res)=>{
     const json=(status,obj)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(obj));};
     if(req.method==='GET'&&req.url==='/health'){
-      const configured=tokenFile?await scopedTokenFromFile(tokenFile,tokenFileRole).then(()=>true,()=>false):Boolean(githubToken);
+      const readerInfo=tokenFile?await scopedTokenFromFile(tokenFile,tokenFileRole,{includeScope:true}).catch(()=>null):null;
+      const configured=tokenFile?Boolean(readerInfo):Boolean(githubToken);
       const writerConfigured=writerTokenFile?await scopedTokenFromFile(writerTokenFile,'github-ops-writer').then(()=>true,()=>false):false;
-      return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,writer_configured:writerConfigured,write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'EXACT_OPERATOR_GRANT_REQUIRED'});
+      return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,pr_provenance_reader_ready:Boolean(readerInfo?.pr_provenance_reader_ready),writer_configured:writerConfigured,write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'EXACT_OPERATOR_GRANT_REQUIRED'});
     }
     if(req.url==='/mcp'&&req.method==='GET'){res.writeHead(405,{'allow':'POST','cache-control':'no-store'});return res.end();}
     if(req.url!=='/mcp'||req.method!=='POST')return json(404,{error:'not_found'});
