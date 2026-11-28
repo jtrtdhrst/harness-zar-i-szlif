@@ -1,0 +1,51 @@
+_config_version: 54
+model:
+  default: gpt-6-luna
+  provider: openai-codex
+mcp_servers: {}
+memory:
+  provider: none
+terminal:
+  backend: docker
+  docker_image: "localhost/hermes-native-task-sandbox:e2e-20261128"
+  docker_image_pinned: true
+  docker_mount_cwd_to_workspace: true
+  docker_run_as_host_user: false
+  docker_network: true
+  docker_forward_env:
+    - MULTICA_AGENT_ID
+    - MULTICA_TASK_ID
+    - MULTICA_TOKEN
+    - MULTICA_WORKSPACE_ID
+    - GH_TOKEN
+  docker_env:
+    MULTICA_CLI_PATH: /usr/local/bin/multica
+    MULTICA_SERVER_URL: https://multica.zariszlif.pl
+  docker_volumes: []
+  docker_extra_args: []
+  container_persistent: false
+  docker_persist_across_processes: false
+  docker_orphan_reaper: true
+  container_cpu: 1
+  container_memory: 1024
+  container_disk: 0
+  lifetime_seconds: 300
+plugins:
+  enabled:
+    - llmslim
+    - traceverse_hermes_otel
+  disabled: []
+  entries:
+    traceverse_hermes_otel:
+      allow_tool_override: false
+    llmslim:
+      settings:
+        threshold_percent: 0.5
+        target_percent: 0.34
+        protect_first_n: 3
+        protect_last_n: 12
+        min_tokens: 400
+  hook_callback_timeout: 0
+
+context:
+  engine: llmslim

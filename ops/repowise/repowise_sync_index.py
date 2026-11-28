@@ -428,6 +428,67 @@ def seed(live_root, stage_root):
     print(f'SEED_OK stage={stage}')
 
 
+def check_recoverable_workspace(live_root, indexed):
+    """Admit only coherent older indexes and monotonic workspace metadata.
+
+    This path is read-only. It must NEVER relabel an index to the checkout HEAD.
+    The existing staged update and full validation repair stale metadata before
+    any live promotion, under the existing source/rollback guards.
+    """
+    root = Path(live_root).resolve(strict=True)
+    for repo in REPOS:
+        state_file = root / repo / '.repowise/state.json'
+        try:
+            state = json.loads(state_file.read_text())
+        except (OSError, ValueError) as exc:
+            fail(f'{repo}: unreadable index state: {exc}')
+        if state.get('last_sync_commit') != indexed[repo]:
+            fail(f'{repo}: indexed state SHA differs from expected wiki SHA')
+        check_wiki(root / repo / '.repowise/wiki.db', repo, indexed[repo], full=False)
+
+    cfg_file = root / '.repowise-workspace.yaml'
+    try:
+        cfg = yaml.safe_load(cfg_file.read_text())
+        entries = cfg['repos']
+        aliases = {str(item['alias']): item for item in entries}
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        fail(f'unreadable workspace metadata: {exc}')
+    if not isinstance(entries, list) or len(entries) != len(REPOS) or set(aliases) != set(REPOS):
+        fail('workspace aliases differ from canonical repos')
+    path = root / '.repowise-workspace/workspace.db'
+    db = connect(path, readonly=True)
+    try:
+        rows = db.execute('SELECT alias,path,indexed_commit FROM repos').fetchall()
+        by_alias = {row[0]: row for row in rows}
+        if len(rows) != len(REPOS) or set(by_alias) != set(REPOS):
+            fail('workspace.db repository aliases differ')
+        for repo in REPOS:
+            meta = aliases[repo]
+            old = meta.get('last_commit_at_index')
+            if meta.get('path') != repo or by_alias[repo][1] != f'/workspace/{repo}':
+                fail(f'workspace path mismatch repo={repo}')
+            if not isinstance(old, str) or not re.fullmatch(r'[0-9a-f]{40}', old):
+                fail(f'workspace SHA malformed repo={repo}')
+            if by_alias[repo][2] != old:
+                fail(f'workspace SQL/YAML commit mismatch repo={repo}')
+            ancestry = subprocess.run(
+                ['git', '-c', f'safe.directory={root/repo}',
+                 '-C', str(root/repo), 'merge-base', '--is-ancestor', old, indexed[repo]],
+                capture_output=True, check=False)
+            if ancestry.returncode != 0:
+                fail(f'workspace indexed commit not ancestor of wiki repo={repo}')
+    finally:
+        db.close()
+    for rel in WS_ARTIFACTS:
+        artifact = root / rel
+        try:
+            json.loads(artifact.read_text())
+        except (OSError, ValueError) as exc:
+            fail(f'workspace artifact invalid {rel}: {exc}')
+    print('RECOVERABLE_WORKSPACE_SNAPSHOT_OK ' + ' '.join(f'{r}={indexed[r]}' for r in REPOS))
+    return True
+
+
 def check_live(live_root, expected):
     try:
         for repo in REPOS:
@@ -750,6 +811,7 @@ def main():
     p = sub.add_parser('shard'); p.add_argument('--stage-root', required=True, type=Path)
     p = sub.add_parser('validate'); p.add_argument('--root', required=True, type=Path)
     p = sub.add_parser('check-live'); p.add_argument('--live-root', default=str(LIVE_DEFAULT), type=Path); p.add_argument('--product-sha', required=True); p.add_argument('--harness-sha', required=True)
+    p = sub.add_parser('check-recoverable-workspace'); p.add_argument('--live-root', default=str(LIVE_DEFAULT), type=Path); p.add_argument('--product-sha', required=True); p.add_argument('--harness-sha', required=True)
     p = sub.add_parser('promote'); p.add_argument('--stage-root', required=True, type=Path); p.add_argument('--live-root', default=str(LIVE_DEFAULT), type=Path); p.add_argument('--backup-root', required=True, type=Path); p.add_argument('--require-stopped', action='append', default=[])
     p = sub.add_parser('rollback'); p.add_argument('--live-root', default=str(LIVE_DEFAULT), type=Path); p.add_argument('--backup-root', required=True, type=Path); p.add_argument('--require-stopped', action='append', default=[])
     args = parser.parse_args()
@@ -767,6 +829,8 @@ def main():
         elif args.mode == 'check-live':
             current = check_live(args.live_root, parse_expected(args))
             return 0 if current else 1
+        elif args.mode == 'check-recoverable-workspace':
+            check_recoverable_workspace(args.live_root, parse_expected(args))
         elif args.mode == 'promote':
             promote(args.stage_root, args.live_root, args.backup_root, args.require_stopped)
         elif args.mode == 'rollback':
