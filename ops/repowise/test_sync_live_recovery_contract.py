@@ -224,5 +224,118 @@ class RepoWiseTombstoneBaselineContract(unittest.TestCase):
         self.assertNotIn(".execute('DELETE", region)
 
 
+
+class RepoWiseIndexOnlyStatusGate(unittest.TestCase):
+    """The code index must be current; deferred file prose is explicit, not hidden."""
+
+    PRODUCT = "a" * 40
+    HARNESS = "b" * 40
+
+    def setUp(self):
+        import os
+        self._os = os
+        self.temp = tempfile.TemporaryDirectory(prefix="repowise-indexonly-status-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.live = self.root / "live"
+        for alias, sha in (("product", self.PRODUCT), ("harness", self.HARNESS)):
+            index = self.live / alias / ".repowise"
+            index.mkdir(parents=True)
+            (index / "state.json").write_text(json.dumps({"last_sync_commit": sha}))
+            connection = sqlite3.connect(index / "wiki.db")
+            connection.execute("CREATE TABLE wiki_pages (page_type TEXT, freshness_status TEXT)")
+            connection.execute("INSERT INTO wiki_pages VALUES (?, ?)", ("file_page", "stale"))
+            connection.commit()
+            connection.close()
+
+        self.status = {
+            "repos": [
+                {"alias": alias, "head": sha, "indexed": True,
+                 "mapping_valid": True, "stale": True, "commits_behind": 0}
+                for alias, sha in (("product", self.PRODUCT), ("harness", self.HARNESS))
+            ]
+        }
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        docker = bin_dir / "docker"
+        docker.write_text(
+            "#!/bin/sh\n"
+            'test "$1" = exec && test "$2" = fixture-mcp && test "$3" = repowise || exit 41\n'
+            'cat "$STATUS_FIXTURE"\n'
+        )
+        docker.chmod(0o755)
+        self.env = os.environ.copy()
+        self.env.update({
+            "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+            "PRODUCT_SHA": self.PRODUCT,
+            "HARNESS_SHA": self.HARNESS,
+            "LIVE": str(self.live),
+            "MCP": "fixture-mcp",
+            "STATUS_FIXTURE": str(self.root / "status.json"),
+        })
+        source = SYNC.read_text()
+        self.gate = source.split("# BEGIN REPOWISE_INDEX_ONLY_STATUS_GATE\n", 1)[1].split(
+            "# END REPOWISE_INDEX_ONLY_STATUS_GATE", 1
+        )[0]
+        self.assertIn("python3 -c", self.gate)
+
+    def execute_gate(self):
+        (self.root / "status.json").write_text(json.dumps(self.status))
+        return subprocess.run(
+            ["bash", "-c", "set -Eeuo pipefail\n" + self.gate],
+            capture_output=True, text=True, env=self.env, timeout=15,
+        )
+
+    def test_documentation_debt_with_current_source_is_explicit_and_admitted(self):
+        result = self.execute_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SYNC_STRUCTURAL_DOCS_DEFERRED repo=product pages=1", result.stdout)
+        self.assertIn("SYNC_STRUCTURAL_DOCS_DEFERRED repo=harness pages=1", result.stdout)
+        self.assertIn("LIVE_STATUS_INDEX_ONLY_OK", result.stdout)
+
+    def test_zero_stale_documents_is_also_admitted(self):
+        for repo in self.status["repos"]:
+            repo["stale"] = False
+        result = self.execute_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("SYNC_STRUCTURAL_DOCS_DEFERRED", result.stdout)
+
+    def test_commit_drift_denied(self):
+        self.status["repos"][0]["commits_behind"] = 1
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_git_head_mismatch_denied(self):
+        self.status["repos"][1]["head"] = "0" * 40
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_mapping_invalid_denied(self):
+        self.status["repos"][0]["mapping_valid"] = False
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_missing_index_denied(self):
+        self.status["repos"][0]["indexed"] = False
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_index_state_sha_mismatch_denied(self):
+        p = self.live / "harness/.repowise/state.json"
+        p.write_text(json.dumps({"last_sync_commit": "0" * 40}))
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_stale_without_structural_page_debt_denied(self):
+        p = self.live / "harness/.repowise/wiki.db"
+        conn = sqlite3.connect(p)
+        conn.execute("DELETE FROM wiki_pages")
+        conn.commit()
+        conn.close()
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_unknown_repository_denied(self):
+        self.status["repos"][1]["alias"] = "external"
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_wrong_stale_type_denied(self):
+        self.status["repos"][0]["stale"] = "false"
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -556,7 +556,48 @@ for _ in $(seq 1 60); do
 done
 [[ $healthy == 1 ]] || fail "production-mcp-not-healthy"
 python3 "$INDEX_TOOL" check-live --product-sha "$PRODUCT_SHA" --harness-sha "$HARNESS_SHA"
-docker exec "$MCP" repowise status --workspace --format json 2>/dev/null | PRODUCT_SHA="$PRODUCT_SHA" HARNESS_SHA="$HARNESS_SHA" python3 -c 'import json,os,sys; d=json.load(sys.stdin); r={x["alias"]:x for x in d["repos"]}; expected={"product":os.environ["PRODUCT_SHA"],"harness":os.environ["HARNESS_SHA"]}; assert set(r)==set(expected); assert all(x.get("indexed") and not x.get("stale") and x.get("commits_behind")==0 and x.get("head")==expected[a] for a,x in r.items()); print("LIVE_STATUS_OK")'
+# BEGIN REPOWISE_INDEX_ONLY_STATUS_GATE
+# --index-only deliberately defers rendering changed file pages: Repowise may
+# report stale=true with zero commits behind. Never conflate deferred prose
+# with an out-of-date code index, invalid repository mapping or wrong SHA.
+status_json=$(docker exec "$MCP" repowise status --workspace --format json 2>/dev/null) || fail "live-status-command-failed"
+printf '%s\n' "$status_json" | PRODUCT_SHA="$PRODUCT_SHA" HARNESS_SHA="$HARNESS_SHA" LIVE="$LIVE" python3 -c '
+import json, os, sqlite3, sys
+from pathlib import Path
+
+data = json.load(sys.stdin)
+expected = {"product": os.environ["PRODUCT_SHA"], "harness": os.environ["HARNESS_SHA"]}
+rows = data.get("repos")
+assert isinstance(rows, list) and len(rows) == len(expected), "status-repository-count"
+by_alias = {r["alias"]: r for r in rows}
+assert set(by_alias) == set(expected), "status-repository-identity"
+for alias, sha in expected.items():
+    r = by_alias[alias]
+    assert r.get("indexed") is True, f"{alias}: index missing"
+    assert r.get("mapping_valid") is True, f"{alias}: mapping invalid"
+    assert r.get("head") == sha, f"{alias}: Git head mismatch"
+    assert type(r.get("commits_behind")) is int and r["commits_behind"] == 0, f"{alias}: Git commits behind"
+    assert type(r.get("stale")) is bool, f"{alias}: invalid stale status"
+    root = Path(os.environ["LIVE"]) / alias / ".repowise"
+    state = json.loads((root / "state.json").read_text())
+    assert state.get("last_sync_commit") == sha, f"{alias}: indexed state SHA mismatch"
+    if r["stale"]:
+        # Repowise status itself marks this status for stale file-scoped
+        # documentation. A zero-commit status with NO such pages is suspect.
+        db = sqlite3.connect("file:" + str(root / "wiki.db") + "?mode=ro", uri=True)
+        try:
+            count = db.execute(
+                "SELECT COUNT(*) FROM wiki_pages WHERE freshness_status IN (?,?,?) "
+                "AND page_type IN (?,?)",
+                ("stale", "expired", "needs_refresh", "file_page", "symbol_spotlight"),
+            ).fetchone()[0]
+        finally:
+            db.close()
+        assert count > 0, f"{alias}: stale without deferred file documentation"
+        print(f"SYNC_STRUCTURAL_DOCS_DEFERRED repo={alias} pages={count}")
+print("LIVE_STATUS_INDEX_ONLY_OK")
+'
+# END REPOWISE_INDEX_ONLY_STATUS_GATE
 docker exec "$MCP" python3 - < "$MCP_SMOKE"
 
 # Rebuild vectors with the real embedder: the staged indexer runs without
