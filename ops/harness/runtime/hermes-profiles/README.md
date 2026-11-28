@@ -1,0 +1,22 @@
+# Native Hermes Docker credential forwarding (ZARI-213)
+
+Source-of-truth for the two **supported** Hermes role profile configurations. These files are non-secret declarations. No upstream Multica, Hermes or Coolify source is modified.
+
+## Scope and acceptance
+- Harness Engineer: `ops/harness/runtime/hermes-profiles/harness-engineer.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/harness-engineer/profiles/harness-engineer/config.yaml`
+- Engineer: `ops/harness/runtime/hermes-profiles/engineer.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/engineer/profiles/engineer/config.yaml`
+- `docker_forward_env` is explicit; it forwards the native Multica task identity plus `GH_TOKEN` obtained from the agent's own scoped environment. The YAML has no token values.
+- `docker_env` uses only the static Multica CLI path and public HTTPS API URL. Keep `docker_volumes: []`, ephemeral task containers, pinned image, and rootless host Docker.
+- Existing GitHub App installation roles are limited to their **one** respective repository. A role token must be current and never shared with the other role.
+- Real per-agent canaries must prove native MAT issue read, GitHub App token authentication, foreign-repository credential denial, native feature-branch push/PR, CI and exact running Coolify revision. Merely having these YAML files is NOT acceptance.
+- ZARI-213 security HOLD stays active pending independent cross-task/Hindsight tests and authorized release. Do not merge an unreviewed PR or auto-clear HOLD.
+
+## One-shot supported profile application, not a new service
+1. Check protected GitHub `main` and exact trusted CI of this file version, document reviewed SHA. Never apply from a mutable PR head.
+2. Ensure no active task uses either profile; compare the current installed role config to the recorded pre-change baseline, and stop on drift.
+3. Back up each role's current config privately (mode 0600, same UID), stage the reviewed `main` bytes into the same directory and atomically replace the single `config.yaml` file. Preserve owner, group and mode 0600. Do not replace the profile root, `auth.json`, `.env`, skills or memories.
+4. Rerun new Multica task sessions for both roles. Inspect **effective terminal environment**, not static settings. Validate `gh auth status` and `gh api /installation/repositories` without logging token values; check foreign repo is absent from its installation.
+5. Retain private backups. On failure, restore the exact prior bytes atomically and retest both roles; maintain the release HOLD. Never restart the daemon with running tasks.
+
+## Temporary token validity
+GitHub App installation tokens expire. Native agent `GH_TOKEN` must be refreshed through an approved scoped integration with the **existing** rotation service before this may be called a reliable autonomous delivery pipeline. Do not create a second cron/controller or persist an App private key in the agent environment.
