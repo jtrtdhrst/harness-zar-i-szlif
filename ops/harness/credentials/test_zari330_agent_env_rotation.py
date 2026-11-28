@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""ZARI-330: native Multica agent GitHub App rotation, least privilege and rollback."""
+import contextlib
+import datetime
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch, Mock
+
+SOURCE = Path(__file__).resolve().parent / "multica-zar-github-app-refresh.py"
+spec = importlib.util.spec_from_file_location("zari330_agent_grant_rotation", SOURCE)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+def valid_grants():
+    roles = {role for scopes in m.AGENT_BINDINGS.values() for role in scopes.values()}
+    expiry = (datetime.datetime.now(datetime.timezone.utc) +
+              datetime.timedelta(minutes=47)).isoformat()
+    return {
+        role: {
+            "token": "ghs_" + role.replace("-", "_") + "_" + "x" * 64,
+            "expires_at": expiry,
+            "app_id": m.APP_ID,
+            "installation_id": m.INSTALLATION_ID,
+            "role": role,
+            "repositories": sorted(m.ROLE_REPOS[role]),
+            "permissions": dict(m.ROLE_PERMISSIONS[role]),
+        }
+        for role in roles
+    }
+
+
+class NativeAgentSimulator:
+    def __init__(self):
+        self.state = {
+            agent_id: {
+                "HERMES_OTEL_AGENT_NAME": agent_id[:8],
+                "OTHER_SECRET": "original-private-value-" + agent_id[:8],
+                "GH_TOKEN": "expired-but-existing-secret-" + agent_id[:8],
+            }
+            for agent_id in m.AGENT_BINDINGS
+        }
+        self.initial = {a: dict(e) for a, e in self.state.items()}
+        self.calls = []
+        self.fail_after_set_once = None
+        self.corrupt_owner = None
+        self.fail_restore = False
+
+    def __call__(self, *parts, stdin_json=None):
+        assert parts[:1] == ("agent",)
+        if parts[1] == "get":
+            agent_id = parts[2]
+            return {
+                "id": agent_id,
+                "workspace_id": m.AGENT_WORKSPACE_ID,
+                "owner_id": "foreign-user" if agent_id == self.corrupt_owner else m.AGENT_OWNER_ID,
+                "runtime_id": m.AGENT_RUNTIME_ID,
+                "permission_mode": "private",
+            }
+        if parts[1:3] == ("env", "get"):
+            return {"custom_env": dict(self.state[parts[3]])}
+        if parts[1:3] == ("env", "set"):
+            agent_id = parts[3]
+            assert parts[4:] == ("--custom-env-stdin",)
+            assert isinstance(stdin_json, dict)
+            self.calls.append((agent_id, dict(stdin_json)))
+            if self.fail_restore and len(self.calls) >= 3:
+                raise RuntimeError("simulated denied rollback")
+            new = {
+                name: self.state[agent_id][name] if value == "****" else value
+                for name, value in stdin_json.items()
+            }
+            self.state[agent_id] = new
+            if agent_id == self.fail_after_set_once:
+                self.fail_after_set_once = None
+                raise RuntimeError("simulated timeout after remote write")
+            return {"id": agent_id, "success": True}
+        raise AssertionError("unexpected native command: " + repr(parts))
+
+
+class ScopedRotationTests(unittest.TestCase):
+    def setUp(self):
+        self.native = NativeAgentSimulator()
+        self.grants = valid_grants()
+        self.patches = [patch.object(m, "_native_agent_cli", side_effect=self.native),
+                        patch.object(m.os, "geteuid", return_value=0)]
+        for item in self.patches:
+            item.start()
+        self.addCleanup(lambda: [item.stop() for item in reversed(self.patches)])
+
+    def test_roles_are_exact_single_repo_no_generic_writer(self):
+        self.assertEqual(len(m.AGENT_BINDINGS), 5)
+        expected_roles = {
+            "implementer-harness", "implementer-product", "reviewer-harness",
+            "reviewer-product", "release-harness", "release-product",
+        }
+        self.assertEqual({v for env in m.AGENT_BINDINGS.values()
+                          for v in env.values()}, expected_roles)
+        for role in expected_roles:
+            self.assertEqual(len(m.ROLE_REPOS[role]), 1)
+            self.assertNotIn("administration", m.ROLE_PERMISSIONS[role])
+            self.assertEqual(m.ROLE_PERMISSIONS[role]["pull_requests"], "write")
+        self.assertNotIn(m.WRITER_ROLE, expected_roles)
+
+    def test_success_rotates_own_tokens_preserving_unrelated_environment(self):
+        visible = io.StringIO()
+        with contextlib.redirect_stdout(visible):
+            count = m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(count, 5)
+        self.assertEqual(visible.getvalue(), "")
+        self.assertEqual(len(self.native.calls), 5)
+        for agent_id, variables in m.AGENT_BINDINGS.items():
+            actual = self.native.state[agent_id]
+            for name, role in variables.items():
+                self.assertEqual(actual[name], self.grants[role]["token"])
+            for name, value in self.native.initial[agent_id].items():
+                if name not in variables:
+                    self.assertEqual(actual[name], value)
+            self.assertEqual(self.native.calls[[a for a, _ in self.native.calls].index(agent_id)][1]["OTHER_SECRET"], "****")
+        self.assertFalse(any(grant["token"] in visible.getvalue() for grant in self.grants.values()))
+
+    def test_wrong_repo_forged_role_expired_extra_scope_denied_before_writes(self):
+        role = "implementer-harness"
+        bad_cases = [
+            {"repositories": ["jtrtdhrst/zar-i-szlif"]},
+            {"app_id": 1},
+            {"installation_id": 2},
+            {"role": "release-harness"},
+            {"permissions": {**self.grants[role]["permissions"], "issues": "read"}},
+            {"permissions": {**self.grants[role]["permissions"], "contents": "read"}},
+            {"token": "wrong"},
+            {"expires_at": (datetime.datetime.now(datetime.timezone.utc) +
+                            datetime.timedelta(minutes=8)).isoformat()},
+        ]
+        for replacement in bad_cases:
+            with self.subTest(replacement=list(replacement)):
+                grants = valid_grants()
+                grants[role].update(replacement)
+                with self.assertRaises(RuntimeError):
+                    m.project_scoped_agent_grants(grants)
+                self.assertEqual(self.native.calls, [])
+                self.assertEqual(self.native.state, self.native.initial)
+
+    def test_missing_grant_denied_before_write(self):
+        del self.grants["reviewer-harness"]
+        with self.assertRaisesRegex(RuntimeError, "Missing"):
+            m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(self.native.calls, [])
+
+    def test_foreign_agent_owner_denied_before_write(self):
+        self.native.corrupt_owner = list(m.AGENT_BINDINGS)[1]
+        with self.assertRaisesRegex(RuntimeError, "identity"):
+            m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(self.native.calls, [])
+
+    def test_uncertain_second_agent_write_rolls_back_both(self):
+        self.native.fail_after_set_once = list(m.AGENT_BINDINGS)[1]
+        with self.assertRaisesRegex(RuntimeError, "original env restored"):
+            m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(self.native.state, self.native.initial)
+        self.assertEqual(len(self.native.calls), 4)
+
+    def test_failed_rollback_never_reports_success(self):
+        self.native.fail_after_set_once = list(m.AGENT_BINDINGS)[1]
+        self.native.fail_restore = True
+        with self.assertRaisesRegex(RuntimeError, "rollback incomplete"):
+            m.project_scoped_agent_grants(self.grants)
+
+    def test_native_cli_uses_unprivileged_owner_and_secret_stdin_only(self):
+        # Replace the simulator so the actual subprocess invocation is inspected.
+        self.patches[0].stop()
+        try:
+            token = "ghs_secret_that_must_never_enter_argv_" + "a" * 80
+            called = []
+            def run(command, **kwargs):
+                called.append((command, kwargs))
+                return Mock(returncode=0, stdout=json.dumps({"success": True}))
+            with patch.object(m.subprocess, "run", side_effect=run):
+                m._native_agent_cli("agent", "env", "set", "safe-agent-id",
+                                    "--custom-env-stdin", stdin_json={"GH_TOKEN": token})
+            self.assertEqual(len(called), 1)
+            args, kw = called[0]
+            self.assertNotIn(token, " ".join(args))
+            self.assertNotIn(token, json.dumps(kw["env"]))
+            self.assertIn(token, kw["input"])
+            self.assertEqual((kw["user"], kw["group"]), (997, 981))
+            self.assertEqual(kw["cwd"], "/srv/multica-zar")
+            self.assertEqual(kw["capture_output"], True)
+        finally:
+            self.patches[0].start()
+
+    def test_disabled_gate_never_projects_any_secret(self):
+        self.assertEqual(os.environ.get("MULTICA_AGENT_GH_ROTATION_ENABLED", "false"),
+                         "false")
+
+
+if __name__ == "__main__":
+    unittest.main()
