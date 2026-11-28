@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'mcp/comfy-mcp/**'
+      - 'mcp/coolify-mcp/**'
       - 'mcp/emailens-mcp/**'
       - 'mcp/mantic-mcp/**'
       - 'mcp/plasmic-mcp/**'
@@ -26,6 +27,7 @@ on:
         options:
           - all
           - comfy-mcp
+          - coolify-mcp
           - emailens-mcp
           - mantic-mcp
           - plasmic-mcp
