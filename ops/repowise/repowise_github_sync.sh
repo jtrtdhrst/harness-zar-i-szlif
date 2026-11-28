@@ -16,7 +16,6 @@ STATUS=$BASE/github-main.json
 LIVE=/var/lib/docker/volumes/oea9obpkhzbgkmipxwqmz2hj-repowise-workspace/_data
 VOLUME=oea9obpkhzbgkmipxwqmz2hj-repowise-workspace
 MIRRORS=/home/opencode/projects/repowise-mirrors
-OPENCODE=opencode-26aqp0flyvdinjn6dklxnb1c
 MCP=repowise-mcp-lecwi3emh9hjxir7gphmalie
 STAGE_ONLY=${REPOWISE_SYNC_STAGE_ONLY:-0}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -56,12 +55,27 @@ PY
 }
 
 fetch_main() {
-  local repo mirror attempt done
+  # Both allowed repositories are public. The canonical GitHub HTTPS URL is
+  # pinned per repo: no stale OpenCode container, legacy token sync, user
+  # credential helper, or redirect through the former repository owner.
+  # A future private-repo migration must install a separately reviewed,
+  # scoped read-only GitHub App grant; this fetch fails closed until then.
+  local repo mirror repo_url attempt done
   for repo in product harness; do
     mirror=$MIRRORS/$repo.git
+    case "$repo" in
+      product) repo_url=https://github.com/jtrtdhrst/zar-i-szlif.git ;;
+      harness) repo_url=https://github.com/jtrtdhrst/harness-zar-i-szlif.git ;;
+      *) fail "repository-outside-canonical-allowlist" ;;
+    esac
+    [[ -d "$mirror" && ! -L "$mirror" ]] || fail "untrusted-git-mirror repo=$repo"
+    [[ $(git --git-dir="$mirror" rev-parse --is-bare-repository) == true ]] ||
+      fail "not-a-bare-git-mirror repo=$repo"
     done=0
     for attempt in 1 2 3; do
-      if docker exec "$OPENCODE" sh -lc "set -eu; M=$mirror; GIT_TERMINAL_PROMPT=0 timeout 100 git -c credential.helper=/root/.config/opencode/bin/git-credential-github-app --git-dir=\"\$M\" fetch --quiet --depth=50 origin +refs/heads/main:refs/heads/main"; then
+      if timeout 100 git -c credential.helper= -c core.askpass=/bin/false \
+          -c http.extraheader= --git-dir="$mirror" fetch --quiet --depth=50 \
+          "$repo_url" +refs/heads/main:refs/heads/main; then
         done=1
         break
       fi
@@ -479,4 +493,25 @@ done
 VERIFIED=1
 PROMOTED=0
 unset REPOWISE_API_KEY REPOWISE_EMBEDDER
-echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA stage=$STAGE backup=$BACKUP"
+# The run is fully admitted and independently verified: staging is disposable.
+# Rollback uses only the separately persisted backup snapshot, never staging.
+# Do NOT remove staging on any early failure, stage-only run or failed rollback.
+[[ "$STAGE" == "$BASE/staging-sync-$STAMP-${BASHPID}" ]] || fail "stage-cleanup-path-mismatch"
+[[ -d "$STAGE" && ! -L "$STAGE" ]] || fail "stage-cleanup-unsafe-directory"
+[[ -f "$BACKUP/manifest.json" && ! -L "$BACKUP/manifest.json" ]] || fail "stage-cleanup-no-rollback-manifest"
+python3 - "$STAGE" "$BACKUP" "$LIVE" <<'PY'
+import json
+import pathlib
+import sys
+stage, backup, live = map(pathlib.Path, sys.argv[1:])
+manifest = json.loads((backup / "manifest.json").read_text())
+if (manifest.get("version") != 1
+        or manifest.get("stage_root") != str(stage)
+        or manifest.get("live_root") != str(live)
+        or not all((backup / repo / ".repowise/wiki.db").is_file() for repo in ("harness", "product"))):
+    raise SystemExit("stage-cleanup-rollback-contract-failed")
+PY
+rm -rf --one-file-system -- "$STAGE"
+[[ ! -e "$STAGE" ]] || fail "stage-cleanup-incomplete"
+echo "SYNC_STAGE_PRUNED verified=1 rollback=$BACKUP"
+echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA backup=$BACKUP"
