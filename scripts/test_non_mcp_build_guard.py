@@ -18,9 +18,9 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("opik-mcp-access-guard.yml", "jwt-regression"),
     ("paperclip-core-review-recovery.yml", "validate"),
     ("mcp-images-ghcr.yml", "build-and-push"),
-    ("native-coolify-health-ci.yml", "image-health-tools"),
     ("coolify-mcp-ci.yml", "verify"),
     ("coolify-mcp-ci.yml", "publish"),
+    ("native-coolify-health-ci.yml", "image-health-tools"),
     ("owned-runtime-images-ghcr.yml", "source-regressions"),
     ("owned-runtime-images-ghcr.yml", "publish"),
     ("source-build-roots-pr.yml", "verify-owned-source"),
@@ -248,6 +248,31 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                                 f"{workflow.name}/{job_name} can build outside local manual release")
         self.assertEqual(observed, EXPECTED_DOCKER_BUILD_JOBS,
                          "Docker build workflow inventory changed without explicit review")
+
+    def test_native_coolify_http_image_smoke_is_bounded(self):
+        source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
+        header = source.split("\njobs:\n", 1)[0]
+        self.assertIn("  pull_request:", header)
+        self.assertNotIn("  push:", header)
+        self.assertIn("      - 'mcp/emailens-mcp/**'", header)
+        self.assertIn("      - 'mcp/ubuntu-mcp/**'", header)
+        self.assertIn("permissions:\n  contents: read", header)
+        job = dict(image_build_jobs(source))["image-health-tools"]
+        self.assertTrue(compliant("native-coolify-health-ci.yml", job))
+        for original, replacement in (
+            ("    runs-on: ubuntu-latest", "    runs-on: self-hosted"),
+            ("mcp/emailens-mcp/Dockerfile", "Dockerfile"),
+            ("mcp/ubuntu-mcp/Dockerfile", "Dockerfile"),
+            ("--network none", "--network host"),
+            ("persist-credentials: false", "persist-credentials: true"),
+        ):
+            self.assertFalse(compliant("native-coolify-health-ci.yml",
+                                      job.replace(original, replacement, 1)),
+                             f"Unsafe native Coolify health CI mutation accepted: {original}")
+        for forbidden in ("docker push unsafe:latest", "packages: write",
+                          "coolify deploy", "/var/run/docker.sock"):
+            self.assertFalse(compliant("native-coolify-health-ci.yml",
+                                      job + "\n" + forbidden))
 
     def test_native_owned_mcp_health_smoke_is_pr_only_and_readonly(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
