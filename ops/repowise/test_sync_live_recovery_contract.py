@@ -44,7 +44,7 @@ class RepoWiseLiveRecoveryContract(unittest.TestCase):
         self.assertIn("SOURCE_GENERATED_DECISIONS_PRESERVED", body)
 
     def test_rollback_is_git_merge_aware_and_restores_decision_store(self):
-        body = self.code.split("rollback_source_changes() {", 1)[1].split("\n}", 1)[0]
+        body = self.code.split("restore_live_sources() {", 1)[1].split("\n}", 1)[0]
         self.assertIn('git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" reset --merge "$baseline"', body)
         self.assertIn('cp -p "$DECISIONS_SAVE" "$LIVE/$repo/$DECISIONS_REL"', body)
         self.assertIn('cmp -s "$DECISIONS_SAVE" "$LIVE/$repo/$DECISIONS_REL"', body)
