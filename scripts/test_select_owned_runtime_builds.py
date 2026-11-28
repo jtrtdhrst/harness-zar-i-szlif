@@ -40,6 +40,22 @@ class OwnedRuntimeSelectorTests(unittest.TestCase):
             "mcp/coolify-mcp/src/index.ts", "mcp/opik-mcp/access-guard/guard.py",
             "scripts/test_service_build_roots.py"], event_name="push"), [])
 
+    def test_markdown_only_changes_do_not_publish_runtime_images(self):
+        for name, (root, _) in selector.SERVICE_ROOTS.items():
+            with self.subTest(service=name):
+                self.assertEqual(selector.select([
+                    root + "/README.md",
+                    root + "/docs/release-notes.markdown",
+                ], event_name="push"), [])
+                self.assertEqual(
+                    [x["service"] for x in selector.select([
+                        root + "/README.md",
+                        root + "/runtime.py",
+                    ], event_name="push")], [name])
+        self.assertEqual(selector.select([
+            "ops/repowise/native-delivery-evidence-2026-11-28.md",
+        ], event_name="push"), [])
+
     def test_control_change_rebuilds_only_exact_four(self):
         for control in selector.CONTROL_PATHS:
             self.assertEqual({x["service"] for x in selector.select(
