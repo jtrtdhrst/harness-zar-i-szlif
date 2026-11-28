@@ -318,6 +318,11 @@ AGENT_RUNTIME_ID = "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"
 AGENT_BINDINGS = {
     "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
     "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
+}
+# CHO, CTO and COO currently use the Hermes default/local terminal; NEVER
+# project reviewer or release grants to those sessions until independently
+# proven rootless Docker isolation and per-role transport configuration.
+PRIVILEGED_AGENT_BINDINGS = {
     "19eb944f-ff52-4fbd-ba67-56924764591b": {"GH_TOKEN": "reviewer-harness"},
     "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {"GH_TOKEN": "reviewer-product"},
     "774ab8a9-4e60-42a1-af03-c1c09860c15f": {
@@ -325,6 +330,16 @@ AGENT_BINDINGS = {
         "GH_TOKEN_PRODUCT": "release-product",
     },
 }
+PRIVILEGED_AGENT_GATE = "MULTICA_AGENT_REVIEW_RELEASE_ROTATION_ENABLED"
+
+
+def _selected_agent_bindings():
+    gate = os.environ.get(PRIVILEGED_AGENT_GATE, "false")
+    if gate not in ("true", "false"):
+        raise RuntimeError("Invalid privileged agent grant gate")
+    if gate != "true":
+        return dict(AGENT_BINDINGS)
+    return {**AGENT_BINDINGS, **PRIVILEGED_AGENT_BINDINGS}
 
 
 def _native_agent_cli(*parts, stdin_json=None):
@@ -380,6 +395,15 @@ def _checked_agent_environment(agent_id):
             not isinstance(k, str) or not isinstance(v, str) or v == "****"
             for k, v in values.items()):
         raise RuntimeError("Agent env readback invalid/redacted")
+    # Secret material is permitted only in the user's isolated per-task Docker
+    # terminal. Default/local terminal profiles may not receive write grants.
+    if (values.get("TERMINAL_ENV") != "docker" or
+            values.get("DOCKER_HOST") != "unix:///run/user/997/docker.sock" or
+            values.get("TERMINAL_DOCKER_VOLUMES") != "[]" or
+            values.get("TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES") != "false" or
+            values.get("TERMINAL_DOCKER_IMAGE_PINNED") != "1" or
+            values.get("TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE") != "true"):
+        raise RuntimeError("Agent task Docker isolation not proven")
     return values
 
 
@@ -393,8 +417,16 @@ def project_scoped_agent_grants(grants):
     if os.geteuid() != 0:
         raise RuntimeError("Agent projection requires root service")
     prepared = {}
-    for agent_id, targets in AGENT_BINDINGS.items():
+    for agent_id, targets in _selected_agent_bindings().items():
         original = _checked_agent_environment(agent_id)
+        try:
+            forwarded = json.loads(original.get("TERMINAL_DOCKER_FORWARD_ENV", "null"))
+        except (TypeError, ValueError):
+            raise RuntimeError("Agent task Docker environment allowlist invalid") from None
+        if (not isinstance(forwarded, list) or len(forwarded) != len(set(forwarded)) or
+                not all(isinstance(v, str) for v in forwarded) or
+                not set(targets).issubset(forwarded)):
+            raise RuntimeError("Agent role token not forwarded exclusively to own task")
         patch = {key: "****" for key in original}
         for variable, role in targets.items():
             if role == WRITER_ROLE or role not in grants:
@@ -434,7 +466,7 @@ def _load_scoped_agent_grants():
     """Read root-owned single-repo role grants under the existing refresh lock."""
     import stat
     result = {}
-    roles = {role for targets in AGENT_BINDINGS.values() for role in targets.values()}
+    roles = {role for targets in _selected_agent_bindings().values() for role in targets.values()}
     for role in sorted(roles):
         fd = os.open(DEST / (role + ".json"), os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
         with os.fdopen(fd, "r", encoding="utf-8") as stream:
