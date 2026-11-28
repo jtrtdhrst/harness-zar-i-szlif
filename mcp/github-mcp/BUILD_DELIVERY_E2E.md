@@ -13,3 +13,7 @@ Acceptance conditions:
 5. A separate real Multica/Hermes agent run must independently demonstrate GitHub write access; commits made through an operator connector do not establish agent authorization.
 
 This is a source-root trigger fixture, not a new deployment controller or a change to upstream Multica.
+
+## Live Coolify native GitHub App source webhook test (2026-11-28)
+
+This documentation-only change is a deterministic source-root trigger to verify actual GitHub pull-request CI, post-merge owned OCI publishing, native Coolify auto-deploy of the Git-backed GitHub Ops MCP, readiness and exact source SHA readback. The runtime's existing `GITHUB_OPS_WRITES_ENABLED=false` must remain unchanged; no new write permission is granted. Production E2E acceptance requires a webhook deployment record with matching merge SHA and a healthy, `ready=true` MCP container. Existing rollback image tags remain available.
