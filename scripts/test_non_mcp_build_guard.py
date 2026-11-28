@@ -251,12 +251,12 @@ class NonMcpBuildGuardTests(unittest.TestCase):
 
     def test_native_owned_mcp_health_smoke_is_pr_only_and_readonly(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
-        header = source.split("\\njobs:\\n", 1)[0]
+        header = source.split("\njobs:\n", 1)[0]
         job = dict(image_build_jobs(source))["image-health-tools"]
         self.assertIn("pull_request:", header)
         self.assertIn("mcp/emailens-mcp/**", header)
         self.assertIn("mcp/ubuntu-mcp/**", header)
-        self.assertIn("permissions:\\n  contents: read", header)
+        self.assertIn("permissions:\n  contents: read", header)
         self.assertTrue(compliant("native-coolify-health-ci.yml", job))
         for original, replacement in (
             ("github.event_name == 'pull_request'", "github.event_name == 'push'"),
