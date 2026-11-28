@@ -14,6 +14,10 @@ Acceptance conditions:
 
 This is a source-root trigger fixture, not a new deployment controller or a change to upstream Multica.
 
+## Repeatable smoke event: 2026-11-28
+
+The documentation-only change in this owned source root deliberately exercises source-path filtering on a `main` merge without altering application code, privileges or the runtime. Capture independently: PR checks, merged SHA, actual `publish` job + digest, Coolify webhook deployment with the same SHA, candidate container health, and any distinct immutable production promotion evidence. No candidate result substitutes for production E2E or authenticated agent GitHub write authorization.
+
 ## Live Coolify native GitHub App source webhook test (2026-11-28)
 
 This documentation-only change is a deterministic source-root trigger to verify actual GitHub pull-request CI, post-merge owned OCI publishing, native Coolify auto-deploy of the Git-backed GitHub Ops MCP, readiness and exact source SHA readback. The runtime's existing `GITHUB_OPS_WRITES_ENABLED=false` must remain unchanged; no new write permission is granted. Production E2E acceptance requires a webhook deployment record with matching merge SHA and a healthy, `ready=true` MCP container. Existing rollback image tags remain available.
