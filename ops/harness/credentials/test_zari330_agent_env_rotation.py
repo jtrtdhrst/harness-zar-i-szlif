@@ -280,7 +280,9 @@ class ScopedRotationTests(unittest.TestCase):
                   patch.object(m, "_load_scoped_agent_grants", return_value=role_grants),
                   patch.object(m, "project_scoped_agent_grants", side_effect=agent_projected),
                   patch.dict(os.environ, {"MULTICA_AGENT_GH_ROTATION_ENABLED": "true",
-                                          "GITHUB_OPS_WRITER_MINT_ENABLED": "false"}),
+                                          "GITHUB_OPS_WRITER_MINT_ENABLED": "false",
+                                          "GITHUB_OPS_IMAGE_APP_UUID": m.IMAGE_READER_APP_UUID,
+                                          "GITHUB_OPS_IMAGE_READER_VOLUME": m.IMAGE_READER_VOLUME}),
                   contextlib.redirect_stdout(io.StringIO()) as out):
                 self.assertEqual(m._refresh_core(reader_only=True), 0)
             receipt = json.loads(out.getvalue())
