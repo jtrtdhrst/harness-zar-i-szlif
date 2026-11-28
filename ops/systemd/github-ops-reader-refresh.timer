@@ -1,5 +1,5 @@
 [Unit]
-Description=Rotate the GitHub Ops MCP reader grant every 15 minutes
+Description=Refresh scoped GitHub App task roles and Ops readers every 15 minutes
 
 [Timer]
 OnBootSec=30s
