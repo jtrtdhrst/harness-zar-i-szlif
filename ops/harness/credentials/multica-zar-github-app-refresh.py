@@ -292,8 +292,17 @@ def refresh_bgh_reader():
         raise RuntimeError("Image-reader grant scope mismatch")
     write_token(image_role, image_grant)
     volume["project"](image_grant, image_directory)
+    # Reader rotation MUST complete before any agent env update: a projection
+    # failure never prevents refreshing the production GitHub Ops readers.
+    agent_count = 0
+    gate = os.environ.get(AGENT_ENV_SYNC_OPT_IN, "false")
+    if gate not in ("true", "false"):
+        raise RuntimeError("Invalid native agent rotation gate")
+    if gate == "true":
+        agent_count = project_scoped_agent_grants(_load_scoped_agent_grants())
     print(json.dumps({"reader_refreshed": True,
                       "roles": [role, image_role],
+                      "agents_projected": agent_count,
                       "expires_at": {role: grant["expires_at"],
                                      image_role: image_grant["expires_at"]}}))
     return 0
@@ -420,6 +429,30 @@ def project_scoped_agent_grants(grants):
     return len(prepared)
 
 
+
+def _load_scoped_agent_grants():
+    """Read root-owned single-repo role grants under the existing refresh lock."""
+    import stat
+    result = {}
+    roles = {role for targets in AGENT_BINDINGS.values() for role in targets.values()}
+    for role in sorted(roles):
+        fd = os.open(DEST / (role + ".json"), os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            st = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or
+                    st.st_gid != 0 or st.st_nlink != 1 or
+                    stat.S_IMODE(st.st_mode) != 0o600):
+                raise RuntimeError("Untrusted scoped agent grant file")
+            try:
+                grant = json.load(stream)
+            except (TypeError, ValueError):
+                raise RuntimeError("Scoped agent grant file invalid") from None
+        _verified_agent_grant(role, grant)
+        result[role] = grant
+    return result
+
+
+
 def _refresh_core(*, reader_only=False):
     if os.geteuid() != 0:
         raise RuntimeError("Root service account required")
@@ -456,7 +489,6 @@ def _refresh_core(*, reader_only=False):
         try:
             roles = selected_roles()
             summary = {}
-            agent_grants = {}
             writer_blocked = False
             if WRITER_ROLE not in roles:
                 # A failed revocation blocks all subsequent mints even if
@@ -488,8 +520,6 @@ def _refresh_core(*, reader_only=False):
                             "Writer persistence failed; new token revoked") from write_error
                     raise
                 summary[role] = payload["expires_at"]
-                if any(role in scopes.values() for scopes in AGENT_BINDINGS.values()):
-                    agent_grants[role] = payload
             # Optional image-only application rotation shares this root lock.
             app_uuid = os.environ.get("GITHUB_OPS_IMAGE_APP_UUID", "")
             volume = os.environ.get("GITHUB_OPS_IMAGE_READER_VOLUME", "")
@@ -501,17 +531,10 @@ def _refresh_core(*, reader_only=False):
                     capture_output=True, text=True, timeout=25, check=False)
                 if projection.returncode != 0:
                     raise RuntimeError("Dedicated GitHub Ops image-reader projection failed")
-            agent_count = 0
-            gate = os.environ.get(AGENT_ENV_SYNC_OPT_IN, "false")
-            if gate not in ("true", "false"):
-                raise RuntimeError("Invalid native agent rotation gate")
-            if gate == "true":
-                agent_count = project_scoped_agent_grants(agent_grants)
             print(json.dumps({"refreshed": True, "roles": sorted(summary),
                               "writer_mint_enabled": WRITER_ROLE in roles,
                               "writer_ready": WRITER_ROLE in summary,
                               "writer_grant_blocked": writer_blocked,
-                              "agents_projected": agent_count,
                               "expiry": min(summary.values())}))
             return 0
         except Exception:
