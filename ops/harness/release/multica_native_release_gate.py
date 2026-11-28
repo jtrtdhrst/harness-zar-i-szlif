@@ -8,7 +8,7 @@ issue state (done, in_review, or awaiting_deployment); it never deploys.
 """
 import argparse
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -17,9 +17,18 @@ import sys
 
 ALLOWED_REPOS = {"jtrtdhrst/harness-zar-i-szlif", "jtrtdhrst/zar-i-szlif"}
 WORKSPACE = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
-REVIEWERS = {
-    "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4",  # independent CTO only
+PRODUCERS = {
+    "jtrtdhrst/harness-zar-i-szlif": {"c1c8b457-e602-4eda-8ac7-67b994348878"},  # Harness Engineer
+    "jtrtdhrst/zar-i-szlif": {
+        "3ae3fe95-5120-4053-8ab5-345f94b3a6e1",  # Product Engineer
+        "25699638-4a0f-4a0d-acdb-01aad0a27ba6",  # MCP Engineer, explicit issue assignment
+    },
 }
+REVIEWERS = {
+    "jtrtdhrst/harness-zar-i-szlif": {"19eb944f-ff52-4fbd-ba67-56924764591b"},  # CHO
+    "jtrtdhrst/zar-i-szlif": {"3a54e0b4-6526-4de5-a1fd-e66e205cb3b4"},  # CTO
+}
+RELEASE_AUTHORIZER = "774ab8a9-4e60-42a1-af03-c1c09860c15f"  # COO
 SHA = re.compile(r"^[a-f0-9]{40}$")
 ISSUE_REF = re.compile(r"^[A-Z][A-Z0-9]*-([0-9]{1,7})$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -44,6 +53,18 @@ def _iso_time(value):
         return datetime.fromisoformat(value.replace("Z", "+00:00")).tzinfo is not None
     except ValueError:
         return False
+
+
+def _comment_timestamp(value, reason):
+    if not isinstance(value, str) or "T" not in value:
+        raise Denied(reason)
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise Denied(reason) from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise Denied(reason)
+    return parsed.astimezone(timezone.utc)
 
 
 SECURITY_HOLD_CTO = "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4"
@@ -167,14 +188,12 @@ def query(repo, pr, issue_ref):
     return f"""
 SELECT row_to_json(t)::text FROM (
  SELECT i.id issue_id, i.number issue_number, i.status issue_status, i.description issue_description,
-        i.assignee_id producer_id, i.title issue_title,
+        i.title issue_title,
         (SELECT json_agg(json_build_object(
             'id', c.id, 'author_type', c.author_type, 'author_id', c.author_id,
             'content', c.content, 'created_at', c.created_at,
             'source_task_id', c.source_task_id) ORDER BY c.created_at DESC)
-         FROM comment c WHERE c.issue_id=i.id AND c.deleted_at IS NULL\n           AND (c.content ILIKE '%RELEASE_APPROVED%'\n                OR c.content ILIKE '%CHANGES_REQUESTED%')) comments,
-        (SELECT count(*) FROM agent_task_queue q
-         WHERE q.issue_id=i.id AND q.agent_id=i.assignee_id AND q.status='completed') producer_runs
+         FROM comment c WHERE c.issue_id=i.id AND c.deleted_at IS NULL\n           AND (c.content ILIKE '%CODE_ONLY_APPROVED%'\n                OR c.content ILIKE '%RELEASE_APPROVED%'\n                OR c.content ILIKE '%CHANGES_REQUESTED%')) comments
  FROM issue i
  WHERE i.workspace_id='{WORKSPACE}' AND {selector}
 ) t
@@ -197,17 +216,50 @@ def read_rows(sql, db_container):
         raise Denied("database_invalid_response") from None
 
 
-def task_record(task_id, db_container):
+def task_record(task_id, db_container, role="reviewer"):
     if not isinstance(task_id, str) or not UUID.fullmatch(task_id):
-        raise Denied("invalid_reviewer_task")
+        raise Denied(f"invalid_{role}_task")
     sql = (
         "SELECT row_to_json(t)::text FROM (SELECT id, agent_id, issue_id, status "
         "FROM agent_task_queue WHERE id='" + task_id + "') t"
     )
     rows = read_rows(sql, db_container)
     if len(rows) != 1:
-        raise Denied("reviewer_task_missing")
+        raise Denied(f"{role}_task_missing")
     return rows[0]
+
+
+def completed_producer_task(issue_id, producer_id, db_container):
+    if not isinstance(issue_id, str) or not UUID.fullmatch(issue_id):
+        raise Denied("invalid_issue_id")
+    if not isinstance(producer_id, str) or not UUID.fullmatch(producer_id):
+        raise Denied("invalid_producer")
+    sql = (
+        "SELECT row_to_json(t)::text FROM (SELECT id, agent_id, issue_id, status "
+        "FROM agent_task_queue WHERE issue_id='" + issue_id + "' AND agent_id='" + producer_id + "' "
+        "AND status='completed' LIMIT 1) t"
+    )
+    rows = read_rows(sql, db_container)
+    if not rows:
+        return None
+    if len(rows) != 1 or not isinstance(rows[0], dict):
+        raise Denied("producer_task_lookup_ambiguous")
+    task = rows[0]
+    if (task.get("issue_id") != issue_id or task.get("agent_id") != producer_id
+            or task.get("status") != "completed"):
+        return None
+    return task
+
+
+def _verify_task(task_id, expected_agent, issue_id, db_container, role):
+    task = task_record(task_id, db_container, role)
+    if task.get("agent_id") != expected_agent:
+        raise Denied(f"{role}_task_agent_mismatch")
+    if task.get("issue_id") != issue_id:
+        raise Denied(f"{role}_task_issue_mismatch")
+    if task.get("status") != "completed":
+        raise Denied(f"{role}_task_not_completed")
+    return task
 
 
 def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
@@ -227,12 +279,9 @@ def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
         re.escape(expected_url) + r"(?![0-9])", description
     ):
         raise Denied("issue_pr_link_missing")
-    producer = row.get("producer_id")
-    if not isinstance(producer, str) or not UUID.fullmatch(producer):
-        raise Denied("invalid_producer")
-    if int(row.get("producer_runs") or 0) < 1:
-        raise Denied("producer_run_missing")
-
+    issue_id = row.get("issue_id")
+    if not isinstance(issue_id, str) or not UUID.fullmatch(issue_id):
+        raise Denied("invalid_issue_id")
     comments = row.get("comments")
     if not isinstance(comments, list) or not comments:
         raise Denied("missing_release_approval")
@@ -241,47 +290,86 @@ def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
         r"^\s*RELEASE_APPROVED\s+([a-f0-9]{40})\b.*?^\s*REPOSITORY\s+([a-z0-9_.-]+/[a-z0-9_.-]+)\s*$.*?^\s*PR\s+([0-9]+)\s*$.*?^\s*PRODUCER\s+([0-9a-f-]{36})\b",
         re.IGNORECASE | re.MULTILINE | re.DOTALL,
     )
-    approval = None
+    release_approval = None
+    stale_release_approval = False
     for comment in comments:
         if not isinstance(comment, dict):
             continue
         match = pattern.search(str(comment.get("content") or ""))
         if not match:
             continue
-        if match.group(1).lower() != head_sha.lower():
-            continue
         if match.group(2).lower() != repo.lower() or int(match.group(3)) != pr:
             continue
-        approval = (comment, match.group(1).lower(), match.group(4).lower())
+        if match.group(1).lower() != head_sha.lower():
+            stale_release_approval = True
+            continue
+        release_approval = (comment, match.group(1).lower(), match.group(4).lower())
         break
-    if approval is None:
+    if release_approval is None and stale_release_approval:
+        raise Denied("stale_release_approval")
+    if release_approval is None:
         raise Denied("missing_release_approval")
 
-    comment, approved_sha, claimed_producer = approval
-    reviewer = comment.get("author_id")
-    if comment.get("author_type") != "agent" or reviewer not in REVIEWERS:
-        raise Denied("reviewer_not_authorized")
-    if claimed_producer != producer:
-        raise Denied("producer_mismatch")
+    release_comment, approved_sha, producer = release_approval
+    if release_comment.get("author_type") != "agent" or release_comment.get("author_id") != RELEASE_AUTHORIZER:
+        raise Denied("release_author_not_authorized")
+    release_task = _verify_task(
+        release_comment.get("source_task_id"), RELEASE_AUTHORIZER, issue_id, db_container, "release")
+
+    if not isinstance(producer, str) or not UUID.fullmatch(producer):
+        raise Denied("invalid_producer")
+    if producer not in PRODUCERS[repo]:
+        raise Denied("producer_not_authorized")
+    producer_task = completed_producer_task(issue_id, producer, db_container)
+    if producer_task is None:
+        raise Denied("producer_run_missing")
+
+    code_pattern = re.compile(
+        r"^\s*(?:VERDICT:\s*)?CODE_ONLY_APPROVED\s+([a-f0-9]{40})\b",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    code_approval = None
+    stale_code_approval = False
+    for candidate in comments:
+        if not isinstance(candidate, dict):
+            continue
+        match = code_pattern.search(str(candidate.get("content") or ""))
+        if not match:
+            continue
+        if match.group(1).lower() != head_sha.lower():
+            stale_code_approval = True
+            continue
+        reviewer = candidate.get("author_id")
+        if candidate.get("author_type") != "agent" or reviewer not in REVIEWERS[repo]:
+            raise Denied("reviewer_not_authorized")
+        code_approval = candidate
+        break
+    if code_approval is None and stale_code_approval:
+        raise Denied("stale_code_approval")
+    if code_approval is None:
+        raise Denied("missing_code_approval")
+
+    reviewer = code_approval.get("author_id")
     if reviewer == producer:
         raise Denied("not_independent")
+    reviewer_task = _verify_task(
+        code_approval.get("source_task_id"), reviewer, issue_id, db_container, "reviewer")
 
-    reviewer_task = task_record(comment.get("source_task_id"), db_container)
-    if reviewer_task.get("agent_id") != reviewer:
-        raise Denied("reviewer_task_agent_mismatch")
-    if reviewer_task.get("issue_id") != row.get("issue_id"):
-        raise Denied("reviewer_task_issue_mismatch")
-    if reviewer_task.get("status") != "completed":
-        raise Denied("reviewer_task_not_completed")
+    reviewed_at = _comment_timestamp(code_approval.get("created_at"), "code_approval_timestamp_invalid")
+    released_at = _comment_timestamp(release_comment.get("created_at"), "release_approval_timestamp_invalid")
+    if released_at <= reviewed_at:
+        raise Denied("release_before_code_approval")
 
     # A later changes-requested note on the same head revokes the approval.
-    approval_time = str(comment.get("created_at") or "")
     for later in comments:
-        if not isinstance(later, dict) or str(later.get("created_at") or "") <= approval_time:
+        if not isinstance(later, dict):
             continue
         content = str(later.get("content") or "")
         if re.search(r"CHANGES_REQUESTED\s+" + re.escape(head_sha), content, re.IGNORECASE):
-            raise Denied("changes_requested_after_approval")
+            later_time = later.get("created_at")
+            requested_at = _comment_timestamp(later_time, "changes_requested_timestamp_invalid")
+            if requested_at > reviewed_at:
+                raise Denied("changes_requested_after_approval")
 
     return {
         "verified": True,
@@ -294,8 +382,12 @@ def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
         "issue_status": row.get("issue_status"),
         "reviewer_agent_id": reviewer,
         "producer_agent_id": producer,
-        "reviewer_task_id": comment.get("source_task_id"),
-        "approval_comment_id": comment.get("id"),
+        "reviewer_task_id": reviewer_task.get("id"),
+        "release_authorizer_agent_id": release_comment.get("author_id"),
+        "release_task_id": release_task.get("id"),
+        "producer_task_id": producer_task.get("id"),
+        "code_approval_comment_id": code_approval.get("id"),
+        "release_approval_comment_id": release_comment.get("id"),
         "approved_head_sha": approved_sha,
     }
 
