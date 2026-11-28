@@ -1,3 +1,7 @@
+> **LIVE STATE WARNING (2026-11-28):** This runbook describes a historical timer-based design, not the currently installed delivery mechanism. Production host verification found **no** `harness-image-delivery.timer`, `harness-image-delivery.service`, or `/usr/local/libexec/harness_native_delivery.py`. Do not claim that the timer performs production promotions or reactivate it as a second controller. The present native route for Git-backed Coolify applications is GitHub webhook -> Coolify build/deploy -> exact revision and functional E2E. The Harness OCI workflows **only build and attest**; they do **not** deploy image-only Compose services. On 2026-11-28 GitHub webhook delivery was observed, but candidate deployments for emailens/ubuntu/coolify/supabase rolled back after unhealthy container checks. For image-only services, no complete automatic promotion is yet proven. See `ops/audits/2026-11-28-delivery-reliability.md` for current evidence and release acceptance criteria.
+
+---
+
 # Autodeploy MCP — kontrakt wykonawczy i produkcyjne E2E
 
 Stan na 20.11.2026. Jedyna natywna ścieżka wdrażania obrazów Harness: istniejący **`harness-image-delivery.timer` → `harness-image-delivery.service` → `scripts/harness_native_delivery.py`**. Nie uruchamiać drugiego kontrolera ani timera.
