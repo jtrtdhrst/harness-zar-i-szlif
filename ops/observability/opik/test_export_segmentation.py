@@ -113,18 +113,24 @@ class SegmentationTest(unittest.TestCase):
             self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID)["sdk_joined_trace_count"], 1)
         record["metadata"]["source_project_id"] = "08fa8790-fa5e-49a0-a1d2-a8a0e4b71a69"
         with patch.object(export, "api", side_effect=api):
-            with self.assertRaisesRegex(RuntimeError, "opik_sdk_attribution_conflict"):
-                export.correlate_sdk_traces(item, OPIK_ID)
+            self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID),
+                             {"sdk_join_state": "conflicting_prior_attribution", "sdk_joined_trace_count": 0})
 
     def test_sdk_ambiguous_and_foreign_trace_fail_closed(self):
         item, record = self.sdk_fixture()
         with patch.object(export, "api", return_value=(200, {"total": 51, "content": []})):
-            with self.assertRaisesRegex(RuntimeError, "ambiguous_or_truncated"):
-                export.correlate_sdk_traces(item, OPIK_ID)
+            self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID),
+                             {"sdk_join_state": "too_many_or_truncated", "sdk_joined_trace_count": 0})
         record["project_id"] = "01a1c0bd-7a0e-7522-9801-eb08a68b2c9a"
         with patch.object(export, "api", return_value=(200, {"total": 1, "content": [record]})):
             with self.assertRaisesRegex(RuntimeError, "filter_identity_mismatch"):
                 export.correlate_sdk_traces(item, OPIK_ID)
+
+    def test_reused_native_session_is_not_written(self):
+        item, record = self.sdk_fixture()
+        with patch.object(export, "api", side_effect=AssertionError("reused session must not be queried")):
+            self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID, session_unique=False),
+                             {"sdk_join_state": "ambiguous_native_session", "sdk_joined_trace_count": 0})
 
     def test_non_hermes_same_session_is_not_attributed(self):
         item, record = self.sdk_fixture()
