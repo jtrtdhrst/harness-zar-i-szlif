@@ -75,7 +75,7 @@ class NativeTaskConfigTest(unittest.TestCase):
                     r"(?im)^\s*(?:GH_TOKEN|GITHUB_TOKEN|PASSWORD|API_KEY):\s*\S",
                 )
 
-    def test_only_two_role_profiles(self):
+    def test_exact_expected_role_profiles(self):
         names = sorted(path.name for path in ROOT.glob("*.config.yaml"))
         self.assertEqual(names, sorted(f"{role}.config.yaml" for role in ROLES))
 
