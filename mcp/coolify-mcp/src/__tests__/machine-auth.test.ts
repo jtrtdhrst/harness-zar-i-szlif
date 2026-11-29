@@ -108,6 +108,9 @@ describe('non-interactive machine principal isolation', () => {
       expect(names).toContain('list_servers');
       expect(names).not.toContain('deploy_application');
       expect(names).not.toContain('delete_application');
+      expect(names).not.toContain('application_logs');
+      expect(names).not.toContain('get_database');
+      expect(names).toHaveLength(6);
 
       const version = await call(coo, 'tools/call', { name: 'get_mcp_version', arguments: {} });
       expect(version.status).toBe(200);
