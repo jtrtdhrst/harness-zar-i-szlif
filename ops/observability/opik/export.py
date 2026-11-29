@@ -6,6 +6,7 @@ Never exports prompt, model response, errors, paths, comments or credentials.
 import argparse,datetime,json,re,subprocess,sys,urllib.error,urllib.parse,urllib.request,uuid
 from pathlib import Path
 from value_metrics import price_usage, objective_scores
+from admission_metrics import classify_run, admission_scores
 from execution_hygiene import pairing_metrics, native_items, elapsed, scores as tool_flow_scores
 CLI='/usr/local/bin/multica'
 BASE='http://127.0.0.1:5173/api/v1/private'
@@ -95,6 +96,7 @@ def run_payload(run,issue,workspace):
     delta=elapsed(first,last)
     if delta is not None:meta[key]=delta
   meta.update(price_usage(meta,created))
+  meta.update(classify_run(run))
   if sdk_thread_id:
     # The lifecycle trace continues to group by ISSUE; SDK roots use session IDs.
     # This safe, non-secret join key enables exact run->SDK correlation.
@@ -110,6 +112,7 @@ def sync_objective_scores(item,record,proj):
     raise RuntimeError('score_wrong_project')
   previous={s.get('name'):s for s in (record.get('feedback_scores') or []) if isinstance(s,dict)}
   scores=objective_scores(item['metadata'])
+  scores.update(admission_scores(item['metadata']))
   if 'tool_flow_state' in item['metadata']:
     scores.update(tool_flow_scores(item['metadata']))
   for name,value in scores.items():
@@ -120,6 +123,8 @@ def sync_objective_scores(item,record,proj):
       continue
     reasons={
       'multica_run_completed':'Native terminal status, not correctness or E2E proof',
+      'multica_admission_failure_detected':'Known native admission error class observed; not proven root cause',
+      'multica_session_reconcile_required':'Unknown native session execution; effects require reconciliation before retry',
       'go_quota_usage_equivalent_usd':'Estimated Go quota usage, not billed cost',
       'multica_tool_pairing_ratio':'Matched native tool-use/result events; not operation success',
       'multica_tool_calls_observed':'Native tool-use count; not accepted delivery',
