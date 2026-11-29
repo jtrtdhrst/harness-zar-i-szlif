@@ -4,14 +4,29 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parent
-ROLES = ("harness-engineer", "engineer")
-FORWARD = (
-    "MULTICA_AGENT_ID",
-    "MULTICA_TASK_ID",
-    "MULTICA_TOKEN",
-    "MULTICA_WORKSPACE_ID",
-    "GH_TOKEN",
-)
+ROLE_FORWARD = {
+    "harness-engineer": (
+        "MULTICA_AGENT_ID",
+        "MULTICA_TASK_ID",
+        "MULTICA_TOKEN",
+        "MULTICA_WORKSPACE_ID",
+        "GH_TOKEN",
+    ),
+    "engineer": (
+        "MULTICA_AGENT_ID",
+        "MULTICA_TASK_ID",
+        "MULTICA_TOKEN",
+        "MULTICA_WORKSPACE_ID",
+        "GH_TOKEN",
+    ),
+    "ui-qa": (
+        "MULTICA_AGENT_ID",
+        "MULTICA_TASK_ID",
+        "MULTICA_TOKEN",
+        "MULTICA_WORKSPACE_ID",
+    ),
+}
+ROLES = tuple(ROLE_FORWARD)
 PUBLIC_ENV = {
     "MULTICA_CLI_PATH": "/usr/local/bin/multica",
     "MULTICA_SERVER_URL": "https://multica.zariszlif.pl",
@@ -40,7 +55,7 @@ class NativeTaskConfigTest(unittest.TestCase):
                 actual = tuple(
                     line.strip()[2:].strip() for line in m.group(1).splitlines()
                 )
-                self.assertEqual(actual, FORWARD)
+                self.assertEqual(actual, ROLE_FORWARD[role])
                 e = re.search(
                     r"(?m)^  docker_env:\n((?:    [A-Z_]+: [^\n]+\n)+)",
                     config,
@@ -60,9 +75,14 @@ class NativeTaskConfigTest(unittest.TestCase):
                     r"(?im)^\s*(?:GH_TOKEN|GITHUB_TOKEN|PASSWORD|API_KEY):\s*\S",
                 )
 
-    def test_only_two_role_profiles(self):
+    def test_exact_expected_role_profiles(self):
         names = sorted(path.name for path in ROOT.glob("*.config.yaml"))
         self.assertEqual(names, sorted(f"{role}.config.yaml" for role in ROLES))
+
+    def test_ui_qa_never_receives_github_token(self):
+        config = (ROOT / "ui-qa.config.yaml").read_text()
+        self.assertNotIn("GH_TOKEN", config)
+        self.assertNotIn("GITHUB_TOKEN", config)
 
 
 if __name__ == "__main__":
