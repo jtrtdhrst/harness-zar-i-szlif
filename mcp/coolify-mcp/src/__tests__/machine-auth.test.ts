@@ -111,7 +111,7 @@ describe('non-interactive machine principal isolation', () => {
       machinePrincipals: parseMachinePrincipals(JSON.stringify([
         { id: 'coo', token_sha256: 'a'.repeat(64) },
       ])),
-      cfAccess: { teamDomain: 'team.cloudflareaccess.com', audience: 'audience' },
+      cfAccess: { issuer: 'https://team.cloudflareaccess.com', audience: 'audience' },
     })).toThrow('Cloudflare Access');
   });
 });
