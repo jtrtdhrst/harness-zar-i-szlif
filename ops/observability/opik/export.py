@@ -107,6 +107,21 @@ def run_payload(run,issue,workspace):
               environment='production' if workspace['project']=='multica-zar-i-szlif' else 'isolated-e2e',
               input={'issue_identifier':identifier,'run_id':run_id,'project_id':project_id},
               output={'status':status},metadata=meta)
+def sdk_within_native_run(item,record):
+  """Require a closed SDK trace fully inside the native execution interval.
+  Same-session data from another day/run must never be attributed by name alone.
+  """
+  if 'run_elapsed_seconds' not in item['metadata']:
+    return False
+  values=(item.get('start_time'),item.get('end_time'),record.get('start_time'),record.get('end_time'))
+  if not all(isinstance(t,str) for t in values):return False
+  try:
+    parsed=[datetime.datetime.fromisoformat(t.replace('Z','+00:00')) for t in values]
+    if any(t.tzinfo is None for t in parsed):return False
+    run_start,run_end,sdk_start,sdk_end=[t.astimezone(datetime.timezone.utc) for t in parsed]
+  except (ValueError,OverflowError,TypeError):return False
+  return run_start<=sdk_start<=sdk_end<=run_end
+
 def correlate_sdk_traces(item,proj,session_unique=True):
   """Attribute only exact-session Hermes SDK traces to authenticated Multica runs.
   Keep SDK trace bodies, prompts, model outputs, usage and existing metadata intact.
@@ -116,6 +131,8 @@ def correlate_sdk_traces(item,proj,session_unique=True):
   if not session:return {}
   if not session_unique:
     return dict(sdk_join_state='ambiguous_native_session',sdk_joined_trace_count=0)
+  if 'run_elapsed_seconds' not in item['metadata']:
+    return dict(sdk_join_state='native_bounds_unavailable',sdk_joined_trace_count=0)
   if not SAFE_SESSION.fullmatch(session):raise RuntimeError('invalid_sdk_session')
   filters=json.dumps([dict(field='thread_id',type='string',operator='=',value=session)],separators=(',',':'))
   query=urllib.parse.urlencode(dict(project_id=proj,size=50,filters=filters,truncate='true',strip_attachments='true'))
@@ -144,6 +161,8 @@ def correlate_sdk_traces(item,proj,session_unique=True):
       raise RuntimeError('opik_sdk_full_record_missing')
     if full.get('project_id')!=proj or full.get('thread_id')!=session or full.get('source')!='sdk':
       raise RuntimeError('opik_sdk_full_record_identity_mismatch')
+    if not sdk_within_native_run(item,full):
+      continue
     old=full.get('metadata') or {}
     if not isinstance(old,dict):raise RuntimeError('opik_sdk_metadata_invalid')
     if old.get('integration')!='hermes-otel-plugin':
