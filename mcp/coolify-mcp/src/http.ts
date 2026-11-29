@@ -21,6 +21,7 @@ import {
   ensureStateFileWritable,
 } from './lib/startup-check.js';
 import { cfAccessConfigFromEnv } from './lib/cf-access.js';
+import { parseMachinePrincipals, type MachinePrincipal } from './lib/machine-auth.js';
 import { registryFromEnv, type InstanceRegistry } from './lib/instances.js';
 import type { CoolifyConfig } from './types/coolify.js';
 
@@ -120,6 +121,16 @@ function main(): void {
   const check = checkStartupConfig(process.env, 'http');
   problems.push(...check.errors);
 
+  let machinePrincipals: MachinePrincipal[] = [];
+  try {
+    machinePrincipals = parseMachinePrincipals(process.env.MCP_MACHINE_PRINCIPALS_JSON);
+    if (machinePrincipals.length && process.env.CF_ACCESS_TEAM_DOMAIN) {
+      problems.push('MCP_MACHINE_PRINCIPALS_JSON cannot be combined with Cloudflare Access managed OAuth');
+    }
+  } catch (error) {
+    problems.push(error instanceof Error ? error.message : 'Invalid machine principal configuration');
+  }
+
   // The OAuth state file (#417). Its default is right in the image and wrong
   // everywhere else, and the write that finds out runs on a timer after the
   // first registration has already answered 201. Ask now instead.
@@ -166,6 +177,7 @@ function main(): void {
     refreshTokenTtl: Number(process.env.MCP_REFRESH_TOKEN_TTL || 28_800),
     stateFile,
     readonly,
+    machinePrincipals,
     redirectHosts: (process.env.MCP_REDIRECT_HOSTS ?? '').split(','),
     clientIpHeader: process.env.MCP_CLIENT_IP_HEADER,
     cfAccess: cfAccessConfigFromEnv(process.env),
