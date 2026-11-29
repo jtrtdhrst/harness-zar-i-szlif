@@ -9,7 +9,9 @@ import { join } from 'node:path';
 // Token-shaped fixtures are synthetic and are sent only to this loopback stub.
 const invalidToken = `mul_${'0'.repeat(32)}`;
 const scopedToken = `mul_${'f'.repeat(32)}`;
+const allowedWorkspace = '28378cc8-2c3a-4f8e-af1c-63e308407b17';
 const deniedWorkspace = 'f8765432-1234-4abc-9def-1234567890ab';
+const principalScopes = new Map([[`Bearer ${scopedToken}`, new Set([allowedWorkspace])]]);
 const managedTaskContext = existsSync('/workspace/.multica/daemon_task_context.json');
 if (process.env.CI && managedTaskContext) {
   throw new Error('Native CLI denial tests must run outside managed task-token context in CI.');
@@ -24,10 +26,19 @@ const api = createServer(async (req, res) => {
     headers: req.headers,
     body,
   };
-  const status = req.headers.authorization === `Bearer ${invalidToken}` ? 401 : 403;
+  const requestText = JSON.stringify(request);
+  const requestedWorkspace = [allowedWorkspace, deniedWorkspace].find((id) => requestText.includes(id));
+  const token = req.headers.authorization;
+  const status = token === `Bearer ${invalidToken}`
+    ? 401
+    : principalScopes.has(token)
+      ? (principalScopes.get(token).has(requestedWorkspace) ? 200 : 403)
+      : 401;
   requests.push({ ...request, responseStatus: status });
   res.writeHead(status, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ error: { status, message: status === 401 ? 'Unauthorized' : 'Forbidden' } }));
+  res.end(JSON.stringify(status === 200
+    ? { id: 'fixture-issue', identifier: 'FIX-1', title: 'Allowed workspace test issue', status: 'todo', workspace_id: allowedWorkspace }
+    : { error: { status, message: status === 401 ? 'Unauthorized' : 'Forbidden' } }));
 });
 api.listen(0, '127.0.0.1');
 await once(api, 'listening');
@@ -68,12 +79,19 @@ test('pinned native CLI forwards caller bearer identity and fails closed on 401/
     } }),
   }).then((response) => response.json());
 
-  const unauthorized = await call(invalidToken, '28378cc8-2c3a-4f8e-af1c-63e308407b17');
+  const unauthorized = await call(invalidToken, allowedWorkspace);
   assert.equal(unauthorized.result.isError, true, 'native CLI 401 must not become a successful MCP tool result');
   assert.equal(unauthorized.result.structuredContent, undefined);
   assert.match(unauthorized.result.content[0].text, /401|unauthorized|session has expired/i);
   assert(!JSON.stringify(unauthorized).includes(invalidToken), 'caller bearer must be redacted from the MCP response');
   assert(requests.some((request) => request.headers.authorization === `Bearer ${invalidToken}` && request.responseStatus === 401), 'native CLI must receive the caller bearer and get a native 401');
+
+  const beforeAllowedCall = requests.length;
+  const allowed = await call(scopedToken, allowedWorkspace);
+  assert.notEqual(allowed.result.isError, true, 'a scoped principal must succeed in its allowed workspace');
+  assert.match(JSON.stringify(allowed.result), /Allowed workspace test issue/);
+  const allowedRequests = requests.slice(beforeAllowedCall);
+  assert(allowedRequests.some((request) => request.headers.authorization === `Bearer ${scopedToken}` && request.responseStatus === 200 && JSON.stringify(request).includes(allowedWorkspace)), 'the scoped principal must receive 200 only for its allowed workspace');
 
   const beforeScopeCall = requests.length;
   const forbidden = await call(scopedToken, deniedWorkspace);
@@ -82,8 +100,8 @@ test('pinned native CLI forwards caller bearer identity and fails closed on 401/
   assert(forbidden.result.content[0].text.length > 0);
   assert(!JSON.stringify(forbidden).includes(scopedToken), 'caller bearer must be redacted from the MCP response');
   const scopeRequests = requests.slice(beforeScopeCall);
-  assert(scopeRequests.some((request) => request.headers.authorization === `Bearer ${scopedToken}` && request.responseStatus === 403), 'native CLI must receive the scoped caller bearer and get a native 403');
-  assert(scopeRequests.some((request) => request.responseStatus === 403 && JSON.stringify(request).includes(deniedWorkspace)), 'native CLI request must carry the denied workspace scope');
+  assert(scopeRequests.some((request) => request.headers.authorization === `Bearer ${scopedToken}` && request.responseStatus === 403), 'native CLI must receive the scoped caller bearer and get a 403 outside its scope');
+  assert(scopeRequests.some((request) => request.responseStatus === 403 && JSON.stringify(request).includes(deniedWorkspace)), 'native CLI request must carry a workspace outside the principal’s allowlist');
 });
 
 test('host-local and file-backed operations stay unavailable without invoking the CLI', { timeout: 30000 }, async () => {
