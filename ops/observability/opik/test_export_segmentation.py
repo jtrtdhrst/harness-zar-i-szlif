@@ -62,6 +62,8 @@ class SegmentationTest(unittest.TestCase):
         sdk_id = "01a228e3-4a0c-7084-8395-7fcc2c78577d"
         record = {"id": sdk_id, "project_id": OPIK_ID, "thread_id": session,
                   "source": "sdk", "name": "agent",
+                  "start_time": "2026-11-29T17:23:00Z",
+                  "end_time": "2026-11-29T17:23:05Z",
                   "metadata": {"integration": "hermes-otel-plugin",
                                "provider": "openai"}}
         return item, record
@@ -133,6 +135,30 @@ class SegmentationTest(unittest.TestCase):
         with patch.object(export, "api", side_effect=AssertionError("reused session must not be queried")):
             self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID, session_unique=False),
                              {"sdk_join_state": "ambiguous_native_session", "sdk_joined_trace_count": 0})
+
+    def test_reused_session_outside_scan_window_cannot_get_sdk_cost(self):
+        # The historical run is deliberately NOT in collected native issue pages.
+        # Its SDK trace shares the session but lies outside this run's real bounds.
+        item, record = self.sdk_fixture()
+        record["start_time"] = "2026-11-26T15:00:00Z"
+        record["end_time"] = "2026-11-26T15:01:00Z"
+        def api(method,path,body=None):
+            if method == "GET" and path.startswith("/traces?"):
+                return 200, {"total": 1, "content": [record]}
+            if method == "GET" and path == "/traces/" + record["id"]:
+                return 200, record
+            raise AssertionError("must not patch old run SDK trace")
+        with patch.object(export, "api", side_effect=api):
+            result = export.correlate_sdk_traces(item, OPIK_ID, session_unique=True)
+        self.assertEqual(result, {"sdk_join_state": "pending", "sdk_joined_trace_count": 0})
+
+    def test_incomplete_native_bounds_refuse_sdk_attribution(self):
+        item, record = self.sdk_fixture()
+        del item["metadata"]["run_elapsed_seconds"]
+        with patch.object(export, "api", side_effect=AssertionError("no trusted bounds")):
+            result = export.correlate_sdk_traces(item, OPIK_ID, session_unique=True)
+        self.assertEqual(result, {"sdk_join_state": "native_bounds_unavailable",
+                                  "sdk_joined_trace_count": 0})
 
     def test_non_hermes_same_session_is_not_attributed(self):
         item, record = self.sdk_fixture()
