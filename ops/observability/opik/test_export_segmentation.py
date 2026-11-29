@@ -42,6 +42,17 @@ class SegmentationTest(unittest.TestCase):
         self.assertIn("multica-project:" + PROJECT_ID, item["tags"])
         self.assertNotIn("DO NOT EXPORT", json.dumps(item))
 
+    def test_failed_run_exports_only_known_failure_class(self):
+        issue, run = source_data()
+        run["status"] = "failed"
+        run["error"] = "session/prompt: unknown_execution credential PRIVATE-ERROR-BODY"
+        item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+        self.assertEqual(item["metadata"]["run_failure_class"], "session_unknown_execution")
+        self.assertNotIn("PRIVATE-ERROR-BODY", json.dumps(item))
+        self.assertEqual(export.admission_scores(item["metadata"]),
+                         {"multica_admission_failure_detected": 0.0,
+                          "multica_session_reconcile_required": 1.0})
+
     def test_unassigned_issue_has_explicit_segment(self):
         issue, run = source_data()
         issue["project_id"] = None
