@@ -11,6 +11,32 @@ export const ROOT_COMMANDS = [
 const LOCAL_ONLY = /^(daemon\.|auth\.|config\.|login$|setup\.|update$|version$|runtime\.profile\.|workspace\.switch$)/;
 const HOST_FILES = /^(attachment\.|agent\.avatar$)/;
 const OMIT_FILE_FLAGS = /(?:^|[-_])(?:file|stdin)(?:$|[-_])/i;
+export const PINNED_MULTICA_VERSION = '0.13.0';
+export const PINNED_MULTICA_COMMIT = '35b54a3742bb51bdf5ffa688655367ec98044862';
+
+const SEMANTIC_GUIDANCE = {
+  'autopilot.list': 'Find configured automations and inspect status before changing or triggering one. This is a read-only listing; status accepts active or paused.',
+  'autopilot.trigger': 'Manually starts an autopilot run and may create or update an issue. Use only when an immediate run is intended; confirmation is required.',
+  'issue.batch.update': 'Apply the same fields to several issues. Prefer --dry-run first; --no-start prevents the update from starting agent runs. Use issue.update when records need different values.',
+  'issue.cancel-task': 'Interrupts an in-progress or queued agent run. Confirm the exact run/issue first; this action is not a substitute for changing issue status.',
+  'issue.pull-requests.link': 'Link an already-synced pull request to an issue by URL. This changes Multica issue metadata, not GitHub PR state.',
+  'issue.pull-requests.unlink': 'Remove a linked pull request from an issue. This does not close or modify the GitHub pull request.',
+  'issue.rerun-task': 'Starts another execution using a prior run’s agent and trigger context. Inspect the prior run and current prerequisites first; confirmation is required.',
+  'issue.run-messages': 'Read one execution’s message trace. --since is a sequence-number cursor for incremental reads, not a timestamp.',
+  'issue.runs': 'Inspect execution history. Use --active for in-flight work and --siblings to include the parent and sibling issues before dispatching or retrying.',
+  'issue.update': 'Update one issue. --blocked-by adds prerequisites and --remove-blocked-by removes manual blockers; --pr-auto-complete opts into PR-merge-driven status changes. Use --no-start for non-dispatching edits.',
+  'issue.wakeup.create': 'Create an event, time, or stored-condition wakeup. Prefer one --until-* condition when the platform can observe the predicate; event rules can start agent runs, so scope actor/task filters and expiry.',
+  'issue.wakeup.events': 'Read supported event names and filters before creating a wakeup; this command does not register or trigger one.',
+  'issue.wakeup.list': 'List configured wakeups for an issue without changing them.',
+  'issue.wakeup.runs': 'Inspect executions started by a wakeup; use this to verify its effects rather than assuming registration succeeded.',
+  'issue.wakeup.trigger': 'Immediately starts the wakeup target as though its rule fired. Use only when an immediate run is intended; confirmation is required.',
+  'squad.update': 'Update squad fields. --handoff-mode=direct allows members to hand work to one another; leader mode routes replies to the leader. Changing this requires squad-management permission.',
+};
+
+export function semanticDescription(path, destructive = false) {
+  const guidance = SEMANTIC_GUIDANCE[path] || `Run the native ${path} operation using the caller’s Multica identity and permission scope.`;
+  return destructive ? `${guidance} Destructive or run-starting action: set confirm=true.` : guidance;
+}
 
 export function isHostLocalFlag(path, name) {
   return OMIT_FILE_FLAGS.test(name)
@@ -81,10 +107,10 @@ export function parsePositionals(text, path) {
     // first alternative as the input property name so the positional is not dropped.
     const required = /^<([a-z][a-z0-9|_-]*)>$/i.exec(token);
     const optional = /^\[([a-z][a-z0-9|_-]*)\]$/i.exec(token);
-    const repeated = /^<([a-z][a-z0-9_-]*)\.\.\.>$/i.exec(token);
+    const repeated = /^<([a-z][a-z0-9_-]*)>\.\.\.$/i.exec(token);
     const match = required || optional || repeated;
     if (!match) continue;
-    positionals.push({ name: match[1].split('|')[0], required: Boolean(required), repeated: Boolean(repeated) });
+    positionals.push({ name: match[1].split('|')[0], required: Boolean(required || repeated), repeated: Boolean(repeated) });
   }
   return positionals;
 }
@@ -106,7 +132,7 @@ function classification(path, flags) {
   if (requiredLocalFile) {
     return { status: 'BLOCKED', reason: `Required CLI flag --${requiredLocalFile.name} is a host-local file/path input; no caller-byte transport is provided.` };
   }
-  return { status: 'PASS_NATIVE', reason: 'Invoked through the pinned Multica v0.8.1 CLI using the caller’s bearer token; Multica remains the authorization authority.' };
+  return { status: 'PASS_NATIVE', reason: `Invoked through the pinned Multica v${PINNED_MULTICA_VERSION} CLI using the caller’s bearer token; Multica remains the authorization authority.` };
 }
 
 export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/multica') {
@@ -115,8 +141,8 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
     env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp/multica-catalog' },
   });
   const versionText = `${versionRun.stdout || ''}${versionRun.stderr || ''}`.trim();
-  if (versionRun.status !== 0 || !versionText.includes('0.8.1') || !versionText.includes('b1ea927de')) {
-    throw new Error('Pinned Multica CLI mismatch; expected v0.8.1 commit b1ea927de.');
+  if (versionRun.status !== 0 || !/^multica v?0\.13\.0 \(commit: 35b54a374\b/.test(versionText)) {
+    throw new Error(`Pinned Multica CLI mismatch; expected v${PINNED_MULTICA_VERSION} commit ${PINNED_MULTICA_COMMIT.slice(0, 9)}.`);
   }
 
   const paths = [];
@@ -153,7 +179,7 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
       type: 'string',
       description: 'Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role.',
     };
-    if (/\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path)$/.test(path)) {
+    if (/\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/.test(path)) {
       properties.confirm = { type: 'boolean', description: 'Must be true for this destructive operation.' };
     }
     const required = [
@@ -165,6 +191,7 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
       name: `multica__${path.replaceAll('.', '__')}`,
       status,
       reason,
+      description: semanticDescription(path, /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/.test(path)),
       destructive: Object.hasOwn(properties, 'confirm'),
       nativeFlags: flags.map(({ name, rawType, required }) => ({ name, type: rawType, required })),
       positionals,
@@ -175,8 +202,8 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
   return {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
-    multica: { version: '0.8.1', commit: 'b1ea927def6490c43bedff537b6f4ed9a47fa828', cliVersion: versionText },
-    adapter: { version: '0.1.0', transports: ['stdio', 'streamable-http'], tokenFlow: 'per-request bearer PAT or task-scoped mat_ token; no credential fallback' },
+    multica: { version: PINNED_MULTICA_VERSION, commit: PINNED_MULTICA_COMMIT, cliVersion: versionText },
+    adapter: { version: '0.2.0', transports: ['stdio', 'streamable-http'], tokenFlow: 'per-request bearer PAT or task-scoped mat_ token; no credential fallback' },
     counts: {
       total: entries.length,
       passNative: entries.filter((x) => x.status === 'PASS_NATIVE').length,
