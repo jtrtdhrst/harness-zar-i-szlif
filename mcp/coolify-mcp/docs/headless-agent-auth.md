@@ -6,7 +6,7 @@ This is an **opt-in, read-only machine-authentication path** for `mcp/coolify-mc
 
 - Human ChatGPT and browser clients continue using the existing OAuth 2.1 + PKCE flow.
 - Each authorized machine identity receives its own 256-bit random bearer. The MCP service stores only the SHA-256 fingerprint in `MCP_MACHINE_PRINCIPALS_JSON`, never the raw bearer.
-- The machine bearer is accepted only on `/mcp`, checked in constant time, and dispatched to a separately constructed `CoolifyMcpServer` with `readonly: true`. It cannot invoke deployment, restart, deletion, secret change, or other write tools. OAuth authorization and OAuth token issuance are unaffected.
+- The machine bearer is accepted only on `/mcp`, checked in constant time, and dispatched to a separately constructed `CoolifyMcpServer` with `readonly: true` **and a fixed allowlist of six diagnostic tools** (`get_version`, `get_mcp_version`, `list_servers`, `list_applications`, `list_services`, `list_deployments`). It cannot read application logs, database internals, or invoke deployment, restart, deletion, secret changes, or other non-allowlisted tools. OAuth authorization and OAuth token issuance are unaffected.
 - Invalid/absent credentials receive the existing 401 challenge. An invalid machine-token configuration causes startup failure; the mode is disabled entirely when the variable is absent.
 - Cloudflare Access managed OAuth and machine mode cannot be enabled simultaneously. The origin must remain HTTPS behind the existing proxy.
 - **This is not a release-authority bypass.** A machine identity never clears `ops/release-lanes.json`, approves PRs, or authorizes production changes. COO release approvals and interactive destructive-operation confirmation remain separate.
