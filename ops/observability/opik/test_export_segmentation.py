@@ -86,7 +86,7 @@ class SegmentationTest(unittest.TestCase):
                 self.assertEqual(body["project_id"], OPIK_ID)
                 return 204, {}
             if method == "GET" and path == "/traces/" + record["id"]:
-                return 200, dict(record, metadata=state)
+                return 200, dict(record, metadata=state or record["metadata"])
             raise AssertionError((method, path))
         with patch.object(export, "api", side_effect=api):
             result = export.correlate_sdk_traces(item, OPIK_ID)
@@ -104,6 +104,8 @@ class SegmentationTest(unittest.TestCase):
         def api(method, path, body=None):
             if method == "GET" and path.startswith("/traces?"):
                 return 200, {"total": 1, "content": [record]}
+            if method == "GET" and path == "/traces/" + record["id"]:
+                return 200, record
             raise AssertionError("unexpected SDK trace rewrite")
         record["metadata"].update({k:item["metadata"].get(k) for k in (
             "source_workspace_id","source_project_id","source_project_name",
@@ -135,7 +137,13 @@ class SegmentationTest(unittest.TestCase):
     def test_non_hermes_same_session_is_not_attributed(self):
         item, record = self.sdk_fixture()
         record["metadata"]["integration"] = "different-integration"
-        with patch.object(export, "api", return_value=(200, {"total": 1, "content": [record]})):
+        def api(method,path,body=None):
+            if path.startswith("/traces?"):
+                return 200, {"total": 1, "content": [record]}
+            if method == "GET" and path == "/traces/" + record["id"]:
+                return 200, record
+            raise AssertionError((method,path))
+        with patch.object(export, "api", side_effect=api):
             result = export.correlate_sdk_traces(item, OPIK_ID)
         self.assertEqual(result, {"sdk_join_state": "pending",
                                   "sdk_joined_trace_count": 0})
