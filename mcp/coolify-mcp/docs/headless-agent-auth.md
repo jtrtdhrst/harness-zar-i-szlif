@@ -42,7 +42,7 @@ This is an **opt-in, read-only machine-authentication path** for `mcp/coolify-mc
        url: https://coolify-mcp.kompaszbiorek.pl/mcp
        auth: header
        headers:
-         Authorization: "Bearer ${COOLIFY_MCP_AGENT_TOKEN}"
+         Authorization: 'Bearer ${COOLIFY_MCP_AGENT_TOKEN}'
    ```
 
    Hermes resolves `${ENV}` during discovery and tool invocation. Keep per-role credential values out of workspace-wide configuration, logging, command-line arguments and repository files. An agent without its own secret must fail closed, not borrow a workspace owner token. Use a separate human OAuth binding where human interaction is required.
