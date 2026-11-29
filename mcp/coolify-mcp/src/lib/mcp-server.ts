@@ -721,6 +721,8 @@ export interface CoolifyMcpServerOptions {
    * exist on the instance at all, rather than existing and refusing.
    */
   readonly?: boolean;
+  /** Additional allowlist for unattended machine identities; never widens readonly. */
+  allowedTools?: readonly ToolName[];
   /**
    * Destructive operations refuse instead of falling back to parameter-only
    * confirmation when the client cannot be asked via elicitation (#303).
@@ -885,6 +887,9 @@ export class CoolifyMcpServer extends McpServer {
     // registered, so a remote observability surface cannot mutate even if a
     // token leaks — the tools do not exist on this server instance.
     if (this.serverOptions.readonly && (annotations as ToolAnnotations).readOnlyHint !== true) {
+      return;
+    }
+    if (this.serverOptions.allowedTools && !this.serverOptions.allowedTools.includes(name)) {
       return;
     }
     // Call sites keep the raw-shape ergonomics; the z.object wrap happens here
