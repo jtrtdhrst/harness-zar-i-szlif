@@ -14,12 +14,22 @@ import {
   requireBearerAuth,
   type McpHttpHandler,
 } from '@modelcontextprotocol/server';
-import { CoolifyMcpServer } from './mcp-server.js';
+import { CoolifyMcpServer, type ToolName } from './mcp-server.js';
 import { OAuthProvider, OAuthErrorResponse, isClientIdUrl } from './oauth.js';
 import { createCfAccessVerifier, type CfAccessConfig } from './cf-access.js';
 import { verifyMachinePrincipal, type MachinePrincipal } from './machine-auth.js';
 import type { CoolifyConfig } from '../types/coolify.js';
 import type { InstanceRegistry } from './instances.js';
+
+/** Fixed, secret-minimizing tools accessible to unattended machine identities. */
+const MACHINE_SAFE_TOOLS: readonly ToolName[] = [
+  'get_version',
+  'get_mcp_version',
+  'list_servers',
+  'list_applications',
+  'list_services',
+  'list_deployments',
+];
 
 export interface HttpServerConfig {
   /** The default instance: what tier-2 proof of access validates against. */
@@ -316,6 +326,7 @@ export function createHttpApp(config: HttpServerConfig): {
         () =>
           new CoolifyMcpServer(config.instances ?? config.coolify, {
             readonly: true,
+            allowedTools: MACHINE_SAFE_TOOLS,
             requireElicitation: true,
             auditByDefault: true,
           }),
