@@ -107,25 +107,30 @@ def run_payload(run,issue,workspace):
               environment='production' if workspace['project']=='multica-zar-i-szlif' else 'isolated-e2e',
               input={'issue_identifier':identifier,'run_id':run_id,'project_id':project_id},
               output={'status':status},metadata=meta)
-def correlate_sdk_traces(item,proj):
+def correlate_sdk_traces(item,proj,session_unique=True):
   """Attribute only exact-session Hermes SDK traces to authenticated Multica runs.
   Keep SDK trace bodies, prompts, model outputs, usage and existing metadata intact.
   Refuse ambiguous or conflicting attribution rather than guessing by time.
   """
   session=item['metadata'].get('sdk_thread_id')
   if not session:return {}
+  if not session_unique:
+    return dict(sdk_join_state='ambiguous_native_session',sdk_joined_trace_count=0)
   if not SAFE_SESSION.fullmatch(session):raise RuntimeError('invalid_sdk_session')
   filters=json.dumps([dict(field='thread_id',type='string',operator='=',value=session)],separators=(',',':'))
   query=urllib.parse.urlencode(dict(project_id=proj,size=50,filters=filters,truncate='true',strip_attachments='true'))
   status,page=api('GET','/traces?'+query)
   if status!=200 or not isinstance(page,dict):raise RuntimeError('opik_sdk_lookup_failed')
   total=page.get('total');candidates=page.get('content')
-  if type(total)!=int or not isinstance(candidates,list) or total<0 or total>50 or len(candidates)!=total:
-    raise RuntimeError('opik_sdk_lookup_ambiguous_or_truncated')
+  if type(total)!=int or not isinstance(candidates,list) or total<0:
+    raise RuntimeError('opik_sdk_lookup_invalid')
+  if total>50 or len(candidates)!=total:
+    return dict(sdk_join_state='too_many_or_truncated',sdk_joined_trace_count=0)
   expected={key:item['metadata'].get(key) for key in (
     'source_workspace_id','source_project_id','source_project_name',
     'source_issue_id','source_run_id','agent_id','runtime_id')}
-  attributed=0
+  # Two-phase validation: a late conflicting record must not cause partial writes.
+  validated=[]
   for record in candidates:
     if record.get('project_id')!=proj or record.get('thread_id')!=session:
       raise RuntimeError('opik_sdk_filter_identity_mismatch')
@@ -137,7 +142,10 @@ def correlate_sdk_traces(item,proj):
       continue
     for key,value in expected.items():
       if key in old and old[key]!=value:
-        raise RuntimeError('opik_sdk_attribution_conflict')
+        return dict(sdk_join_state='conflicting_prior_attribution',sdk_joined_trace_count=0)
+    validated.append((record,old))
+  attributed=0
+  for record,old in validated:
     new=dict(old)
     new.update(expected)
     new['multica_correlated']=True
@@ -243,13 +251,18 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     return 0
   proj=ensure_project(workspace['project'])
   count=0;already=0
+  session_frequency={}
+  for entry in collected:
+    thread=entry['metadata'].get('sdk_thread_id')
+    if thread:session_frequency[thread]=session_frequency.get(thread,0)+1
   quality_remaining=quality_items
   for item in collected[offset:offset+limit]:
     status,old=api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
     if status==200 and (old.get('project_id')!=proj or (old.get('metadata') or {}).get('source_run_id')!=item['id']):
       raise RuntimeError('trace_id_conflict')
     prior_meta=old.get('metadata') or {} if status==200 else {}
-    item['metadata'].update(correlate_sdk_traces(item,proj))
+    thread=item['metadata'].get('sdk_thread_id')
+    item['metadata'].update(correlate_sdk_traces(item,proj,session_unique=(not thread or session_frequency.get(thread,0)==1)))
     if quality_remaining and (prior_meta.get('tool_flow_state')!='measured' or 'repeated_tool_name_calls' not in prior_meta or prior_meta.get('retrieval_telemetry_version')!=1):
       quality_remaining-=1
       try:
