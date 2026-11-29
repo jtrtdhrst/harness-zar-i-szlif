@@ -16,6 +16,13 @@ WORKSPACES={
 SAFE_ID=re.compile(r'^[A-Z][A-Z0-9-]{1,30}-[0-9]{1,8}$')
 SAFE_SESSION=re.compile(r'^(?:local-[0-9a-f]{64}|ses_[A-Za-z0-9_-]{6,100})$')
 FINAL={'completed','failed','cancelled'}
+
+def rotation_offset(total,limit,slot):
+  """Return a bounded rotating start so later batches cannot starve."""
+  if type(total)!=int or type(limit)!=int or type(slot)!=int or total<0 or limit<1 or slot<0:
+    raise ValueError('invalid_backfill_window')
+  return slot % max(1,total-limit+1)
+
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
   if workspace['profile']:command+=['--profile',workspace['profile']]
@@ -157,6 +164,10 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
         if item:collected.append(item)
     if not d.get('has_more'):break
   collected.sort(key=lambda x:x['start_time'],reverse=True)
+  if offset is None:
+    # Timer-driven invocations advance the bounded window every minute.
+    slot=int(datetime.datetime.now(datetime.timezone.utc).timestamp()//60)
+    offset=rotation_offset(len(collected),limit,slot)
   if dry:
     print('DRY_RUN',profile,'eligible',len(collected),'planned_max',limit)
     return 0
@@ -212,7 +223,7 @@ def main():
   p.add_argument('--dry-run',action='store_true')
   p.add_argument('--scan-window-days',type=int)
   p.add_argument('--quality-items',type=int,default=0)
-  p.add_argument('--offset',type=int,default=0,help='Bounded backfill offset within the scan window')
+  p.add_argument('--offset',type=int,help='Explicit bounded backfill offset; default rotates on each timer interval')
   args=p.parse_args()
   if args.max_items<1 or args.max_items>250:raise RuntimeError('invalid_limit')
   if args.scan_window_days is not None and not 1<=args.scan_window_days<=30:raise RuntimeError('invalid_scan_window')

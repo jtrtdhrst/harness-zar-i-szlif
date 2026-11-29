@@ -23,3 +23,4 @@ jobs:
         run: |
           python ops/observability/opik/value_metrics.py
           python ops/observability/opik/execution_hygiene.py
+          python ops/observability/opik/test_export_rotation.py
