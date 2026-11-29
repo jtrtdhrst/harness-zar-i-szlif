@@ -24,6 +24,7 @@ freshness check below use the SHA fetched from GitHub instead.
 | `ops/repowise/repowise_mcp_stage_smoke.py` | `/opt/repowise-knowledge/mcp-stage-smoke.py` |
 | `ops/repowise/repowise_freshness_check.py` | `/opt/repowise-knowledge/repowise_freshness_check.py` |
 | `ops/repowise/repowise_unwritten.py` | `/opt/repowise-knowledge/unwritten.py` |
+| `ops/repowise/repowise_retire_orphan_flows.py` | `/opt/repowise-knowledge/repowise_retire_orphan_flows.py` |
 | `ops/repowise/repowise_refill_pages.sh` | `/opt/repowise-knowledge/refill-pages.sh` |
 | `ops/repowise/repowise_refill_all.sh` | `/opt/repowise-knowledge/refill-all.sh` |
 | `ops/systemd/repowise-github-sync.{service,timer}` | `/etc/systemd/system/` |

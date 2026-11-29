@@ -1,0 +1,23 @@
+name: Native Hermes role profile boundary
+
+on:
+  pull_request:
+    paths:
+      - "ops/harness/runtime/hermes-profiles/**"
+      - ".github/workflows/native-hermes-role-profile.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ops/harness/runtime/hermes-profiles/**"
+      - ".github/workflows/native-hermes-role-profile.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-native-role-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify scoped Docker forwarding, no secret literals or host mounts
+        run: python3 -m unittest discover -s ops/harness/runtime/hermes-profiles -p 'test_*.py' -v
