@@ -31,5 +31,26 @@ class UnwrittenPagesTest(unittest.TestCase):
             'onboarding:onboarding/how_it_works'
         ])
 
+
+    def test_legacy_schema_rejects_unverifiable_stale_refresh(self):
+        with self.assertRaisesRegex(RuntimeError, 'freshness_status'):
+            pending_pages(self.db, include_stale=True)
+
+    def test_current_schema_excludes_tombstones_and_includes_stale_only_when_requested(self):
+        modern = Path(self.tmp.name) / 'modern.db'
+        with sqlite3.connect(str(modern)) as c:
+            c.execute('CREATE TABLE wiki_pages (id TEXT, page_type TEXT, model_name TEXT, '
+                      'content TEXT, freshness_status TEXT, updated_at TEXT)')
+            c.executemany('INSERT INTO wiki_pages VALUES (?,?,?,?,?,?)', [
+                ('onboarding:onboarding/how_it_works', 'onboarding', '', '', 'fresh', None),
+                ('flow:stale', 'flow_page', 'model', 'Filled', 'stale', None),
+                ('flow:retired', 'flow_page', '', '', 'tombstone', None),
+                ('flow:complete', 'flow_page', 'model', 'Filled', 'fresh', None),
+            ])
+        self.assertEqual(pending_pages(modern), ['onboarding:onboarding/how_it_works'])
+        self.assertEqual(pending_pages(modern, include_stale=True),
+                         ['flow:stale', 'onboarding:onboarding/how_it_works'])
+
+
 if __name__ == '__main__':
     unittest.main()

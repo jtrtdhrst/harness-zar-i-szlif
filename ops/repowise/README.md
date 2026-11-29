@@ -1,5 +1,14 @@
 # RepoWise GitHub sync
 
+## Canonical MCP source build contract (2026-11-23)
+
+See [MCP_SOURCE_BUILDS.md](MCP_SOURCE_BUILDS.md) for the authoritative
+13 source-owned MCP-to-Coolify UUID, Dockerfile, GitHub `main`, GHCR image
+publisher and release-evidence mapping. This is indexed source knowledge,
+not an assertion that a new image is deployed. The contract is checked by
+`scripts/test_mcp_build_contract.py` on PRs and trusted `main`.
+
+
 Host-side sync between the protected GitHub `main` branches and the RepoWise
 workspace volume. RepoWise's `index_behind` compares the index with its mounted
 checkout, so a stale checkout makes a stale index look healthy; the sync and the
@@ -15,6 +24,7 @@ freshness check below use the SHA fetched from GitHub instead.
 | `ops/repowise/repowise_mcp_stage_smoke.py` | `/opt/repowise-knowledge/mcp-stage-smoke.py` |
 | `ops/repowise/repowise_freshness_check.py` | `/opt/repowise-knowledge/repowise_freshness_check.py` |
 | `ops/repowise/repowise_unwritten.py` | `/opt/repowise-knowledge/unwritten.py` |
+| `ops/repowise/repowise_retire_orphan_flows.py` | `/opt/repowise-knowledge/repowise_retire_orphan_flows.py` |
 | `ops/repowise/repowise_refill_pages.sh` | `/opt/repowise-knowledge/refill-pages.sh` |
 | `ops/repowise/repowise_refill_all.sh` | `/opt/repowise-knowledge/refill-all.sh` |
 | `ops/systemd/repowise-github-sync.{service,timer}` | `/etc/systemd/system/` |
