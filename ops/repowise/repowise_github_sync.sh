@@ -24,6 +24,12 @@ BACKUP=$BASE/rollback/sync-$STAMP-$$
 DECISIONS_REL=.repowise/decisions.yaml
 DECISIONS_SAVE=$BACKUP/preserved-harness-decisions.yaml
 TEST_MCP=repowise-stage-smoke-$STAMP-$$
+# A deterministic name lets TERM/INT cleanup stop the Docker-daemon-owned
+# indexer even when systemd kills the attached docker CLI.
+INDEX_RUNNER=repowise-indexer-$STAMP-$$
+SYNC_SNAPSHOT_LAGGED=0
+SYNC_LATEST_PRODUCT_SHA=
+SYNC_LATEST_HARNESS_SHA=
 INDEX_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$MCP")
 
 PRODUCT_SHA=
@@ -193,7 +199,10 @@ restore_live_sources() {
 }
 
 run_indexer() {
-  docker run --rm --network none --memory=6g --memory-swap=7g --cpus=2 \
+  [[ "$INDEX_RUNNER" == repowise-indexer-"$STAMP"-"$$" ]] || fail "index-runner-identity-drift"
+  if docker inspect "$INDEX_RUNNER" >/dev/null 2>&1; then fail "index-runner-name-collision"; fi
+  docker run --rm --network none --name "$INDEX_RUNNER" --label "zari.stage.path=$STAGE" \
+    --memory=6g --memory-swap=7g --cpus=2 \
     --mount "type=bind,source=$STAGE,target=/workspace" \
     --workdir /workspace --entrypoint /usr/bin/env "$INDEX_IMAGE" \
     -i HOME=/tmp PATH="$IMAGE_PATH" REPOWISE_TELEMETRY_DISABLED=1 \
@@ -237,8 +246,22 @@ stop_consumers() {
 
 cleanup() {
   local rc=$?
-  trap - EXIT
+  local runner_stage=""
+  trap - EXIT TERM INT
   set +e
+  # docker run --rm only removes the container after its process exits. If
+  # systemd terminates the Docker CLI, its Docker-daemon-owned indexer can
+  # continue in the background unless we stop the exact scoped container.
+  if docker inspect "$INDEX_RUNNER" >/dev/null 2>&1; then
+    runner_stage=$(docker inspect "$INDEX_RUNNER" --format '{{index .Config.Labels "zari.stage.path"}}' 2>/dev/null)
+    if [[ "$runner_stage" == "$STAGE" ]]; then
+      docker rm -f "$INDEX_RUNNER" >/dev/null 2>&1 || rc=1
+      echo "SYNC_INDEX_RUNNER_CLEANED name=$INDEX_RUNNER"
+    else
+      echo "SYNC_CRITICAL refusing to stop indexer with foreign stage label" >&2
+      rc=1
+    fi
+  fi
   if [[ $TEST_CREATED == 1 ]]; then docker rm -f "$TEST_MCP" >/dev/null 2>&1; fi
   if [[ $PROMOTED == 1 && $VERIFIED != 1 ]]; then
     echo "SYNC_RECOVERY post-promotion verification failed; restoring backup=$BACKUP" >&2
@@ -265,6 +288,35 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+# A previously published index can be behind a fast-forwarded live Git checkout
+# after an interrupted promotion. Verify the index against its OWN recorded SHA,
+# never trust an advanced checkout as proof that the database was reindexed.
+read_indexed_baseline() {
+  local repo=$1 live_sha=$2 indexed
+  indexed=$(python3 - "$LIVE/$repo/.repowise/state.json" <<'STATEPY'
+import json, re, sys
+from pathlib import Path
+try:
+    value = json.loads(Path(sys.argv[1]).read_text())['last_sync_commit']
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(3)
+if not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{40}', value):
+    sys.exit(3)
+print(value)
+STATEPY
+  ) || fail "invalid-indexed-commit repo=$repo"
+  [[ $indexed =~ ^[0-9a-f]{40}$ ]] || fail "invalid-indexed-commit repo=$repo"
+  git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" merge-base --is-ancestor "$indexed" "$live_sha" ||
+    fail "indexed-commit-not-ancestor repo=$repo"
+  git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" diff --quiet ||
+    fail "dirty-live-source repo=$repo"
+  git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" diff --cached --quiet ||
+    fail "dirty-live-index repo=$repo"
+  printf '%s\n' "$indexed"
+}
 
 [[ -x $INDEX_TOOL && -x $MCP_SMOKE && -x $SEED_GATE ]] || fail "missing sync helper"
 fetch_main
@@ -273,7 +325,19 @@ fetch_main
 BASELINE_PRODUCT_SHA=$(git -c "safe.directory=$LIVE/product" -C "$LIVE/product" rev-parse HEAD)
 BASELINE_HARNESS_SHA=$(git -c "safe.directory=$LIVE/harness" -C "$LIVE/harness" rev-parse HEAD)
 [[ $BASELINE_PRODUCT_SHA =~ ^[0-9a-f]{40}$ && $BASELINE_HARNESS_SHA =~ ^[0-9a-f]{40}$ ]] || fail "invalid-live-baseline-sha"
-python3 "$INDEX_TOOL" check-live --product-sha "$BASELINE_PRODUCT_SHA" --harness-sha "$BASELINE_HARNESS_SHA" || fail "inconsistent-live-baseline"
+INDEXED_PRODUCT_SHA=$(read_indexed_baseline product "$BASELINE_PRODUCT_SHA")
+INDEXED_HARNESS_SHA=$(read_indexed_baseline harness "$BASELINE_HARNESS_SHA")
+# Existing check-live still verifies each SQLite index's repo identity and
+# indexed commit, FTS/namespace consistency, and workspace artifacts.
+if ! python3 "$INDEX_TOOL" check-live --product-sha "$INDEXED_PRODUCT_SHA" --harness-sha "$INDEXED_HARNESS_SHA"; then
+  # The workspace metadata may also lag a fully validated, fast-forwarded wiki
+  # index. Admit only a read-only, exact-SHA coherent seed; reindex in stage.
+  python3 "$INDEX_TOOL" check-recoverable-workspace --product-sha "$INDEXED_PRODUCT_SHA" --harness-sha "$INDEXED_HARNESS_SHA" ||
+    fail "inconsistent-live-baseline"
+fi
+if [[ $INDEXED_PRODUCT_SHA != "$BASELINE_PRODUCT_SHA" || $INDEXED_HARNESS_SHA != "$BASELINE_HARNESS_SHA" ]]; then
+  echo "SYNC_RECOVERABLE_SOURCE_DRIFT product_index=$INDEXED_PRODUCT_SHA product_git=$BASELINE_PRODUCT_SHA harness_index=$INDEXED_HARNESS_SHA harness_git=$BASELINE_HARNESS_SHA"
+fi
 INITIAL_PRODUCT_SHA=$PRODUCT_SHA
 INITIAL_HARNESS_SHA=$HARNESS_SHA
 check_live_worktrees
@@ -311,8 +375,26 @@ run_indexer repowise update --workspace --no-cost-tracking --no-agents --index-o
 run_indexer repowise update --workspace --no-cost-tracking --no-agents --index-only --progress json
 python3 "$INDEX_TOOL" shard --stage-root "$STAGE"
 python3 "$INDEX_TOOL" validate --root "$STAGE"
+# GitHub main is allowed to move FORWARD during a long staged index. Preserve
+# the fully validated initial snapshot, publish it as an explicitly lagged
+# knowledge index, and let the existing native timer catch up. A rewrite or
+# missing ancestry fails closed; do not substitute new refs for staged bytes.
 fetch_main
-[[ $PRODUCT_SHA == $INITIAL_PRODUCT_SHA && $HARNESS_SHA == $INITIAL_HARNESS_SHA ]] || fail "main-moved-during-stage"
+SYNC_LATEST_PRODUCT_SHA=$PRODUCT_SHA
+SYNC_LATEST_HARNESS_SHA=$HARNESS_SHA
+if [[ $PRODUCT_SHA != $INITIAL_PRODUCT_SHA || $HARNESS_SHA != $INITIAL_HARNESS_SHA ]]; then
+  for repo in product harness; do
+    initial=$INITIAL_PRODUCT_SHA
+    latest=$SYNC_LATEST_PRODUCT_SHA
+    [[ $repo == harness ]] && { initial=$INITIAL_HARNESS_SHA; latest=$SYNC_LATEST_HARNESS_SHA; }
+    git --git-dir="$MIRRORS/$repo.git" merge-base --is-ancestor "$initial" "$latest" ||
+      fail "main-non-fast-forward-during-stage repo=$repo"
+  done
+  SYNC_SNAPSHOT_LAGGED=1
+  echo "SYNC_MAIN_ADVANCED_STAGE_VALIDATED product=$INITIAL_PRODUCT_SHA harness=$INITIAL_HARNESS_SHA newest_product=$SYNC_LATEST_PRODUCT_SHA newest_harness=$SYNC_LATEST_HARNESS_SHA"
+fi
+PRODUCT_SHA=$INITIAL_PRODUCT_SHA
+HARNESS_SHA=$INITIAL_HARNESS_SHA
 check_live_worktrees
 
 export REPOWISE_API_KEY="$(docker inspect "$MCP" --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^REPOWISE_API_KEY=//p')"
@@ -474,7 +556,48 @@ for _ in $(seq 1 60); do
 done
 [[ $healthy == 1 ]] || fail "production-mcp-not-healthy"
 python3 "$INDEX_TOOL" check-live --product-sha "$PRODUCT_SHA" --harness-sha "$HARNESS_SHA"
-docker exec "$MCP" repowise status --workspace --format json 2>/dev/null | PRODUCT_SHA="$PRODUCT_SHA" HARNESS_SHA="$HARNESS_SHA" python3 -c 'import json,os,sys; d=json.load(sys.stdin); r={x["alias"]:x for x in d["repos"]}; expected={"product":os.environ["PRODUCT_SHA"],"harness":os.environ["HARNESS_SHA"]}; assert set(r)==set(expected); assert all(x.get("indexed") and not x.get("stale") and x.get("commits_behind")==0 and x.get("head")==expected[a] for a,x in r.items()); print("LIVE_STATUS_OK")'
+# BEGIN REPOWISE_INDEX_ONLY_STATUS_GATE
+# --index-only deliberately defers rendering changed file pages: Repowise may
+# report stale=true with zero commits behind. Never conflate deferred prose
+# with an out-of-date code index, invalid repository mapping or wrong SHA.
+status_json=$(docker exec "$MCP" repowise status --workspace --format json 2>/dev/null) || fail "live-status-command-failed"
+printf '%s\n' "$status_json" | PRODUCT_SHA="$PRODUCT_SHA" HARNESS_SHA="$HARNESS_SHA" LIVE="$LIVE" python3 -c '
+import json, os, sqlite3, sys
+from pathlib import Path
+
+data = json.load(sys.stdin)
+expected = {"product": os.environ["PRODUCT_SHA"], "harness": os.environ["HARNESS_SHA"]}
+rows = data.get("repos")
+assert isinstance(rows, list) and len(rows) == len(expected), "status-repository-count"
+by_alias = {r["alias"]: r for r in rows}
+assert set(by_alias) == set(expected), "status-repository-identity"
+for alias, sha in expected.items():
+    r = by_alias[alias]
+    assert r.get("indexed") is True, f"{alias}: index missing"
+    assert r.get("mapping_valid") is True, f"{alias}: mapping invalid"
+    assert r.get("head") == sha, f"{alias}: Git head mismatch"
+    assert type(r.get("commits_behind")) is int and r["commits_behind"] == 0, f"{alias}: Git commits behind"
+    assert type(r.get("stale")) is bool, f"{alias}: invalid stale status"
+    root = Path(os.environ["LIVE"]) / alias / ".repowise"
+    state = json.loads((root / "state.json").read_text())
+    assert state.get("last_sync_commit") == sha, f"{alias}: indexed state SHA mismatch"
+    if r["stale"]:
+        # Repowise status itself marks this status for stale file-scoped
+        # documentation. A zero-commit status with NO such pages is suspect.
+        db = sqlite3.connect("file:" + str(root / "wiki.db") + "?mode=ro", uri=True)
+        try:
+            count = db.execute(
+                "SELECT COUNT(*) FROM wiki_pages WHERE freshness_status IN (?,?,?) "
+                "AND page_type IN (?,?)",
+                ("stale", "expired", "needs_refresh", "file_page", "symbol_spotlight"),
+            ).fetchone()[0]
+        finally:
+            db.close()
+        assert count > 0, f"{alias}: stale without deferred file documentation"
+        print(f"SYNC_STRUCTURAL_DOCS_DEFERRED repo={alias} pages={count}")
+print("LIVE_STATUS_INDEX_ONLY_OK")
+'
+# END REPOWISE_INDEX_ONLY_STATUS_GATE
 docker exec "$MCP" python3 - < "$MCP_SMOKE"
 
 # Rebuild vectors with the real embedder: the staged indexer runs without
@@ -514,4 +637,7 @@ PY
 rm -rf --one-file-system -- "$STAGE"
 [[ ! -e "$STAGE" ]] || fail "stage-cleanup-incomplete"
 echo "SYNC_STAGE_PRUNED verified=1 rollback=$BACKUP"
+if [[ ${SYNC_SNAPSHOT_LAGGED:-0} == 1 ]]; then
+  echo "SYNC_SNAPSHOT_LAGGED published_product=$PRODUCT_SHA published_harness=$HARNESS_SHA latest_product=$SYNC_LATEST_PRODUCT_SHA latest_harness=$SYNC_LATEST_HARNESS_SHA; native timer will retry"
+fi
 echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA backup=$BACKUP"
