@@ -1,11 +1,12 @@
 # Native Hermes Docker credential forwarding (ZARI-213)
 
-Source-of-truth for the two **supported** Hermes role profile configurations. These files are non-secret declarations. No upstream Multica, Hermes or Coolify source is modified.
+Source-of-truth for the three **supported** Hermes role profile configurations. These files are non-secret declarations. No upstream Multica, Hermes or Coolify source is modified.
 
 ## Scope and acceptance
 - Harness Engineer: `ops/harness/runtime/hermes-profiles/harness-engineer.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/harness-engineer/profiles/harness-engineer/config.yaml`
 - Engineer: `ops/harness/runtime/hermes-profiles/engineer.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/engineer/profiles/engineer/config.yaml`
-- `docker_forward_env` is explicit; it forwards the native Multica task identity plus `GH_TOKEN` obtained from the agent's own scoped environment. The YAML has no token values.
+- UI QA: `ops/harness/runtime/hermes-profiles/ui-qa.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/ui-qa/profiles/ui-qa/config.yaml`
+- `docker_forward_env` is role-specific and explicit. Harness Engineer and Engineer forward native task identity plus `GH_TOKEN` from their own scoped environments; UI QA forwards only `MULTICA_AGENT_ID`, `MULTICA_TASK_ID`, `MULTICA_TOKEN`, and `MULTICA_WORKSPACE_ID` (never `GH_TOKEN`). The YAML has no token values.
 - `docker_env` uses only the static Multica CLI path and public HTTPS API URL. Keep `docker_volumes: []`, ephemeral task containers, pinned image, and rootless host Docker.
 - Existing GitHub App installation roles are limited to their **one** respective repository. A role token must be current and never shared with the other role.
 - Real per-agent canaries must prove native MAT issue read, GitHub App token authentication, foreign-repository credential denial, native feature-branch push/PR, CI and exact running Coolify revision. Merely having these YAML files is NOT acceptance.
