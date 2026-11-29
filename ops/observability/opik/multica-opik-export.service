@@ -1,6 +1,6 @@
 [Unit]
 Description=Metadata-only Multica lifecycle events to existing self-hosted Opik
-After=network-online.target docker.service multica-zar-daemon.service
+After=network-online.target docker.service
 Wants=network-online.target
 [Service]
 Type=oneshot
