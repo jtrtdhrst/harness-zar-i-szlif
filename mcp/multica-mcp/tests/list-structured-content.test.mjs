@@ -28,7 +28,7 @@ const helpText = {
 const source = [
   '#!/usr/bin/env node',
   'const args = process.argv.slice(2);',
-  "if (args[0] === '--version') { console.log('multica 0.8.1 (commit b1ea927de, built test)'); process.exit(0); }",
+  "if (args[0] === '--version') { console.log('multica 0.13.0 (commit: 35b54a374, built test)'); process.exit(0); }",
   "const wantHelp = args.at(-1) === '--help';",
   "const path = args.filter((x) => x !== '--server-url' && x !== '--workspace-id' && x !== 'https://multica.zariszlif.pl' && !/^[0-9a-f-]{36}$/i.test(x) && !x.startsWith('--'));",
   `const HELP = ${JSON.stringify(helpText)};`,

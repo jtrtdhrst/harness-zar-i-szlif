@@ -63,6 +63,26 @@ jobs:
           if printf '%s\n' "$changed" | grep -Eq '^(mcp/multica-mcp/|\.github/workflows/owned-runtime-images-ghcr\.yml$)'; then
             echo "multica=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Set up Node.js 24 for Multica MCP adapter
+        if: steps.impacted.outputs.multica == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the checksum-pinned Multica v0.13.0 CLI
+        if: steps.impacted.outputs.multica == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/multica-v0.13.0"
+          archive="$RUNNER_TEMP/multica-v0.13.0/multica-cli-linux-amd64.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/multica-ai/multica/releases/download/v0.13.0/multica-cli-0.13.0-linux-amd64.tar.gz \
+            --output "$archive"
+          echo '82b2b92891f4b51344facfa9f917f067a926453315c6bb87d1f02294635fc4ec  '"$archive" | sha256sum --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP/multica-v0.13.0"
+          cli="$RUNNER_TEMP/multica-v0.13.0/multica"
+          "$cli" --version 2>&1 | grep -E 'multica v?0\.13\.0 \(commit: 35b54a374'
+          echo "MULTICA_CLI=$cli" >> "$GITHUB_ENV"
       - name: Build actual patched Hermes runtime from its own folder
         if: steps.impacted.outputs.hermes == 'true'
         run: |
