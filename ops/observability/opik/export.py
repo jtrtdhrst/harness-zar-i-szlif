@@ -7,7 +7,7 @@ import argparse,datetime,json,re,subprocess,sys,urllib.error,urllib.parse,urllib
 from pathlib import Path
 from value_metrics import price_usage, objective_scores
 from execution_hygiene import pairing_metrics, native_items, elapsed, scores as tool_flow_scores
-CLI='/opt/experiments/multica-poc/bin/multica'
+CLI='/usr/local/bin/multica'
 BASE='http://127.0.0.1:5173/api/v1/private'
 WORKSPACES={
  'test':dict(user='multica-poc',profile=None,workspace_id='f45460f5-76a8-4c2f-b3eb-5d025a8f8726',project='multica-brutal-e2e'),
@@ -64,6 +64,7 @@ def run_payload(run,issue,workspace):
   if run.get('status') not in FINAL or not run.get('completed_at'):return None
   if run.get('workspace_id')!=workspace['workspace_id'] or issue.get('workspace_id')!=workspace['workspace_id']:raise RuntimeError('cross_workspace_run_rejected')
   run_id=safe_uuid(run['id']);issue_id=safe_uuid(issue['id']);agent_id=safe_uuid(run['agent_id'])
+  project_id=safe_uuid(issue['project_id']) if issue.get('project_id') else None
   runtime_id=safe_uuid(run['runtime_id']) if run.get('runtime_id') else None
   identifier=issue.get('identifier','')
   if not SAFE_ID.fullmatch(identifier):raise RuntimeError('invalid_issue_identifier')
@@ -84,7 +85,7 @@ def run_payload(run,issue,workspace):
   candidate=result.get('session_id') if isinstance(result,dict) else None
   sdk_thread_id=candidate if isinstance(candidate,str) and SAFE_SESSION.fullmatch(candidate) else None
   meta=dict(origin='multica',source='official_cli',payload_exported=False,source_workspace_id=workspace['workspace_id'],
-     source_issue_id=issue_id,source_run_id=run_id,agent_id=agent_id,runtime_id=runtime_id,
+     source_issue_id=issue_id,source_run_id=run_id,source_project_id=project_id,agent_id=agent_id,runtime_id=runtime_id,
      run_status=status,attempt=attempt if type(attempt)==int else None,
      usage_token_counts=usage)
   for key,first,last in (
@@ -100,9 +101,9 @@ def run_payload(run,issue,workspace):
     meta['sdk_thread_id']=sdk_thread_id
     meta['hermes_thread_lookup']=sdk_thread_id
   return dict(id=run_id,name='multica.issue_run.'+identifier,project_name=workspace['project'],start_time=created,
-              end_time=completed,thread_id=issue_id,tags=['multica','lifecycle','metadata-only'],
+              end_time=completed,thread_id=issue_id,tags=['multica','lifecycle','metadata-only','multica-project:'+(project_id or 'unassigned')],
               environment='production' if workspace['project']=='multica-zar-i-szlif' else 'isolated-e2e',
-              input={'issue_identifier':identifier,'run_id':run_id},
+              input={'issue_identifier':identifier,'run_id':run_id,'project_id':project_id},
               output={'status':status},metadata=meta)
 def sync_objective_scores(item,record,proj):
   if record.get('project_id')!=proj:
@@ -156,7 +157,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
              '--updated-until',now.isoformat().replace('+00:00','Z')]
   for page in range(6):
     d=cli(workspace,'issue','list','--limit','100','--offset',str(page*100),
-          *filters,'--fields','id,identifier,workspace_id,status')
+          *filters,'--fields','id,identifier,workspace_id,status,project_id')
     for issue in d.get('issues',[]):
       if issue.get('workspace_id')!=workspace['workspace_id']:raise RuntimeError('cross_workspace_issue_rejected')
       for run in native_items(cli(workspace,'issue','runs',issue['id'])):
@@ -164,6 +165,23 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
         if item:collected.append(item)
     if not d.get('has_more'):break
   collected.sort(key=lambda x:x['start_time'],reverse=True)
+  # Derive display labels from the authenticated native Multica project catalog.
+  # Fail closed on foreign or inaccessible projects: never misattribute telemetry.
+  if collected:
+    catalog={}
+    for project in native_items(cli(workspace,'project','list')):
+      if project.get('workspace_id')!=workspace['workspace_id']:
+        raise RuntimeError('cross_workspace_project_rejected')
+      pid=safe_uuid(project['id'])
+      title=project.get('title')
+      if not isinstance(title,str) or not 1<=len(title)<=160:
+        raise RuntimeError('invalid_project_title')
+      catalog[pid]=title
+    for item in collected:
+      pid=item['metadata']['source_project_id']
+      if pid is not None and pid not in catalog:
+        raise RuntimeError('source_project_not_visible')
+      item['metadata']['source_project_name']=catalog.get(pid) if pid else None
   if offset is None:
     # Timer-driven invocations advance the bounded window every minute.
     slot=int(datetime.datetime.now(datetime.timezone.utc).timestamp()//60)
