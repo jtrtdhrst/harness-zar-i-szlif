@@ -313,11 +313,12 @@ export function createHttpApp(config: HttpServerConfig): {
   }
   const machineHandler: McpHttpHandler | undefined = config.machinePrincipals?.length
     ? createMcpHandler(
-        () => new CoolifyMcpServer(config.instances ?? config.coolify, {
-          readonly: true,
-          requireElicitation: true,
-          auditByDefault: true,
-        }),
+        () =>
+          new CoolifyMcpServer(config.instances ?? config.coolify, {
+            readonly: true,
+            requireElicitation: true,
+            auditByDefault: true,
+          }),
         { onerror: (error) => console.error('machine MCP handler:', error.message) },
       )
     : undefined;
@@ -509,7 +510,11 @@ export function createHttpApp(config: HttpServerConfig): {
       );
       if (machineId !== null && machineHandler) {
         return machineHandler.fetch(request, {
-          authInfo: { token: 'machine-principal', clientId: `machine:${machineId}`, scopes: ['coolify:read'] },
+          authInfo: {
+            token: 'machine-principal',
+            clientId: `machine:${machineId}`,
+            scopes: ['coolify:read'],
+          },
         });
       }
 
