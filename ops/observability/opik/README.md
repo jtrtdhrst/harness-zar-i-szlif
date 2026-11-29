@@ -1,5 +1,14 @@
 # Multica ↔ Opik: verified telemetry and operator source
 
+## Current 2026-11-29 production evidence and release gap
+
+- The old `/opt/experiments/multica-poc/bin/multica` executable is gone. The authenticated native CLI is `/usr/local/bin/multica`; the `multica-zar` Unix user with `zar-prod` profile can read the real workspace and six native projects.
+- Each lifecycle trace is sourced from a native terminal run (idempotent ID = native run UUID) and carries `source_workspace_id`, `source_project_id`, `source_project_name`, `source_issue_id`, `source_run_id`, `agent_id`, `runtime_id`, `attempt`, usage and measured timing. `multica-project:<UUID>` tags and `metadata.source_project_id` give native Opik per-project filtering, without fragmenting the separate Hermes SDK span tree. `sdk_thread_id` is emitted only when verified in native result.
+- Same verified PR source, executed from an isolated temporary directory without modifying any running application, completed a real bounded production export: `DRY_RUN zar eligible 1286 planned_max 1`, then `EXPORT zar eligible 1286 created 1`. Real trace `01a228e8-1ac5-798c-8656-e592f48ec93c` (ZARI-355, CHO, Harness, cancelled) was read back and exactly filtered by project, issue and agent. Unknown token usage remains unavailable, not zero-billed. Six segmentation/privacy tests and other existing offline regressions PASS; PR CI for the updated head must be independently checked.
+- VPS currently has **no** `multica-opik-export.service` or `multica-opik-export.timer` installed (observed November 29). Historical success on November 19 is NOT current scheduling proof. The existing bounded exporter timer source is now tracked in this PR, but requires normal independently authorized main promotion and systemd installation before continuous telemetry is claimed.
+- Deployment from a reviewed, merged **exact main SHA**: install `export.py`, `value_metrics.py`, `execution_hygiene.py` and the existing service/timer unit from that SHA into their declared paths, retain safe ownership and rollback copies, run `systemctl daemon-reload`, `systemctl enable --now multica-opik-export.timer` and one bounded `systemctl start multica-opik-export.service` run. Verify `systemctl status`, journal, subsequent timer execution, per-project Opik filters, real native session links, and rollback readiness. Do not install directly from this unreviewed PR branch or bypass production/release permissions.
+- ZARI-213 isolation scope is DONE with security_hold=false as of November 29; service-specific identity, protected PR review, main CI and release approval remain separate.
+
 Production target: Żar i Szlif VPS, `/opt/operations/multica-opik/`. Source tracked here; authenticated Multica CLI exports only metadata. No prompt, tool argument, tool output, secret or credential is exported.
 
 ## Code and operational behavior
