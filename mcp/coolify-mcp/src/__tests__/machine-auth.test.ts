@@ -76,7 +76,14 @@ describe('non-interactive machine principal isolation', () => {
       ),
     });
     let id = 1;
-    async function call(bearer: string | null, method: string, params: unknown) {
+    async function call(
+      bearer: string | null,
+      method: string,
+      params: unknown,
+    ): Promise<{
+      status: number;
+      json: { result?: { tools?: Array<{ name: string }>; isError?: boolean }; error?: unknown };
+    }> {
       const headers: Record<string, string> = {
         accept: 'application/json, text/event-stream',
         'content-type': 'application/json',
@@ -96,7 +103,7 @@ describe('non-interactive machine principal isolation', () => {
     try {
       const listed = await call(coo, 'tools/list', {});
       expect(listed.status).toBe(200);
-      const names = (listed.json.result.tools as Array<{ name: string }>).map((x) => x.name);
+      const names = (listed.json.result?.tools ?? []).map((x) => x.name);
       expect(names).toContain('get_version');
       expect(names).toContain('list_servers');
       expect(names).not.toContain('deploy_application');
@@ -104,7 +111,7 @@ describe('non-interactive machine principal isolation', () => {
 
       const version = await call(coo, 'tools/call', { name: 'get_mcp_version', arguments: {} });
       expect(version.status).toBe(200);
-      expect(version.json.result.isError).not.toBe(true);
+      expect(version.json.result?.isError).not.toBe(true);
       expect(JSON.stringify(version.json.result)).toContain('3.10.1');
 
       const write = await call(coo, 'tools/call', {
