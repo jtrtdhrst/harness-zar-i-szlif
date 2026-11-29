@@ -17,6 +17,7 @@ import {
 import { CoolifyMcpServer } from './mcp-server.js';
 import { OAuthProvider, OAuthErrorResponse, isClientIdUrl } from './oauth.js';
 import { createCfAccessVerifier, type CfAccessConfig } from './cf-access.js';
+import { verifyMachinePrincipal, type MachinePrincipal } from './machine-auth.js';
 import type { CoolifyConfig } from '../types/coolify.js';
 import type { InstanceRegistry } from './instances.js';
 
@@ -38,6 +39,8 @@ export interface HttpServerConfig {
    * `Cf-Access-Jwt-Assertion` and the legacy local bearer tokens are refused.
    */
   cfAccess?: CfAccessConfig;
+  /** Optional distinct bearer identities; authenticated machines are always read-only. */
+  machinePrincipals?: MachinePrincipal[];
   /**
    * MCP_CLIENT_IP_HEADER: explicitly trusted proxy header (e.g. cf-connecting-ip).
    * Use only when ingress overwrites this header and blocks direct origin access.
@@ -305,6 +308,19 @@ export function createHttpApp(config: HttpServerConfig): {
     resourceMetadataUrl: `${publicUrl}/.well-known/oauth-protected-resource`,
   });
   const verifyCfAccess = config.cfAccess ? createCfAccessVerifier(config.cfAccess) : undefined;
+  if (config.cfAccess && config.machinePrincipals?.length) {
+    throw new Error('Machine principals cannot be enabled with Cloudflare Access managed OAuth');
+  }
+  const machineHandler: McpHttpHandler | undefined = config.machinePrincipals?.length
+    ? createMcpHandler(
+        () => new CoolifyMcpServer(config.instances ?? config.coolify, {
+          readonly: true,
+          requireElicitation: true,
+          auditByDefault: true,
+        }),
+        { onerror: (error) => console.error('machine MCP handler:', error.message) },
+      )
+    : undefined;
 
   const mcpHandler: McpHttpHandler = createMcpHandler(
     () =>
@@ -482,6 +498,18 @@ export function createHttpApp(config: HttpServerConfig): {
             clientId: identity.email ?? identity.subject,
             scopes: ['coolify'],
           },
+        });
+      }
+
+      // Service principals are separate read-only identities, not delegated
+      // Coolify API credentials or browser OAuth grants. Human OAuth stays intact.
+      const machineId = verifyMachinePrincipal(
+        request.headers.get('authorization'),
+        config.machinePrincipals ?? [],
+      );
+      if (machineId !== null && machineHandler) {
+        return machineHandler.fetch(request, {
+          authInfo: { token: 'machine-principal', clientId: `machine:${machineId}`, scopes: ['coolify:read'] },
         });
       }
 
