@@ -568,19 +568,19 @@ from pathlib import Path
 data = json.load(sys.stdin)
 expected = {"product": os.environ["PRODUCT_SHA"], "harness": os.environ["HARNESS_SHA"]}
 rows = data.get("repos")
-assert isinstance(rows, list) and len(rows) == len(expected), "status-repository-count"
+if not (isinstance(rows, list) and len(rows) == len(expected)): raise SystemExit("status-repository-count")
 by_alias = {r["alias"]: r for r in rows}
-assert set(by_alias) == set(expected), "status-repository-identity"
+if not (set(by_alias) == set(expected)): raise SystemExit("status-repository-identity")
 for alias, sha in expected.items():
     r = by_alias[alias]
-    assert r.get("indexed") is True, f"{alias}: index missing"
-    assert r.get("mapping_valid") is True, f"{alias}: mapping invalid"
-    assert r.get("head") == sha, f"{alias}: Git head mismatch"
-    assert type(r.get("commits_behind")) is int and r["commits_behind"] == 0, f"{alias}: Git commits behind"
-    assert type(r.get("stale")) is bool, f"{alias}: invalid stale status"
+    if not (r.get("indexed") is True): raise SystemExit(f"{alias}: index missing")
+    if not (r.get("mapping_valid") is True): raise SystemExit(f"{alias}: mapping invalid")
+    if not (r.get("head") == sha): raise SystemExit(f"{alias}: Git head mismatch")
+    if not (type(r.get("commits_behind")) is int and r["commits_behind"] == 0): raise SystemExit(f"{alias}: Git commits behind")
+    if not (type(r.get("stale")) is bool): raise SystemExit(f"{alias}: invalid stale status")
     root = Path(os.environ["LIVE"]) / alias / ".repowise"
     state = json.loads((root / "state.json").read_text())
-    assert state.get("last_sync_commit") == sha, f"{alias}: indexed state SHA mismatch"
+    if not (state.get("last_sync_commit") == sha): raise SystemExit(f"{alias}: indexed state SHA mismatch")
     if r["stale"]:
         # Repowise status itself marks this status for stale file-scoped
         # documentation. A zero-commit status with NO such pages is suspect.
@@ -593,7 +593,7 @@ for alias, sha in expected.items():
             ).fetchone()[0]
         finally:
             db.close()
-        assert count > 0, f"{alias}: stale without deferred file documentation"
+        if not (count > 0): raise SystemExit(f"{alias}: stale without deferred file documentation")
         print(f"SYNC_STRUCTURAL_DOCS_DEFERRED repo={alias} pages={count}")
 print("LIVE_STATUS_INDEX_ONLY_OK")
 '
@@ -609,7 +609,7 @@ for repo in harness product; do
   timeout 120 docker exec "$MCP" sh -lc "cd /workspace/$repo && repowise doctor --repair" >/dev/null 2>&1 \
     || echo "SYNC_DOCTOR_EXIT_NONZERO repo=$repo; verifying stores independently" >&2
   doctor_json=$(timeout 120 docker exec "$MCP" sh -lc "cd /workspace/$repo && repowise doctor --format json" 2>/dev/null) || :
-  printf '%s\n' "$doctor_json" | python3 -c 'import json,sys; s=sys.stdin.read(); d=json.loads(s[s.index("{"):]); c={x["id"]:x["ok"] for x in d["checks"]}; assert c.get("vector-store-sync") and c.get("fts-index-sync"); print("SYNC_STORE_OK")' \
+  printf '%s\n' "$doctor_json" | python3 -c 'import json,sys; s=sys.stdin.read(); d=json.loads(s[s.index("{"):]); c={x["id"]:x["ok"] for x in d["checks"]}; (c.get("vector-store-sync") and c.get("fts-index-sync")) or sys.exit(13); print("SYNC_STORE_OK")' \
     || fail "sync-store-reconciliation-failed repo=$repo"
 done
 

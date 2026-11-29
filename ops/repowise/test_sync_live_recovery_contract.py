@@ -337,5 +337,23 @@ class RepoWiseIndexOnlyStatusGate(unittest.TestCase):
         self.status["repos"][0]["stale"] = "false"
         self.assertNotEqual(self.execute_gate().returncode, 0)
 
+
+    def test_python_optimized_env_remains_fail_closed(self):
+        self.env["PYTHONOPTIMIZE"] = "1"
+        accepted = self.execute_gate()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for field, invalid in (("indexed", False), ("mapping_valid", False),
+                               ("head", "0" * 40), ("commits_behind", 1),
+                               ("stale", "not-a-bool")):
+            row = self.status["repos"][0]
+            original = row[field]
+            row[field] = invalid
+            result = self.execute_gate()
+            self.assertNotEqual(result.returncode, 0, (field, result.stdout))
+            self.assertNotIn("LIVE_STATUS_INDEX_ONLY_OK", result.stdout)
+            row[field] = original
+        self.status["repos"][0]["alias"] = "unauthorized"
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
 if __name__ == "__main__":
     unittest.main()
