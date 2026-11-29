@@ -22,17 +22,15 @@ def verify_assertion(value, key_provider, issuer, audience, allowed_service_clie
             value, key, algorithms=["RS256"], issuer=issuer, audience=audience,
             leeway=15, options={"require": ["exp", "iss", "aud", "sub", "iat"]},
         )
-        # A signed Cloudflare service-token JWT is not a human identity.
-        # Admit only one explicitly configured client ID; default is deny.
+        # Access service JWTs identify the Client ID with signed common_name.
+        # service_token_id is not a required JWT claim (and is not the Client ID).
+        # Never mistake machine identity for the human email authorization path.
         if "service_token_id" in claims or "common_name" in claims:
-            service_id = claims.get("service_token_id")
             common_name = claims.get("common_name")
             return bool(
                 isinstance(allowed_service_client_id, str)
                 and 8 <= len(allowed_service_client_id) <= 256
-                and isinstance(service_id, str)
                 and isinstance(common_name, str)
-                and hmac.compare_digest(service_id, allowed_service_client_id)
                 and hmac.compare_digest(common_name, allowed_service_client_id)
                 and claims.get("sub") == ""
                 and claims.get("email") in (None, "")

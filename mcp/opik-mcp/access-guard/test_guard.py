@@ -52,8 +52,7 @@ class TestJwtGuard(unittest.TestCase):
         claims = {
             "iss": self.issuer, "aud": [self.aud], "iat": now,
             "exp": now + timedelta(minutes=5),
-            "sub": "", "service_token_id": client_id,
-            "common_name": client_id,
+            "sub": "", "common_name": client_id,
         }
         claims.update(changes)
         return jwt.encode(claims, self.key, algorithm="RS256")
@@ -67,13 +66,18 @@ class TestJwtGuard(unittest.TestCase):
         self.assertTrue(verify_assertion(self.machine_token(), self.pub, self.issuer, self.aud, expected))
         self.assertTrue(verify_assertion(self.token(), self.pub, self.issuer, self.aud, expected))
 
-    def test_service_identity_must_match_both_signed_claims(self):
+    def test_service_identity_requires_signed_common_name_and_no_human_identity(self):
         expected = "machine-test-123.access"
+        # Official Access service JWT identifies Client ID via common_name;
+        # service_token_id is not a mandatory signed claim.
+        self.assertTrue(verify_assertion(self.machine_token(), self.pub, self.issuer, self.aud, expected))
+        self.assertTrue(verify_assertion(
+            self.machine_token(service_token_id="optional-token-record-uuid"),
+            self.pub, self.issuer, self.aud, expected))
         for kwargs in (
-            {"service_token_id": "other-client.access"},
             {"common_name": "other-client.access"},
-            {"service_token_id": None},
             {"common_name": None},
+            {"common_name": 123},
             {"sub": "human-user"},
             {"email": "human@example.test"},
             {"email": True},
@@ -82,7 +86,8 @@ class TestJwtGuard(unittest.TestCase):
                 self.assertFalse(verify_assertion(
                     self.machine_token(**kwargs), self.pub, self.issuer, self.aud, expected
                 ))
-        self.assertFalse(verify_assertion(self.machine_token(), self.pub, self.issuer, self.aud, "other-client.access"))
+        self.assertFalse(verify_assertion(
+            self.machine_token(), self.pub, self.issuer, self.aud, "other-client.access"))
 
     def test_service_jwt_signed_claims_remain_mandatory(self):
         expected = "machine-test-123.access"
