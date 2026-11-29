@@ -1,4 +1,8 @@
 import unittest
+import os
+import subprocess
+import sys
+from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 import jwt
@@ -96,6 +100,33 @@ class TestJwtGuard(unittest.TestCase):
         forged_claims = jwt.decode(self.machine_token(), options={"verify_signature": False})
         forged = jwt.encode(forged_claims, other_key, algorithm="RS256")
         self.assertFalse(verify_assertion(forged, self.pub, self.issuer, self.aud, expected))
+
+
+class TestGuardStartupFailClosed(unittest.TestCase):
+    def test_invalid_access_configuration_denied_even_with_optimized_python(self):
+        # -O removes assert statements; startup validation must not depend on them.
+        code = (
+            "import guard\n"
+            "guard.ThreadingHTTPServer = lambda *_a, **_k: "
+            "(_ for _ in ()).throw(RuntimeError('UNEXPECTED_SERVER_BIND'))\n"
+            "guard.main()\n"
+        )
+        scenarios = (
+            ("http://fake.cloudflareaccess.com", "aud-value-at-least-20-chars", "invalid_cloudflare_access_issuer"),
+            ("https://valid.cloudflareaccess.com", "short", "invalid_cloudflare_access_audience"),
+        )
+        for issuer, aud, expected in scenarios:
+            with self.subTest(expected=expected):
+                env = os.environ.copy()
+                env.update({"CF_ACCESS_ISSUER": issuer, "CF_ACCESS_AUD": aud})
+                result = subprocess.run(
+                    [sys.executable, "-O", "-c", code], env=env,
+                    cwd=Path(__file__).resolve().parent,
+                    capture_output=True, text=True, timeout=8,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                self.assertNotIn("UNEXPECTED_SERVER_BIND", result.stderr)
 
 
 if __name__ == "__main__":

@@ -76,8 +76,10 @@ class GuardHandler(BaseHTTPRequestHandler):
 def main():
     issuer = os.environ["CF_ACCESS_ISSUER"].rstrip("/")
     audience = os.environ["CF_ACCESS_AUD"]
-    assert issuer.startswith("https://") and issuer.endswith(".cloudflareaccess.com")
-    assert len(audience) >= 20
+    if not (issuer.startswith("https://") and issuer.endswith(".cloudflareaccess.com")):
+        raise SystemExit("invalid_cloudflare_access_issuer")
+    if len(audience) < 20:
+        raise SystemExit("invalid_cloudflare_access_audience")
     jwks_url = issuer + "/cdn-cgi/access/certs"
     server = ThreadingHTTPServer(("0.0.0.0", 8088), GuardHandler)
     server.issuer = issuer
