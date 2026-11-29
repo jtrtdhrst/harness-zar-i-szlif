@@ -53,6 +53,87 @@ class SegmentationTest(unittest.TestCase):
                          {"multica_admission_failure_detected": 0.0,
                           "multica_session_reconcile_required": 1.0})
 
+    def sdk_fixture(self):
+        issue, run = source_data()
+        session = "local-" + "a" * 64
+        run["result"] = {"session_id": session}
+        item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+        item["metadata"]["source_project_name"] = LABEL
+        sdk_id = "01a228e3-4a0c-7084-8395-7fcc2c78577d"
+        record = {"id": sdk_id, "project_id": OPIK_ID, "thread_id": session,
+                  "source": "sdk", "name": "agent",
+                  "metadata": {"integration": "hermes-otel-plugin",
+                               "provider": "openai"}}
+        return item, record
+
+    def test_exact_session_joins_sdk_root_preserving_provider_metadata(self):
+        item, record = self.sdk_fixture()
+        state = {}
+        calls = []
+        def api(method, path, body=None):
+            calls.append((method, path))
+            if method == "GET" and path.startswith("/traces?"):
+                from urllib.parse import parse_qs
+                from urllib.parse import urlsplit
+                query = parse_qs(urlsplit(path).query)
+                self.assertEqual(query["project_id"], [OPIK_ID])
+                f = json.loads(query["filters"][0])
+                self.assertEqual(f, [{"field": "thread_id", "type": "string",
+                                      "operator": "=", "value": record["thread_id"]}])
+                return 200, {"total": 1, "content": [record]}
+            if method == "PATCH" and path == "/traces/" + record["id"]:
+                state.update(body["metadata"])
+                self.assertEqual(body["project_id"], OPIK_ID)
+                return 204, {}
+            if method == "GET" and path == "/traces/" + record["id"]:
+                return 200, dict(record, metadata=state)
+            raise AssertionError((method, path))
+        with patch.object(export, "api", side_effect=api):
+            result = export.correlate_sdk_traces(item, OPIK_ID)
+        self.assertEqual(result, {"sdk_join_state": "matched",
+                                  "sdk_joined_trace_count": 1})
+        self.assertEqual(state["provider"], "openai")
+        self.assertEqual(state["source_project_id"], PROJECT_ID)
+        self.assertEqual(state["source_project_name"], LABEL)
+        self.assertEqual(state["source_run_id"], RUN_ID)
+        self.assertTrue(state["multica_correlated"])
+        self.assertEqual(len([x for x in calls if x[0] == "PATCH"]), 1)
+
+    def test_sdk_session_idempotence_and_conflict_rejection(self):
+        item, record = self.sdk_fixture()
+        def api(method, path, body=None):
+            if method == "GET" and path.startswith("/traces?"):
+                return 200, {"total": 1, "content": [record]}
+            raise AssertionError("unexpected SDK trace rewrite")
+        record["metadata"].update({k:item["metadata"].get(k) for k in (
+            "source_workspace_id","source_project_id","source_project_name",
+            "source_issue_id","source_run_id","agent_id","runtime_id")})
+        record["metadata"]["multica_correlated"] = True
+        with patch.object(export, "api", side_effect=api):
+            self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID)["sdk_joined_trace_count"], 1)
+        record["metadata"]["source_project_id"] = "08fa8790-fa5e-49a0-a1d2-a8a0e4b71a69"
+        with patch.object(export, "api", side_effect=api):
+            with self.assertRaisesRegex(RuntimeError, "opik_sdk_attribution_conflict"):
+                export.correlate_sdk_traces(item, OPIK_ID)
+
+    def test_sdk_ambiguous_and_foreign_trace_fail_closed(self):
+        item, record = self.sdk_fixture()
+        with patch.object(export, "api", return_value=(200, {"total": 51, "content": []})):
+            with self.assertRaisesRegex(RuntimeError, "ambiguous_or_truncated"):
+                export.correlate_sdk_traces(item, OPIK_ID)
+        record["project_id"] = "01a1c0bd-7a0e-7522-9801-eb08a68b2c9a"
+        with patch.object(export, "api", return_value=(200, {"total": 1, "content": [record]})):
+            with self.assertRaisesRegex(RuntimeError, "filter_identity_mismatch"):
+                export.correlate_sdk_traces(item, OPIK_ID)
+
+    def test_non_hermes_same_session_is_not_attributed(self):
+        item, record = self.sdk_fixture()
+        record["metadata"]["integration"] = "different-integration"
+        with patch.object(export, "api", return_value=(200, {"total": 1, "content": [record]})):
+            result = export.correlate_sdk_traces(item, OPIK_ID)
+        self.assertEqual(result, {"sdk_join_state": "pending",
+                                  "sdk_joined_trace_count": 0})
+
     def test_unassigned_issue_has_explicit_segment(self):
         issue, run = source_data()
         issue["project_id"] = None
