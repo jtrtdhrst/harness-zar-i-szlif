@@ -17,6 +17,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("hermes-gateway-image.yml", "validate-hermes-gateway-image"),
     ("hermes-paperclip-adapter-overlay.yml", "validate-and-publish"),
     ("opik-mcp-access-guard.yml", "jwt-regression"),
+    ("opik-mcp-access-guard.yml", "backend-health-smoke"),
     ("paperclip-core-review-recovery.yml", "validate"),
     ("mcp-images-ghcr.yml", "build-and-push"),
     ("coolify-mcp-ci.yml", "verify"),
@@ -192,6 +193,44 @@ def compliant(workflow_name, job):
         return (all(term in job for term in required)
                 and len(actual_builds) == 2
                 and set(actual_builds) == expected_builds)
+    if workflow_name == "opik-mcp-access-guard.yml":
+        # This exception covers two reviewed Opik MCP-only PR Docker checks.
+        # It MUST NOT authorize arbitrary Docker builds or release privileges.
+        forbidden = (
+            "self-hosted", "secrets.", "packages: write", "id-token: write",
+            "attestations: write", "/var/run/docker.sock", "/api/v1/deploy",
+            "docker push ", "coolify deploy", "--privileged", "--network host",
+            "curl -x post", "curl -x patch", "docker/build-push-action@",
+        )
+        if any(token in job.lower() for token in forbidden):
+            return False
+        if "opik-mcp-health:pr" in job:
+            required = (
+                "    runs-on: ubuntu-latest",
+                "    timeout-minutes: 30",
+                "persist-credentials: false",
+                "docker build --pull",
+                "-f mcp/opik-mcp/backend/Dockerfile",
+                "-t opik-mcp-health:pr mcp/opik-mcp",
+                'test "$(docker image inspect opik-mcp-health:pr',
+                "docker run -d --network none --read-only",
+                "-e OPIK_MCP_TRANSPORT=http",
+                "docker exec \"$cid\" curl --fail",
+                "http://127.0.0.1:8080/health",
+            )
+            return (all(token in job for token in required)
+                    and job.count("docker build --pull") == 1)
+        if "opik-access-guard:test" in job:
+            required = (
+                "    runs-on: ubuntu-latest",
+                "actions/checkout@v4",
+                "python3 -m unittest discover -s scripts -p 'test_select_mcp_builds.py'",
+                "python -m unittest discover -s mcp/opik-mcp/access-guard -p 'test_guard.py'",
+                "docker build --pull --tag opik-access-guard:test mcp/opik-mcp/access-guard",
+            )
+            return (all(token in job for token in required)
+                    and job.count("docker build --pull") == 1)
+        return False
     if workflow_name in AUTO_MCP_IMAGE_WORKFLOWS:
         return True
     if workflow_name == "source-build-roots-pr.yml":
@@ -257,6 +296,25 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                                 f"{workflow.name}/{job_name} can build outside local manual release")
         self.assertEqual(observed, EXPECTED_DOCKER_BUILD_JOBS,
                          "Docker build workflow inventory changed without explicit review")
+
+    def test_opik_mcp_backend_image_smoke_cannot_become_release_or_foreign_build(self):
+        source = (WORKFLOWS / "opik-mcp-access-guard.yml").read_text()
+        jobs = dict(image_build_jobs(source))
+        self.assertEqual(set(jobs), {"jwt-regression", "backend-health-smoke"})
+        for name, body in jobs.items():
+            self.assertTrue(compliant("opik-mcp-access-guard.yml", body))
+            for illegal in ("    runs-on: [self-hosted, linux]",
+                            "      packages: write",
+                            "docker push ghcr.io/example/unsafe",
+                            "docker run --network host",
+                            "docker build --pull -f apps/product/Dockerfile",
+                            "/api/v1/deploy"):
+                with self.subTest(name=name, illegal=illegal):
+                    self.assertFalse(compliant("opik-mcp-access-guard.yml",
+                                               body + "\n" + illegal))
+        self.assertFalse(compliant("opik-mcp-access-guard.yml",
+                                   "    runs-on: ubuntu-latest\n    steps:\n"
+                                   "      - run: docker build apps/foreign"))
 
     def test_native_coolify_health_pr_builder_is_mcp_only_and_unprivileged(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
