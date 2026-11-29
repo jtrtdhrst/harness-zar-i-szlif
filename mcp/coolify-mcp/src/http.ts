@@ -125,10 +125,14 @@ function main(): void {
   try {
     machinePrincipals = parseMachinePrincipals(process.env.MCP_MACHINE_PRINCIPALS_JSON);
     if (machinePrincipals.length && process.env.CF_ACCESS_ISSUER) {
-      problems.push('MCP_MACHINE_PRINCIPALS_JSON cannot be combined with Cloudflare Access managed OAuth');
+      problems.push(
+        'MCP_MACHINE_PRINCIPALS_JSON cannot be combined with Cloudflare Access managed OAuth',
+      );
     }
   } catch (error) {
-    problems.push(error instanceof Error ? error.message : 'Invalid machine principal configuration');
+    problems.push(
+      error instanceof Error ? error.message : 'Invalid machine principal configuration',
+    );
   }
 
   // The OAuth state file (#417). Its default is right in the image and wrong
