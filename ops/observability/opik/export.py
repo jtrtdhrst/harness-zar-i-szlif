@@ -136,14 +136,22 @@ def correlate_sdk_traces(item,proj,session_unique=True):
       raise RuntimeError('opik_sdk_filter_identity_mismatch')
     if record.get('source')!='sdk':
       continue
-    old=record.get('metadata') or {}
+    # The paginated lookup is deliberately slim; read the canonical full trace
+    # before modifying metadata so truncated keys cannot be written back.
+    sdk_trace_id=safe_uuid(record['id'])
+    full_status,full=api('GET','/traces/'+sdk_trace_id)
+    if full_status!=200 or not isinstance(full,dict) or full.get('id')!=sdk_trace_id:
+      raise RuntimeError('opik_sdk_full_record_missing')
+    if full.get('project_id')!=proj or full.get('thread_id')!=session or full.get('source')!='sdk':
+      raise RuntimeError('opik_sdk_full_record_identity_mismatch')
+    old=full.get('metadata') or {}
     if not isinstance(old,dict):raise RuntimeError('opik_sdk_metadata_invalid')
     if old.get('integration')!='hermes-otel-plugin':
       continue
     for key,value in expected.items():
       if key in old and old[key]!=value:
         return dict(sdk_join_state='conflicting_prior_attribution',sdk_joined_trace_count=0)
-    validated.append((record,old))
+    validated.append((full,old))
   attributed=0
   for record,old in validated:
     new=dict(old)
