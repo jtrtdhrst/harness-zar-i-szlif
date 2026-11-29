@@ -228,7 +228,7 @@ def main():
   if args.max_items<1 or args.max_items>250:raise RuntimeError('invalid_limit')
   if args.scan_window_days is not None and not 1<=args.scan_window_days<=30:raise RuntimeError('invalid_scan_window')
   if args.quality_items<0 or args.quality_items>args.max_items:raise RuntimeError('invalid_quality_items')
-  if args.offset<0:raise RuntimeError('invalid_offset')
+  if args.offset is not None and args.offset<0:raise RuntimeError('invalid_offset')
   for profile in ['test','zar'] if args.profile=='both' else [args.profile]:
     export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset)
 if __name__=='__main__':
