@@ -556,9 +556,48 @@ for _ in $(seq 1 60); do
 done
 [[ $healthy == 1 ]] || fail "production-mcp-not-healthy"
 python3 "$INDEX_TOOL" check-live --product-sha "$PRODUCT_SHA" --harness-sha "$HARNESS_SHA"
-# RepoWise stale includes pending LLM documentation even when the indexed SHA is
-# exactly current; source freshness is proven by check-live + head/behind/map.
-docker exec "$MCP" repowise status --workspace --format json 2>/dev/null | PRODUCT_SHA="$PRODUCT_SHA" HARNESS_SHA="$HARNESS_SHA" python3 -c 'import json,os,sys; d=json.load(sys.stdin); r={x["alias"]:x for x in d["repos"]}; expected={"product":os.environ["PRODUCT_SHA"],"harness":os.environ["HARNESS_SHA"]}; ok=set(r)==set(expected) and all(x.get("indexed") is True and x.get("mapping_valid") is True and x.get("commits_behind")==0 and x.get("head")==expected[a] for a,x in r.items()); ok or sys.exit("LIVE_STATUS_MISMATCH"); print("LIVE_STATUS_OK")'
+# BEGIN REPOWISE_INDEX_ONLY_STATUS_GATE
+# --index-only deliberately defers rendering changed file pages: Repowise may
+# report stale=true with zero commits behind. Never conflate deferred prose
+# with an out-of-date code index, invalid repository mapping or wrong SHA.
+status_json=$(docker exec "$MCP" repowise status --workspace --format json 2>/dev/null) || fail "live-status-command-failed"
+printf '%s\n' "$status_json" | PRODUCT_SHA="$PRODUCT_SHA" HARNESS_SHA="$HARNESS_SHA" LIVE="$LIVE" python3 -c '
+import json, os, sqlite3, sys
+from pathlib import Path
+
+data = json.load(sys.stdin)
+expected = {"product": os.environ["PRODUCT_SHA"], "harness": os.environ["HARNESS_SHA"]}
+rows = data.get("repos")
+if not (isinstance(rows, list) and len(rows) == len(expected)): raise SystemExit("status-repository-count")
+by_alias = {r["alias"]: r for r in rows}
+if not (set(by_alias) == set(expected)): raise SystemExit("status-repository-identity")
+for alias, sha in expected.items():
+    r = by_alias[alias]
+    if not (r.get("indexed") is True): raise SystemExit(f"{alias}: index missing")
+    if not (r.get("mapping_valid") is True): raise SystemExit(f"{alias}: mapping invalid")
+    if not (r.get("head") == sha): raise SystemExit(f"{alias}: Git head mismatch")
+    if not (type(r.get("commits_behind")) is int and r["commits_behind"] == 0): raise SystemExit(f"{alias}: Git commits behind")
+    if not (type(r.get("stale")) is bool): raise SystemExit(f"{alias}: invalid stale status")
+    root = Path(os.environ["LIVE"]) / alias / ".repowise"
+    state = json.loads((root / "state.json").read_text())
+    if not (state.get("last_sync_commit") == sha): raise SystemExit(f"{alias}: indexed state SHA mismatch")
+    if r["stale"]:
+        # Repowise status itself marks this status for stale file-scoped
+        # documentation. A zero-commit status with NO such pages is suspect.
+        db = sqlite3.connect("file:" + str(root / "wiki.db") + "?mode=ro", uri=True)
+        try:
+            count = db.execute(
+                "SELECT COUNT(*) FROM wiki_pages WHERE freshness_status IN (?,?,?) "
+                "AND page_type IN (?,?)",
+                ("stale", "expired", "needs_refresh", "file_page", "symbol_spotlight"),
+            ).fetchone()[0]
+        finally:
+            db.close()
+        if not (count > 0): raise SystemExit(f"{alias}: stale without deferred file documentation")
+        print(f"SYNC_STRUCTURAL_DOCS_DEFERRED repo={alias} pages={count}")
+print("LIVE_STATUS_INDEX_ONLY_OK")
+'
+# END REPOWISE_INDEX_ONLY_STATUS_GATE
 docker exec "$MCP" python3 - < "$MCP_SMOKE"
 
 # Rebuild vectors with the real embedder: the staged indexer runs without

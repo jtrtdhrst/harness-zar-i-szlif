@@ -224,53 +224,136 @@ class RepoWiseTombstoneBaselineContract(unittest.TestCase):
         self.assertNotIn(".execute('DELETE", region)
 
 
-class RepoWisePostPromotionStatusGate(unittest.TestCase):
-    """The native status stale flag includes LLM docs, not just Git freshness."""
 
-    @classmethod
-    def setUpClass(cls):
-        code = SYNC.read_text(encoding="utf-8")
-        line = next(line for line in code.splitlines() if 'LIVE_STATUS_OK' in line)
-        cls.snippet = line.split("python3 -c '", 1)[1].rsplit("'", 1)[0]
-        cls.product = "a" * 40
-        cls.harness = "b" * 40
+class RepoWiseIndexOnlyStatusGate(unittest.TestCase):
+    """The code index must be current; deferred file prose is explicit, not hidden."""
 
-    def probe(self, entries, optimized=False):
+    PRODUCT = "a" * 40
+    HARNESS = "b" * 40
+
+    def setUp(self):
         import os
-        data = {"repos": entries}
-        env = {**os.environ, "PRODUCT_SHA": self.product, "HARNESS_SHA": self.harness}
-        return subprocess.run(["python3", "-O", "-c", self.snippet] if optimized
-                              else ["python3", "-c", self.snippet],
-                              input=json.dumps(data), capture_output=True, text=True, env=env)
+        self._os = os
+        self.temp = tempfile.TemporaryDirectory(prefix="repowise-indexonly-status-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.live = self.root / "live"
+        for alias, sha in (("product", self.PRODUCT), ("harness", self.HARNESS)):
+            index = self.live / alias / ".repowise"
+            index.mkdir(parents=True)
+            (index / "state.json").write_text(json.dumps({"last_sync_commit": sha}))
+            connection = sqlite3.connect(index / "wiki.db")
+            connection.execute("CREATE TABLE wiki_pages (page_type TEXT, freshness_status TEXT)")
+            connection.execute("INSERT INTO wiki_pages VALUES (?, ?)", ("file_page", "stale"))
+            connection.commit()
+            connection.close()
 
-    def rows(self, **overrides):
-        values = [
-            dict(alias="product", indexed=True, mapping_valid=True, stale=True,
-                 commits_behind=0, head=self.product),
-            dict(alias="harness", indexed=True, mapping_valid=True, stale=True,
-                 commits_behind=0, head=self.harness),
-        ]
-        values[0].update(overrides)
-        return values
+        self.status = {
+            "repos": [
+                {"alias": alias, "head": sha, "indexed": True,
+                 "mapping_valid": True, "stale": True, "commits_behind": 0}
+                for alias, sha in (("product", self.PRODUCT), ("harness", self.HARNESS))
+            ]
+        }
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        docker = bin_dir / "docker"
+        docker.write_text(
+            "#!/bin/sh\n"
+            'test "$1" = exec && test "$2" = fixture-mcp && test "$3" = repowise || exit 41\n'
+            'cat "$STATUS_FIXTURE"\n'
+        )
+        docker.chmod(0o755)
+        self.env = os.environ.copy()
+        self.env.update({
+            "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+            "PRODUCT_SHA": self.PRODUCT,
+            "HARNESS_SHA": self.HARNESS,
+            "LIVE": str(self.live),
+            "MCP": "fixture-mcp",
+            "STATUS_FIXTURE": str(self.root / "status.json"),
+        })
+        source = SYNC.read_text()
+        self.gate = source.split("# BEGIN REPOWISE_INDEX_ONLY_STATUS_GATE\n", 1)[1].split(
+            "# END REPOWISE_INDEX_ONLY_STATUS_GATE", 1
+        )[0]
+        self.assertIn("python3 -c", self.gate)
 
-    def test_stale_generated_documents_do_not_trigger_valid_index_rollback(self):
-        for optimized in (False, True):
-            result = self.probe(self.rows(), optimized)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("LIVE_STATUS_OK", result.stdout)
+    def execute_gate(self):
+        (self.root / "status.json").write_text(json.dumps(self.status))
+        return subprocess.run(
+            ["bash", "-c", "set -Eeuo pipefail\n" + self.gate],
+            capture_output=True, text=True, env=self.env, timeout=15,
+        )
 
-    def test_wrong_commit_unindexed_or_invalid_mapping_fail_closed(self):
-        for field, value in (("head", "c" * 40), ("commits_behind", 1),
-                             ("indexed", False), ("mapping_valid", False)):
-            for optimized in (False, True):
-                result = self.probe(self.rows(**{field: value}), optimized)
-                self.assertNotEqual(result.returncode, 0, (field, optimized))
-                self.assertNotIn("LIVE_STATUS_OK", result.stdout)
+    def test_documentation_debt_with_current_source_is_explicit_and_admitted(self):
+        result = self.execute_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SYNC_STRUCTURAL_DOCS_DEFERRED repo=product pages=1", result.stdout)
+        self.assertIn("SYNC_STRUCTURAL_DOCS_DEFERRED repo=harness pages=1", result.stdout)
+        self.assertIn("LIVE_STATUS_INDEX_ONLY_OK", result.stdout)
 
-    def test_missing_alias_and_extra_alias_fail_closed(self):
-        for entries in (self.rows()[:1], self.rows() + [dict(alias="rogue")]):
-            self.assertNotEqual(self.probe(entries, True).returncode, 0)
+    def test_zero_stale_documents_is_also_admitted(self):
+        for repo in self.status["repos"]:
+            repo["stale"] = False
+        result = self.execute_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("SYNC_STRUCTURAL_DOCS_DEFERRED", result.stdout)
 
+    def test_commit_drift_denied(self):
+        self.status["repos"][0]["commits_behind"] = 1
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_git_head_mismatch_denied(self):
+        self.status["repos"][1]["head"] = "0" * 40
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_mapping_invalid_denied(self):
+        self.status["repos"][0]["mapping_valid"] = False
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_missing_index_denied(self):
+        self.status["repos"][0]["indexed"] = False
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_index_state_sha_mismatch_denied(self):
+        p = self.live / "harness/.repowise/state.json"
+        p.write_text(json.dumps({"last_sync_commit": "0" * 40}))
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_stale_without_structural_page_debt_denied(self):
+        p = self.live / "harness/.repowise/wiki.db"
+        conn = sqlite3.connect(p)
+        conn.execute("DELETE FROM wiki_pages")
+        conn.commit()
+        conn.close()
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_unknown_repository_denied(self):
+        self.status["repos"][1]["alias"] = "external"
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+    def test_wrong_stale_type_denied(self):
+        self.status["repos"][0]["stale"] = "false"
+        self.assertNotEqual(self.execute_gate().returncode, 0)
+
+
+    def test_python_optimized_env_remains_fail_closed(self):
+        self.env["PYTHONOPTIMIZE"] = "1"
+        accepted = self.execute_gate()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for field, invalid in (("indexed", False), ("mapping_valid", False),
+                               ("head", "0" * 40), ("commits_behind", 1),
+                               ("stale", "not-a-bool")):
+            row = self.status["repos"][0]
+            original = row[field]
+            row[field] = invalid
+            result = self.execute_gate()
+            self.assertNotEqual(result.returncode, 0, (field, result.stdout))
+            self.assertNotIn("LIVE_STATUS_INDEX_ONLY_OK", result.stdout)
+            row[field] = original
+        self.status["repos"][0]["alias"] = "unauthorized"
+        self.assertNotEqual(self.execute_gate().returncode, 0)
 
 if __name__ == "__main__":
     unittest.main()
