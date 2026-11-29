@@ -15,26 +15,44 @@ describe('non-interactive machine principal isolation', () => {
     expect(parseMachinePrincipals('')).toEqual([]);
     expect(() => parseMachinePrincipals('{broken')).toThrow('JSON array');
     expect(() => parseMachinePrincipals('[]')).toThrow('1–32');
-    expect(() => parseMachinePrincipals(JSON.stringify([{ id: 'coo', token_sha256: 'abc' }]))).toThrow();
-    expect(() => parseMachinePrincipals(JSON.stringify([{ id: 'CoO', token_sha256: 'a'.repeat(64) }]))).toThrow();
-    expect(() => parseMachinePrincipals(JSON.stringify([{ id: 'coo', token_sha256: 'a'.repeat(64), write: true }]))).toThrow();
-    expect(() => parseMachinePrincipals(JSON.stringify([
-      { id: 'coo', token_sha256: 'a'.repeat(64) },
-      { id: 'coo', token_sha256: 'b'.repeat(64) },
-    ]))).toThrow('Duplicate');
-    expect(() => parseMachinePrincipals(JSON.stringify([
-      { id: 'coo', token_sha256: 'a'.repeat(64) },
-      { id: 'cho', token_sha256: 'a'.repeat(64) },
-    ]))).toThrow('Duplicate');
+    expect(() =>
+      parseMachinePrincipals(JSON.stringify([{ id: 'coo', token_sha256: 'abc' }])),
+    ).toThrow();
+    expect(() =>
+      parseMachinePrincipals(JSON.stringify([{ id: 'CoO', token_sha256: 'a'.repeat(64) }])),
+    ).toThrow();
+    expect(() =>
+      parseMachinePrincipals(
+        JSON.stringify([{ id: 'coo', token_sha256: 'a'.repeat(64), write: true }]),
+      ),
+    ).toThrow();
+    expect(() =>
+      parseMachinePrincipals(
+        JSON.stringify([
+          { id: 'coo', token_sha256: 'a'.repeat(64) },
+          { id: 'coo', token_sha256: 'b'.repeat(64) },
+        ]),
+      ),
+    ).toThrow('Duplicate');
+    expect(() =>
+      parseMachinePrincipals(
+        JSON.stringify([
+          { id: 'coo', token_sha256: 'a'.repeat(64) },
+          { id: 'cho', token_sha256: 'a'.repeat(64) },
+        ]),
+      ),
+    ).toThrow('Duplicate');
   });
 
   it('recognizes only each principal own high-entropy bearer', () => {
     const coo = token();
     const cho = token();
-    const principals = parseMachinePrincipals(JSON.stringify([
-      { id: 'coo', token_sha256: fingerprint(coo) },
-      { id: 'cho', token_sha256: fingerprint(cho) },
-    ]));
+    const principals = parseMachinePrincipals(
+      JSON.stringify([
+        { id: 'coo', token_sha256: fingerprint(coo) },
+        { id: 'cho', token_sha256: fingerprint(cho) },
+      ]),
+    );
     expect(verifyMachinePrincipal('Bearer ' + coo, principals)).toBe('coo');
     expect(verifyMachinePrincipal('Bearer ' + cho, principals)).toBe('cho');
     expect(verifyMachinePrincipal('Bearer ' + token(), principals)).toBeNull();
@@ -53,9 +71,9 @@ describe('non-interactive machine principal isolation', () => {
       refreshTokenTtl: 28800,
       stateFile: '',
       readonly: false,
-      machinePrincipals: parseMachinePrincipals(JSON.stringify([
-        { id: 'coo', token_sha256: fingerprint(coo) },
-      ])),
+      machinePrincipals: parseMachinePrincipals(
+        JSON.stringify([{ id: 'coo', token_sha256: fingerprint(coo) }]),
+      ),
     });
     let id = 1;
     async function call(bearer: string | null, method: string, params: unknown) {
@@ -64,10 +82,13 @@ describe('non-interactive machine principal isolation', () => {
         'content-type': 'application/json',
       };
       if (bearer !== null) headers.authorization = 'Bearer ' + bearer;
-      const response = await app.fetch(new Request('https://mcp.example.com/mcp', {
-        method: 'POST', headers,
-        body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }),
-      }));
+      const response = await app.fetch(
+        new Request('https://mcp.example.com/mcp', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }),
+        }),
+      );
       const body = await response.text();
       const data = body.match(/^data: (.*)$/m);
       return { status: response.status, json: data ? JSON.parse(data[1]) : JSON.parse(body) };
@@ -87,7 +108,8 @@ describe('non-interactive machine principal isolation', () => {
       expect(JSON.stringify(version.json.result)).toContain('3.10.1');
 
       const write = await call(coo, 'tools/call', {
-        name: 'deploy_application', arguments: { uuid: 'aaaaaaaaaaaaaaaaaaaa' },
+        name: 'deploy_application',
+        arguments: { uuid: 'aaaaaaaaaaaaaaaaaaaa' },
       });
       expect(write.json.error || write.json.result?.isError).toBeTruthy();
 
@@ -101,17 +123,19 @@ describe('non-interactive machine principal isolation', () => {
   });
 
   it('does not turn off existing Cloudflare Access requirements', () => {
-    expect(() => createHttpApp({
-      coolify: { baseUrl: 'https://coolify.example.com', accessToken: 'x' },
-      publicUrl: 'https://mcp.example.com',
-      accessTokenTtl: 3600,
-      refreshTokenTtl: 28800,
-      stateFile: '',
-      readonly: true,
-      machinePrincipals: parseMachinePrincipals(JSON.stringify([
-        { id: 'coo', token_sha256: 'a'.repeat(64) },
-      ])),
-      cfAccess: { issuer: 'https://team.cloudflareaccess.com', audience: 'audience' },
-    })).toThrow('Cloudflare Access');
+    expect(() =>
+      createHttpApp({
+        coolify: { baseUrl: 'https://coolify.example.com', accessToken: 'x' },
+        publicUrl: 'https://mcp.example.com',
+        accessTokenTtl: 3600,
+        refreshTokenTtl: 28800,
+        stateFile: '',
+        readonly: true,
+        machinePrincipals: parseMachinePrincipals(
+          JSON.stringify([{ id: 'coo', token_sha256: 'a'.repeat(64) }]),
+        ),
+        cfAccess: { issuer: 'https://team.cloudflareaccess.com', audience: 'audience' },
+      }),
+    ).toThrow('Cloudflare Access');
   });
 });
