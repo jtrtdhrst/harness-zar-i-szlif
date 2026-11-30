@@ -115,29 +115,10 @@ class AdmissionTests(unittest.TestCase):
     def test_denies_unknown_service(self):
         self.deny("unknown_service", request=request(service="not-a-service"))
 
-    def test_native_git_apps_resolve_only_from_the_reviewed_release_manifest(self):
-        # Regression for the original failure: native Git-backed applications
-        # were absent from the release manifest and resolved as unknown_service.
-        data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
-        expected = {
-            "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp"),
-            "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp"),
-        }
-        for service, (uuid, root) in expected.items():
-            with self.subTest(service=service):
-                entry = gate.manifest_entry(data, service)
-                self.assertEqual(entry["coolify_uuid"], uuid)
-                self.assertEqual(entry["coolify_kind"], "application")
-                self.assertEqual(entry["source_root"], root)
-                self.assertEqual(entry["release_route"], "coolify_auto_main_digest")
-        with self.assertRaises(gate.Denied) as caught:
-            gate.manifest_entry(data, "unlisted-native-app")
-        self.assertEqual(str(caught.exception), "unknown_service")
-        inventory = json.loads(Path("ops/service-build-roots.json").read_text(encoding="utf-8"))
-        inventory_rows = {row["id"]: row for row in inventory["coolify_inventory"]["resources"]}
-        for service in expected:
-            with self.subTest(release_eligible=service):
-                self.assertIs(inventory_rows[service]["release_eligible"], False)
+    def test_denies_github_ops_mcp_until_manifest_authorization_exists(self):
+        # The controller now models the github-ops-mcp transport; without a
+        # reviewed lanes/other_resources entry it must stay deny-by-default.
+        self.deny("unknown_service", request=request(service="github-ops-mcp"))
 
     def test_denies_non_allowlisted_coolify_uuid(self):
         self.deny("coolify_uuid_mismatch", request=request(coolify_uuid="0" * 24))
@@ -266,8 +247,7 @@ class AdmissionTests(unittest.TestCase):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
         auto = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
-                "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
-                "github-ops-mcp", "multica-mcp"}
+                "playwright-mcp", "supabase-mcp", "ubuntu-mcp"}
         mcp = auto | {"paperclip-mcp"}
         self.assertTrue(mcp.issubset(entries), "MCP services must stay in the release manifest")
         for service in sorted(mcp):
