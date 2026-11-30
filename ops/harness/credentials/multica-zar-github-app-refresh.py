@@ -45,6 +45,11 @@ for _base in ("implementer", "reviewer", "release"):
         ROLE_PERMISSIONS[f"{_base}-{_suffix}"] = dict(_scoped_permissions)
         ROLE_REPOS[f"{_base}-{_suffix}"] = (_repo,)
         ROLE_REPO_NAMES[f"{_base}-{_suffix}"] = (_name,)
+# The COO uses the already-minted base release grant, scoped to both approved
+# repositories. Keep its exact existing permission set; do not mint admin or
+# add reviewer credentials.
+ROLE_REPOS["release"] = REPOS
+ROLE_REPO_NAMES["release"] = REPO_NAMES
 RUNTIME_GID = 981
 # The writer role is not automatically activated by a source deployment.
 # Until independent release authorization is present, the root-owned systemd
@@ -310,10 +315,9 @@ def refresh_bgh_reader():
 
 
 # An opt-in phase of the EXISTING 15-minute native role rotator.
-# Only two actually isolated Docker implementers may receive task GH_TOKEN.
-# CHO/CTO/COO currently execute on an unisolated local terminal, as proved
-# by the COO live canary. No reviewer/release token projection path exists
-# here until safe runtime and independent cross-project denial are verified.
+# Only the two isolated implementers and the independently verified isolated
+# COO may receive their exact single-role task GH_TOKEN. CHO/CTO remain
+# read-only and receive no GitHub writer token.
 AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
 AGENT_WORKSPACE_ID = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
 AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
@@ -321,6 +325,7 @@ AGENT_RUNTIME_ID = "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"
 AGENT_BINDINGS = {
     "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
     "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
+    "774ab8a9-4e60-42a1-af03-c1c09860c15f": {"GH_TOKEN": "release"},
 }
 def _selected_agent_bindings():
     # No role escalation by environment variable or operator misconfiguration.
