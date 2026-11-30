@@ -116,25 +116,42 @@ class ScopedRotationTests(unittest.TestCase):
             item.start()
         self.addCleanup(lambda: [item.stop() for item in reversed(self.patches)])
 
-    def test_roles_are_exact_single_repo_no_generic_writer(self):
-        self.assertEqual(len(m.AGENT_BINDINGS), 2)
+    def test_roles_have_exact_scopes_without_generic_writer(self):
+        self.assertEqual(len(m.AGENT_BINDINGS), 3)
         self.assertFalse(hasattr(m, "PRIVILEGED_AGENT_BINDINGS"))
-        expected_roles = {"implementer-harness", "implementer-product"}
+        expected_roles = {"implementer-harness", "implementer-product", "release"}
         self.assertEqual({v for env in m.AGENT_BINDINGS.values()
                           for v in env.values()}, expected_roles)
-        for role in expected_roles:
+        for role in expected_roles - {"release"}:
             self.assertEqual(len(m.ROLE_REPOS[role]), 1)
             self.assertNotIn("administration", m.ROLE_PERMISSIONS[role])
             self.assertEqual(m.ROLE_PERMISSIONS[role]["pull_requests"], "write")
+        self.assertEqual(m.ROLE_REPOS["release"], m.REPOS)
+        self.assertEqual(m.ROLE_REPO_NAMES["release"], m.REPO_NAMES)
+        self.assertEqual(m.ROLE_PERMISSIONS["release"], {
+            "contents": "write", "pull_requests": "write", "checks": "read",
+            "metadata": "read",
+        })
+        self.assertNotIn("administration", m.ROLE_PERMISSIONS["release"])
+        self.assertNotIn("workflows", m.ROLE_PERMISSIONS["release"])
+        self.assertEqual(set(m.AGENT_BINDINGS), {
+            "c1c8b457-e602-4eda-8ac7-67b994348878",
+            "3ae3fe95-5120-4053-8ab5-345f94b3a6e1",
+            "774ab8a9-4e60-42a1-af03-c1c09860c15f",
+        })
+        self.assertEqual(m.AGENT_BINDINGS["774ab8a9-4e60-42a1-af03-c1c09860c15f"],
+                         {"GH_TOKEN": "release"})
+        self.assertNotIn("reviewer-harness", expected_roles)
+        self.assertNotIn("reviewer-product", expected_roles)
         self.assertNotIn(m.WRITER_ROLE, expected_roles)
 
     def test_success_rotates_own_tokens_preserving_unrelated_environment(self):
         visible = io.StringIO()
         with contextlib.redirect_stdout(visible):
             count = m.project_scoped_agent_grants(self.grants)
-        self.assertEqual(count, 2)
+        self.assertEqual(count, 3)
         self.assertEqual(visible.getvalue(), "")
-        self.assertEqual(len(self.native.calls), 2)
+        self.assertEqual(len(self.native.calls), 3)
         for agent_id, variables in m.AGENT_BINDINGS.items():
             actual = self.native.state[agent_id]
             for name, role in variables.items():
@@ -167,11 +184,12 @@ class ScopedRotationTests(unittest.TestCase):
                 self.assertEqual(self.native.calls, [])
                 self.assertEqual(self.native.state, self.native.initial)
 
-    def test_review_release_env_flag_cannot_enable_unisolated_roles(self):
-        self.assertEqual(len(m._selected_agent_bindings()), 2)
+    def test_env_flag_cannot_add_unbound_agent_roles(self):
+        self.assertEqual(len(m._selected_agent_bindings()), 3)
         with patch.dict(os.environ, {"MULTICA_AGENT_REVIEW_RELEASE_ROTATION_ENABLED": "true"}):
-            self.assertEqual(len(m._selected_agent_bindings()), 2)
-            self.assertEqual(set(valid_grants()), {"implementer-harness", "implementer-product"})
+            self.assertEqual(len(m._selected_agent_bindings()), 3)
+            self.assertEqual(set(valid_grants()), {
+                "implementer-harness", "implementer-product", "release"})
 
     def test_missing_docker_forwarding_denies_entire_batch_before_writes(self):
         agent_id = list(m.AGENT_BINDINGS)[0]
@@ -186,6 +204,40 @@ class ScopedRotationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "isolation"):
             m.project_scoped_agent_grants(self.grants)
         self.assertEqual(self.native.calls, [])
+
+    def test_coo_release_requires_forwarded_token_and_isolated_terminal(self):
+        coo_id = "774ab8a9-4e60-42a1-af03-c1c09860c15f"
+        coo_env = self.native.state[coo_id]
+        coo_env["TERMINAL_DOCKER_FORWARD_ENV"] = json.dumps([
+            "MULTICA_TOKEN", "MULTICA_TASK_ID"])
+        with self.assertRaisesRegex(RuntimeError, "forwarded"):
+            m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(self.native.calls, [])
+
+        self.native = NativeAgentSimulator()
+        self.patches[0].stop()
+        self.patches[0] = patch.object(m, "_native_agent_cli", side_effect=self.native)
+        self.patches[0].start()
+        self.native.state[coo_id]["TERMINAL_ENV"] = "local"
+        with self.assertRaisesRegex(RuntimeError, "isolation"):
+            m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(self.native.calls, [])
+
+    def test_release_grant_rejects_foreign_repo_and_added_permissions(self):
+        for replacement in (
+            {"repositories": ["jtrtdhrst/zar-i-szlif"]},
+            {"permissions": {**self.grants["release"]["permissions"],
+                              "administration": "write"}},
+            {"permissions": {**self.grants["release"]["permissions"],
+                              "workflows": "write"}},
+        ):
+            with self.subTest(replacement=list(replacement)):
+                grants = valid_grants()
+                grants["release"].update(replacement)
+                with self.assertRaisesRegex(RuntimeError, "scope mismatch"):
+                    m.project_scoped_agent_grants(grants)
+                self.assertEqual(self.native.calls, [])
+                self.assertEqual(self.native.state, self.native.initial)
 
     def test_missing_grant_denied_before_write(self):
         del self.grants["implementer-product"]
@@ -205,6 +257,14 @@ class ScopedRotationTests(unittest.TestCase):
             m.project_scoped_agent_grants(self.grants)
         self.assertEqual(self.native.state, self.native.initial)
         self.assertEqual(len(self.native.calls), 4)
+
+    def test_uncertain_coo_release_write_rolls_back_all_agents(self):
+        coo_id = "774ab8a9-4e60-42a1-af03-c1c09860c15f"
+        self.native.fail_after_set_once = coo_id
+        with self.assertRaisesRegex(RuntimeError, "original env restored"):
+            m.project_scoped_agent_grants(self.grants)
+        self.assertEqual(self.native.state, self.native.initial)
+        self.assertEqual(len(self.native.calls), 6)
 
     def test_failed_rollback_never_reports_success(self):
         self.native.fail_after_set_once = list(m.AGENT_BINDINGS)[1]
@@ -294,7 +354,7 @@ class ScopedRotationTests(unittest.TestCase):
         def agent_projected(grants):
             self.assertEqual(set(grants), set(role_grants))
             events.append("agents_projected")
-            return 2
+            return len(m.AGENT_BINDINGS)
 
         legacy_projector = {
             "PERMISSIONS": m.ROLE_PERMISSIONS["github-ops-reader"],
@@ -331,7 +391,7 @@ class ScopedRotationTests(unittest.TestCase):
                 self.assertEqual(m._refresh_core(reader_only=True), 0)
             receipt = json.loads(out.getvalue())
             self.assertTrue(receipt["reader_refreshed"])
-            self.assertEqual(receipt["agents_projected"], 2)
+            self.assertEqual(receipt["agents_projected"], 3)
             self.assertEqual(events[-1], "agents_projected")
             self.assertEqual(events.count("image_or_legacy_reader_projected"), 2)
             self.assertEqual(events.count("legacy_reader_projected"), 1)
