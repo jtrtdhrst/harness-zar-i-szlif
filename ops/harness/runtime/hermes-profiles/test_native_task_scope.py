@@ -81,6 +81,12 @@ class NativeTaskConfigTest(unittest.TestCase):
                     env,
                     {**PUBLIC_ENV, **(BOT_GIT_ENV if role == "harness-engineer" else {})},
                 )
+                if role == "harness-engineer":
+                    # Production currently runs hermes_otel with 34 hooks.
+                    # Keep its exact plugin ID across profile projection.
+                    self.assertIn("  - hermes_otel\n", config)
+                    self.assertIn("    hermes_otel:\n", config)
+                    self.assertNotIn("traceverse_hermes_otel", config)
                 # Static bot identity is permitted only in the Harness writer profile.
                 self.assertEqual(
                     sorted(k for k in env if k.startswith("GIT_")),
