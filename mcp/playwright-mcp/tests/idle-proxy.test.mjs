@@ -36,7 +36,7 @@ async function freePort() {
   return port;
 }
 
-async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, requireKeepAlive = false } = {}) {
+async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, rejectClosedToolList = false } = {}) {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), "pw-proxy-"));
   const startsFile = join(dir, "backend-starts.log");
@@ -49,7 +49,7 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
       STUB_STARTS_FILE: startsFile,
       ...(requestTimeoutMs ? { REQUEST_TIMEOUT_MS: String(requestTimeoutMs) } : {}),
       ...(stubSilent ? { STUB_SILENT: "1" } : {}),
-      ...(requireKeepAlive ? { STUB_REQUIRE_KEEPALIVE: "1" } : {}),
+      ...(rejectClosedToolList ? { STUB_REJECT_CLOSED_TOOL_LIST: "1" } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -314,8 +314,8 @@ test("negative control: a genuinely idle backend is still stopped", async () => 
   }
 });
 
-test("sessionful tools/list calls preserve upstream transport across client connections", async () => {
-  const p = await startProxy({ requireKeepAlive: true });
+test("sessionful tools/list calls reject closed upstream transport across client connections", async () => {
+  const p = await startProxy({ rejectClosedToolList: true });
   try {
     const sid = await initialize(p.port);
     const before = payload(await toolCall(p.port, sid, "state"), "state");

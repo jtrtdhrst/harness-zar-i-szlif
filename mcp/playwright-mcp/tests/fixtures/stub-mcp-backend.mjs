@@ -59,11 +59,11 @@ async function handlePost(req, res) {
     return json(res, 400, { error: "bad json" });
   }
   if (
-    process.env.STUB_REQUIRE_KEEPALIVE === "1" &&
+    process.env.STUB_REJECT_CLOSED_TOOL_LIST === "1" &&
     msg.method === "tools/list" &&
-    req.headers.connection !== "keep-alive"
+    req.headers.connection === "close"
   ) {
-    return json(res, 400, { error: "upstream must keep connection alive" });
+    return json(res, 400, { error: "upstream closed session transport" });
   }
   if (msg.method === "initialize") {
     const sid = randomUUID();
