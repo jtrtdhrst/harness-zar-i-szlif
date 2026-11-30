@@ -14,7 +14,7 @@ def check(data):
     lanes, other, workers = data.get("lanes"), data.get("other_resources"), data.get("cloudflare_workers")
     snap = data.get("scope_snapshot", {})
     must(all(isinstance(x, list) and len(x) for x in (lanes, other, workers)), "incomplete inventory arrays")
-    must(snap.get("coolify_applications") == 5 and snap.get("coolify_services") == 25 and snap.get("coolify_total") == 30, "incomplete Coolify snapshot")
+    must(snap.get("coolify_applications") == 7 and snap.get("coolify_services") == 25 and snap.get("coolify_total") == 32, "incomplete Coolify declared scope")
     must(snap.get("cloudflare_workers") == 3 == len(workers), "incomplete Workers snapshot")
     allowed = {"git_promoted", "git_canary_manual", "git_canary_auto", "manual_pinned", "upstream_pinned"}
     ids, uuids, counts = set(), set(), {"application": 0, "service": 0}
@@ -49,6 +49,15 @@ def check(data):
     auto_main_services = {
         "emailens-mcp", "mantic-mcp", "plasmic-mcp",
         "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
+        "github-ops-mcp", "multica-mcp",
+    }
+    # Explicit live-verified Git-backed applications, not inventory-wide permission.
+    # The source-build inventory remains release_eligible=false by design.
+    native_git_apps = {
+        "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
+            "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5"),
+        "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
+            "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865"),
     }
     for r in other:
         name, uuid, kind = r.get("id"), r.get("coolify_uuid"), r.get("coolify_kind")
@@ -66,6 +75,13 @@ def check(data):
             must(r.get("review_required") is True, f"{name}: auto lane lost review policy")
             must(r.get("reviewer_role") == "CHO" and "CHO + CTO" not in str(r.get("release_contract", "")), f"{name}: duplicate/wrong Harness review")
             must(r.get("exact_image_digest_required") is True and r.get("source_commit_required_when_source_built") is True, f"{name}: source/digest mismatch unguarded")
+            if name in native_git_apps:
+                expected_uuid, source_root, rollback_id = native_git_apps[name]
+                must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
+                must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
+                must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
+                must(r.get("rollback_image_id") == rollback_id and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback_id)) is not None, f"{name}: unproven prior rollback image")
+                must(r.get("release_ticket") == "ZARI-382" and "native GitHub" in r.get("release_contract", ""), f"{name}: unscoped native release admission")
         elif name == "coolify-mcp" and route == "coolify_reviewed_digest_manual" and r.get("promotion_state") == "approved":
             # One owner-authorized, single-digest release. Never turn this
             # source-owned service into an automatic or blanket release lane.
@@ -141,6 +157,13 @@ def negative_cases(manifest):
     reject("coolify-approval-forged-production-e2e", lambda x: approved_coolify(x).update(evidence_state="production_verified"))
     reject("coolify-approval-autodeploy", lambda x: approved_coolify(x).update(auto_deploy_expected=True))
     reject("coolify-approval-review-dropped", lambda x: approved_coolify(x).update(review_required=False))
+    def native_git_app(x, name):
+        return next(r for r in x["other_resources"] if r["id"] == name)
+    reject("github-ops-native-uuid-drift", lambda x: native_git_app(x, "github-ops-mcp").update(coolify_uuid="another-uuid-not-allowed"))
+    reject("multica-native-watch-drift", lambda x: native_git_app(x, "multica-mcp").update(watch_paths=["other/**"]))
+    reject("github-ops-rollback-forged", lambda x: native_git_app(x, "github-ops-mcp").update(rollback_image_id="sha256:" + "0" * 64))
+    reject("multica-native-review-dropped", lambda x: native_git_app(x, "multica-mcp").update(review_required=False))
+    reject("github-ops-native-authorization-missing", lambda x: native_git_app(x, "github-ops-mcp").pop("release_ticket"))
 
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
