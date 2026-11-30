@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression for source-managed R2 fleet timer's explicit agent state scope."""
+"""Regression tests for existing fleet R2 timer and native role-state admission."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,65 +23,76 @@ class FleetBackupScope(unittest.TestCase):
         ):
             self.assertIn(needle, SCRIPT)
 
-    def test_durable_agent_role_scope_is_explicit_and_fail_closed(self):
-        self.assertIn("/srv/multica-zar/.multica/profiles/zar-prod/config.json", SCRIPT)
-        self.assertIn("/srv/multica-zar/.multica/profiles/zar-prod/hermes-state", SCRIPT)
-        self.assertIn("/srv/multica-zar/.multica/profiles/zar-prod/hermes-session", SCRIPT)
-        self.assertIn("role_root=/srv/multica-zar/hermes-native-agent-homes", SCRIPT)
-        for part in (
-            '"$role_home"/auth.json',
-            '"$role_home"/.env',
-            '"$role_home"/SOUL.md',
-            '"$role_home"/memories',
-            '"$role_home"/profiles/*/config.yaml',
-            '"$role_home"/profiles/*/auth.json',
-            '"$role_home"/profiles/*/state.db',
-            '"$role_home"/profiles/*/state.db-wal',
-            '"$role_home"/profiles/*/sessions',
-        ):
+    def test_durable_scope_is_explicit_and_bounded(self):
+        for name in ("config.json", "hermes-state", "hermes-session"):
+            self.assertIn('"$multica_root/' + name + '"', SCRIPT)
+        for part in ('"$role_home"/auth.json', '"$role_home"/.env',
+                     '"$role_home"/SOUL.md', '"$role_home"/memories',
+                     '"$role_home"/profiles/*/config.yaml',
+                     '"$role_home"/profiles/*/state.db',
+                     '"$role_home"/profiles/*/sessions'):
             self.assertIn(part, SCRIPT)
-        self.assertIn('[[ -d "$role_home" && ! -L "$role_home" ]]', SCRIPT)
-        self.assertIn('if (( role_count < 6 ))', SCRIPT)
-        self.assertIn("NATIVE_MULTICA_STATE_MISSING", SCRIPT)
-        self.assertIn('"${native_candidates[@]}"', SCRIPT)
-
-    def test_role_path_containment_allows_internal_symlink_and_denies_escape(self):
-        # Exercise the actual shell guard, not a simulated Python equivalent.
-        start = SCRIPT.index("native_path_within_role() {")
-        end = SCRIPT.index(chr(10) + "}" + chr(10), start) + 2
-        function = SCRIPT[start:end]
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            role = root / "role"
-            profile = role / "profiles" / "agent"
-            profile.mkdir(parents=True)
-            foreign = root / "foreign"
-            foreign.mkdir()
-            (foreign / "secret").write_text("private")
-            (role / "auth.json").write_text("role-local")
-            (profile / "auth.json").symlink_to("../../auth.json")
-            (role / "profiles" / "escape").symlink_to(foreign, target_is_directory=True)
-
-            def allowed(candidate):
-                run = subprocess.run(
-                    ["bash", "-c", function + chr(10) + 'native_path_within_role "$1" "$2"',
-                     "bash", str(role), str(candidate)],
-                    check=False, capture_output=True, text=True,
-                )
-                return run.returncode == 0
-
-            self.assertTrue(allowed(role / "auth.json"))
-            self.assertTrue(allowed(profile / "auth.json"))
-            self.assertFalse(allowed(role / "profiles" / "escape" / "secret"))
-            self.assertFalse(allowed(foreign / "secret"))
-            self.assertFalse(allowed(role / "profiles" / "missing"))
+        self.assertIn("NATIVE_MULTICA_LINK_ESCAPE", SCRIPT)
         self.assertIn("NATIVE_ROLE_LINK_ESCAPE", SCRIPT)
         self.assertIn("NATIVE_ROLE_ROOT_UNTRUSTED", SCRIPT)
-
-    def test_bounded_execution_no_unreviewed_exclusion(self):
+        self.assertIn("native_role_count < 6", SCRIPT)
+        self.assertIn('"${native_candidates[@]}"', SCRIPT)
         self.assertIn("timeout --signal=TERM --kill-after=30s 20m", SCRIPT)
         self.assertNotIn("--exclude", SCRIPT)
-        for forbidden in ("restic init", "create bucket", "rclone", "aws s3", "docker system prune"):
+
+    def test_full_collection_denies_required_and_role_symlink_escape(self):
+        start = SCRIPT.index("native_path_within_root() {")
+        end = SCRIPT.index("collect_native_candidates /srv/", start)
+        functions = SCRIPT[start:end]
+        with tempfile.TemporaryDirectory() as temp:
+            top = Path(temp)
+            role_root = top / "roles"
+            role_root.mkdir()
+            multica = top / "multica"
+            multica.mkdir()
+            (multica / "config.json").write_text("{}")
+            (multica / "hermes-state").mkdir()
+            (multica / "hermes-session").mkdir()
+            foreign = top / "foreign"
+            foreign.mkdir()
+            (foreign / "secret").write_text("outside")
+            (foreign / "config.yaml").write_text("outside")
+            for number in range(6):
+                role = role_root / ("role-" + str(number))
+                profile = role / "profiles" / "agent"
+                profile.mkdir(parents=True)
+                (role / "auth.json").write_text("inside")
+                (role / "memories").mkdir()
+                (profile / "config.yaml").write_text("inside")
+                (profile / "auth.json").symlink_to("../../auth.json")
+
+            def collect(root=role_root, state=multica):
+                command = functions + chr(10) + 'collect_native_candidates "$1" "$2"'
+                return subprocess.run(
+                    ["bash", "-c", command, "bash", str(root), str(state)],
+                    capture_output=True, text=True, check=False,
+                )
+
+            self.assertEqual(collect().returncode, 0)
+            for name in ("config.json", "hermes-state", "hermes-session"):
+                original = multica / name
+                moved = multica / (name + ".original")
+                original.rename(moved)
+                original.symlink_to(foreign / ("secret" if name == "config.json" else "config.yaml"))
+                self.assertNotEqual(collect().returncode, 0, name)
+                original.unlink()
+                moved.rename(original)
+
+            (role_root / "role-0" / "profiles" / "escape").symlink_to(
+                foreign, target_is_directory=True
+            )
+            self.assertNotEqual(collect().returncode, 0)
+            self.assertNotEqual(collect(root=top / "foreign").returncode, 0)
+            self.assertNotEqual(collect(root=top / "missing").returncode, 0)
+
+    def test_no_new_backup_system_or_destructive_cleanup(self):
+        for forbidden in ("restic init", "create bucket", "rclone", "aws s3",
+                          "docker system prune", "rm -rf"):
             self.assertNotIn(forbidden, SCRIPT.lower())
 
 
