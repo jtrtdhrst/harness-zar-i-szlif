@@ -1,14 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCatalog, PINNED_MULTICA_COMMIT, PINNED_MULTICA_VERSION, semanticDescription } from '../catalog.mjs';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { buildCatalog, PINNED_MULTICA_COMMIT, PINNED_MULTICA_VERSION } from '../catalog.mjs';
 
 const catalog = buildCatalog();
-const tools = catalog.operations.filter((entry) => entry.status === 'PASS_NATIVE').map((entry) => ({
-  name: entry.name,
-  description: `${entry.path} — ${entry.description} ${entry.reason}`,
-  inputSchema: entry.inputSchema,
-  destructive: entry.destructive,
-}));
+function toolCards(operations) {
+  return operations.filter((entry) => entry.status === 'PASS_NATIVE').map((entry) => ({
+    name: entry.name,
+    description: `${entry.path} — ${entry.description} ${entry.reason}`,
+    inputSchema: entry.inputSchema,
+    destructive: entry.destructive,
+  }));
+}
+const tools = toolCards(catalog.operations);
 const stopWords = new Set('a an and are as at be before by do for from how i in is it list me of on or please should that the this to up use want what when which with without'.split(' '));
 const aliases = new Map([
   ['blocker', ['blocked', 'blockedby']], ['blockers', ['blocked', 'blockedby']],
@@ -81,25 +86,23 @@ test('catalog is generated from the exact pinned Multica release', () => {
   assert.match(catalog.multica.cliVersion, /0\.13\.0.*35b54a374/s);
 });
 
-// Reconstruct the catalog contract at 1daf7d6, before this issue's new
-// confirmation paths. The selector receives only cards; expected paths remain
-// test oracles and never influence ranking or argument binding.
-const PRIOR_CATALOG_CONTROL_SHA = '1daf7d677f32713361b6be60f9526f310d315d58';
-const PRIOR_DESTRUCTIVE_OPERATION = /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/;
+test('pre-change selector control loads the committed catalog snapshot', () => {
+  const snapshot = loadPriorCatalogSnapshot();
+  assert.equal(snapshot.multica.version, PINNED_MULTICA_VERSION);
+  assert.equal(snapshot.multica.commit, PINNED_MULTICA_COMMIT);
+  assert.equal(snapshot.operations.length, 208);
+});
 
-function makePriorCatalogControl(operations = catalog.operations) {
-  return operations.filter((entry) => entry.status === 'PASS_NATIVE').map((entry) => {
-    const destructive = PRIOR_DESTRUCTIVE_OPERATION.test(entry.path);
-    const properties = { ...entry.inputSchema.properties };
-    delete properties.confirm;
-    if (destructive) properties.confirm = { type: 'boolean', description: 'Must be true for this destructive operation.' };
-    return {
-      name: entry.name,
-      description: `${entry.path} — ${semanticDescription(entry.path, destructive)} ${entry.reason}`,
-      inputSchema: { ...entry.inputSchema, properties },
-      destructive,
-    };
-  });
+// Use the actual committed pre-change catalog artifact, not current operations
+// with selected fields rewritten. Its hash pins the complete prior schemas.
+const PRIOR_CATALOG_CONTROL_SHA = '1daf7d677f32713361b6be60f9526f310d315d58';
+const PRIOR_CATALOG_SNAPSHOT_SHA256 = '7630067f5d50307e8692002b8a6a9c69db56b589a4b992cba8426bc27ebdd05d';
+
+function loadPriorCatalogSnapshot() {
+  const contents = readFileSync(new URL('../docs/multica-v0.13.0-capability-catalog.json', import.meta.url));
+  const sha256 = createHash('sha256').update(contents).digest('hex');
+  assert.equal(sha256, PRIOR_CATALOG_SNAPSHOT_SHA256, 'prior catalog snapshot changed; review the control before updating its pin');
+  return JSON.parse(contents.toString('utf8'));
 }
 
 function measureSelection(cards) {
@@ -144,7 +147,8 @@ function measureSelection(cards) {
 }
 
 test('12 same-fixture intents measure prior and current catalog selection safely', (t) => {
-  const priorCards = makePriorCatalogControl();
+  const priorSnapshot = loadPriorCatalogSnapshot();
+  const priorCards = toolCards(priorSnapshot.operations);
   const prior = measureSelection(priorCards);
   const current = measureSelection(tools);
   const priorUpdate = priorCards.find((card) => card.name === 'multica__issue__update');
