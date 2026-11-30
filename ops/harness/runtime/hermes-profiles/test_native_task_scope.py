@@ -37,6 +37,12 @@ PUBLIC_ENV = {
     "MULTICA_CLI_PATH": "/usr/local/bin/multica",
     "MULTICA_SERVER_URL": "https://multica.zariszlif.pl",
 }
+BOT_GIT_ENV = {
+    "GIT_AUTHOR_NAME": '"coolify-zar-i-szlif[bot]"',
+    "GIT_AUTHOR_EMAIL": '"345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com"',
+    "GIT_COMMITTER_NAME": '"coolify-zar-i-szlif[bot]"',
+    "GIT_COMMITTER_EMAIL": '"345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com"',
+}
 
 
 class NativeTaskConfigTest(unittest.TestCase):
@@ -71,7 +77,15 @@ class NativeTaskConfigTest(unittest.TestCase):
                     line.strip().split(": ", 1)
                     for line in e.group(1).splitlines()
                 )
-                self.assertEqual(env, PUBLIC_ENV)
+                self.assertEqual(
+                    env,
+                    {**PUBLIC_ENV, **(BOT_GIT_ENV if role == "harness-engineer" else {})},
+                )
+                # Static bot identity is permitted only in the Harness writer profile.
+                self.assertEqual(
+                    sorted(k for k in env if k.startswith("GIT_")),
+                    sorted(BOT_GIT_ENV) if role == "harness-engineer" else [],
+                )
                 self.assertNotRegex(
                     config,
                     r"(?i)(gh[spu]_[a-z0-9]{15,}|github_pat_[a-z0-9]+)",
