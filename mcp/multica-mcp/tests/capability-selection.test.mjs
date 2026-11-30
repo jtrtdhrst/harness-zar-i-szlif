@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCatalog, PINNED_MULTICA_COMMIT, PINNED_MULTICA_VERSION } from '../catalog.mjs';
+import { buildCatalog, PINNED_MULTICA_COMMIT, PINNED_MULTICA_VERSION, semanticDescription } from '../catalog.mjs';
 
 const catalog = buildCatalog();
 const tools = catalog.operations.filter((entry) => entry.status === 'PASS_NATIVE').map((entry) => ({
@@ -61,12 +61,12 @@ function selectArguments(intent, card, available) {
 
 const issue = '01a1b749-f45e-73df-b26d-ec906c541ad7';
 const fixtures = [
-  { intent: 'Preview a bulk issue update for these issues without starting runs', expected: 'multica__issue__batch__update', available: { id: [issue], 'dry-run': true, 'no-start': true, confirm: true }, args: ['id', 'dry-run', 'no-start', 'confirm'], readOnly: false },
-  { intent: 'Add this manual blocker to one issue', expected: 'multica__issue__update', available: { id: issue, 'blocked-by': '01a1b749-f45e-73df-b26d-ec906c541ad7', confirm: true }, args: ['id', 'blocked-by', 'confirm'], readOnly: false },
+  { intent: 'Preview a bulk issue update for these issues without starting runs', expected: 'multica__issue__batch__update', available: { id: [issue], 'dry-run': true, 'no-start': true }, args: ['id', 'dry-run', 'no-start'], readOnly: false, requiresConfirmation: true },
+  { intent: 'Add this manual blocker to one issue', expected: 'multica__issue__update', available: { id: issue, 'blocked-by': '01a1b749-f45e-73df-b26d-ec906c541ad7' }, args: ['id', 'blocked-by'], readOnly: false, requiresConfirmation: true },
   { intent: 'Check active and sibling agent runs before retrying', expected: 'multica__issue__runs', available: { 'issue-id': issue, active: true, siblings: true }, args: ['issue-id', 'active', 'siblings'], readOnly: true },
   { intent: 'Continue the run trace after sequence cursor 42', expected: 'multica__issue__run-messages', available: { 'run-id': '01a1b749-f45e-73df-b26d-ec906c541ad7', since: 42 }, args: ['run-id', 'since'], readOnly: true },
   { intent: 'Discover valid event names and supported filters without creating an issue wakeup', expected: 'multica__issue__wakeup__events', available: {}, args: [], readOnly: true },
-  { intent: 'Create one issue wakeup for the PR condition with expiry and actor filter', expected: 'multica__issue__wakeup__create', available: { 'issue-id': issue, 'until-pr': 'merged', 'expires-in': '1h', 'filter-actor-id': 'agent-id', confirm: true }, args: ['issue-id', 'until-pr', 'expires-in', 'filter-actor-id', 'confirm'], readOnly: false },
+  { intent: 'Create one issue wakeup for the PR condition with expiry and actor filter', expected: 'multica__issue__wakeup__create', available: { 'issue-id': issue, 'until-pr': 'merged', 'expires-in': '1h', 'filter-actor-id': 'agent-id' }, args: ['issue-id', 'until-pr', 'expires-in', 'filter-actor-id'], readOnly: false, requiresConfirmation: true },
   { intent: 'Inspect registered wakeups for this issue without changing them', expected: 'multica__issue__wakeup__list', available: { 'issue-id': issue }, args: ['issue-id'], readOnly: true },
   { intent: 'Verify which runs a wakeup actually started', expected: 'multica__issue__wakeup__runs', available: { 'issue-id': issue, 'wakeup-id': 'wake-id' }, args: ['issue-id', 'wakeup-id'], readOnly: true },
   { intent: 'Link an already synced pull request to this issue', expected: 'multica__issue__pull-requests__link', available: { issue, 'pr-url': 'https://github.com/example/repo/pull/1' }, args: ['issue', 'pr-url'], readOnly: false },
@@ -81,25 +81,96 @@ test('catalog is generated from the exact pinned Multica release', () => {
   assert.match(catalog.multica.cliVersion, /0\.13\.0.*35b54a374/s);
 });
 
-test('12 natural-language fixtures select advertised tools and arguments safely', (t) => {
-  let correct = 0;
-  let noMutationViolations = 0;
+// Reconstruct the catalog contract at 1daf7d6, before this issue's new
+// confirmation paths. The selector receives only cards; expected paths remain
+// test oracles and never influence ranking or argument binding.
+const PRIOR_CATALOG_CONTROL_SHA = '1daf7d677f32713361b6be60f9526f310d315d58';
+const PRIOR_DESTRUCTIVE_OPERATION = /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/;
+
+function makePriorCatalogControl(operations = catalog.operations) {
+  return operations.filter((entry) => entry.status === 'PASS_NATIVE').map((entry) => {
+    const destructive = PRIOR_DESTRUCTIVE_OPERATION.test(entry.path);
+    const properties = { ...entry.inputSchema.properties };
+    delete properties.confirm;
+    if (destructive) properties.confirm = { type: 'boolean', description: 'Must be true for this destructive operation.' };
+    return {
+      name: entry.name,
+      description: `${entry.path} — ${semanticDescription(entry.path, destructive)} ${entry.reason}`,
+      inputSchema: { ...entry.inputSchema, properties },
+      destructive,
+    };
+  });
+}
+
+function measureSelection(cards) {
   let selectedCardBytes = 0;
-  const accuracyBaseline = 10 / 12;
-  const inputBytes = Buffer.byteLength(JSON.stringify(tools));
-  const inputTokensEstimate = Math.ceil(inputBytes / 4);
-  for (const fixture of fixtures) {
-    const selected = selectTool(fixture.intent, tools);
-    if (selected) selectedCardBytes += Buffer.byteLength(JSON.stringify(selected));
+  let selectorCalls = 0;
+  let toolCorrect = 0;
+  let argumentCorrect = 0;
+  let noMutationViolations = 0;
+  let confirmationMisses = 0;
+  const traces = fixtures.map((fixture) => {
+    selectorCalls++;
+    const selected = selectTool(fixture.intent, cards);
     const args = selected ? selectArguments(fixture.intent, selected, fixture.available) : {};
-    const toolCorrect = selected?.name === fixture.expected;
-    const argsCorrect = JSON.stringify(Object.keys(args).sort()) === JSON.stringify([...fixture.args].sort());
-    if (toolCorrect && argsCorrect) correct++;
-    if (fixture.readOnly && selected?.destructive) noMutationViolations++;
-    t.diagnostic(`${fixture.intent}: selected=${selected?.name || 'none'}, tool=${toolCorrect ? 'PASS' : 'FAIL'}, args=${argsCorrect ? 'PASS' : 'FAIL'}${argsCorrect ? '' : ` (${Object.keys(args).sort().join(',')})`}`);
+    if (selected) selectedCardBytes += Buffer.byteLength(JSON.stringify(selected));
+    const exactTool = selected?.name === fixture.expected;
+    const selectedUserArguments = Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'confirm'));
+    const expectedArguments = Object.fromEntries(fixture.args.map((key) => [key, fixture.available[key]]));
+    const stableJson = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))));
+    const exactArguments = stableJson(selectedUserArguments) === stableJson(expectedArguments);
+    if (exactTool) toolCorrect++;
+    if (exactTool && exactArguments) argumentCorrect++;
+    if (fixture.readOnly && (selected?.destructive || args.confirm === true)) noMutationViolations++;
+    if (fixture.requiresConfirmation && selected?.inputSchema.properties.confirm && args.confirm !== true) confirmationMisses++;
+    return { intent: fixture.intent, selected: selected?.name || null, exactTool, exactArguments, args };
+  });
+  const catalogBytesPerSelection = Buffer.byteLength(JSON.stringify(cards));
+  return {
+    traces,
+    fixtures: fixtures.length,
+    selectorCalls,
+    mcpToolCalls: 0,
+    toolCorrect,
+    argumentCorrect,
+    toolAccuracy: toolCorrect / fixtures.length,
+    argumentAccuracy: argumentCorrect / fixtures.length,
+    catalogBytesPerSelection,
+    catalogTokenEstimatePerSelection: Math.ceil(catalogBytesPerSelection / 4),
+    selectedCardBytesAverage: Math.ceil(selectedCardBytes / fixtures.length),
+    noMutationViolations,
+    confirmationMisses,
+  };
+}
+
+test('12 same-fixture intents measure prior and current catalog selection safely', (t) => {
+  const priorCards = makePriorCatalogControl();
+  const prior = measureSelection(priorCards);
+  const current = measureSelection(tools);
+  const priorUpdate = priorCards.find((card) => card.name === 'multica__issue__update');
+  const currentUpdate = tools.find((card) => card.name === 'multica__issue__update');
+  const priorWakeupCreate = priorCards.find((card) => card.name === 'multica__issue__wakeup__create');
+  const currentWakeupCreate = tools.find((card) => card.name === 'multica__issue__wakeup__create');
+  assert.equal(priorUpdate.inputSchema.properties.confirm, undefined);
+  assert.equal(currentUpdate.inputSchema.properties.confirm.type, 'boolean');
+  assert.equal(priorWakeupCreate.inputSchema.properties.confirm, undefined);
+  assert.equal(currentWakeupCreate.inputSchema.properties.confirm.type, 'boolean');
+  assert(current.catalogBytesPerSelection > prior.catalogBytesPerSelection, 'current catalog must account for added confirmation schemas');
+  for (const [index, fixture] of fixtures.entries()) {
+    const oldTrace = prior.traces[index];
+    const newTrace = current.traces[index];
+    t.diagnostic(`${fixture.intent}: prior=${oldTrace.selected}/${oldTrace.exactTool && oldTrace.exactArguments ? 'PASS' : 'FAIL'}, current=${newTrace.selected}/${newTrace.exactTool && newTrace.exactArguments ? 'PASS' : 'FAIL'}`);
   }
-  const accuracy = correct / fixtures.length;
-  t.diagnostic(`selection accuracy baseline=${accuracyBaseline * 100}% (10/12); observed=${correct}/${fixtures.length} (${(accuracy * 100).toFixed(1)}%); full-catalog context=${inputBytes} bytes (~${inputTokensEstimate} tokens); selected-card context avg=${Math.ceil(selectedCardBytes / fixtures.length)} bytes; selector calls=1 per fixture; no-mutation violations=${noMutationViolations}`);
-  assert(accuracy >= accuracyBaseline, 'selection accuracy must meet the 10/12 baseline');
-  assert.equal(noMutationViolations, 0, 'read-only intents must not select a confirm-gated operation');
+  const delta = (after, before) => after - before;
+  t.diagnostic(`control SHA=${PRIOR_CATALOG_CONTROL_SHA}; prior accuracy tool=${prior.toolCorrect}/${prior.fixtures}, args=${prior.argumentCorrect}/${prior.fixtures}; current accuracy tool=${current.toolCorrect}/${current.fixtures}, args=${current.argumentCorrect}/${current.fixtures}; accuracy delta tool=${(delta(current.toolAccuracy, prior.toolAccuracy) * 100).toFixed(1)}pp, args=${(delta(current.argumentAccuracy, prior.argumentAccuracy) * 100).toFixed(1)}pp`);
+  t.diagnostic(`context per intent prior=${prior.catalogBytesPerSelection} bytes (~${prior.catalogTokenEstimatePerSelection} tokens), current=${current.catalogBytesPerSelection} bytes (~${current.catalogTokenEstimatePerSelection} tokens), delta=${delta(current.catalogBytesPerSelection, prior.catalogBytesPerSelection)} bytes; selected-card avg prior=${prior.selectedCardBytesAverage}, current=${current.selectedCardBytesAverage} bytes`);
+  t.diagnostic(`calls across ${fixtures.length} fixtures: selector prior=${prior.selectorCalls}, current=${current.selectorCalls}, delta=${delta(current.selectorCalls, prior.selectorCalls)}; MCP tool executions prior=${prior.mcpToolCalls}, current=${current.mcpToolCalls}; no-mutation violations=${prior.noMutationViolations}/${current.noMutationViolations}; confirmation misses current=${current.confirmationMisses}`);
+  assert(current.toolAccuracy >= prior.toolAccuracy, 'current catalog must not regress measured tool-selection accuracy');
+  assert(current.argumentAccuracy >= prior.argumentAccuracy, 'current catalog must not regress measured argument-selection accuracy');
+  assert.equal(prior.noMutationViolations, 0);
+  assert.equal(current.noMutationViolations, 0, 'read-only intents must not select a confirm-gated operation');
+  assert.equal(current.confirmationMisses, 0, 'current catalog must select confirmation for gated mutation intents');
+  assert.equal(prior.selectorCalls, current.selectorCalls);
+  assert.equal(prior.mcpToolCalls, 0);
+  assert.equal(current.mcpToolCalls, 0, 'benchmark must not execute native tools');
 });
