@@ -150,7 +150,7 @@ test('foreign repository access is denied independently of workspace scope', { t
     method: 'POST',
     headers: { authorization: `Bearer ${scopedToken}`, 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
-      name: 'multica__repo__add', arguments: { url: [deniedRepository], confirm: true },
+      name: 'multica__repo__add', arguments: { url: [deniedRepository], workspace_id: allowedWorkspace, confirm: true },
     } }),
   }).then((response) => response.json());
   assert.equal(result.result.isError, true, 'foreign repository denial must remain an MCP error');
