@@ -22,6 +22,8 @@ DEST = Path("/etc/multica-git-credential/roles")
 ROLE_PERMISSIONS = {
     "implementer": {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
     "reviewer": {"contents": "read", "pull_requests": "write", "checks": "read", "metadata": "read"},
+    "reviewer-harness": {"contents": "read", "pull_requests": "write", "checks": "read", "metadata": "read"},
+    "reviewer-product": {"contents": "read", "pull_requests": "write", "checks": "read", "metadata": "read"},
     "release": {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
     "runner": {"actions": "write", "administration": "write", "contents": "read", "metadata": "read"},
     "harness-reader": {"contents": "read", "metadata": "read"},
@@ -34,6 +36,8 @@ ROLE_PERMISSIONS = {
 }
 ROLE_REPO_NAMES = {"harness-reader": ("harness-zar-i-szlif",), "github-ops-reader-harness": ("harness-zar-i-szlif",)}
 ROLE_REPOS = {"harness-reader": (REPOS[0],), "github-ops-reader-harness": (REPOS[0],)}
+ROLE_REPOS.update({"reviewer-harness": (REPOS[0],), "reviewer-product": (REPOS[1],)})
+ROLE_REPO_NAMES.update({"reviewer-harness": (REPO_NAMES[0],), "reviewer-product": (REPO_NAMES[1],)})
 # Scoped agent grants are consumed by the broker; runner is a separate privileged role.
 # Only project-specific implementer/release roles may update repository workflows.
 for _base in ("implementer", "reviewer", "release"):
@@ -325,6 +329,8 @@ AGENT_RUNTIME_ID = "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"
 AGENT_BINDINGS = {
     "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
     "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
+    "19eb944f-ff52-4fbd-ba67-56924764591b": {"GH_TOKEN": "reviewer-harness"},
+    "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {"GH_TOKEN": "reviewer-product"},
     "774ab8a9-4e60-42a1-af03-c1c09860c15f": {"GH_TOKEN": "release"},
 }
 def _selected_agent_bindings():
