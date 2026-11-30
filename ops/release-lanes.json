@@ -325,35 +325,23 @@
       "coolify_kind": "service",
       "coolify_uuid": "f7smgdueq8frlex9lfhp9iji",
       "observed_status": "running:healthy",
-      "observed_image_ref": "ghcr.io/stumason/coolify-mcp:3.9.0",
+      "observed_image_ref": "ghcr.io/jtrtdhrst/coolify-mcp@sha256:3680d1b58fbc6c5097ac3f525e9e1b0aaec390be0a05ab5580eba322f70d734d",
       "release_route": "coolify_reviewed_digest_manual",
-      "promotion_state": "hold",
+      "promotion_state": "approved",
       "auto_deploy_expected": false,
       "review_required": true,
       "exact_image_digest_required": true,
       "source_commit_required_when_source_built": true,
-      "evidence_state": "open",
-      "observed_at": "2026-11-04",
+      "evidence_state": "staging_verified",
+      "observed_at": "2026-11-29",
       "release_contract": "CHO-reviewed immutable digest, source provenance, canary/smoke, rollback identity, explicit per-UUID Coolify deploy, live runtime digest readback",
-      "reviewer_role": "CHO"
-    },
-    {
-      "id": "qdrant-mcp",
-      "platform": "coolify",
-      "coolify_kind": "service",
-      "coolify_uuid": "a4zgmthjspz8hwvyu6llr8dh",
-      "observed_status": "running:healthy",
-      "observed_image_ref": "127.0.0.1:5000/mcp-qdrant-staging:src-672965c2ad82",
-      "release_route": "coolify_reviewed_digest_manual",
-      "promotion_state": "hold",
-      "auto_deploy_expected": false,
-      "review_required": true,
-      "exact_image_digest_required": true,
-      "source_commit_required_when_source_built": true,
-      "evidence_state": "open",
-      "observed_at": "2026-11-04",
-      "release_contract": "CHO-reviewed immutable digest, source provenance, canary/smoke, rollback identity, explicit per-UUID Coolify deploy, live runtime digest readback",
-      "reviewer_role": "CHO"
+      "reviewer_role": "CHO",
+      "approval_scope": "single_exact_digest",
+      "release_ticket": "ZARI-355",
+      "approved_source_sha": "ab98ce4ce3e825245bf08c044e5d174d265bf364",
+      "approved_image_ref": "ghcr.io/jtrtdhrst/coolify-mcp@sha256:cf268fda8f00c4c5a66fb5a2027edc76caea9dcd6366988b574709bb03b95e67",
+      "rollback_image_ref": "ghcr.io/jtrtdhrst/coolify-mcp@sha256:3680d1b58fbc6c5097ac3f525e9e1b0aaec390be0a05ab5580eba322f70d734d",
+      "approval_basis": "Explicit owner authorization for only this UUID and digest on 2026-11-29; CHO code review PASS; protected main CI PASS; isolated immutable-image E2E 12/12 PASS"
     },
     {
       "id": "supabase-mcp",
@@ -555,12 +543,12 @@
     }
   ],
   "scope_snapshot": {
-    "observed_at": "2026-11-04T17:02:30Z",
+    "observed_at": "2026-11-27",
     "coolify_applications": 5,
-    "coolify_services": 26,
-    "coolify_total": 31,
+    "coolify_services": 25,
+    "coolify_total": 30,
     "cloudflare_workers": 3,
-    "source": "Coolify authenticated readback including newly created Hermes git-release candidate; Cloudflare three Worker version IDs from native readback; dated not continuous"
+    "source": "Declared GitHub source-manifest scope reconciled on 2026-11-27 after Qdrant MCP retirement: retained Qdrant database, no new live Coolify readback. Prior 2026-11-04 provider snapshot is historical; these counts are source-only, not release admission."
   },
   "cloudflare_workers": [
     {

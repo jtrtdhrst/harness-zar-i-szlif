@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "jtrtdhrst/harness-zar-i-szlif",
-  "inventory_date": "2026-11-22",
-  "purpose": "Read-only source inventory, NOT an attestation of production image provenance or auto-deploy.",
+  "inventory_date": "2026-11-23",
+  "purpose": "Managed 37-resource source/provenance inventory; identifies build-ready sources, image consumers and upstream dependencies without falsely claiming verified production source or E2E.",
   "resources": [
     {
       "name": "github-ops-mcp",
@@ -11,6 +11,28 @@
       "source": "owned-code",
       "root": "mcp/github-mcp",
       "dockerfile": "mcp/github-mcp/Dockerfile"
+    },
+    {
+      "name": "github-ops-mcp-digest-canary-a4a2f9b",
+      "uuid": "o968ndolpcfecgswerjjeg6j",
+      "type": "application",
+      "source": "owned-image",
+      "origin_service": "github-ops-mcp",
+      "origin_root": "mcp/github-mcp",
+      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
+      "build_pack": "dockerimage",
+      "note": "Image-only GHCR canary with no traffic; Coolify exited:unhealthy at 2026-11-23 audit. It must consume reviewed images produced from mcp/github-mcp; image digest and live SHA require independent attestation."
+    },
+    {
+      "name": "github-ops-mcp-immutable-prod-d17e135",
+      "uuid": "sf67p2qio3qf31dwvkp5gcfw",
+      "type": "application",
+      "source": "owned-image",
+      "origin_service": "github-ops-mcp",
+      "origin_root": "mcp/github-mcp",
+      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
+      "build_pack": "dockerimage",
+      "note": "Image-only immutable GHCR candidate running healthy without production traffic at 2026-11-23 audit. It must consume reviewed images produced from mcp/github-mcp; running image alone is not a source attestation."
     },
     {
       "name": "hermes-gateway",
@@ -152,15 +174,6 @@
       "root": "mcp/coolify-mcp",
       "note": "Running healthy since reviewed release of source SHA b0bb233c2c6ca5c1a81c38d80aa75d3fd9f9c4b9, image ghcr.io/jtrtdhrst/coolify-mcp@sha256:3680d1b58fbc6c5097ac3f525e9e1b0aaec390be0a05ab5580eba322f70d734d; /data retained; release of reorganized mcp/coolify-mcp/ source not yet authorized or production E2E verified.",
       "dockerfile": "mcp/coolify-mcp/Dockerfile"
-    },
-    {
-      "name": "qdrant-mcp",
-      "uuid": "a4zgmthjspz8hwvyu6llr8dh",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/qdrant-mcp",
-      "note": "Repo owns the exact source folder and Dockerfile. Coolify production image/SHA/digest is not yet verified against this code, and release may be on HOLD.",
-      "dockerfile": "mcp/qdrant-mcp/Dockerfile"
     },
     {
       "name": "supabase-mcp",

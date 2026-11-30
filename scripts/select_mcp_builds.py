@@ -14,11 +14,11 @@ import sys
 # built from this repository. Keep this table deliberately explicit.
 MCP_BUILD_CONTEXTS = {
     "comfy-mcp": "mcp/comfy-mcp",
+    "coolify-mcp": "mcp/coolify-mcp",
     "emailens-mcp": "mcp/emailens-mcp",
     "mantic-mcp": "mcp/mantic-mcp",
     "plasmic-mcp": "mcp/plasmic-mcp",
     "playwright-mcp": "mcp/playwright-mcp",
-    "qdrant-mcp": "mcp/qdrant-mcp",
     "hindsight-mcp": "mcp/hindsight-mcp",
     "opik-mcp": "mcp/opik-mcp",
     "supabase-mcp": "mcp/supabase-mcp",
