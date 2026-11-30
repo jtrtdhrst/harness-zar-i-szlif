@@ -28,9 +28,16 @@ native_candidates=(
   /srv/multica-zar/.multica/profiles/zar-prod/hermes-session
 )
 role_root=/srv/multica-zar/hermes-native-agent-homes
+# A symlinked profile DIRECTORY can escape the private role root even when the
+# leaf entry looks harmless. Resolve each candidate before passing it to Restic.
+native_path_within_role() {
+  local role_home="$1" candidate="$2" resolved
+  resolved="$(realpath -e -- "$candidate")" || return 1
+  [[ "$resolved" == "$role_home"/* ]]
+}
 role_count=0
 for role_home in "$role_root"/*; do
-  [[ -d "$role_home" && ! -L "$role_home" ]] || continue
+  [[ -d "$role_home" && ! -L "$role_home" ]] || { echo "NATIVE_ROLE_ROOT_UNTRUSTED" >&2; exit 1; }
   role_count=$((role_count + 1))
   for candidate in "$role_home"/.env "$role_home"/auth.json "$role_home"/config.yaml \
       "$role_home"/SOUL.md "$role_home"/memories \
@@ -40,7 +47,11 @@ for role_home in "$role_root"/*; do
       "$role_home"/profiles/*/hermes_otel_live.db \
       "$role_home"/profiles/*/hermes_otel_live.db-wal \
       "$role_home"/profiles/*/memories "$role_home"/profiles/*/sessions; do
-    [[ -e "$candidate" || -L "$candidate" ]] && native_candidates+=("$candidate")
+    if [[ -e "$candidate" || -L "$candidate" ]]; then
+      native_path_within_role "$role_home" "$candidate" ||
+        { echo "NATIVE_ROLE_LINK_ESCAPE" >&2; exit 1; }
+      native_candidates+=("$candidate")
+    fi
   done
 done
 # Missing agent-home trees are a backup failure, not a misleading PASS.
