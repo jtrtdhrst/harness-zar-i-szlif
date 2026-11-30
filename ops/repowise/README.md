@@ -67,6 +67,32 @@ experience, not repository facts. The current Harness release admission is
 `paperclip-mcp/gitops/paperclip-mcp-auto-release.py`. See
 `docs/architecture/HARNESS-RELEASE-MECHANICS-2026-11-17.md`.
 
+## Rollback storage: existing Cloudflare R2 only
+
+The sync retains a transaction-local SQLite rollback snapshot until all
+live verification gates pass. It then marks that transaction verified,
+backs it up using the existing encrypted Restic repository in the
+`bacupcoolify` R2 bucket (tag `repowise-rollback`), and streams every
+file back by snapshot ID to compare SHA-256 digests before removing the
+local directory. No separate daemon, timer, bucket, or retained local
+archive is introduced. The existing sync lock also serializes retries.
+
+The host must provide the existing root-only
+`/root/coolify-secrets/restic-r2.env` configuration and Restic CLI. Failed
+upload, failed readback, mismatched data, or interruption before verified
+archive completion preserves the local recovery copy; the next normal
+sync retries marked transactions before any new promotion. Stage-only
+runs do not archive. Unmarked historical/failed transactions are
+intentionally excluded from automated deletion. R2 retention and
+recovery are managed under the existing backup policy; this sync does
+not delete remote snapshots.
+
+For disaster recovery, use the exact logged snapshot ID and restore the
+snapshot's original rollback directory to a controlled recovery location.
+Validate its manifest, database integrity and source identity, then use
+the existing rollback procedure with consumers stopped. Never restore
+over a running live database or use an unverified snapshot.
+
 ## Verification
 
 ```bash

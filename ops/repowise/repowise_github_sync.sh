@@ -318,7 +318,99 @@ STATEPY
   printf '%s\n' "$indexed"
 }
 
+# BEGIN VERIFIED_R2_ROLLBACK_ARCHIVE
+# A local snapshot is needed during promotion and automatic recovery only.
+# Successful snapshots are archived into the existing encrypted R2 repository.
+# A failed or interrupted upload/readback keeps the local snapshot for retry.
+archive_verified_rollback() (
+  set -Eeuo pipefail
+  umask 077
+  local rollback_path=$1
+  local restic_env=${2:-/root/coolify-secrets/restic-r2.env}
+  [[ -f "$restic_env" && ! -L "$restic_env" ]] || return 1
+  set -a
+  . "$restic_env"
+  set +a
+  case "${RESTIC_REPOSITORY:-}" in
+    s3:https://*.r2.cloudflarestorage.com/bacupcoolify|s3:https://*.r2.cloudflarestorage.com/bacupcoolify/*) ;;
+    *) echo "ROLLBACK_R2_REPOSITORY_REFUSED" >&2; return 1 ;;
+  esac
+  python3 - "$BASE/rollback" "$rollback_path" <<'ARCHIVEPY'
+import hashlib, json, os, re, shutil, stat, subprocess, sys
+from pathlib import Path
+
+root, backup = map(Path, sys.argv[1:])
+if (root.is_symlink() or backup.is_symlink() or not backup.is_dir()
+        or backup.parent != root or backup.resolve().parent != root.resolve()
+        or not re.fullmatch(r"sync-\d{8}T\d{6}Z-\d+", backup.name)):
+    raise SystemExit("ROLLBACK_R2_UNSAFE_PATH")
+marker = backup / ".verified-archive-ready"
+manifest = backup / "manifest.json"
+if (not marker.is_file() or marker.is_symlink() or not manifest.is_file()
+        or manifest.is_symlink()):
+    raise SystemExit("ROLLBACK_R2_NOT_VERIFIED")
+if json.loads(manifest.read_text()).get("version") != 1:
+    raise SystemExit("ROLLBACK_R2_INVALID_MANIFEST")
+
+def hash_stream(stream):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+def inventory():
+    files = {}
+    for p in sorted(backup.rglob("*")):
+        mode = p.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode) or p.stat().st_nlink != 1:
+            raise RuntimeError("ROLLBACK_R2_UNSAFE_ARTIFACT")
+        with p.open("rb") as stream:
+            files[p] = hash_stream(stream)
+    if not files or manifest not in files or marker not in files:
+        raise RuntimeError("ROLLBACK_R2_INCOMPLETE_INVENTORY")
+    return files
+
+before = inventory()
+cmd = ["restic", "--no-cache", "--retry-lock", "2m"]
+result = subprocess.run(cmd + ["backup", "--json", "--tag", "repowise-rollback", str(backup)],
+                        check=True, stdout=subprocess.PIPE, text=True, timeout=900)
+summaries = [item for line in result.stdout.splitlines()
+             if (item := json.loads(line)).get("message_type") == "summary"]
+if len(summaries) != 1:
+    raise RuntimeError("ROLLBACK_R2_NO_UNIQUE_SUMMARY")
+snapshot = summaries[0].get("snapshot_id", "")
+if not re.fullmatch(r"[a-f0-9]{8,64}", snapshot):
+    raise RuntimeError("ROLLBACK_R2_INVALID_SNAPSHOT")
+# Read every archived file back from the exact encrypted snapshot, without
+# creating a second local archive. Exit status AND SHA-256 must both match.
+for path, expected in before.items():
+    with subprocess.Popen(["timeout", "600", *cmd, "dump", snapshot, str(path)],
+                          stdout=subprocess.PIPE) as proc:
+        actual = hash_stream(proc.stdout)
+        if proc.wait() or actual != expected:
+            raise RuntimeError("ROLLBACK_R2_READBACK_MISMATCH")
+if inventory() != before:
+    raise RuntimeError("ROLLBACK_R2_SOURCE_CHANGED")
+# Only the exact, verified, successfully published transaction is disposable.
+shutil.rmtree(backup)
+if backup.exists():
+    raise RuntimeError("ROLLBACK_R2_LOCAL_DELETE_INCOMPLETE")
+print(f"ROLLBACK_R2_VERIFIED snapshot={snapshot} files={len(before)} local_removed=1")
+ARCHIVEPY
+)
+# END VERIFIED_R2_ROLLBACK_ARCHIVE
+
 [[ -x $INDEX_TOOL && -x $MCP_SMOKE && -x $SEED_GATE ]] || fail "missing sync helper"
+# Retry only snapshots explicitly marked after successful live verification.
+# No retry or offsite mutation in stage-only mode.
+if [[ $STAGE_ONLY != 1 ]]; then
+  for archived in "$BASE"/rollback/sync-*; do
+    [[ -f "$archived/.verified-archive-ready" ]] || continue
+    archive_verified_rollback "$archived" || fail "rollback-r2-retry-failed"
+  done
+fi
 fetch_main
 # Capture exact internally consistent live baseline. GitHub main may legitimately
 # advance, but concurrent live worktree changes during staged validation must fail.
@@ -640,4 +732,9 @@ echo "SYNC_STAGE_PRUNED verified=1 rollback=$BACKUP"
 if [[ ${SYNC_SNAPSHOT_LAGGED:-0} == 1 ]]; then
   echo "SYNC_SNAPSHOT_LAGGED published_product=$PRODUCT_SHA published_harness=$HARNESS_SHA latest_product=$SYNC_LATEST_PRODUCT_SHA latest_harness=$SYNC_LATEST_HARNESS_SHA; native timer will retry"
 fi
-echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA backup=$BACKUP"
+# The verified live state no longer needs a persistent local rollback copy.
+# Mark only this transaction, after all live and stage-cleanup gates passed.
+[[ ! -e "$BACKUP/.verified-archive-ready" ]] || fail "rollback-r2-marker-exists"
+(umask 077; set -o noclobber; printf 'verified\n' > "$BACKUP/.verified-archive-ready") || fail "rollback-r2-marker-failed"
+archive_verified_rollback "$BACKUP" || fail "rollback-r2-archive-failed"
+echo "SYNC_SUCCESS product=$PRODUCT_SHA harness=$HARNESS_SHA rollback=R2_VERIFIED"
