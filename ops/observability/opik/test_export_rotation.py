@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
+import datetime
 import export
 from export import rotation_offset
 
@@ -27,6 +28,24 @@ def test_rotation_rejects_invalid_inputs():
             pass
         else:
             raise AssertionError(f'accepted invalid rotation input: {args!r}')
+
+def test_timer_batch_advances_and_covers_backlog():
+    base = datetime.datetime(2026, 11, 30, 18, 0, tzinfo=datetime.timezone.utc)
+    total, limit = 2054, 8
+    first = export.timer_rotation_offset(total, limit, base)
+    assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=4)) == first
+    assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=5)) != first
+    seen = set()
+    for i in range(total):
+        start = export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=5*i))
+        seen.update(range(start, min(total, start + limit)))
+    assert seen == set(range(total))
+    try:
+        export.timer_rotation_offset(total, limit, base.replace(tzinfo=None))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('naive timer clock accepted')
 
 def test_main_default_offset_reaches_rotation_without_network():
     workspace = export.WORKSPACES['test']
@@ -61,6 +80,7 @@ if __name__ == '__main__':
     test_rotation_covers_every_item()
     test_rotation_bounds_small_or_empty_sets()
     test_rotation_rejects_invalid_inputs()
+    test_timer_batch_advances_and_covers_backlog()
     test_main_default_offset_reaches_rotation_without_network()
     test_main_rejects_explicit_negative_offset()
-    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (5)')
+    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (6)')
