@@ -92,6 +92,15 @@ class NativeTaskConfigTest(unittest.TestCase):
                     r"(?im)^\s*(?:GH_TOKEN|GITHUB_TOKEN|PASSWORD|API_KEY):\s*\S",
                 )
 
+    def test_writer_otel_plugin_matches_verified_production_profile(self):
+        # Do not silently replace the working Opik hooks when installing Git metadata.
+        for role in WRITER_ROLES:
+            with self.subTest(role=role):
+                config = (ROOT / f"{role}.config.yaml").read_text()
+                self.assertIn("  - hermes_otel\n", config)
+                self.assertIn("    hermes_otel:\n", config)
+                self.assertNotIn("traceverse_hermes_otel", config)
+
     def test_exact_expected_role_profiles(self):
         names = sorted(path.name for path in ROOT.glob("*.config.yaml"))
         self.assertEqual(names, sorted(f"{role}.config.yaml" for role in ROLES))
