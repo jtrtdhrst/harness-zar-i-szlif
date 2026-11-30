@@ -24,15 +24,10 @@ for candidate in "${extra_candidates[@]}" "${role_candidates[@]}"; do
   [[ -e "$candidate" ]] && extras+=("$candidate")
 done
 echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]}"
-# The rooted exclusions apply only under /srv/multica-zar and cannot silently
-# remove cache coverage from unrelated Docker volume and Coolify backup paths.
+# The sole rooted exclusion skips UV's CACHEDIR.TAG-marked, regenerable download cache only; it cannot
+# omit role sessions, tools, installations, logs, or unrelated Docker/Coolify volume data.
 restic --no-cache backup --retry-lock 20m --tag fleet-coverage \
-  --exclude '/srv/multica-zar/hermes-native-agent-homes/**/cache/**' \
-  --exclude '/srv/multica-zar/hermes-native-agent-homes/**/installs/**' \
-  --exclude '/srv/multica-zar/hermes-native-agent-homes/**/logs/**' \
-  --exclude '/srv/multica-zar/hermes-native-agent-homes/**/sessions/**' \
-  --exclude '/srv/multica-zar/hermes-native-agent-homes/**/tools/**' \
-  --exclude '/srv/multica-zar/.multica/profiles/zar-prod/hermes-sessions/**' \
+  --exclude '/srv/multica-zar/hermes-native-agent-homes/**/cache/uv/**' \
   "${volumes[@]}" "${rootless[@]}" "${extras[@]}"
 echo "FLEET_BACKUP_COMPLETE=$(date -u +%FT%TZ)"
 if ! restic --no-cache forget --retry-lock 20m --tag fleet-coverage --group-by host,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6; then
