@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression for source-managed R2 fleet timer's explicit agent state scope."""
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 SCRIPT = (Path(__file__).parent / "restic-r2-backup.sh").read_text()
@@ -42,6 +44,39 @@ class FleetBackupScope(unittest.TestCase):
         self.assertIn('if (( role_count < 6 ))', SCRIPT)
         self.assertIn("NATIVE_MULTICA_STATE_MISSING", SCRIPT)
         self.assertIn('"${native_candidates[@]}"', SCRIPT)
+
+    def test_role_path_containment_allows_internal_symlink_and_denies_escape(self):
+        # Exercise the actual shell guard, not a simulated Python equivalent.
+        start = SCRIPT.index("native_path_within_role() {")
+        end = SCRIPT.index("\\n}\\n", start) + len("\\n}")
+        function = SCRIPT[start:end].replace("\\n", "\n")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            role = root / "role"
+            profile = role / "profiles" / "agent"
+            profile.mkdir(parents=True)
+            foreign = root / "foreign"
+            foreign.mkdir()
+            (foreign / "secret").write_text("private")
+            (role / "auth.json").write_text("role-local")
+            (profile / "auth.json").symlink_to("../../auth.json")
+            (role / "profiles" / "escape").symlink_to(foreign, target_is_directory=True)
+
+            def allowed(candidate):
+                run = subprocess.run(
+                    ["bash", "-c", function + '\\nnative_path_within_role "$1" "$2"',
+                     "bash", str(role), str(candidate)],
+                    check=False, capture_output=True, text=True,
+                )
+                return run.returncode == 0
+
+            self.assertTrue(allowed(role / "auth.json"))
+            self.assertTrue(allowed(profile / "auth.json"))
+            self.assertFalse(allowed(role / "profiles" / "escape" / "secret"))
+            self.assertFalse(allowed(foreign / "secret"))
+            self.assertFalse(allowed(role / "profiles" / "missing"))
+        self.assertIn("NATIVE_ROLE_LINK_ESCAPE", SCRIPT)
+        self.assertIn("NATIVE_ROLE_ROOT_UNTRUSTED", SCRIPT)
 
     def test_bounded_execution_no_unreviewed_exclusion(self):
         self.assertIn("timeout --signal=TERM --kill-after=30s 20m", SCRIPT)
