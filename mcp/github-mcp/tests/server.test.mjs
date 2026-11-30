@@ -574,7 +574,7 @@ test('GitHub App role token file is validated, rotated and fail-closed', {skip:p
  const {tmpdir}=await import('node:os');const {join}=await import('node:path');
  const dir=mkdtempSync(join(tmpdir(),'github-ops-role-')),file=join(dir,'reader.json');
  const seen=[];
- const role=(token,permissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'})=>({
+ const role=(token,permissions={actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'})=>({
   token,role:'github-ops-reader',app_id:5398752,installation_id:173456397,
   expires_at:new Date(Date.now()+2400000).toISOString(),
   repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions});
@@ -591,15 +591,23 @@ test('GitHub App role token file is validated, rotated and fail-closed', {skip:p
    fetchImpl:async(url,opts)=>{seen.push(opts.headers.Authorization);return new Response(JSON.stringify({full_name:REPO,default_branch:'main'}),{status:200,headers:{'content-type':'application/json'}})}});
   await new Promise(r=>s.listen(0,'127.0.0.1',r));
   const base='http://127.0.0.1:'+s.address().port;
-  assert.equal((await (await fetch(base+'/health')).json()).ready,true);
+  const initialHealth=await (await fetch(base+'/health')).json();
+  assert.equal(initialHealth.ready,true);
+  assert.equal(initialHealth.pr_provenance_reader_ready,true);
   assert.equal((await send(base)).structuredContent.full_name,REPO);
   write(role('y'.repeat(50)));
   assert.equal((await send(base)).structuredContent.full_name,REPO);
-  assert.deepEqual(seen,['Bearer '+'x'.repeat(50),'Bearer '+'y'.repeat(50)]);
-  write(role('z'.repeat(50),{actions:'write',administration:'read',contents:'read',deployments:'read',metadata:'read'}));
+  const legacyPermissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'};
+  write(role('l'.repeat(50),legacyPermissions));
+  const legacyHealth=await (await fetch(base+'/health')).json();
+  assert.equal(legacyHealth.ready,true);
+  assert.equal(legacyHealth.pr_provenance_reader_ready,false);
+  assert.equal((await send(base)).structuredContent.full_name,REPO);
+  assert.deepEqual(seen,['Bearer '+'x'.repeat(50),'Bearer '+'y'.repeat(50),'Bearer '+'l'.repeat(50)]);
+  write(role('z'.repeat(50),{actions:'write',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'}));
   assert.match((await send(base)).content[0].text,/AUTH_SCOPE_INVALID/);
   assert.equal((await (await fetch(base+'/health')).json()).ready,false);
-  assert.equal(seen.length,2);
+  assert.equal(seen.length,3);
   write({...role('a'.repeat(50)),expires_at:new Date(Date.now()-60000).toISOString()});
   assert.match((await send(base)).content[0].text,/AUTH_FILE_EXPIRED/);
  }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
@@ -796,7 +804,7 @@ test('parity image reader serves both legacy repositories, rejects third and all
  const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
  const {tmpdir}=await import('node:os'),{join}=await import('node:path');
  const dir=mkdtempSync(join(tmpdir(),'github-ops-parity-reader-')),file=join(dir,'reader.json');
- const permissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'};
+ const permissions={actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'};
  const repos=[REPO,'jtrtdhrst/zar-i-szlif'];
  const role=(token,patch={})=>({token,role:'github-ops-reader-image',
    app_id:5398752,installation_id:173456397,
@@ -828,16 +836,26 @@ test('parity image reader serves both legacy repositories, rejects third and all
    assert.match((await call('github_create_branch',REPO,
      {branch:'feature/parity-test',expected_sha:'a'.repeat(40)})).content[0].text,/WRITE_DISABLED/);
    assert.equal(providerCalls,2,'no GitHub traffic for unknown repo or denied write');
+   const legacyPermissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'};
+   put(role('l'.repeat(50),{permissions:legacyPermissions}));
+   const legacyHealth=await (await fetch(base+'/health')).json();
+   assert.equal(legacyHealth.ready,true);
+   assert.equal(legacyHealth.pr_provenance_reader_ready,false);
+   assert.equal((await call('github_repo_info',REPO)).structuredContent.full_name,REPO);
+   assert.equal(providerCalls,3);
    for(const altered of [
      {repositories:[REPO]},
      {permissions:{...permissions,issues:'read'}},
+     {permissions:{...permissions,pull_requests:'write'}},
+     {permissions:{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'none',metadata:'read'}},
+     {permissions:{actions:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'}},
      {permissions:{actions:'read',contents:'read',deployments:'read',metadata:'read'}},
      {role:'github-ops-reader'},
    ]){
      put(role('q'.repeat(50),altered));
      assert.equal((await (await fetch(base+'/health')).json()).ready,false);
      assert.match((await call('github_repo_info',REPO)).content[0].text,/AUTH_SCOPE_INVALID/);
-     assert.equal(providerCalls,2);
+     assert.equal(providerCalls,3);
    }
  }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
 });
