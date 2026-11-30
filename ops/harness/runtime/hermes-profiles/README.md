@@ -1,16 +1,17 @@
 # Native Hermes Docker credential forwarding (ZARI-213)
 
-Source-of-truth for the three **supported** Hermes role profile configurations. These files are non-secret declarations. No upstream Multica, Hermes or Coolify source is modified.
+Source-of-truth for the four **supported** Hermes role profile configurations. These files are non-secret declarations. No upstream Multica, Hermes or Coolify source is modified.
 
 ## Scope and acceptance
 - Harness Engineer: `ops/harness/runtime/hermes-profiles/harness-engineer.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/harness-engineer/profiles/harness-engineer/config.yaml`
 - Engineer: `ops/harness/runtime/hermes-profiles/engineer.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/engineer/profiles/engineer/config.yaml`
+- MCP Engineer (read-only until independently proven isolated): `ops/harness/runtime/hermes-profiles/mcp-engineer.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/mcp-engineer/profiles/mcp-engineer/config.yaml`
 - UI QA: `ops/harness/runtime/hermes-profiles/ui-qa.config.yaml` -> `/srv/multica-zar/hermes-native-agent-homes/ui-qa/profiles/ui-qa/config.yaml`
-- `docker_forward_env` is role-specific and explicit. Harness Engineer and Engineer forward native task identity plus `GH_TOKEN` from their own scoped environments; UI QA forwards only `MULTICA_AGENT_ID`, `MULTICA_TASK_ID`, `MULTICA_TOKEN`, and `MULTICA_WORKSPACE_ID` (never `GH_TOKEN`). The YAML has no token values.
+- `docker_forward_env` is role-specific and explicit. Harness Engineer and Engineer forward native task identity plus `GH_TOKEN` from their own scoped environments; UI QA and MCP Engineer forward only `MULTICA_AGENT_ID`, `MULTICA_TASK_ID`, `MULTICA_TOKEN`, and `MULTICA_WORKSPACE_ID` (never `GH_TOKEN`). The YAML has no token values.
 - `docker_env` uses only the static Multica CLI path and public HTTPS API URL. Keep `docker_volumes: []`, ephemeral task containers, pinned image, and rootless host Docker.
 - Existing GitHub App installation roles are limited to their **one** respective repository. A role token must be current and never shared with the other role.
-- Harness Engineer and Engineer canaries must prove native MAT issue read, their own GitHub App token authentication, foreign-repository credential denial, native feature-branch push/PR, CI and exact running Coolify revision. UI QA canaries must prove native MAT issue read and cross-agent credential/file denial by policy; GitHub token, push, and PR checks do not apply because UI QA receives no `GH_TOKEN`. Merely having these YAML files is NOT acceptance.
-- ZARI-213 security HOLD stays active pending independent cross-task/Hindsight tests and authorized release. Do not merge an unreviewed PR or auto-clear HOLD.
+- Harness Engineer and Engineer canaries must prove native MAT issue read, their own GitHub App token authentication, foreign-repository credential denial, native feature-branch push/PR, CI and exact running Coolify revision. UI QA and MCP Engineer read-only isolation canaries must prove native MAT issue read and cross-agent credential/file denial by policy; GitHub token, push, and PR checks do not apply to either read-only role until an independently authorized, role-unique writer grant exists. Merely having these YAML files is NOT acceptance.
+- ZARI-213 security HOLD was independently cleared after acceptance on 2026-11-28. Before any mutation, reread the current persisted root/target-specific HOLD; a newer or unknown HOLD fails closed. Never merge an unreviewed PR or bypass security admission.
 
 ## One-shot supported profile application, not a new service
 1. Check protected GitHub `main` and exact trusted CI of this file version, document reviewed SHA. Never apply from a mutable PR head.

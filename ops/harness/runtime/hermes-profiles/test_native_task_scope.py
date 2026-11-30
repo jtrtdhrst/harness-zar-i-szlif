@@ -19,6 +19,12 @@ ROLE_FORWARD = {
         "MULTICA_WORKSPACE_ID",
         "GH_TOKEN",
     ),
+    "mcp-engineer": (
+        "MULTICA_AGENT_ID",
+        "MULTICA_TASK_ID",
+        "MULTICA_TOKEN",
+        "MULTICA_WORKSPACE_ID",
+    ),
     "ui-qa": (
         "MULTICA_AGENT_ID",
         "MULTICA_TASK_ID",
@@ -79,10 +85,11 @@ class NativeTaskConfigTest(unittest.TestCase):
         names = sorted(path.name for path in ROOT.glob("*.config.yaml"))
         self.assertEqual(names, sorted(f"{role}.config.yaml" for role in ROLES))
 
-    def test_ui_qa_never_receives_github_token(self):
-        config = (ROOT / "ui-qa.config.yaml").read_text()
-        self.assertNotIn("GH_TOKEN", config)
-        self.assertNotIn("GITHUB_TOKEN", config)
+    def test_read_only_roles_never_receive_github_token(self):
+        for role in ("ui-qa", "mcp-engineer"):
+            config = (ROOT / f"{role}.config.yaml").read_text()
+            self.assertNotIn("GH_TOKEN", config)
+            self.assertNotIn("GITHUB_TOKEN", config)
 
 
 if __name__ == "__main__":
