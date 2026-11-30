@@ -122,6 +122,70 @@
   ],
   "other_resources": [
     {
+      "id": "github-ops-mcp",
+      "platform": "coolify",
+      "coolify_kind": "application",
+      "coolify_uuid": "t09dqe2eppn2eiqmhzlf8xzp",
+      "observed_status": "running",
+      "observed_image_ref": "container-image-id:sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5",
+      "release_route": "coolify_auto_main_digest",
+      "promotion_state": "auto_main",
+      "auto_deploy_expected": true,
+      "review_required": true,
+      "exact_image_digest_required": true,
+      "source_commit_required_when_source_built": true,
+      "repository": "jtrtdhrst/harness-zar-i-szlif",
+      "branch": "main",
+      "source_root": "mcp/github-mcp",
+      "dockerfile": "mcp/github-mcp/Dockerfile",
+      "coolify_base_directory": "/mcp/github-mcp",
+      "coolify_watch_paths": ["mcp/github-mcp/**"],
+      "build_workflow": ".github/workflows/owned-runtime-images-ghcr.yml",
+      "owner_release_admission": "ZARI-382: this UUID and declared main watch root only",
+      "rollback_anchor": {
+        "source_sha": "0fea6c3665f150c481bbb0e74826958bbd4abe58",
+        "runtime_image_id": "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5",
+        "observed_at": "2026-11-30",
+        "rollback_exercised": false
+      },
+      "evidence_state": "runtime_baseline_observed",
+      "observed_at": "2026-11-30",
+      "release_contract": "Owner-authorized per-UUID native main auto-build; exact source SHA and immutable OCI provenance, CHO exact-HEAD review, required main checks, watch-root isolation, live positive/negative E2E and rollback verification remain separate release evidence.",
+      "reviewer_role": "CHO"
+    },
+    {
+      "id": "multica-mcp",
+      "platform": "coolify",
+      "coolify_kind": "application",
+      "coolify_uuid": "5o4edyfjo0wftfg08mtkknir",
+      "observed_status": "running",
+      "observed_image_ref": "container-image-id:sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865",
+      "release_route": "coolify_auto_main_digest",
+      "promotion_state": "auto_main",
+      "auto_deploy_expected": true,
+      "review_required": true,
+      "exact_image_digest_required": true,
+      "source_commit_required_when_source_built": true,
+      "repository": "jtrtdhrst/harness-zar-i-szlif",
+      "branch": "main",
+      "source_root": "mcp/multica-mcp",
+      "dockerfile": "mcp/multica-mcp/Dockerfile",
+      "coolify_base_directory": "/mcp/multica-mcp",
+      "coolify_watch_paths": ["mcp/multica-mcp/**"],
+      "build_workflow": ".github/workflows/owned-runtime-images-ghcr.yml",
+      "owner_release_admission": "ZARI-382: this UUID and declared main watch root only",
+      "rollback_anchor": {
+        "source_sha": "ba1b57607dd32f11e7c69edfbae4bd9da670a94c",
+        "runtime_image_id": "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865",
+        "observed_at": "2026-11-30",
+        "rollback_exercised": false
+      },
+      "evidence_state": "runtime_baseline_observed",
+      "observed_at": "2026-11-30",
+      "release_contract": "Owner-authorized per-UUID native main auto-build; exact source SHA and immutable OCI provenance, CHO exact-HEAD review, required main checks, watch-root isolation, live positive/negative E2E and rollback verification remain separate release evidence.",
+      "reviewer_role": "CHO"
+    },
+    {
       "id": "hermes-gateway-poc",
       "platform": "coolify",
       "coolify_kind": "application",
@@ -543,12 +607,12 @@
     }
   ],
   "scope_snapshot": {
-    "observed_at": "2026-11-27",
-    "coolify_applications": 5,
+    "observed_at": "2026-11-30",
+    "coolify_applications": 7,
     "coolify_services": 25,
-    "coolify_total": 30,
+    "coolify_total": 32,
     "cloudflare_workers": 3,
-    "source": "Declared GitHub source-manifest scope reconciled on 2026-11-27 after Qdrant MCP retirement: retained Qdrant database, no new live Coolify readback. Prior 2026-11-04 provider snapshot is historical; these counts are source-only, not release admission."
+    "source": "Declared GitHub source-manifest scope reconciled on 2026-11-30: adds owner-authorized native Git-backed github-ops-mcp and multica-mcp application UUIDs; prior 2026-11-27 snapshot omitted them. Runtime baseline evidence is recorded per application; this source inventory is not a deployment or E2E receipt."
   },
   "cloudflare_workers": [
     {

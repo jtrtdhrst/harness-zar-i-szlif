@@ -2,9 +2,32 @@
 """Structural release contract and fail-closed negative cases; NOT live deployment proof."""
 import argparse
 import copy
+import fnmatch
 import json
 import re
 from pathlib import Path
+
+NATIVE_GIT_AUTO_MAIN_APPS = {
+    "github-ops-mcp": {
+        "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
+        "source_root": "mcp/github-mcp",
+        "rollback_source_sha": "0fea6c3665f150c481bbb0e74826958bbd4abe58",
+        "rollback_image_id": "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5",
+    },
+    "multica-mcp": {
+        "uuid": "5o4edyfjo0wftfg08mtkknir",
+        "source_root": "mcp/multica-mcp",
+        "rollback_source_sha": "ba1b57607dd32f11e7c69edfbae4bd9da670a94c",
+        "rollback_image_id": "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865",
+    },
+}
+
+
+def native_watch_matches(entry, changed_paths):
+    """Apply the deliberately narrow per-app Coolify watch-root policy."""
+    return any(fnmatch.fnmatchcase(path, pattern)
+               for path in changed_paths if isinstance(path, str)
+               for pattern in entry.get("coolify_watch_paths", []))
 
 def check(data):
     def must(ok, message):
@@ -14,7 +37,7 @@ def check(data):
     lanes, other, workers = data.get("lanes"), data.get("other_resources"), data.get("cloudflare_workers")
     snap = data.get("scope_snapshot", {})
     must(all(isinstance(x, list) and len(x) for x in (lanes, other, workers)), "incomplete inventory arrays")
-    must(snap.get("coolify_applications") == 5 and snap.get("coolify_services") == 25 and snap.get("coolify_total") == 30, "incomplete Coolify snapshot")
+    must(snap.get("coolify_applications") == 7 and snap.get("coolify_services") == 25 and snap.get("coolify_total") == 32, "incomplete Coolify snapshot")
     must(snap.get("cloudflare_workers") == 3 == len(workers), "incomplete Workers snapshot")
     allowed = {"git_promoted", "git_canary_manual", "git_canary_auto", "manual_pinned", "upstream_pinned"}
     ids, uuids, counts = set(), set(), {"application": 0, "service": 0}
@@ -49,7 +72,7 @@ def check(data):
     auto_main_services = {
         "emailens-mcp", "mantic-mcp", "plasmic-mcp",
         "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
-    }
+    } | set(NATIVE_GIT_AUTO_MAIN_APPS)
     for r in other:
         name, uuid, kind = r.get("id"), r.get("coolify_uuid"), r.get("coolify_kind")
         must(bool(name) and isinstance(uuid, str) and uuid not in uuids and len(uuid) >= 12, f"missing/duplicate resource: {name}")
@@ -66,6 +89,20 @@ def check(data):
             must(r.get("review_required") is True, f"{name}: auto lane lost review policy")
             must(r.get("reviewer_role") == "CHO" and "CHO + CTO" not in str(r.get("release_contract", "")), f"{name}: duplicate/wrong Harness review")
             must(r.get("exact_image_digest_required") is True and r.get("source_commit_required_when_source_built") is True, f"{name}: source/digest mismatch unguarded")
+            if name in NATIVE_GIT_AUTO_MAIN_APPS:
+                native = NATIVE_GIT_AUTO_MAIN_APPS[name]
+                root = native["source_root"]
+                rollback = r.get("rollback_anchor", {})
+                must(kind == "application" and uuid == native["uuid"], f"{name}: wrong native application UUID/kind")
+                must(r.get("repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("branch") == "main", f"{name}: wrong native source")
+                must(r.get("source_root") == root and r.get("dockerfile") == root + "/Dockerfile", f"{name}: wrong owned build context")
+                must(r.get("coolify_base_directory") == "/" + root and r.get("coolify_watch_paths") == [root + "/**"], f"{name}: watch scope broadened or drifted")
+                must(r.get("build_workflow") == ".github/workflows/owned-runtime-images-ghcr.yml", f"{name}: missing exact-SHA OCI workflow")
+                must(r.get("owner_release_admission") == "ZARI-382: this UUID and declared main watch root only", f"{name}: owner admission missing/broadened")
+                must(rollback.get("source_sha") == native["rollback_source_sha"] and re.fullmatch(r"[a-f0-9]{40}", str(rollback.get("source_sha", ""))) is not None, f"{name}: rollback source missing/stale")
+                must(rollback.get("runtime_image_id") == native["rollback_image_id"] and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback.get("runtime_image_id", ""))) is not None, f"{name}: rollback image identity missing/stale")
+                must(r.get("observed_image_ref") == "container-image-id:" + rollback.get("runtime_image_id", ""), f"{name}: rollback anchor differs from observed runtime image")
+                must(rollback.get("rollback_exercised") is False and r.get("evidence_state") == "runtime_baseline_observed", f"{name}: rollback/live release evidence overstated")
         elif name == "coolify-mcp" and route == "coolify_reviewed_digest_manual" and r.get("promotion_state") == "approved":
             # One owner-authorized, single-digest release. Never turn this
             # source-owned service into an automatic or blanket release lane.
@@ -124,13 +161,25 @@ def negative_cases(manifest):
         except (ValueError, KeyError, TypeError):
             return
         raise RuntimeError(f"FAIL OPEN: {label} incorrectly accepted")
+    def first_held_resource(x):
+        return next(r for r in x["other_resources"] if r.get("promotion_state") == "hold")
     reject("missing-Coolify-service", lambda x: x["other_resources"].pop())
     reject("missing-retained-qdrant-db", lambda x: x["other_resources"].remove(next(r for r in x["other_resources"] if r["id"] == "qdrant")))
     reject("retired-qdrant-mcp-reintroduced", lambda x: next(r for r in x["other_resources"] if r["id"] == "opik-mcp").update(id="qdrant-mcp"))
     reject("duplicate-UUID", lambda x: x["other_resources"][0].update(coolify_uuid=x["lanes"][0]["coolify_uuid"]))
-    reject("unreviewed-image-release", lambda x: x["other_resources"][0].update(review_required=False))
-    reject("automatic-unproved-image-release", lambda x: x["other_resources"][0].update(auto_deploy_expected=True))
-    reject("false-approved-state", lambda x: x["other_resources"][0].update(promotion_state="approved"))
+    def native_app(x, name):
+        return next(r for r in x["other_resources"] if r["id"] == name)
+    reject("native-auto-main-wrong-UUID", lambda x: native_app(x, "multica-mcp").update(coolify_uuid="0" * 24))
+    reject("native-auto-main-broadened-watch", lambda x: native_app(x, "multica-mcp").update(coolify_watch_paths=["**"]))
+    reject("native-auto-main-missing-owner-admission", lambda x: native_app(x, "multica-mcp").update(owner_release_admission=""))
+    reject("native-auto-main-missing-rollback", lambda x: native_app(x, "multica-mcp")["rollback_anchor"].update(runtime_image_id=""))
+    reject("native-auto-main-stale-rollback-source", lambda x: native_app(x, "multica-mcp")["rollback_anchor"].update(source_sha="0" * 40))
+    reject("native-auto-main-missing-OCI-check", lambda x: native_app(x, "multica-mcp").update(build_workflow=""))
+    reject("native-auto-main-false-provenance", lambda x: native_app(x, "multica-mcp").update(source_commit_required_when_source_built=False))
+    reject("native-auto-main-held-without-authorization", lambda x: native_app(x, "multica-mcp").update(promotion_state="hold"))
+    reject("unreviewed-image-release", lambda x: first_held_resource(x).update(review_required=False))
+    reject("automatic-unproved-image-release", lambda x: first_held_resource(x).update(auto_deploy_expected=True))
+    reject("false-approved-state", lambda x: first_held_resource(x).update(promotion_state="approved"))
     # The released service is one exact resource, source SHA and image digest,
     # not a general exception to the fail-closed inventory policy.
     def approved_coolify(x):
@@ -142,7 +191,7 @@ def negative_cases(manifest):
     reject("coolify-approval-autodeploy", lambda x: approved_coolify(x).update(auto_deploy_expected=True))
     reject("coolify-approval-review-dropped", lambda x: approved_coolify(x).update(review_required=False))
 
-    reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
+    reject("missing-source-gate", lambda x: first_held_resource(x).update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
     reject("unverified-Worker-promoted", lambda x: x["cloudflare_workers"][0].update(promotion_state="approved"))
     reject("missing-Worker", lambda x: x["cloudflare_workers"].pop())
@@ -153,7 +202,14 @@ def negative_cases(manifest):
     reject("wrong-product-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(reviewer_role="CHO"))
     reject("wrong-harness-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-mcp").update(reviewer_role="CTO"))
     reject("duplicate-reviewers-for-manual-MCP", lambda x: next(a for a in x["other_resources"] if a["id"] == "opik-mcp").update(release_contract="CHO + CTO approved digest"))
-    print("PASS: 18 fail-closed structural regressions (not live deploy/rollback tests)")
+    for name, policy in NATIVE_GIT_AUTO_MAIN_APPS.items():
+        entry = next(r for r in manifest["other_resources"] if r["id"] == name)
+        root = policy["source_root"]
+        if not native_watch_matches(entry, [root + "/src/main.ts"]):
+            raise RuntimeError(f"FAIL CLOSED: {name} rejected its positive source watch path")
+        if native_watch_matches(entry, ["ops/docs/release-notes.md"]):
+            raise RuntimeError(f"FAIL OPEN: {name} accepted an unrelated path")
+    print("PASS: fail-closed structural, UUID, rollback, CI and watch-path regressions (not live deploy/rollback tests)")
 
 if __name__ == "__main__":
     arg = argparse.ArgumentParser()
