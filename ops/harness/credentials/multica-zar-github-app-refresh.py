@@ -52,7 +52,10 @@ ROLE_REPOS["release"] = REPOS
 ROLE_REPO_NAMES["release"] = REPO_NAMES
 # Distinct Product writer credential for MCP Engineer. The same app permissions
 # and repo boundary as Engineer, but an independently minted/revocable token.
-ROLE_PERMISSIONS["implementer-mcp-product"] = dict(ROLE_PERMISSIONS["implementer-product"])
+ROLE_PERMISSIONS["implementer-mcp-product"] = {
+    key: value for key, value in ROLE_PERMISSIONS["implementer-product"].items()
+    if key != "workflows"
+}
 ROLE_REPOS["implementer-mcp-product"] = (REPOS[1],)
 ROLE_REPO_NAMES["implementer-mcp-product"] = (REPO_NAMES[1],)
 RUNTIME_GID = 981
