@@ -48,8 +48,8 @@ class FleetBackupScope(unittest.TestCase):
     def test_role_path_containment_allows_internal_symlink_and_denies_escape(self):
         # Exercise the actual shell guard, not a simulated Python equivalent.
         start = SCRIPT.index("native_path_within_role() {")
-        end = SCRIPT.index("\\n}\\n", start) + len("\\n}")
-        function = SCRIPT[start:end].replace("\\n", "\n")
+        end = SCRIPT.index(chr(10) + "}" + chr(10), start) + 2
+        function = SCRIPT[start:end]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             role = root / "role"
@@ -64,7 +64,7 @@ class FleetBackupScope(unittest.TestCase):
 
             def allowed(candidate):
                 run = subprocess.run(
-                    ["bash", "-c", function + '\\nnative_path_within_role "$1" "$2"',
+                    ["bash", "-c", function + chr(10) + 'native_path_within_role "$1" "$2"',
                      "bash", str(role), str(candidate)],
                     check=False, capture_output=True, text=True,
                 )
