@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Existing fleet Restic R2 backup, now also covering durable Multica/Hermes role state.
-# Source-managed mirror of /usr/local/sbin/restic-r2-backup.sh. Never embed credentials.
+# Existing R2 fleet timer. Back up durable Multica/Hermes role configuration
+# and memory via explicit paths, without rescanning rebuildable runtime caches.
 set -euo pipefail
 umask 077
 exec 8>/run/lock/restic-r2-fleet.lock
@@ -16,29 +16,42 @@ if [[ -d /home/opencode/.local/share/docker/volumes ]]; then
   mapfile -d "" -t rootless < <(find /home/opencode/.local/share/docker/volumes -mindepth 2 -maxdepth 2 -type d -name _data -print0 | sort -z)
 fi
 extra_candidates=(/data/coolify /data/caddy /etc /usr/local/sbin /root/coolify-secrets /root/.hermes /root/opencode-go-proxy /etc/repowise-publisher /home/opencode/server/config /home/opencode/server/data /home/opencode/server/recovery-secrets /home/opencode/projects /opt/hermes-gateway-ops /opt/repowise-knowledge /opt/comfy-mcp-access-bridge)
-# These two existing paths were previously absent from the fleet backup.
-# Role homes contain durable private profile/auth/state as well as rebuildable caches.
-role_candidates=(/srv/multica-zar/hermes-native-agent-homes /srv/multica-zar/.multica/profiles/zar-prod)
 extras=()
-for candidate in "${extra_candidates[@]}" "${role_candidates[@]}"; do
-  [[ -e "$candidate" ]] && extras+=("$candidate")
+for candidate in "${extra_candidates[@]}"; do [[ -e "$candidate" ]] && extras+=("$candidate"); done
+
+# Explicit durable-state contract. This is NOT a full task-workdir/log/cache
+# archive; Multica backend persistence is independently covered in Coolify
+# Docker volumes. Never silently omit the role identity and state files.
+native_candidates=(
+  /srv/multica-zar/.multica/profiles/zar-prod/config.json
+  /srv/multica-zar/.multica/profiles/zar-prod/hermes-state
+  /srv/multica-zar/.multica/profiles/zar-prod/hermes-session
+)
+role_root=/srv/multica-zar/hermes-native-agent-homes
+role_count=0
+for role_home in "$role_root"/*; do
+  [[ -d "$role_home" && ! -L "$role_home" ]] || continue
+  role_count=$((role_count + 1))
+  for candidate in "$role_home"/.env "$role_home"/auth.json "$role_home"/config.yaml \
+      "$role_home"/SOUL.md "$role_home"/memories \
+      "$role_home"/profiles/*/.env "$role_home"/profiles/*/auth.json \
+      "$role_home"/profiles/*/config.yaml "$role_home"/profiles/*/SOUL.md \
+      "$role_home"/profiles/*/state.db "$role_home"/profiles/*/state.db-wal \
+      "$role_home"/profiles/*/hermes_otel_live.db \
+      "$role_home"/profiles/*/hermes_otel_live.db-wal \
+      "$role_home"/profiles/*/memories "$role_home"/profiles/*/sessions; do
+    [[ -e "$candidate" || -L "$candidate" ]] && native_candidates+=("$candidate")
+  done
 done
-echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]}"
-# Exclude ONLY actually CACHEDIR.TAG-marked UV download caches. Unmarked or
-# symlinked candidate paths are backed up, never silently excluded.
-uv_excludes=()
-for uv_dir in /srv/multica-zar/hermes-native-agent-homes/*/profiles/*/cache/uv; do
-  if [[ -d "$uv_dir" && ! -L "$uv_dir" && -f "$uv_dir/CACHEDIR.TAG" ]] &&
-     grep -qF 'Signature: 8a477f597d28d172789f06886806bc55' "$uv_dir/CACHEDIR.TAG"; then
-    uv_excludes+=(--exclude "$uv_dir/**")
-  fi
+# Missing agent-home trees are a backup failure, not a misleading PASS.
+if (( role_count < 6 )); then echo "NATIVE_ROLE_STATE_INCOMPLETE" >&2; exit 1; fi
+for candidate in "${native_candidates[@]:0:3}"; do
+  [[ -e "$candidate" ]] || { echo "NATIVE_MULTICA_STATE_MISSING" >&2; exit 1; }
 done
-echo "UV_MARKED_EXCLUSIONS=${#uv_excludes[@]}"
-# Existing fleet backup plus role state. Timeout bounds an unhealthy scan;
-# interruption leaves previous valid R2 snapshots and live state intact.
+echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]} NATIVE=${#native_candidates[@]} ROLES=$role_count"
 timeout --signal=TERM --kill-after=30s 20m \
   restic --no-cache backup --retry-lock 20m --tag fleet-coverage \
-    "${uv_excludes[@]}" "${volumes[@]}" "${rootless[@]}" "${extras[@]}"
+    "${volumes[@]}" "${rootless[@]}" "${extras[@]}" "${native_candidates[@]}"
 echo "FLEET_BACKUP_COMPLETE=$(date -u +%FT%TZ)"
 if ! restic --no-cache forget --retry-lock 20m --tag fleet-coverage --group-by host,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6; then
   echo "FLEET_RETENTION_DEFERRED" >&2
