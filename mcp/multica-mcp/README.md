@@ -21,7 +21,7 @@ Independent, stateless MCP adapter for the installed Multica **v0.13.0** CLI at 
 
 ## Catalog and compatibility
 
-At startup, the adapter discovers leaf commands and argument types from the pinned CLI’s own `--help` output. `tools/list` exposes every native, non-host-local operation as an individual fixed tool, with intent-oriented guidance for issue batches/blockers, active and sibling runs, incremental run messages, wakeup events/conditions/readback, PR links, squad handoffs, and autopilot filters. The 12 capability-selection fixtures check that these intents map to the expected tool, schema, and safety guidance. It never accepts a command string, shell fragment, arbitrary URL, or arbitrary HTTP path. Unknown flags/arguments are rejected, subprocesses run with `shell:false`, and credentials are excluded from logs and redacted from returned output.
+At startup, the adapter discovers leaf commands and argument types from the pinned CLI’s own `--help` output. The catalog is startup-only and advertises `tools.listChanged=false`; after upgrading/restarting this server, reconnect the MCP client and call `tools/list` again to refresh cached tool descriptions and schemas. Clients must not assume an already-connected session receives a catalog-change notification. `tools/list` exposes every native, non-host-local operation as an individual fixed tool, with intent-oriented guidance for issue batches/blockers, active and sibling runs, incremental run messages, wakeup events/conditions/readback, PR links, squad handoffs, and autopilot filters. The capability-selection tests score natural-language intents against the actual advertised descriptions and schemas, then check selected tool/arguments, safe no-mutation behavior, accuracy, and context size. It never accepts a command string, shell fragment, arbitrary URL, or arbitrary HTTP path. Unknown flags/arguments are rejected, subprocesses run with `shell:false`, and credentials are excluded from logs and redacted from returned output.
 
 The complete machine-readable catalog is available as the MCP resource `multica://capabilities/v0.13.0.json` and can be regenerated with `npm run catalog` (requires the pinned CLI at `MULTICA_CLI`). It includes every discovered CLI leaf, typed flag schema, semantic guidance, filtered host-local flags, and one status:
 
@@ -34,7 +34,7 @@ The complete machine-readable catalog is available as the MCP resource `multica:
 
 The read-only Paperclip snapshot in `docs/paperclip-tool-baseline.json` contains all 200 observed Paperclip tool names. Its parity matrix labels every direct Paperclip operation `ARCHITECTURALLY_INCOMPATIBLE`: this service is for Multica and never calls or modifies Paperclip. Conceptual similarities are not represented as semantic parity.
 
-Destructive native commands require `confirm: true` in the MCP call in addition to Multica’s own permission checks. Host-local file/path flags are not exposed. The process is bounded to 120 seconds and 2 MiB of output.
+Destructive, mutating, and run-creating native commands require `confirm: true` in the MCP call in addition to Multica’s own permission checks. This includes dispatch-sensitive operations such as `issue.update`, `issue.assign`, `issue.status`, `issue.comment.add`, `issue.wakeup.create`, and `issue.wakeup.update`; no confirmation is forwarded to the CLI. Host-local file/path flags are not exposed. The process is bounded to 120 seconds and 2 MiB of output.
 
 ## Build and test
 
