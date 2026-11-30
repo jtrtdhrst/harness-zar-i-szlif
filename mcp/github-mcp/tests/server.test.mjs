@@ -1050,3 +1050,20 @@ test('release diagnostics are read-only and bind review evidence to exact head',
     assert.ok(f.calls.every(([method])=>method==='GET'));
   }finally{await f.close()}
 });
+
+// Production regression: the rotating Github App reader must be able to enumerate
+// the configured repo's pull requests; a foreign repo must not reach GitHub.
+test('native Git-backed reader supports scoped PR enumeration and denies foreign repositories', async()=>{
+ const f=await fixture({githubToken:'scoped-reader-canary',writerToken:'',writesEnabled:false});
+ try {
+  const allowed=await f.request('github_list_pull_requests',{repo:REPO});
+  assert.equal(allowed.body.result.isError,undefined,JSON.stringify(allowed.body.result));
+  assert.deepEqual(allowed.body.result.structuredContent.pull_requests,[]);
+  const denied=await f.request('github_list_pull_requests',{repo:'untrusted/foreign'});
+  assert.equal(denied.body.result.isError,true);
+  assert.match(denied.body.result.content[0].text,/REPO_DENIED/);
+  assert.equal(f.calls.length,1,'foreign request must never reach the provider');
+  assert.equal(f.calls[0][0],'GET','reader may not promote writes');
+  assert.equal(f.authorizations[0],'Bearer scoped-reader-canary');
+ } finally {await f.close();}
+});
