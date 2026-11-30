@@ -29,7 +29,10 @@ class ScopedMcpWriter(unittest.TestCase):
         role = "implementer-mcp-product"
         self.assertEqual(m["ROLE_REPOS"][role], (m["REPOS"][1],))
         self.assertEqual(m["ROLE_REPO_NAMES"][role], (m["REPO_NAMES"][1],))
-        self.assertEqual(m["ROLE_PERMISSIONS"][role], m["ROLE_PERMISSIONS"]["implementer-product"])
+        expected = dict(m["ROLE_PERMISSIONS"]["implementer-product"])
+        expected.pop("workflows")
+        self.assertEqual(m["ROLE_PERMISSIONS"][role], expected)
+        self.assertNotIn("workflows", m["ROLE_PERMISSIONS"][role])
         self.assertNotIn("administration", m["ROLE_PERMISSIONS"][role])
         self.assertNotIn("deployments", m["ROLE_PERMISSIONS"][role])
         self.assertNotIn(m["REPOS"][0], m["ROLE_REPOS"][role])
