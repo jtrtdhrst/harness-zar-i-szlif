@@ -26,15 +26,20 @@ class FleetBackupScope(unittest.TestCase):
             "/srv/multica-zar/.multica/profiles/zar-prod)", SCRIPT
         )
         self.assertIn('"\u0024{extra_candidates[@]}" "\u0024{role_candidates[@]}"', SCRIPT)
-        for suffix in (
-            "hermes-native-agent-homes/**/cache/**",
+        self.assertIn(
+            "--exclude '/srv/multica-zar/hermes-native-agent-homes/**/cache/uv/**'",
+            SCRIPT,
+        )
+        # All other role state remains protected, including sessions/logs/tools.
+        for excluded in (
             "hermes-native-agent-homes/**/installs/**",
             "hermes-native-agent-homes/**/logs/**",
             "hermes-native-agent-homes/**/sessions/**",
             "hermes-native-agent-homes/**/tools/**",
             ".multica/profiles/zar-prod/hermes-sessions/**",
+            "hermes-native-agent-homes/**/cache/**",
         ):
-            self.assertIn("--exclude '/srv/multica-zar/" + suffix + "'", SCRIPT)
+            self.assertNotIn("--exclude '/srv/multica-zar/" + excluded + "'", SCRIPT)
 
     def test_no_new_destination_or_unscoped_exclusions(self):
         self.assertNotIn("create bucket", SCRIPT.lower())
