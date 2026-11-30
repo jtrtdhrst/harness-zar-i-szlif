@@ -37,10 +37,10 @@ memory:
 plugins:
   enabled:
   - llmslim
-  - traceverse_hermes_otel
+  - hermes_otel
   disabled: []
   entries:
-    traceverse_hermes_otel:
+    hermes_otel:
       allow_tool_override: false
     llmslim:
       settings:
