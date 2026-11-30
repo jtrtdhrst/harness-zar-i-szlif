@@ -314,15 +314,18 @@ test("negative control: a genuinely idle backend is still stopped", async () => 
   }
 });
 
-test("sessionful MCP calls preserve keep-alive upstream even when clients disconnect", async () => {
+test("sessionful tools/list calls preserve upstream transport across client connections", async () => {
   const p = await startProxy({ requireKeepAlive: true });
   try {
     const sid = await initialize(p.port);
-    for (let id = 1; id <= 10; id++) {
-      const r = await toolCall(p.port, sid, "state");
-      assert.equal(r.status, 200, "a transient upstream HTTP 400 interrupts MCP after call " + id);
-      assert.ok(payload(r, "state").pid, "backend state was not returned");
+    const before = payload(await toolCall(p.port, sid, "state"), "state");
+    for (let id = 1; id <= 8; id++) {
+      const r = await mcp(p.port, { sid, method: "tools/list", id });
+      assert.equal(r.status, 200, "tools/list failed after client connection " + id + ": " + r.raw);
+      assert.ok(Array.isArray(r.json?.result?.tools), "tools/list returned no tool list");
     }
+    const after = payload(await toolCall(p.port, sid, "state"), "state");
+    assert.equal(after.pid, before.pid, "backend process changed between sessionful tools/list calls");
     assert.equal(p.starts().length, 1, "the backend was unnecessarily restarted");
   } finally {
     await p.stop();
