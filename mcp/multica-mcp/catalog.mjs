@@ -11,6 +11,15 @@ export const ROOT_COMMANDS = [
 const LOCAL_ONLY = /^(daemon\.|auth\.|config\.|login$|setup\.|update$|version$|runtime\.profile\.|workspace\.switch$)/;
 const HOST_FILES = /^(attachment\.|agent\.avatar$)/;
 const OMIT_FILE_FLAGS = /(?:^|[-_])(?:file|stdin)(?:$|[-_])/i;
+const CONFIRMATION_REQUIRED = new Set([
+  'autopilot.trigger', 'autopilot.trigger-add',
+  'chat.wakeup.create', 'chat.wakeup.update',
+  'issue.assign', 'issue.batch.update', 'issue.comment.add', 'issue.create',
+  'issue.rerun-task', 'issue.status', 'issue.update',
+  'issue.wakeup.create', 'issue.wakeup.trigger', 'issue.wakeup.update',
+  'repo.add',
+]);
+const DESTRUCTIVE_OPERATION = /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/;
 export const PINNED_MULTICA_VERSION = '0.13.0';
 export const PINNED_MULTICA_COMMIT = '35b54a3742bb51bdf5ffa688655367ec98044862';
 
@@ -179,8 +188,9 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
       type: 'string',
       description: 'Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role.',
     };
-    if (/\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/.test(path)) {
-      properties.confirm = { type: 'boolean', description: 'Must be true for this destructive operation.' };
+    const confirmationRequired = CONFIRMATION_REQUIRED.has(path) || DESTRUCTIVE_OPERATION.test(path);
+    if (confirmationRequired) {
+      properties.confirm = { type: 'boolean', description: 'Must be true before this mutating, destructive, or run-creating operation is dispatched.' };
     }
     const required = [
       ...exposed.filter((flag) => flag.required).map((flag) => flag.name),
@@ -191,7 +201,7 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
       name: `multica__${path.replaceAll('.', '__')}`,
       status,
       reason,
-      description: semanticDescription(path, /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/.test(path)),
+      description: semanticDescription(path, confirmationRequired),
       destructive: Object.hasOwn(properties, 'confirm'),
       nativeFlags: flags.map(({ name, rawType, required }) => ({ name, type: rawType, required })),
       positionals,

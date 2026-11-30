@@ -11,6 +11,7 @@ const invalidToken = `mul_${'0'.repeat(32)}`;
 const scopedToken = `mul_${'f'.repeat(32)}`;
 const allowedWorkspace = '28378cc8-2c3a-4f8e-af1c-63e308407b17';
 const deniedWorkspace = 'f8765432-1234-4abc-9def-1234567890ab';
+const deniedRepository = 'https://github.com/example/private-repo.git';
 const principalScopes = new Map([[`Bearer ${scopedToken}`, new Set([allowedWorkspace])]]);
 const managedTaskContext = existsSync('/workspace/.multica/daemon_task_context.json');
 if (process.env.CI && managedTaskContext) {
@@ -28,11 +29,12 @@ const api = createServer(async (req, res) => {
   };
   const requestText = JSON.stringify(request);
   const requestedWorkspace = [allowedWorkspace, deniedWorkspace].find((id) => requestText.includes(id));
+  const requestsDeniedRepository = requestText.includes(deniedRepository);
   const token = req.headers.authorization;
   const status = token === `Bearer ${invalidToken}`
     ? 401
     : principalScopes.has(token)
-      ? (principalScopes.get(token).has(requestedWorkspace) ? 200 : 403)
+      ? (requestsDeniedRepository || (requestedWorkspace && !principalScopes.get(token).has(requestedWorkspace)) ? 403 : 200)
       : 401;
   requests.push({ ...request, responseStatus: status });
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -130,7 +132,7 @@ test('host-local and file-backed operations stay unavailable without invoking th
       assert.match(denied.result.content[0].text, /BLOCKED/);
     }
     const fileFlag = await rpc('tools/call', { name: 'multica__issue__create', arguments: {
-      title: 'file-input denial fixture', 'description-file': '/task-private/should-not-be-read',
+      title: 'file-input denial fixture', 'description-file': '/task-private/should-not-be-read', confirm: true,
     } });
     assert.equal(fileFlag.result.isError, true);
     assert.match(fileFlag.result.content[0].text, /unknown argument: description-file/);
@@ -138,4 +140,22 @@ test('host-local and file-backed operations stay unavailable without invoking th
   } finally {
     await close(mcp);
   }
+});
+
+test('foreign repository access is denied independently of workspace scope', { timeout: 30000 }, async (t) => {
+  const mcp = startHttpServer(0);
+  await once(mcp, 'listening');
+  t.after(async () => close(mcp));
+  const result = await fetch(`http://127.0.0.1:${mcp.address().port}/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${scopedToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
+      name: 'multica__repo__add', arguments: { url: [deniedRepository], confirm: true },
+    } }),
+  }).then((response) => response.json());
+  assert.equal(result.result.isError, true, 'foreign repository denial must remain an MCP error');
+  assert.equal(result.result.structuredContent, undefined);
+  assert(requests.some((request) => request.headers.authorization === `Bearer ${scopedToken}`
+    && request.responseStatus === 403 && JSON.stringify(request).includes(deniedRepository)),
+  `the native CLI request must independently receive 403 for the foreign repository; response=${JSON.stringify(result.result)}; observed=${JSON.stringify(requests.map(({ url, responseStatus, body }) => ({ url, responseStatus, hasRepo: String(body).includes('private-repo') })))}`);
 });

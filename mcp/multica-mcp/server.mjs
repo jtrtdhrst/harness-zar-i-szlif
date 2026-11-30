@@ -27,13 +27,13 @@ function safeText(value) {
 
 function validationError(entry, args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments must be an object';
-  if (entry.destructive && args.confirm !== true) return 'confirm=true is required for this destructive operation';
+  if (entry.destructive && args.confirm !== true) return 'confirm=true is required before this operation can run';
   const allowed = new Set(Object.keys(entry.inputSchema.properties));
   for (const key of Object.keys(args)) if (!allowed.has(key)) return `unknown argument: ${key}`;
   for (const key of entry.inputSchema.required) if (args[key] === undefined) return `missing required argument: ${key}`;
   for (const [key, value] of Object.entries(args)) {
     if (key === 'workspace_id' && value !== undefined && !/^[0-9a-f-]{36}$/i.test(value)) return 'workspace_id must be a UUID';
-    if (key === 'confirm' && value !== true && entry.destructive) return 'confirm must be true for this destructive operation';
+    if (key === 'confirm' && value !== true && entry.destructive) return 'confirm must be true before this operation can run';
     if (key === 'confirm' && !entry.destructive) return 'confirm is not accepted for this operation';
     if (key === 'workspace_id') continue;
     const schema = entry.inputSchema.properties[key];
@@ -217,7 +217,7 @@ async function handleRpc(message, token, transportKey) {
         protocolVersion: ['2025-06-18', '2025-03-26', '2024-11-05'].includes(message.params?.protocolVersion) ? message.params.protocolVersion : '2025-06-18',
         capabilities: capabilities(),
         serverInfo: { name: 'multica-control-plane', version: VERSION },
-        instructions: 'Choose the fixed native Multica operation whose description matches the requested action. Check active/sibling runs before dispatching or retrying; use dry-run and no-start options for bulk edits; scope wakeups and read their runs for verification. Operations execute through the pinned native v0.13.0 CLI using the caller token from the Authorization header or ?key=. No admin token or credential fallback is used.',
+        instructions: 'Choose the fixed native Multica operation whose description matches the requested action. Check active/sibling runs before dispatching or retrying; use dry-run and no-start options for bulk edits; scope wakeups and read their runs for verification. The capability catalog is generated at server startup and tools.listChanged is false: after a server/catalog upgrade, reconnect the MCP client and call tools/list again to refresh its tool schemas. Operations execute through the pinned native v0.13.0 CLI using the caller token from the Authorization header or ?key=. No admin token or credential fallback is used.',
       } };
     case 'ping':
       return { jsonrpc: '2.0', id, result: {} };
