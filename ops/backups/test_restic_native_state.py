@@ -26,20 +26,16 @@ class FleetBackupScope(unittest.TestCase):
             "/srv/multica-zar/.multica/profiles/zar-prod)", SCRIPT
         )
         self.assertIn('"\u0024{extra_candidates[@]}" "\u0024{role_candidates[@]}"', SCRIPT)
-        self.assertIn(
-            "--exclude '/srv/multica-zar/hermes-native-agent-homes/**/cache/uv/**'",
-            SCRIPT,
-        )
-        # All other role state remains protected, including sessions/logs/tools.
-        for excluded in (
-            "hermes-native-agent-homes/**/installs/**",
-            "hermes-native-agent-homes/**/logs/**",
-            "hermes-native-agent-homes/**/sessions/**",
-            "hermes-native-agent-homes/**/tools/**",
-            ".multica/profiles/zar-prod/hermes-sessions/**",
-            "hermes-native-agent-homes/**/cache/**",
-        ):
-            self.assertNotIn("--exclude '/srv/multica-zar/" + excluded + "'", SCRIPT)
+        # A cache directory is skipped only after a real CACHEDIR.TAG marker
+        # with the standard signature; unknown/unmarked paths remain included.
+        self.assertIn('if [[ -d "$uv_dir" && ! -L "$uv_dir" && -f "$uv_dir/CACHEDIR.TAG" ]]', SCRIPT)
+        self.assertIn("Signature: 8a477f597d28d172789f06886806bc55", SCRIPT)
+        self.assertIn('uv_excludes+=(--exclude "$uv_dir/**")', SCRIPT)
+        self.assertIn('"${uv_excludes[@]}" "${volumes[@]}" "${rootless[@]}" "${extras[@]}"', SCRIPT)
+        self.assertIn('timeout --signal=TERM --kill-after=30s 20m', SCRIPT)
+        self.assertNotIn("--exclude '/srv/multica-zar/hermes-native-agent-homes/**/cache/uv/**'", SCRIPT)
+        for excluded in ("installs", "logs", "sessions", "tools"):
+            self.assertNotIn("--exclude '/srv/multica-zar/hermes-native-agent-homes/**/" + excluded, SCRIPT)
 
     def test_no_new_destination_or_unscoped_exclusions(self):
         self.assertNotIn("create bucket", SCRIPT.lower())
