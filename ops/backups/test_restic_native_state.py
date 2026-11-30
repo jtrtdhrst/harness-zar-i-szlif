@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Regression for the existing R2 fleet timer's Multica/Hermes durable state."""
+"""Regression for source-managed R2 fleet timer's explicit agent state scope."""
 from pathlib import Path
-import re
 import unittest
 
 SCRIPT = (Path(__file__).parent / "restic-r2-backup.sh").read_text()
 
 
 class FleetBackupScope(unittest.TestCase):
-    def test_existing_fleet_and_retention_preserved(self):
+    def test_existing_fleet_destinations_and_retention_preserved(self):
         for needle in (
             "/var/lib/docker/volumes",
             "/home/opencode/.local/share/docker/volumes",
             "/root/coolify-secrets/restic-r2.env",
+            "/data/coolify",
+            "/opt/repowise-knowledge",
             "restic --no-cache backup --retry-lock 20m --tag fleet-coverage",
             "restic --no-cache forget --retry-lock 20m --tag fleet-coverage",
             "--keep-daily 7 --keep-weekly 4 --keep-monthly 6",
@@ -20,30 +21,33 @@ class FleetBackupScope(unittest.TestCase):
         ):
             self.assertIn(needle, SCRIPT)
 
-    def test_exact_native_state_roots_without_recursive_cache(self):
-        self.assertIn(
-            "role_candidates=(/srv/multica-zar/hermes-native-agent-homes "
-            "/srv/multica-zar/.multica/profiles/zar-prod)", SCRIPT
-        )
-        self.assertIn('"\u0024{extra_candidates[@]}" "\u0024{role_candidates[@]}"', SCRIPT)
-        # A cache directory is skipped only after a real CACHEDIR.TAG marker
-        # with the standard signature; unknown/unmarked paths remain included.
-        self.assertIn('if [[ -d "$uv_dir" && ! -L "$uv_dir" && -f "$uv_dir/CACHEDIR.TAG" ]]', SCRIPT)
-        self.assertIn("Signature: 8a477f597d28d172789f06886806bc55", SCRIPT)
-        self.assertIn('uv_excludes+=(--exclude "$uv_dir/**")', SCRIPT)
-        self.assertIn('"${uv_excludes[@]}" "${volumes[@]}" "${rootless[@]}" "${extras[@]}"', SCRIPT)
-        self.assertIn('timeout --signal=TERM --kill-after=30s 20m', SCRIPT)
-        self.assertNotIn("--exclude '/srv/multica-zar/hermes-native-agent-homes/**/cache/uv/**'", SCRIPT)
-        for excluded in ("installs", "logs", "sessions", "tools"):
-            self.assertNotIn("--exclude '/srv/multica-zar/hermes-native-agent-homes/**/" + excluded, SCRIPT)
+    def test_durable_agent_role_scope_is_explicit_and_fail_closed(self):
+        self.assertIn("/srv/multica-zar/.multica/profiles/zar-prod/config.json", SCRIPT)
+        self.assertIn("/srv/multica-zar/.multica/profiles/zar-prod/hermes-state", SCRIPT)
+        self.assertIn("/srv/multica-zar/.multica/profiles/zar-prod/hermes-session", SCRIPT)
+        self.assertIn("role_root=/srv/multica-zar/hermes-native-agent-homes", SCRIPT)
+        for part in (
+            '"$role_home"/auth.json',
+            '"$role_home"/.env',
+            '"$role_home"/SOUL.md',
+            '"$role_home"/memories',
+            '"$role_home"/profiles/*/config.yaml',
+            '"$role_home"/profiles/*/auth.json',
+            '"$role_home"/profiles/*/state.db',
+            '"$role_home"/profiles/*/state.db-wal',
+            '"$role_home"/profiles/*/sessions',
+        ):
+            self.assertIn(part, SCRIPT)
+        self.assertIn('[[ -d "$role_home" && ! -L "$role_home" ]]', SCRIPT)
+        self.assertIn('if (( role_count < 6 ))', SCRIPT)
+        self.assertIn("NATIVE_MULTICA_STATE_MISSING", SCRIPT)
+        self.assertIn('"${native_candidates[@]}"', SCRIPT)
 
-    def test_no_new_destination_or_unscoped_exclusions(self):
-        self.assertNotIn("create bucket", SCRIPT.lower())
-        self.assertNotIn("aws s3", SCRIPT.lower())
-        self.assertNotIn("rclone", SCRIPT.lower())
-        self.assertNotIn("restic init", SCRIPT.lower())
-        self.assertNotIn("--exclude '**/cache/**'", SCRIPT)
-        self.assertNotRegex(SCRIPT, r"(?m)^\s*(?:rm|docker\s+(?:prune|system\s+prune))\b")
+    def test_bounded_execution_no_unreviewed_exclusion(self):
+        self.assertIn("timeout --signal=TERM --kill-after=30s 20m", SCRIPT)
+        self.assertNotIn("--exclude", SCRIPT)
+        for forbidden in ("restic init", "create bucket", "rclone", "aws s3", "docker system prune"):
+            self.assertNotIn(forbidden, SCRIPT.lower())
 
 
 if __name__ == "__main__":
