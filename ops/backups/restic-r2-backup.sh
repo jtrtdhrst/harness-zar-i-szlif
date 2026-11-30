@@ -19,47 +19,59 @@ extra_candidates=(/data/coolify /data/caddy /etc /usr/local/sbin /root/coolify-s
 extras=()
 for candidate in "${extra_candidates[@]}"; do [[ -e "$candidate" ]] && extras+=("$candidate"); done
 
-# Explicit durable-state contract. This is NOT a full task-workdir/log/cache
-# archive; Multica backend persistence is independently covered in Coolify
-# Docker volumes. Never silently omit the role identity and state files.
-native_candidates=(
-  /srv/multica-zar/.multica/profiles/zar-prod/config.json
-  /srv/multica-zar/.multica/profiles/zar-prod/hermes-state
-  /srv/multica-zar/.multica/profiles/zar-prod/hermes-session
-)
-role_root=/srv/multica-zar/hermes-native-agent-homes
-# A symlinked profile DIRECTORY can escape the private role root even when the
-# leaf entry looks harmless. Resolve each candidate before passing it to Restic.
-native_path_within_role() {
-  local role_home="$1" candidate="$2" resolved
+# Explicit durable-state contract, not a full task-workdir/log/cache archive.
+# Role homes may be writable by agents: reject symlink escapes before Restic
+# receives ANY path, including the three required Multica state paths.
+native_candidates=()
+native_role_count=0
+native_path_within_root() {
+  local root="$1" candidate="$2" canonical_root resolved
+  [[ -d "$root" && ! -L "$root" ]] || return 1
+  canonical_root="$(realpath -e -- "$root")" || return 1
+  [[ "$canonical_root" == "$root" ]] || return 1
   resolved="$(realpath -e -- "$candidate")" || return 1
-  [[ "$resolved" == "$role_home"/* ]]
+  [[ "$resolved" == "$canonical_root"/* ]]
 }
-role_count=0
-for role_home in "$role_root"/*; do
-  [[ -d "$role_home" && ! -L "$role_home" ]] || { echo "NATIVE_ROLE_ROOT_UNTRUSTED" >&2; exit 1; }
-  role_count=$((role_count + 1))
-  for candidate in "$role_home"/.env "$role_home"/auth.json "$role_home"/config.yaml \
-      "$role_home"/SOUL.md "$role_home"/memories \
-      "$role_home"/profiles/*/.env "$role_home"/profiles/*/auth.json \
-      "$role_home"/profiles/*/config.yaml "$role_home"/profiles/*/SOUL.md \
-      "$role_home"/profiles/*/state.db "$role_home"/profiles/*/state.db-wal \
-      "$role_home"/profiles/*/hermes_otel_live.db \
-      "$role_home"/profiles/*/hermes_otel_live.db-wal \
-      "$role_home"/profiles/*/memories "$role_home"/profiles/*/sessions; do
-    if [[ -e "$candidate" || -L "$candidate" ]]; then
-      native_path_within_role "$role_home" "$candidate" ||
-        { echo "NATIVE_ROLE_LINK_ESCAPE" >&2; exit 1; }
-      native_candidates+=("$candidate")
-    fi
+collect_native_candidates() {
+  local role_root="$1" multica_root="$2" candidate role_home
+  native_candidates=("$multica_root/config.json" "$multica_root/hermes-state" "$multica_root/hermes-session")
+  native_role_count=0
+  for candidate in "${native_candidates[@]}"; do
+    [[ -e "$candidate" ]] ||
+      { echo "NATIVE_MULTICA_STATE_MISSING" >&2; return 1; }
+    native_path_within_root "$multica_root" "$candidate" ||
+      { echo "NATIVE_MULTICA_LINK_ESCAPE" >&2; return 1; }
   done
-done
-# Missing agent-home trees are a backup failure, not a misleading PASS.
-if (( role_count < 6 )); then echo "NATIVE_ROLE_STATE_INCOMPLETE" >&2; exit 1; fi
-for candidate in "${native_candidates[@]:0:3}"; do
-  [[ -e "$candidate" ]] || { echo "NATIVE_MULTICA_STATE_MISSING" >&2; exit 1; }
-done
-echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]} NATIVE=${#native_candidates[@]} ROLES=$role_count"
+  [[ -d "$role_root" && ! -L "$role_root" ]] ||
+    { echo "NATIVE_ROLE_ROOT_UNTRUSTED" >&2; return 1; }
+  [[ "$(realpath -e -- "$role_root")" == "$role_root" ]] ||
+    { echo "NATIVE_ROLE_ROOT_UNTRUSTED" >&2; return 1; }
+  for role_home in "$role_root"/*; do
+    [[ -d "$role_home" && ! -L "$role_home" ]] ||
+      { echo "NATIVE_ROLE_ROOT_UNTRUSTED" >&2; return 1; }
+    native_path_within_root "$role_root" "$role_home" ||
+      { echo "NATIVE_ROLE_ROOT_UNTRUSTED" >&2; return 1; }
+    native_role_count=$((native_role_count + 1))
+    for candidate in "$role_home"/.env "$role_home"/auth.json "$role_home"/config.yaml \
+        "$role_home"/SOUL.md "$role_home"/memories \
+        "$role_home"/profiles/*/.env "$role_home"/profiles/*/auth.json \
+        "$role_home"/profiles/*/config.yaml "$role_home"/profiles/*/SOUL.md \
+        "$role_home"/profiles/*/state.db "$role_home"/profiles/*/state.db-wal \
+        "$role_home"/profiles/*/hermes_otel_live.db \
+        "$role_home"/profiles/*/hermes_otel_live.db-wal \
+        "$role_home"/profiles/*/memories "$role_home"/profiles/*/sessions; do
+      if [[ -e "$candidate" || -L "$candidate" ]]; then
+        native_path_within_root "$role_home" "$candidate" ||
+          { echo "NATIVE_ROLE_LINK_ESCAPE" >&2; return 1; }
+        native_candidates+=("$candidate")
+      fi
+    done
+  done
+  if (( native_role_count < 6 )); then echo "NATIVE_ROLE_STATE_INCOMPLETE" >&2; return 1; fi
+}
+collect_native_candidates /srv/multica-zar/hermes-native-agent-homes \
+  /srv/multica-zar/.multica/profiles/zar-prod || exit 1
+echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]} NATIVE=${#native_candidates[@]} ROLES=$native_role_count"
 timeout --signal=TERM --kill-after=30s 20m \
   restic --no-cache backup --retry-lock 20m --tag fleet-coverage \
     "${volumes[@]}" "${rootless[@]}" "${extras[@]}" "${native_candidates[@]}"
