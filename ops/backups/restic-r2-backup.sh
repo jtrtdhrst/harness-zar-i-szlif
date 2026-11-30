@@ -24,11 +24,21 @@ for candidate in "${extra_candidates[@]}" "${role_candidates[@]}"; do
   [[ -e "$candidate" ]] && extras+=("$candidate")
 done
 echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]}"
-# The sole rooted exclusion skips UV's CACHEDIR.TAG-marked, regenerable download cache only; it cannot
-# omit role sessions, tools, installations, logs, or unrelated Docker/Coolify volume data.
-restic --no-cache backup --retry-lock 20m --tag fleet-coverage \
-  --exclude '/srv/multica-zar/hermes-native-agent-homes/**/cache/uv/**' \
-  "${volumes[@]}" "${rootless[@]}" "${extras[@]}"
+# Exclude ONLY actually CACHEDIR.TAG-marked UV download caches. Unmarked or
+# symlinked candidate paths are backed up, never silently excluded.
+uv_excludes=()
+for uv_dir in /srv/multica-zar/hermes-native-agent-homes/*/profiles/*/cache/uv; do
+  if [[ -d "$uv_dir" && ! -L "$uv_dir" && -f "$uv_dir/CACHEDIR.TAG" ]] &&
+     grep -qF 'Signature: 8a477f597d28d172789f06886806bc55' "$uv_dir/CACHEDIR.TAG"; then
+    uv_excludes+=(--exclude "$uv_dir/**")
+  fi
+done
+echo "UV_MARKED_EXCLUSIONS=${#uv_excludes[@]}"
+# Existing fleet backup plus role state. Timeout bounds an unhealthy scan;
+# interruption leaves previous valid R2 snapshots and live state intact.
+timeout --signal=TERM --kill-after=30s 20m \
+  restic --no-cache backup --retry-lock 20m --tag fleet-coverage \
+    "${uv_excludes[@]}" "${volumes[@]}" "${rootless[@]}" "${extras[@]}"
 echo "FLEET_BACKUP_COMPLETE=$(date -u +%FT%TZ)"
 if ! restic --no-cache forget --retry-lock 20m --tag fleet-coverage --group-by host,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6; then
   echo "FLEET_RETENTION_DEFERRED" >&2
