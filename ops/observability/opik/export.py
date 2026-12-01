@@ -24,6 +24,15 @@ def rotation_offset(total,limit,slot):
     raise ValueError('invalid_backfill_window')
   return slot % max(1,total-limit+1)
 
+def issue_scan_batch(issues, limit, slot):
+  """Fairly cover the complete native issue inventory without unbounded run RPCs."""
+  if type(issues) is not list or type(limit) is not int or type(slot) is not int or limit<1 or slot<0:
+    raise ValueError('invalid_issue_scan_window')
+  if not issues:return []
+  count=min(limit,len(issues))
+  start=(slot*count)%len(issues)
+  return [issues[(start+i)%len(issues)] for i in range(count)]
+
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
   if workspace['profile']:command+=['--profile',workspace['profile']]
@@ -226,7 +235,7 @@ def sync_objective_scores(item,record,proj):
       raise RuntimeError('opik_score_readback_failed')
     previous=have
 
-def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0):
+def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,issue_scan_limit=20):
   workspace=WORKSPACES[profile]
   try:
     visible=cli(workspace,'workspace','list')
@@ -235,22 +244,29 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     return 0
   if not any(x.get('id')==workspace['workspace_id'] for x in native_items(visible)):raise RuntimeError('wrong_workspace_auth')
   collected=[]
-  # Stable bounds across pagination. A later update is picked up next timer cycle.
+  # Snapshot the complete issue inventory, then rotate a bounded per-tick subset.
+  # Limit applies BEFORE expensive per-issue issue.runs calls (not only to Opik writes).
+  now=datetime.datetime.now(datetime.timezone.utc)
   filters=[]
   if scan_window_days is not None:
-    now=datetime.datetime.now(datetime.timezone.utc)
     since=now-datetime.timedelta(days=scan_window_days)
     filters=['--updated-since',since.isoformat().replace('+00:00','Z'),
              '--updated-until',now.isoformat().replace('+00:00','Z')]
+  issues=[]
   for page in range(6):
     d=cli(workspace,'issue','list','--limit','100','--offset',str(page*100),
           *filters,'--fields','id,identifier,workspace_id,status,project_id')
     for issue in d.get('issues',[]):
       if issue.get('workspace_id')!=workspace['workspace_id']:raise RuntimeError('cross_workspace_issue_rejected')
-      for run in native_items(cli(workspace,'issue','runs',issue['id'])):
-        item=run_payload(run,issue,workspace)
-        if item:collected.append(item)
+      issues.append(issue)
     if not d.get('has_more'):break
+  else:
+    raise RuntimeError('issue_inventory_truncated')
+  scan_tick=int(now.timestamp()//300)  # Matches the existing five-minute systemd timer.
+  for issue in issue_scan_batch(issues,issue_scan_limit,scan_tick):
+    for run in native_items(cli(workspace,'issue','runs',issue['id'])):
+      item=run_payload(run,issue,workspace)
+      if item:collected.append(item)
   collected.sort(key=lambda x:x['start_time'],reverse=True)
   # Derive display labels from the authenticated native Multica project catalog.
   # Fail closed on foreign or inaccessible projects: never misattribute telemetry.
@@ -334,14 +350,16 @@ def main():
   p.add_argument('--dry-run',action='store_true')
   p.add_argument('--scan-window-days',type=int)
   p.add_argument('--quality-items',type=int,default=0)
+  p.add_argument('--issue-scan-limit',type=int,default=20)
   p.add_argument('--offset',type=int,help='Explicit bounded backfill offset; default rotates on each timer interval')
   args=p.parse_args()
   if args.max_items<1 or args.max_items>250:raise RuntimeError('invalid_limit')
   if args.scan_window_days is not None and not 1<=args.scan_window_days<=30:raise RuntimeError('invalid_scan_window')
   if args.quality_items<0 or args.quality_items>args.max_items:raise RuntimeError('invalid_quality_items')
+  if not 1<=args.issue_scan_limit<=100:raise RuntimeError('invalid_issue_scan_limit')
   if args.offset is not None and args.offset<0:raise RuntimeError('invalid_offset')
   for profile in ['test','zar'] if args.profile=='both' else [args.profile]:
-    export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset)
+    export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset,args.issue_scan_limit)
 if __name__=='__main__':
   try:main()
   except Exception as e:
