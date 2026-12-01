@@ -74,4 +74,17 @@ function allowedExamples(examples,category) {
     ...list.filter(e=>e.label==='rejected').slice(0,policy.editor.maxRejectedReferences)
   ].map(e=>({exampleId:e.exampleId,label:e.label,category:e.category,lesson:e.lessonRedacted}));
 }
-module.exports={policy,verifiedSource,makeJob,r2ClipKey,reviewedDecision,allowedExamples};
+function makeSubtitleRestyleJob(jobId,clipIndex) {
+  if (typeof jobId!=='string' || !SAFE_PART.test(jobId)) fail('invalid OpenShorts job ID');
+  if (!Number.isInteger(clipIndex) || clipIndex<0 || clipIndex>14) fail('invalid clip index');
+  return {
+    jsonrpc:'2.0',
+    id:'caption-'+jobId+'-'+clipIndex,
+    method:'tools/call',
+    params:{
+      name:'add_subtitles',
+      arguments:{job_id:jobId,clip_index:clipIndex,...policy.editor.subtitleOptions}
+    }
+  };
+}
+module.exports={policy,verifiedSource,makeJob,makeSubtitleRestyleJob,r2ClipKey,reviewedDecision,allowedExamples};
