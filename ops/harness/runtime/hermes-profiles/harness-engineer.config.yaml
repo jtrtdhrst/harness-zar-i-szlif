@@ -39,19 +39,19 @@ memory:
   provider: none
 plugins:
   enabled:
-  - llmslim
   - hermes_otel
   disabled: []
   entries:
     hermes_otel:
       allow_tool_override: false
-    llmslim:
-      settings:
-        threshold_percent: 0.5
-        target_percent: 0.34
-        protect_first_n: 3
-        protect_last_n: 12
-        min_tokens: 400
   hook_callback_timeout: 0
 context:
-  engine: llmslim
+  engine: compressor
+compression:
+  enabled: true
+  threshold: 0.48
+  target_ratio: 0.2
+  tail_mode: lean
+  protect_first_n: 3
+  protect_last_n: 8
+  max_attempts: 3
