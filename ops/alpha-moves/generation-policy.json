@@ -1,5 +1,5 @@
 {
-  "version": "am-shorts-v1.0.0-2026-12-01",
+  "version": "am-shorts-v1.0.1-2026-12-01",
   "channel": {
     "id": "UCtfOnblWpo8hh0nlAZkZucg",
     "handle": "@MarcinAlphaMoves",
@@ -38,7 +38,19 @@
     ],
     "subtitlePreset": "clean",
     "maxGoodReferences": 3,
-    "maxRejectedReferences": 3
+    "maxRejectedReferences": 3,
+    "subtitleOptions": {
+      "preset": "clean",
+      "position": "bottom",
+      "font_size": 44,
+      "font_name": "Montserrat ExtraBold",
+      "font_color": "#FFFFFF",
+      "highlight_color": "#FFD54A",
+      "effect": "none",
+      "shadow": 3,
+      "border_width": 0,
+      "uppercase": false
+    }
   },
   "storage": {
     "r2Bucket": "alpha-moves-openpost-media",
