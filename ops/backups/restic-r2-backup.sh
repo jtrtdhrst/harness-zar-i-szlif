@@ -37,13 +37,32 @@ native_path_within_root() {
 # state root. Back up these exact referent files explicitly and reject every
 # other link escape; never follow an arbitrary agent-provided symlink.
 native_backed_legacy_link() {
-  local candidate="$1" trusted_root="$2" resolved entry
+  local candidate="$1" trusted_root="$2" role_home="$3" resolved entry role_name logical_name
+  # The trusted legacy tree is shared; a basename match alone must NEVER
+  # allow a link from role A to role B's credential or config.
+  [[ -d "$role_home" && ! -L "$role_home" ]] || return 1
+  role_name="${role_home##*/}"
+  logical_name="${candidate##*/}"
+  [[ "$candidate" == "$role_home/$logical_name" ||
+     "$candidate" == "$role_home/profiles/$role_name/$logical_name" ]] || return 1
   [[ -L "$candidate" && -d "$trusted_root" && ! -L "$trusted_root" ]] || return 1
   [[ "$(realpath -e -- "$trusted_root")" == "$trusted_root" ]] || return 1
   resolved="$(realpath -e -- "$candidate")" || return 1
   [[ -f "$resolved" && ! -L "$resolved" ]] || return 1
   [[ "$resolved" == "$trusted_root"/* ]] || return 1
   [[ "${resolved##*/}" == "${candidate##*/}" ]] || return 1
+  case "$logical_name" in
+    auth.json)
+      # Hermes deliberately uses one shared bootstrap auth.json; this is
+      # the only cross-profile file permitted by the pinned runtime layout.
+      [[ "$resolved" == "$trusted_root/auth.json" ||
+         "$resolved" == "$trusted_root/profiles/$role_name/auth.json" ]] || return 1
+      ;;
+    .env|SOUL.md|config.yaml)
+      [[ "$resolved" == "$trusted_root/profiles/$role_name/$logical_name" ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
   native_legacy_refs_count=$((native_legacy_refs_count + 1))
   for entry in "${native_candidates[@]}"; do
     [[ "$entry" == "$resolved" ]] && return 0
@@ -82,7 +101,7 @@ collect_native_candidates() {
       if [[ -e "$candidate" || -L "$candidate" ]]; then
         if native_path_within_root "$role_home" "$candidate"; then
           native_candidates+=("$candidate")
-        elif native_backed_legacy_link "$candidate" "$legacy_root"; then
+        elif native_backed_legacy_link "$candidate" "$legacy_root" "$role_home"; then
           native_candidates+=("$candidate")
         else
           echo "NATIVE_ROLE_LINK_ESCAPE" >&2; return 1
