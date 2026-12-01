@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {policy,verifiedSource,makeJob,r2ClipKey,reviewedDecision,allowedExamples}=require('./policy.cjs');
+const {policy,verifiedSource,makeJob,makeSubtitleRestyleJob,r2ClipKey,reviewedDecision,allowedExamples}=require('./policy.cjs');
 const source={channelId:policy.channel.id,videoId:'Buz5IYEe7qM',sourceKind:'youtube_original',channelOwnershipVerified:true,rightsVerified:true,consentVerified:true,generatedByPipeline:false};
 const opt={webhookUrl:'https://n8n.miloszspyrka.pl/webhook/alpha-moves-openshorts',webhookSecret:'a'.repeat(40)};
 const cand={candidateId:'clip_1',revision:1,rightsVerified:true,consentVerified:true};
@@ -66,4 +66,22 @@ test('R2 keys are scoped and traversal is denied',()=>{
  const sha='a'.repeat(64);
  assert.match(r2ClipKey('Buz5IYEe7qM','candidate_1',sha),/^youtube\/shorts\/UCtfOnblWpo8hh0nlAZkZucg\/Buz5IYEe7qM\/candidate_1-/);
  assert.throws(()=>r2ClipKey('../BAD','candidate_1',sha),/invalid R2/);
+});
+
+test('post-render caption styling uses real add_subtitles MCP schema',()=>{
+ const r=makeSubtitleRestyleJob('qaJob_123',0);
+ assert.equal(r.params.name,'add_subtitles');
+ assert.equal(r.params.arguments.job_id,'qaJob_123');
+ assert.equal(r.params.arguments.clip_index,0);
+ assert.equal(r.params.arguments.preset,'clean');
+ assert.equal(r.params.arguments.position,'bottom');
+ assert.equal(r.params.arguments.font_size,44);
+ assert.equal(r.params.arguments.uppercase,false);
+ assert.equal(r.params.arguments.effect,'none');
+ assert.equal(r.method,'tools/call');
+ assert.ok(!JSON.stringify(r).includes('publish_clip'));
+});
+test('caption restyle rejects malformed and out-of-range jobs',()=>{
+ assert.throws(()=>makeSubtitleRestyleJob('../bad',0),/invalid OpenShorts/);
+ assert.throws(()=>makeSubtitleRestyleJob('qaJob_123',16),/invalid clip index/);
 });
