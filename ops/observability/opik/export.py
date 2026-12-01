@@ -24,6 +24,21 @@ def rotation_offset(total,limit,slot):
     raise ValueError('invalid_backfill_window')
   return slot % max(1,total-limit+1)
 
+def timer_rotation_offset(total,limit,when):
+  """Rotate by one whole batch per five-minute native systemd timer tick."""
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  if type(total)!=int or type(limit)!=int or total<0 or limit<1:
+    raise ValueError('invalid_backfill_window')
+  if total==0:return 0
+  slot=int(when.timestamp()//300)
+  return (slot*limit)%total
+
+def timer_batch_indices(total,limit,when):
+  """Return one bounded cyclic batch, including a short wrapped tail."""
+  if total<0 or limit<1:raise ValueError('invalid_backfill_window')
+  start=timer_rotation_offset(total,limit,when)
+  return [(start+i)%total for i in range(min(total,limit))] if total else []
+
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
   if workspace['profile']:command+=['--profile',workspace['profile']]
@@ -270,9 +285,11 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
         raise RuntimeError('source_project_not_visible')
       item['metadata']['source_project_name']=catalog.get(pid) if pid else None
   if offset is None:
-    # Timer-driven invocations advance the bounded window every minute.
-    slot=int(datetime.datetime.now(datetime.timezone.utc).timestamp()//60)
-    offset=rotation_offset(len(collected),limit,slot)
+    # A five-minute timer tick advances by a whole batch; avoid reprocessing
+    # almost the same run IDs and starving older eligible runs.
+    batch_indices=timer_batch_indices(len(collected),limit,datetime.datetime.now(datetime.timezone.utc))
+  else:
+    batch_indices=range(offset,min(len(collected),offset+limit))
   if dry:
     print('DRY_RUN',profile,'eligible',len(collected),'planned_max',limit)
     return 0
@@ -283,7 +300,8 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     thread=entry['metadata'].get('sdk_thread_id')
     if thread:session_frequency[thread]=session_frequency.get(thread,0)+1
   quality_remaining=quality_items
-  for item in collected[offset:offset+limit]:
+  for index in batch_indices:
+    item=collected[index]
     status,old=api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
     if status==200 and (old.get('project_id')!=proj or (old.get('metadata') or {}).get('source_run_id')!=item['id']):
       raise RuntimeError('trace_id_conflict')
