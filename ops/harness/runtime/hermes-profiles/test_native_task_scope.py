@@ -43,6 +43,9 @@ WRITER_GIT_ENV = {
     "GIT_AUTHOR_EMAIL": "345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com",
     "GIT_COMMITTER_NAME": "coolify-zar-i-szlif[bot]",
     "GIT_COMMITTER_EMAIL": "345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com",
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "credential.helper",
+    "GIT_CONFIG_VALUE_0": "!gh auth git-credential",
 }
 WRITER_ROLES = ("harness-engineer", "engineer")
 
@@ -71,18 +74,25 @@ class NativeTaskConfigTest(unittest.TestCase):
                 )
                 self.assertEqual(actual, ROLE_FORWARD[role])
                 e = re.search(
-                    r"(?m)^  docker_env:\n((?:    [A-Z_]+: [^\n]+\n)+)",
+                    r"(?m)^  docker_env:\n((?:    [A-Z0-9_]+: [^\n]+\n)+)",
                     config,
                 )
                 self.assertIsNotNone(e)
                 env = dict(
-                    line.strip().split(": ", 1)
-                    for line in e.group(1).splitlines()
+                    (key, value.strip().strip("\"'"))
+                    for key, value in (
+                        line.strip().split(": ", 1)
+                        for line in e.group(1).splitlines()
+                    )
                 )
                 expected_env = dict(PUBLIC_ENV)
                 if role in WRITER_ROLES:
                     expected_env.update(WRITER_GIT_ENV)
                 self.assertEqual(env, expected_env)
+                if role in WRITER_ROLES:
+                    self.assertEqual(
+                        env["GIT_CONFIG_VALUE_0"], "!gh auth git-credential"
+                    )
                 self.assertNotRegex(
                     config,
                     r"(?i)(gh[spu]_[a-z0-9]{15,}|github_pat_[a-z0-9]+)",
