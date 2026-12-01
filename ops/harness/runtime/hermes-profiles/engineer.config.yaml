@@ -25,6 +25,9 @@ terminal:
     GIT_AUTHOR_EMAIL: 345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com
     GIT_COMMITTER_NAME: coolify-zar-i-szlif[bot]
     GIT_COMMITTER_EMAIL: 345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com
+    GIT_CONFIG_COUNT: "1"
+    GIT_CONFIG_KEY_0: credential.helper
+    GIT_CONFIG_VALUE_0: "!gh auth git-credential"
   docker_volumes: []
   docker_extra_args: []
   container_persistent: false
