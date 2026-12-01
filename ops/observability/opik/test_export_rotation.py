@@ -95,6 +95,52 @@ def test_export_scans_at_most_budget_and_denies_foreign_issue():
         except RuntimeError as err:assert str(err)=='cross_workspace_issue_rejected'
         else:raise AssertionError('foreign issue not rejected')
 
+def test_partial_issue_scan_blocks_unproven_sdk_session_join():
+    import uuid
+    workspace=export.WORKSPACES['test']
+    project_id=str(uuid.UUID(int=301))
+    opik_id=str(uuid.UUID(int=302))
+    agent_id=str(uuid.UUID(int=303))
+    issues=[dict(id=str(uuid.UUID(int=i+1)),identifier=f'ZARI-{i+1}',
+                 workspace_id=workspace['workspace_id'],project_id=project_id)
+            for i in range(53)]
+    session='local-'+'a'*64
+    run=dict(id=str(uuid.UUID(int=304)),agent_id=agent_id,
+             workspace_id=workspace['workspace_id'],status='completed',
+             started_at='2026-11-30T00:00:00Z',
+             completed_at='2026-11-30T00:03:00Z',result={'session_id':session})
+    calls=[]
+    created={}
+    def cli(_workspace,*args):
+        if args[:2]==('workspace','list'):return [{'id':workspace['workspace_id']}]
+        if args[:2]==('issue','list'):return {'issues':issues,'has_more':False}
+        if args[:2]==('issue','runs'):
+            calls.append(args[2])
+            if args[2]==issues[35]['id']:
+                raise AssertionError('unselected duplicate session issue was scanned')
+            return [run] if args[2]==issues[0]['id'] else []
+        if args[:2]==('project','list'):
+            return [{'id':project_id,'workspace_id':workspace['workspace_id'],'title':'Isolated test'}]
+        raise AssertionError(args)
+    def api(method,path,body=None):
+        if method=='GET' and path=='/projects?size=100':
+            return 200,{'content':[{'id':opik_id,'name':workspace['project']}]}
+        if method=='GET' and path=='/traces/'+run['id']:
+            return (200,created) if created else (404,{})
+        if method=='POST' and path=='/traces':
+            created.update(dict(body,project_id=opik_id))
+            return 201,{}
+        raise AssertionError('unapproved Opik request '+method+' '+path)
+    with patch.object(export,'cli',side_effect=cli), \
+         patch.object(export,'api',side_effect=api), \
+         patch.object(export,'issue_scan_batch',side_effect=lambda xs,n,t: xs[:20]), \
+         patch.object(export,'sync_objective_scores',return_value=None), \
+         redirect_stdout(StringIO()):
+        assert export.export_one('test',10,False,issue_scan_limit=20)==1
+    assert len(calls)==20 and len(set(calls))==20
+    assert created['metadata']['sdk_join_state']=='ambiguous_native_session'
+    assert created['metadata']['sdk_joined_trace_count']==0
+
 if __name__ == '__main__':
     test_rotation_covers_every_item()
     test_rotation_bounds_small_or_empty_sets()
@@ -104,4 +150,5 @@ if __name__ == '__main__':
     test_bounded_issue_scan_covers_all_without_duplicate_per_tick()
     test_bounded_issue_scan_rejects_bad_inputs()
     test_export_scans_at_most_budget_and_denies_foreign_issue()
-    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (8)')
+    test_partial_issue_scan_blocks_unproven_sdk_session_join()
+    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (9)')
