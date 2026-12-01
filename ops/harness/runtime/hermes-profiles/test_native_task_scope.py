@@ -24,6 +24,7 @@ ROLE_FORWARD = {
         "MULTICA_TASK_ID",
         "MULTICA_TOKEN",
         "MULTICA_WORKSPACE_ID",
+        "GH_TOKEN",
     ),
     "ui-qa": (
         "MULTICA_AGENT_ID",
@@ -47,7 +48,7 @@ WRITER_GIT_ENV = {
     "GIT_CONFIG_KEY_0": "credential.helper",
     "GIT_CONFIG_VALUE_0": "!gh auth git-credential",
 }
-WRITER_ROLES = ("harness-engineer", "engineer")
+WRITER_ROLES = ("harness-engineer", "engineer", "mcp-engineer")
 
 
 class NativeTaskConfigTest(unittest.TestCase):
@@ -103,8 +104,8 @@ class NativeTaskConfigTest(unittest.TestCase):
                 )
 
     def test_writer_otel_plugin_matches_verified_production_profile(self):
-        # Do not silently replace the working Opik hooks when installing Git metadata.
-        for role in WRITER_ROLES:
+        # Preserve the independently verified HE/Engineer plugin; MCP Engineer retains its own existing hooks.
+        for role in ("harness-engineer", "engineer"):
             with self.subTest(role=role):
                 config = (ROOT / f"{role}.config.yaml").read_text()
                 self.assertIn("  - hermes_otel\n", config)
@@ -115,8 +116,8 @@ class NativeTaskConfigTest(unittest.TestCase):
         names = sorted(path.name for path in ROOT.glob("*.config.yaml"))
         self.assertEqual(names, sorted(f"{role}.config.yaml" for role in ROLES))
 
-    def test_read_only_roles_never_receive_github_token(self):
-        for role in ("ui-qa", "mcp-engineer"):
+    def test_ui_qa_never_receives_github_token(self):
+        for role in ("ui-qa",):
             config = (ROOT / f"{role}.config.yaml").read_text()
             self.assertNotIn("GH_TOKEN", config)
             self.assertNotIn("GITHUB_TOKEN", config)
