@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'ops/repowise/**'
+      - 'ops/systemd/repowise-freshness-check.timer'
       - '.github/workflows/repowise-native-sync-lifecycle-ci.yml'
   push:
     branches: [main]
     paths:
       - 'ops/repowise/**'
+      - 'ops/systemd/repowise-freshness-check.timer'
       - '.github/workflows/repowise-native-sync-lifecycle-ci.yml'
 
 permissions:
@@ -27,6 +29,10 @@ jobs:
           persist-credentials: false
       - name: Validate native sync shell
         run: bash -n ops/repowise/repowise_github_sync.sh
+      - name: Validate freshness timer calendar expression
+        run: systemd-analyze calendar '*-*-* *:0/10:00'
+      - name: Test freshness timer independent rearm contract
+        run: python3 -m unittest discover -s ops/repowise -p 'test_repowise_freshness_check.py' -v
       - name: Test native termination, rollback, security and moving-main isolation
         run: |
           python3 -m unittest discover -s ops/repowise -p 'test_sync_indexer_termination_main_churn.py' -v
