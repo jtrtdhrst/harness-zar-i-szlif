@@ -28,6 +28,7 @@ on:
       - 'ops/harness/credentials/test_zari263_broker_provenance.py'
       - 'ops/harness/credentials/test_zari263_projector_scope.py'
       - 'ops/harness/credentials/test_zari263_rotation_separation.py'
+      - 'ops/harness/credentials/test_zari330_agent_env_rotation.py'
       - 'ops/harness/credentials/test_zari263_postissue_revocation.py'
       - 'ops/systemd/github-ops-reader-refresh.service'
       - 'scripts/service-coverage.json'
@@ -59,6 +60,7 @@ on:
       - 'ops/harness/credentials/test_zari263_broker_provenance.py'
       - 'ops/harness/credentials/test_zari263_projector_scope.py'
       - 'ops/harness/credentials/test_zari263_rotation_separation.py'
+      - 'ops/harness/credentials/test_zari330_agent_env_rotation.py'
       - 'ops/harness/credentials/test_zari263_postissue_revocation.py'
       - 'ops/systemd/github-ops-reader-refresh.service'
       - 'scripts/service-coverage.json'
@@ -116,6 +118,7 @@ jobs:
           python3 scripts/check_service_coverage.py
           python3 ops/harness/credentials/test_zari263_projector_scope.py -q
           python3 ops/harness/credentials/test_zari263_rotation_separation.py -q
+          python3 ops/harness/credentials/test_zari330_agent_env_rotation.py -q
           python3 ops/harness/credentials/test_zari263_postissue_revocation.py -q
           python3 ops/harness/credentials/test_zari263_runtime_preflight.py -q
       # The token-file tests intentionally require root-owned 0640 files.

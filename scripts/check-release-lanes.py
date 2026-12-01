@@ -66,6 +66,22 @@ def check(data):
             must(r.get("review_required") is True, f"{name}: auto lane lost review policy")
             must(r.get("reviewer_role") == "CHO" and "CHO + CTO" not in str(r.get("release_contract", "")), f"{name}: duplicate/wrong Harness review")
             must(r.get("exact_image_digest_required") is True and r.get("source_commit_required_when_source_built") is True, f"{name}: source/digest mismatch unguarded")
+        elif name == "coolify-mcp" and route == "coolify_reviewed_digest_manual" and r.get("promotion_state") == "approved":
+            # One owner-authorized, single-digest release. Never turn this
+            # source-owned service into an automatic or blanket release lane.
+            must(uuid == "f7smgdueq8frlex9lfhp9iji", "coolify-mcp: wrong approved UUID")
+            must(r.get("approval_scope") == "single_exact_digest" and r.get("release_ticket") == "ZARI-355", "coolify-mcp: missing scoped release grant")
+            must(r.get("auto_deploy_expected") is False and r.get("review_required") is True and r.get("reviewer_role") == "CHO", "coolify-mcp: unsafe release mode")
+            must(r.get("exact_image_digest_required") is True and r.get("source_commit_required_when_source_built") is True, "coolify-mcp: provenance controls removed")
+            must(r.get("evidence_state") == "staging_verified", "coolify-mcp: falsely claimed production E2E")
+            must(re.fullmatch(r"[a-f0-9]{40}", str(r.get("approved_source_sha", ""))) is not None, "coolify-mcp: invalid reviewed source SHA")
+            must(r.get("approved_source_sha") == "ab98ce4ce3e825245bf08c044e5d174d265bf364", "coolify-mcp: source outside this approval")
+            image = r.get("approved_image_ref", "")
+            rollback = r.get("rollback_image_ref", "")
+            must(re.fullmatch(r"ghcr[.]io/jtrtdhrst/coolify-mcp@sha256:[a-f0-9]{64}", str(image)) is not None, "coolify-mcp: non-immutable image")
+            must(image == "ghcr.io/jtrtdhrst/coolify-mcp@sha256:cf268fda8f00c4c5a66fb5a2027edc76caea9dcd6366988b574709bb03b95e67", "coolify-mcp: digest outside this approval")
+            must(rollback == "ghcr.io/jtrtdhrst/coolify-mcp@sha256:3680d1b58fbc6c5097ac3f525e9e1b0aaec390be0a05ab5580eba322f70d734d", "coolify-mcp: rollback changed")
+            must(r.get("observed_image_ref") == rollback, "coolify-mcp: unverified previous image")
         else:
             must(r.get("promotion_state") == "hold" and r.get("evidence_state") == "open", f"{name}: false attestation")
             must(r.get("auto_deploy_expected") is False and r.get("review_required") is True, f"{name}: unreviewed/automatic release")
@@ -115,6 +131,17 @@ def negative_cases(manifest):
     reject("unreviewed-image-release", lambda x: x["other_resources"][0].update(review_required=False))
     reject("automatic-unproved-image-release", lambda x: x["other_resources"][0].update(auto_deploy_expected=True))
     reject("false-approved-state", lambda x: x["other_resources"][0].update(promotion_state="approved"))
+    # The released service is one exact resource, source SHA and image digest,
+    # not a general exception to the fail-closed inventory policy.
+    def approved_coolify(x):
+        return next(r for r in x["other_resources"] if r["id"] == "coolify-mcp")
+    reject("coolify-approval-broadened", lambda x: approved_coolify(x).update(approval_scope="all"))
+    reject("coolify-approval-source-drift", lambda x: approved_coolify(x).update(approved_source_sha="0" * 40))
+    reject("coolify-approval-digest-drift", lambda x: approved_coolify(x).update(approved_image_ref=approved_coolify(x)["rollback_image_ref"]))
+    reject("coolify-approval-forged-production-e2e", lambda x: approved_coolify(x).update(evidence_state="production_verified"))
+    reject("coolify-approval-autodeploy", lambda x: approved_coolify(x).update(auto_deploy_expected=True))
+    reject("coolify-approval-review-dropped", lambda x: approved_coolify(x).update(review_required=False))
+
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
     reject("unverified-Worker-promoted", lambda x: x["cloudflare_workers"][0].update(promotion_state="approved"))

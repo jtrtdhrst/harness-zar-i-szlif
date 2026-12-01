@@ -26,10 +26,10 @@ ROLE_PERMISSIONS = {
     "runner": {"actions": "write", "administration": "write", "contents": "read", "metadata": "read"},
     "harness-reader": {"contents": "read", "metadata": "read"},
     "cache-reader": {"contents": "read", "metadata": "read"},
-    "github-ops-reader": {"actions": "read", "administration": "read", "contents": "read", "deployments": "read", "metadata": "read"},
+    "github-ops-reader": {"actions": "read", "administration": "read", "contents": "read", "deployments": "read", "pull_requests": "read", "metadata": "read"},
     # Dedicated, non-brokered credential for a digest-pinned GitHub Ops MCP image.
     "github-ops-reader-harness": {"contents": "read", "metadata": "read"},
-    "github-ops-reader-image": {"actions": "read", "administration": "read", "contents": "read", "deployments": "read", "metadata": "read"},
+    "github-ops-reader-image": {"actions": "read", "administration": "read", "contents": "read", "deployments": "read", "pull_requests": "read", "metadata": "read"},
     "github-ops-writer": {"actions": "write", "contents": "write", "pull_requests": "write", "metadata": "read"},
 }
 ROLE_REPO_NAMES = {"harness-reader": ("harness-zar-i-szlif",), "github-ops-reader-harness": ("harness-zar-i-szlif",)}
@@ -45,6 +45,11 @@ for _base in ("implementer", "reviewer", "release"):
         ROLE_PERMISSIONS[f"{_base}-{_suffix}"] = dict(_scoped_permissions)
         ROLE_REPOS[f"{_base}-{_suffix}"] = (_repo,)
         ROLE_REPO_NAMES[f"{_base}-{_suffix}"] = (_name,)
+# The COO uses the already-minted base release grant, scoped to both approved
+# repositories. Keep its exact existing permission set; do not mint admin or
+# add reviewer credentials.
+ROLE_REPOS["release"] = REPOS
+ROLE_REPO_NAMES["release"] = REPO_NAMES
 RUNTIME_GID = 981
 # The writer role is not automatically activated by a source deployment.
 # Until independent release authorization is present, the root-owned systemd
@@ -292,11 +297,182 @@ def refresh_bgh_reader():
         raise RuntimeError("Image-reader grant scope mismatch")
     write_token(image_role, image_grant)
     volume["project"](image_grant, image_directory)
+    # Reader rotation MUST complete before any agent env update: a projection
+    # failure never prevents refreshing the production GitHub Ops readers.
+    agent_count = 0
+    gate = os.environ.get(AGENT_ENV_SYNC_OPT_IN, "false")
+    if gate not in ("true", "false"):
+        raise RuntimeError("Invalid native agent rotation gate")
+    if gate == "true":
+        agent_count = project_scoped_agent_grants(_load_scoped_agent_grants())
     print(json.dumps({"reader_refreshed": True,
                       "roles": [role, image_role],
+                      "agents_projected": agent_count,
                       "expires_at": {role: grant["expires_at"],
                                      image_role: image_grant["expires_at"]}}))
     return 0
+
+
+
+# An opt-in phase of the EXISTING 15-minute native role rotator.
+# Only the two isolated implementers and the independently verified isolated
+# COO may receive their exact single-role task GH_TOKEN. CHO/CTO remain
+# read-only and receive no GitHub writer token.
+AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
+AGENT_WORKSPACE_ID = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
+AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
+AGENT_RUNTIME_ID = "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"
+AGENT_BINDINGS = {
+    "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
+    "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
+    "774ab8a9-4e60-42a1-af03-c1c09860c15f": {"GH_TOKEN": "release"},
+}
+def _selected_agent_bindings():
+    # No role escalation by environment variable or operator misconfiguration.
+    return dict(AGENT_BINDINGS)
+
+
+def _native_agent_cli(*parts, stdin_json=None):
+    """Use supported Multica CLI as its unprivileged owner; never log secrets."""
+    command = ["/usr/local/bin/multica", "--profile", "zar-prod",
+               *parts, "--output", "json"]
+    env = {"HOME": "/srv/multica-zar", "USER": "multica-zar",
+           "LOGNAME": "multica-zar", "PATH": "/usr/local/bin:/usr/bin:/bin"}
+    try:
+        result = subprocess.run(
+            command, input=json.dumps(stdin_json) if stdin_json is not None else None,
+            capture_output=True, text=True, timeout=15, check=False,
+            user=997, group=981, cwd="/srv/multica-zar", env=env)
+    except Exception:
+        raise RuntimeError("Native agent CLI transport failed") from None
+    if result.returncode:
+        raise RuntimeError("Native agent CLI request denied") from None
+    try:
+        return json.loads(result.stdout)
+    except (ValueError, TypeError):
+        raise RuntimeError("Native agent CLI response invalid") from None
+
+
+def _verified_agent_grant(role, grant):
+    if (role not in ROLE_REPOS or role not in ROLE_PERMISSIONS or
+            grant.get("role") != role or grant.get("app_id") != APP_ID or
+            grant.get("installation_id") != INSTALLATION_ID or
+            grant.get("repositories") != sorted(ROLE_REPOS[role]) or
+            grant.get("permissions") != ROLE_PERMISSIONS[role]):
+        raise RuntimeError("Agent GitHub grant scope mismatch")
+    token = grant.get("token")
+    if not isinstance(token, str) or len(token) < 40 or any(c.isspace() for c in token):
+        raise RuntimeError("Agent GitHub grant invalid")
+    try:
+        expiry = datetime.datetime.fromisoformat(grant["expires_at"].replace("Z", "+00:00"))
+    except (KeyError, AttributeError, TypeError, ValueError):
+        raise RuntimeError("Agent GitHub grant expiry invalid") from None
+    if expiry <= datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=20):
+        raise RuntimeError("Agent GitHub grant expires too soon")
+    return token
+
+
+def _checked_agent_environment(agent_id):
+    agent = _native_agent_cli("agent", "get", agent_id)
+    if (agent.get("id") != agent_id or agent.get("workspace_id") != AGENT_WORKSPACE_ID or
+            agent.get("owner_id") != AGENT_OWNER_ID or
+            agent.get("runtime_id") != AGENT_RUNTIME_ID or
+            agent.get("permission_mode") != "private"):
+        raise RuntimeError("Agent identity/workspace/runtime mismatch")
+    answer = _native_agent_cli("agent", "env", "get", agent_id)
+    values = answer.get("custom_env")
+    if not isinstance(values, dict) or any(
+            not isinstance(k, str) or not isinstance(v, str) or v == "****"
+            for k, v in values.items()):
+        raise RuntimeError("Agent env readback invalid/redacted")
+    # Secret material is permitted only in the user's isolated per-task Docker
+    # terminal. Default/local terminal profiles may not receive write grants.
+    if (values.get("TERMINAL_ENV") != "docker" or
+            values.get("DOCKER_HOST") != "unix:///run/user/997/docker.sock" or
+            values.get("TERMINAL_DOCKER_VOLUMES") != "[]" or
+            values.get("TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES") != "false" or
+            values.get("TERMINAL_DOCKER_IMAGE_PINNED") != "1" or
+            values.get("TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE") != "true"):
+        raise RuntimeError("Agent task Docker isolation not proven")
+    return values
+
+
+def _write_agent_environment(agent_id, values):
+    _native_agent_cli("agent", "env", "set", agent_id, "--custom-env-stdin",
+                      stdin_json=values)
+
+
+def project_scoped_agent_grants(grants):
+    """Native secret-stdin rotation under existing root lock; rollback on failure."""
+    if os.geteuid() != 0:
+        raise RuntimeError("Agent projection requires root service")
+    prepared = {}
+    for agent_id, targets in _selected_agent_bindings().items():
+        original = _checked_agent_environment(agent_id)
+        try:
+            forwarded = json.loads(original.get("TERMINAL_DOCKER_FORWARD_ENV", "null"))
+        except (TypeError, ValueError):
+            raise RuntimeError("Agent task Docker environment allowlist invalid") from None
+        if (not isinstance(forwarded, list) or len(forwarded) != len(set(forwarded)) or
+                not all(isinstance(v, str) for v in forwarded) or
+                not set(targets).issubset(forwarded)):
+            raise RuntimeError("Agent role token not forwarded exclusively to own task")
+        patch = {key: "****" for key in original}
+        for variable, role in targets.items():
+            if role == WRITER_ROLE or role not in grants:
+                raise RuntimeError("Missing or prohibited agent grant")
+            patch[variable] = _verified_agent_grant(role, grants[role])
+        prepared[agent_id] = (original, patch, targets)
+    touched = []
+    try:
+        for agent_id, (original, patch, targets) in prepared.items():
+            touched.append(agent_id)  # Include uncertain/timed-out writes in rollback.
+            _write_agent_environment(agent_id, patch)
+            actual = _checked_agent_environment(agent_id)
+            if any(actual.get(var) != grants[role]["token"]
+                   for var, role in targets.items()):
+                raise RuntimeError("Agent token readback mismatch")
+            if any(actual.get(key) != value
+                   for key, value in original.items() if key not in targets):
+                raise RuntimeError("Unrelated agent env field changed")
+    except Exception:
+        incomplete = False
+        for agent_id in reversed(touched):
+            try:
+                original = prepared[agent_id][0]
+                _write_agent_environment(agent_id, original)
+                if _checked_agent_environment(agent_id) != original:
+                    incomplete = True
+            except Exception:
+                incomplete = True
+        if incomplete:
+            raise RuntimeError("Agent token rollback incomplete; stop admissions") from None
+        raise RuntimeError("Agent token projection failed; original env restored") from None
+    return len(prepared)
+
+
+
+def _load_scoped_agent_grants():
+    """Read root-owned single-repo role grants under the existing refresh lock."""
+    import stat
+    result = {}
+    roles = {role for targets in _selected_agent_bindings().values() for role in targets.values()}
+    for role in sorted(roles):
+        fd = os.open(DEST / (role + ".json"), os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            st = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or
+                    st.st_gid != 0 or st.st_nlink != 1 or
+                    stat.S_IMODE(st.st_mode) != 0o600):
+                raise RuntimeError("Untrusted scoped agent grant file")
+            try:
+                grant = json.load(stream)
+            except (TypeError, ValueError):
+                raise RuntimeError("Scoped agent grant file invalid") from None
+        _verified_agent_grant(role, grant)
+        result[role] = grant
+    return result
+
 
 
 def _refresh_core(*, reader_only=False):
