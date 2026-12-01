@@ -1,0 +1,77 @@
+{
+  "version": "am-shorts-v1.0.0-2026-12-01",
+  "channel": {
+    "id": "UCtfOnblWpo8hh0nlAZkZucg",
+    "handle": "@MarcinAlphaMoves",
+    "feed": "https://www.youtube.com/feeds/videos.xml?channel_id=UCtfOnblWpo8hh0nlAZkZucg",
+    "verifyRightsBeforeProcessing": true,
+    "verifyConsentBeforeProcessing": true,
+    "excludeOwnUnlistedOutputs": true
+  },
+  "openshorts": {
+    "mcp_url": "https://api.openshorts.miloszspyrka.pl/mcp",
+    "process_tool": "process_video",
+    "arguments": {
+      "target_clips": 5,
+      "clip_min_seconds": 20,
+      "clip_max_seconds": 60,
+      "output_format": "vertical",
+      "layouts": [
+        "auto"
+      ],
+      "captions": true,
+      "auto_hook": true,
+      "hook_style": "classic",
+      "force_low_quality": false
+    }
+  },
+  "editor": {
+    "oneIdeaPerClip": true,
+    "hookFirstSeconds": 3,
+    "neverRewriteSpeakerMeaning": true,
+    "brandAccuracyManualQA": true,
+    "forbiddenClaims": [
+      "unverified returns",
+      "personalized trading signals",
+      "profit guarantees",
+      "unverified prices"
+    ],
+    "subtitlePreset": "clean",
+    "maxGoodReferences": 3,
+    "maxRejectedReferences": 3
+  },
+  "storage": {
+    "r2Bucket": "alpha-moves-openpost-media",
+    "r2ClipPrefix": "youtube/shorts",
+    "d1": "alpha-moves-core",
+    "storeVideosInD1": false
+  },
+  "hitl": {
+    "privateReviewRequired": true,
+    "actions": [
+      "APPROVE",
+      "REJECT",
+      "REWORK"
+    ],
+    "allowAnonymousApproval": false,
+    "interactionSignatureRequired": true,
+    "roleCheckRequired": true,
+    "appendOnly": true,
+    "revisionedRework": true,
+    "includeTitleDescriptionPreview": true
+  },
+  "delivery": {
+    "approvedYoutubePrivacy": "unlisted",
+    "openPostMode": "draft",
+    "publicPublishRequiresSeparateHumanAction": true,
+    "rejectedNeverPublish": true,
+    "discordReviewChannel": "rolki",
+    "noAutoPublish": true
+  },
+  "failures": {
+    "requireIdempotentEvents": true,
+    "failClosedOnPermissionErrors": true,
+    "failClosedOnMissingRights": true,
+    "noDefaultApproval": true
+  }
+}
