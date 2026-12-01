@@ -32,10 +32,29 @@ native_path_within_root() {
   resolved="$(realpath -e -- "$candidate")" || return 1
   [[ "$resolved" == "$canonical_root"/* ]]
 }
+# Restic stores symlinks as links, not referent content. The existing pinned
+# Hermes bootstrap keeps *specific* role files in an operator-approved legacy
+# state root. Back up these exact referent files explicitly and reject every
+# other link escape; never follow an arbitrary agent-provided symlink.
+native_backed_legacy_link() {
+  local candidate="$1" trusted_root="$2" resolved entry
+  [[ -L "$candidate" && -d "$trusted_root" && ! -L "$trusted_root" ]] || return 1
+  [[ "$(realpath -e -- "$trusted_root")" == "$trusted_root" ]] || return 1
+  resolved="$(realpath -e -- "$candidate")" || return 1
+  [[ -f "$resolved" && ! -L "$resolved" ]] || return 1
+  [[ "$resolved" == "$trusted_root"/* ]] || return 1
+  [[ "${resolved##*/}" == "${candidate##*/}" ]] || return 1
+  native_legacy_refs_count=$((native_legacy_refs_count + 1))
+  for entry in "${native_candidates[@]}"; do
+    [[ "$entry" == "$resolved" ]] && return 0
+  done
+  native_candidates+=("$resolved")
+}
 collect_native_candidates() {
-  local role_root="$1" multica_root="$2" candidate role_home
+  local role_root="$1" multica_root="$2" legacy_root="$3" candidate role_home
   native_candidates=("$multica_root/config.json" "$multica_root/hermes-state" "$multica_root/hermes-session")
   native_role_count=0
+  native_legacy_refs_count=0
   for candidate in "${native_candidates[@]}"; do
     [[ -e "$candidate" ]] ||
       { echo "NATIVE_MULTICA_STATE_MISSING" >&2; return 1; }
@@ -61,17 +80,22 @@ collect_native_candidates() {
         "$role_home"/profiles/*/hermes_otel_live.db-wal \
         "$role_home"/profiles/*/memories "$role_home"/profiles/*/sessions; do
       if [[ -e "$candidate" || -L "$candidate" ]]; then
-        native_path_within_root "$role_home" "$candidate" ||
-          { echo "NATIVE_ROLE_LINK_ESCAPE" >&2; return 1; }
-        native_candidates+=("$candidate")
+        if native_path_within_root "$role_home" "$candidate"; then
+          native_candidates+=("$candidate")
+        elif native_backed_legacy_link "$candidate" "$legacy_root"; then
+          native_candidates+=("$candidate")
+        else
+          echo "NATIVE_ROLE_LINK_ESCAPE" >&2; return 1
+        fi
       fi
     done
   done
   if (( native_role_count < 6 )); then echo "NATIVE_ROLE_STATE_INCOMPLETE" >&2; return 1; fi
 }
 collect_native_candidates /srv/multica-zar/hermes-native-agent-homes \
-  /srv/multica-zar/.multica/profiles/zar-prod || exit 1
-echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]} NATIVE=${#native_candidates[@]} ROLES=$native_role_count"
+  /srv/multica-zar/.multica/profiles/zar-prod \
+  /srv/multica-zar/hermes-clean-20261127/data || exit 1
+echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]} NATIVE=${#native_candidates[@]} ROLES=$native_role_count LEGACY_LINKS=$native_legacy_refs_count"
 timeout --signal=TERM --kill-after=30s 20m \
   restic --no-cache backup --retry-lock 20m --tag fleet-coverage \
     "${volumes[@]}" "${rootless[@]}" "${extras[@]}" "${native_candidates[@]}"
