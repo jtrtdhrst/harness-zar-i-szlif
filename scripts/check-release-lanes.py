@@ -82,6 +82,7 @@ def check(data):
                 must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
                 must(r.get("rollback_image_id") == rollback_id and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback_id)) is not None, f"{name}: unproven prior rollback image")
                 must(r.get("release_ticket") == "ZARI-382" and "native github" in r.get("release_contract", "").lower(), f"{name}: unscoped native release admission")
+
         elif name == "coolify-mcp" and route == "coolify_reviewed_digest_manual" and r.get("promotion_state") == "approved":
             # One owner-authorized, single-digest release. Never turn this
             # source-owned service into an automatic or blanket release lane.
