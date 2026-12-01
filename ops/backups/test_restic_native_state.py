@@ -65,7 +65,7 @@ class FleetBackupScope(unittest.TestCase):
             (legacy / "SOUL.md").write_text("trusted")
             for number in range(6):
                 role = role_root / ("role-" + str(number))
-                profile = role / "profiles" / "agent"
+                profile = role / "profiles" / ("role-" + str(number))
                 profile.mkdir(parents=True)
                 (role / "auth.json").write_text("inside")
                 (role / "memories").mkdir()
