@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 import datetime
+import math
 import export
 from export import rotation_offset
 
@@ -30,16 +31,29 @@ def test_rotation_rejects_invalid_inputs():
             raise AssertionError(f'accepted invalid rotation input: {args!r}')
 
 def test_timer_batch_advances_and_covers_backlog():
-    base = datetime.datetime(2026, 11, 30, 18, 0, tzinfo=datetime.timezone.utc)
-    total, limit = 2054, 8
-    first = export.timer_rotation_offset(total, limit, base)
-    assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=4)) == first
-    assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=5)) != first
-    seen = set()
-    for i in range(total):
-        start = export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=5*i))
-        seen.update(range(start, min(total, start + limit)))
-    assert seen == set(range(total))
+    # Exercise arbitrary timer phase and require complete bounded batches to
+    # cover every eligible item within three days of five-minute invocations.
+    base = datetime.datetime(2026, 11, 30, 18, 2, 30, tzinfo=datetime.timezone.utc)
+    for total in (9, 2054, 2081):
+        limit = 8
+        required = math.ceil(total / limit)
+        covered = set()
+        for i in range(required):
+            covered.update(export.timer_batch_indices(total, limit, base + datetime.timedelta(minutes=5*i)))
+        assert covered == set(range(total)), (total, len(covered))
+        starts = []
+        seen = set()
+        for i in range(864):
+            when = base + datetime.timedelta(minutes=5*i)
+            start = export.timer_rotation_offset(total, limit, when)
+            starts.append(start)
+            batch = export.timer_batch_indices(total, limit, when)
+            assert len(batch) <= limit
+            assert len(batch) == len(set(batch))
+            seen.update(batch)
+        assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=2)) == starts[0]
+        assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=5)) != starts[0]
+        assert seen == set(range(total)), (total, len(seen), sorted(set(range(total))-seen))
     try:
         export.timer_rotation_offset(total, limit, base.replace(tzinfo=None))
     except ValueError:
@@ -50,10 +64,10 @@ def test_timer_batch_advances_and_covers_backlog():
 def test_main_default_offset_reaches_rotation_without_network():
     workspace = export.WORKSPACES['test']
     calls = []
-    real_rotation = export.rotation_offset
-    def observed_rotation(total, limit, slot):
+    real_batch = export.timer_batch_indices
+    def observed_batch(total, limit, when):
         calls.append((total, limit))
-        return real_rotation(total, limit, slot)
+        return real_batch(total, limit, when)
     def fake_cli(_workspace, *args):
         if args[:2] == ('workspace', 'list'):
             return [{'id': workspace['workspace_id']}]
@@ -62,7 +76,7 @@ def test_main_default_offset_reaches_rotation_without_network():
         raise AssertionError(f'unexpected CLI call: {args!r}')
     with patch.object(export.sys, 'argv', ['export.py', '--profile', 'test', '--max-items', '1', '--dry-run']), \
          patch.object(export, 'cli', side_effect=fake_cli), \
-         patch.object(export, 'rotation_offset', side_effect=observed_rotation), \
+         patch.object(export, 'timer_batch_indices', side_effect=observed_batch), \
          redirect_stdout(StringIO()):
         export.main()
     assert calls == [(0, 1)]
