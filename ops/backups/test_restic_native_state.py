@@ -90,6 +90,25 @@ class FleetBackupScope(unittest.TestCase):
             accepted = collect()
             self.assertEqual(accepted.returncode, 0, accepted.stderr)
             self.assertIn(str(legacy / "auth.json"), accepted.stdout)
+            # Role-scoped legacy targets are allowed only for the SAME role.
+            # The old basename+trusted-root guard wrongly accepted role-1.
+            root_env = role_root / "role-0" / ".env"
+            own_env = legacy / "profiles" / "role-0" / ".env"
+            other_env = legacy / "profiles" / "role-1" / ".env"
+            own_env.parent.mkdir(parents=True)
+            other_env.parent.mkdir(parents=True)
+            own_env.write_text("same-role")
+            other_env.write_text("other-role")
+            root_env.symlink_to(own_env)
+            allowed = collect()
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            root_env.unlink()
+            root_env.symlink_to(other_env)
+            denied = collect()
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("NATIVE_ROLE_LINK_ESCAPE", denied.stderr)
+            root_env.unlink()
+
             root_auth.unlink()
             root_auth.symlink_to(foreign / "secret")
             self.assertNotEqual(collect().returncode, 0)
