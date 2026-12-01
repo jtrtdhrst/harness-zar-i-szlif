@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 import export
-from export import rotation_offset
+from export import rotation_offset, issue_scan_batch
 
 def test_rotation_covers_every_item():
     total, limit = 17, 5
@@ -57,10 +57,51 @@ def test_main_rejects_explicit_negative_offset():
         else:
             raise AssertionError('explicit negative offset was accepted')
 
+def test_bounded_issue_scan_covers_all_without_duplicate_per_tick():
+    issues=list(range(53))
+    seen=set()
+    for slot in range(4):
+        selected=issue_scan_batch(issues,20,slot)
+        assert len(selected)==20
+        assert len(set(selected))==20
+        seen.update(selected)
+    assert seen==set(issues)
+    assert issue_scan_batch([],20,1)==[]
+    assert issue_scan_batch(issues[:2],20,1)==issues[:2]
+
+def test_bounded_issue_scan_rejects_bad_inputs():
+    for args in (([],0,1), ([],2,-1), ([],True,0), ('not a list',2,1)):
+        try:issue_scan_batch(*args)
+        except ValueError:pass
+        else:raise AssertionError(f'accepted bad issue scan input {args!r}')
+
+def test_export_scans_at_most_budget_and_denies_foreign_issue():
+    workspace=export.WORKSPACES['test']
+    issues=[dict(id=str(n),identifier=f'ZARI-{n}',workspace_id=workspace['workspace_id'],project_id=None) for n in range(53)]
+    calls=[]
+    def cli(_workspace,*args):
+        if args[:2]==('workspace','list'):return [{'id':workspace['workspace_id']}]
+        if args[:2]==('issue','list'):return {'issues':issues,'has_more':False}
+        if args[:2]==('issue','runs'):
+            calls.append(args[2])
+            return []
+        raise AssertionError(args)
+    with patch.object(export,'cli',side_effect=cli),redirect_stdout(StringIO()):
+        export.export_one('test',10,True,issue_scan_limit=20)
+    assert len(calls)==20 and len(set(calls))==20
+    issues[0]['workspace_id']='foreign'
+    with patch.object(export,'cli',side_effect=cli),redirect_stdout(StringIO()):
+        try:export.export_one('test',10,True,issue_scan_limit=20)
+        except RuntimeError as err:assert str(err)=='cross_workspace_issue_rejected'
+        else:raise AssertionError('foreign issue not rejected')
+
 if __name__ == '__main__':
     test_rotation_covers_every_item()
     test_rotation_bounds_small_or_empty_sets()
     test_rotation_rejects_invalid_inputs()
     test_main_default_offset_reaches_rotation_without_network()
     test_main_rejects_explicit_negative_offset()
-    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (5)')
+    test_bounded_issue_scan_covers_all_without_duplicate_per_tick()
+    test_bounded_issue_scan_rejects_bad_inputs()
+    test_export_scans_at_most_budget_and_denies_foreign_issue()
+    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (8)')
