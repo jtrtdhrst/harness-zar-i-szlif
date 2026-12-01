@@ -34,6 +34,8 @@ class FleetBackupScope(unittest.TestCase):
             self.assertIn(part, SCRIPT)
         self.assertIn("NATIVE_MULTICA_LINK_ESCAPE", SCRIPT)
         self.assertIn("NATIVE_ROLE_LINK_ESCAPE", SCRIPT)
+        self.assertIn("native_backed_legacy_link", SCRIPT)
+        self.assertIn("/srv/multica-zar/hermes-clean-20261127/data", SCRIPT)
         self.assertIn("NATIVE_ROLE_ROOT_UNTRUSTED", SCRIPT)
         self.assertIn("native_role_count < 6", SCRIPT)
         self.assertIn('"${native_candidates[@]}"', SCRIPT)
@@ -57,6 +59,10 @@ class FleetBackupScope(unittest.TestCase):
             foreign.mkdir()
             (foreign / "secret").write_text("outside")
             (foreign / "config.yaml").write_text("outside")
+            legacy = top / "trusted-legacy"
+            legacy.mkdir()
+            (legacy / "auth.json").write_text("trusted")
+            (legacy / "SOUL.md").write_text("trusted")
             for number in range(6):
                 role = role_root / ("role-" + str(number))
                 profile = role / "profiles" / "agent"
@@ -66,14 +72,37 @@ class FleetBackupScope(unittest.TestCase):
                 (profile / "config.yaml").write_text("inside")
                 (profile / "auth.json").symlink_to("../../auth.json")
 
-            def collect(root=role_root, state=multica):
-                command = functions + chr(10) + 'collect_native_candidates "$1" "$2"'
+            def collect(root=role_root, state=multica, trusted=legacy):
+                command = (functions + chr(10) +
+                           'collect_native_candidates "$1" "$2" "$3" && '
+                           'printf "%s\n" "${native_candidates[@]}"')
                 return subprocess.run(
-                    ["bash", "-c", command, "bash", str(root), str(state)],
+                    ["bash", "-c", command, "bash", str(root), str(state), str(trusted)],
                     capture_output=True, text=True, check=False,
                 )
 
             self.assertEqual(collect().returncode, 0)
+            # The live Hermes bootstrap links a role's auth/SOUL files to a
+            # fixed, approved state root. Save the link AND exact referent.
+            root_auth = role_root / "role-0" / "auth.json"
+            root_auth.unlink()
+            root_auth.symlink_to(legacy / "auth.json")
+            accepted = collect()
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertIn(str(legacy / "auth.json"), accepted.stdout)
+            root_auth.unlink()
+            root_auth.symlink_to(foreign / "secret")
+            self.assertNotEqual(collect().returncode, 0)
+            root_auth.unlink()
+            root_auth.symlink_to(legacy / "SOUL.md")  # Name mismatch denied.
+            self.assertNotEqual(collect().returncode, 0)
+            root_auth.unlink()
+            root_auth.write_text("inside")
+            root_auth.unlink()
+            root_auth.symlink_to(legacy / "auth.json")
+            self.assertNotEqual(collect(trusted=foreign).returncode, 0)
+            root_auth.unlink()
+            root_auth.write_text("inside")
             for name in ("config.json", "hermes-state", "hermes-session"):
                 original = multica / name
                 moved = multica / (name + ".original")
