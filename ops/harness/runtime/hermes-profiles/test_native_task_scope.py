@@ -38,6 +38,14 @@ PUBLIC_ENV = {
     "MULTICA_SERVER_URL": "https://multica.zariszlif.pl",
 }
 
+WRITER_GIT_ENV = {
+    "GIT_AUTHOR_NAME": "coolify-zar-i-szlif[bot]",
+    "GIT_AUTHOR_EMAIL": "345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "coolify-zar-i-szlif[bot]",
+    "GIT_COMMITTER_EMAIL": "345433663+coolify-zar-i-szlif[bot]@users.noreply.github.com",
+}
+WRITER_ROLES = ("harness-engineer", "engineer")
+
 
 class NativeTaskConfigTest(unittest.TestCase):
     def test_role_scoped_docker_config(self):
@@ -71,7 +79,10 @@ class NativeTaskConfigTest(unittest.TestCase):
                     line.strip().split(": ", 1)
                     for line in e.group(1).splitlines()
                 )
-                self.assertEqual(env, PUBLIC_ENV)
+                expected_env = dict(PUBLIC_ENV)
+                if role in WRITER_ROLES:
+                    expected_env.update(WRITER_GIT_ENV)
+                self.assertEqual(env, expected_env)
                 self.assertNotRegex(
                     config,
                     r"(?i)(gh[spu]_[a-z0-9]{15,}|github_pat_[a-z0-9]+)",
@@ -80,6 +91,15 @@ class NativeTaskConfigTest(unittest.TestCase):
                     config,
                     r"(?im)^\s*(?:GH_TOKEN|GITHUB_TOKEN|PASSWORD|API_KEY):\s*\S",
                 )
+
+    def test_writer_otel_plugin_matches_verified_production_profile(self):
+        # Do not silently replace the working Opik hooks when installing Git metadata.
+        for role in WRITER_ROLES:
+            with self.subTest(role=role):
+                config = (ROOT / f"{role}.config.yaml").read_text()
+                self.assertIn("  - hermes_otel\n", config)
+                self.assertIn("    hermes_otel:\n", config)
+                self.assertNotIn("traceverse_hermes_otel", config)
 
     def test_exact_expected_role_profiles(self):
         names = sorted(path.name for path in ROOT.glob("*.config.yaml"))
@@ -90,6 +110,8 @@ class NativeTaskConfigTest(unittest.TestCase):
             config = (ROOT / f"{role}.config.yaml").read_text()
             self.assertNotIn("GH_TOKEN", config)
             self.assertNotIn("GITHUB_TOKEN", config)
+            self.assertNotIn("GIT_AUTHOR_", config)
+            self.assertNotIn("GIT_COMMITTER_", config)
 
 
 if __name__ == "__main__":
