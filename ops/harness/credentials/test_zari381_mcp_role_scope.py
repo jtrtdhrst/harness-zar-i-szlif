@@ -53,5 +53,60 @@ class ScopedMcpWriter(unittest.TestCase):
             self.assertIn("Agent token rollback incomplete", SRC.read_text())
 
 
+    def test_source_profile_forwarding_matches_rotator_and_denies_foreign_repo(self):
+        # Source-only contract: do not inspect native agent.env, install a token,
+        # or imply that production forwarding is already enabled.
+        profiles = Path(__file__).resolve().parents[1] / "runtime" / "hermes-profiles"
+        mcp_text = (profiles / "mcp-engineer.config.yaml").read_text()
+        ui_text = (profiles / "ui-qa.config.yaml").read_text()
+
+        def forward_allowlist(text):
+            lines = text.splitlines()
+            try:
+                start = lines.index("  docker_forward_env:") + 1
+            except ValueError:
+                self.fail("missing source docker_forward_env list")
+            values = []
+            for line in lines[start:]:
+                if line.startswith("    - "):
+                    values.append(line[6:])
+                else:
+                    break
+            self.assertTrue(values, "empty source docker_forward_env list")
+            return values
+
+        task_identity = [
+            "MULTICA_AGENT_ID", "MULTICA_TASK_ID", "MULTICA_TOKEN",
+            "MULTICA_WORKSPACE_ID",
+        ]
+        self.assertEqual(forward_allowlist(mcp_text), task_identity + ["GH_TOKEN"])
+        self.assertEqual(forward_allowlist(ui_text), task_identity)
+        self.assertNotIn("GH_TOKEN", ui_text)
+        self.assertEqual(
+            self.mod["AGENT_BINDINGS"][MCP_AGENT],
+            {"GH_TOKEN": "implementer-mcp-product"},
+        )
+        self.assertIn(
+            '    GIT_CONFIG_VALUE_0: "!gh auth git-credential"', mcp_text
+        )
+        for marker in ("ghs_", "ghp_", "gho_", "ghu_", "ghr_", "github_pat_"):
+            self.assertNotIn(marker, mcp_text.lower())
+        self.assertNotIn("GH_TOKEN:", mcp_text)
+        self.assertNotIn("GITHUB_TOKEN:", mcp_text)
+
+        role = "implementer-mcp-product"
+        foreign_grant = {
+            "role": role,
+            "app_id": self.mod["APP_ID"],
+            "installation_id": self.mod["INSTALLATION_ID"],
+            "repositories": [self.mod["REPOS"][0]],
+            "permissions": self.mod["ROLE_PERMISSIONS"][role],
+            "token": "unit-test-placeholder-not-a-credential",
+            "expires_at": "2099-01-01T00:00:00+00:00",
+        }
+        with self.assertRaisesRegex(RuntimeError, "scope mismatch"):
+            self.mod["_verified_agent_grant"](role, foreign_grant)
+
+
 if __name__ == "__main__":
     unittest.main()
