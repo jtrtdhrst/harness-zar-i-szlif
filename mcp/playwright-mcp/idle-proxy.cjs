@@ -160,7 +160,8 @@ async function handleMcp(clientReq, clientRes, chunks) {
     ensureBackend((err) => {
       if (err || !backend) { clientRes.writeHead(502).end('{"error":"backend unavailable"}'); return; }
       const be = backend;
-      const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" };
+      const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}` };
+      delete headers["connection"];
       delete headers["content-length"];
       // Consume transport authentication at the proxy trust boundary only.
       delete headers.authorization;
