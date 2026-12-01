@@ -262,6 +262,8 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
     if not d.get('has_more'):break
   else:
     raise RuntimeError('issue_inventory_truncated')
+  # Partial issue scans cannot prove session uniqueness across the whole workspace.
+  complete_issue_coverage=(len(issues)<=issue_scan_limit)
   scan_tick=int(now.timestamp()//300)  # Matches the existing five-minute systemd timer.
   for issue in issue_scan_batch(issues,issue_scan_limit,scan_tick):
     for run in native_items(cli(workspace,'issue','runs',issue['id'])):
@@ -305,7 +307,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
       raise RuntimeError('trace_id_conflict')
     prior_meta=old.get('metadata') or {} if status==200 else {}
     thread=item['metadata'].get('sdk_thread_id')
-    item['metadata'].update(correlate_sdk_traces(item,proj,session_unique=(not thread or session_frequency.get(thread,0)==1)))
+    item['metadata'].update(correlate_sdk_traces(item,proj,session_unique=(complete_issue_coverage and (not thread or session_frequency.get(thread,0)==1))))
     if quality_remaining and (prior_meta.get('tool_flow_state')!='measured' or 'repeated_tool_name_calls' not in prior_meta or prior_meta.get('retrieval_telemetry_version')!=1):
       quality_remaining-=1
       try:
