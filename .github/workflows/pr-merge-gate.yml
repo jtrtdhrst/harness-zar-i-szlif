@@ -16,14 +16,14 @@ jobs:
   pr-baseline:
     name: PR baseline
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 55
     steps:
       - name: Checkout untrusted source without persisted credentials
         uses: actions/checkout@v4
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Check changed files without executing PR code
+      - name: Check changed files on isolated hosted runner
         shell: bash
         run: |
           set -euo pipefail
@@ -43,3 +43,57 @@ jobs:
               *.mjs|*.cjs) node --check "$file" ;;
             esac
           done < <(git diff --name-only -z --diff-filter=ACMR HEAD^1 HEAD -- . ':(exclude)apps/repowise/**')
+      - name: Validate canonical source roots and immutable publishing contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Substantive fleet regression runs on EVERY PR because PR baseline is
+          # a required GitHub ruleset check. These 23 source contract tests take
+          # <1 second locally and are not a replacement for service-specific CI.
+          python3 -m unittest discover -s scripts -p test_service_build_roots.py -v
+          python3 -m unittest discover -s scripts -p test_mcp_build_contract.py -v
+          python3 -m unittest discover -s scripts -p test_non_mcp_build_guard.py -v
+          python3 -m unittest discover -s scripts -p test_hermes_profile_compaction.py -v
+          python3 -m unittest discover -s scripts -p test_mcp_autodeploy_retirement.py -v
+      - name: Build changed owned Dockerfile contexts before merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_select_mcp_builds.py' -q
+          python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -q
+          python3 - <<'PYROOTS'
+          import os, pathlib, subprocess, sys
+          sys.path.insert(0, 'scripts')
+          from select_mcp_builds import MCP_BUILD_CONTEXTS
+          from select_owned_runtime_builds import SERVICE_ROOTS
+          repo='jtrtdhrst/harness-zar-i-szlif'
+          assert os.environ['GITHUB_REPOSITORY']==repo
+          sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          assert sha==os.environ['GITHUB_SHA'], 'checkout_SHA_mismatch'
+          changed=set(subprocess.check_output(
+              ['git','diff','--name-only','--no-renames','HEAD^1','HEAD'],text=True
+          ).splitlines())
+          matrix=[]
+          for service,root in MCP_BUILD_CONTEXTS.items():
+              if any(p.startswith(root+'/') and not p.lower().endswith(('.md','.markdown')) for p in changed):
+                  dockerfile = 'backend/Dockerfile' if service=='opik-mcp' else 'Dockerfile.http' if service=='mantic-mcp' else 'Dockerfile'
+                  matrix.append((service,root,root+'/'+dockerfile))
+          for service,(root,dockerfile) in SERVICE_ROOTS.items():
+              if any(p.startswith(root+'/') and not p.lower().endswith(('.md','.markdown')) for p in changed):
+                  matrix.append((service,root,dockerfile))
+          assert len(matrix)==len({row[0] for row in matrix}), 'duplicate_build_root'
+          if not matrix:
+              print('PASS: no source-owned runtime image requires a PR build')
+          for service,root,df in sorted(matrix):
+              folder=pathlib.Path(root).resolve()
+              source=pathlib.Path(df).resolve()
+              assert folder.is_dir() and source.is_file() and source.is_relative_to(folder), 'invalid_build_root:'+service
+              tag='harness-reviewed-'+service+':'+sha
+              print('BUILD_PR_ROOT',service,root,df,flush=True)
+              subprocess.run(['docker','build','--pull','--label','org.opencontainers.image.revision='+sha,
+                              '--file',df,'--tag',tag,root],check=True,timeout=3000)
+              observed=subprocess.check_output(['docker','image','inspect',tag,'--format',
+                  '{{index .Config.Labels "org.opencontainers.image.revision"}}'],text=True).strip()
+              assert observed==sha, 'image_revision_mismatch:'+service
+              print('PASS_PR_ROOT',service,sha,flush=True)
+          PYROOTS

@@ -35,3 +35,44 @@ Source expected before SHA256: `712d30ad25413d51e961fbce788f4ad6ee932be54eac8c76
 
 Candidate source SHA256 MUST be computed and recorded from the exact CTO-approved PR HEAD at install time; the earlier 3123e250 candidate is obsolete.\n
 Offline validation (non-root): `python3 -B -m unittest discover -s ops/harness/credentials -p 'test_zari213_*.py' -v`. The original root broker must remain in use until independent exact-HEAD approval and a permitted root-controlled install with rollback. Do not disable the ZARI-213 security HOLD or mount a shared token into a task.
+
+## Native scoped GitHub App token rotation, 2026-11-28
+
+**Observed production defect.** The enabled `github-ops-reader-refresh.timer` invoked the
+installed refresher with `--github-ops-reader-only`. The Harness/Product
+`implementer-*`, `reviewer-*` and `release-*` GitHub App role credentials expired,
+even while the reader token continued rotating. At 13:49 UTC their expiry was
+approximately 24 minutes in the past. Authenticated `GET /installation/repositories`
+does not substitute for a real agent task-scoped Git push test.
+
+**Remediation.** Reuse the same root-owned `ops/systemd/github-ops-reader-refresh.service`
+and its existing 15-minute timer, but invoke the existing `multica-zar-github-app-refresh.py`
+in full mode. The unit explicitly sets `GITHUB_OPS_WRITER_MINT_ENABLED=false`; the
+dedicated GitHub Ops writer grant remains excluded. Do not broaden installation
+scope, relax project task isolation or add another grant controller. The existing
+script validates the installation, exact repository scope and token permissions
+before atomically persisting root-only role files, under its native refresh lock.
+
+**Observed acceptance:** a manual native full refresh returned `refreshed=true`;
+an actual `systemctl start github-ops-reader-refresh.service` returned
+`Result=success` and `ExecMainStatus=0`. Six distinct scoped roles independently
+returned HTTP 200 from GitHub's authenticated installation-repositories endpoint,
+and exactly the one intended Harness or Product repository each. Grants had
+about 60 minutes of life immediately after refresh. Separate production
+MCP checks still showed the GitHub Ops writer grant disabled; this change
+does **not** enable it.
+
+**Further E2E gate:** an actual Hermes/Multica task, executing inside its
+per-task checkout and with its own credential helper, must successfully
+fetch, push a safe branch, create/update a PR, and demonstrate cross-repository
+and unauthorized-operation rejection. A root token metadata read is not
+proof of the task-bound broker or release authorization. Do not mark the
+GitHub Ops writer gate or fleet deployment DONE on the basis of refreshed roles.
+
+**Host convergence:** the immediate production recovery used the native
+`systemd` drop-in
+`/etc/systemd/system/github-ops-reader-refresh.service.d/10-all-scoped-roles.conf`.
+On an authorized installation of the canonical tracked unit, remove that
+temporary override, reload `systemd`, run the service, verify the next timer
+firing and compare the active `ExecStart` to the tracked source. Preserve
+root-only permissions and an executable rollback to reader-only mode.

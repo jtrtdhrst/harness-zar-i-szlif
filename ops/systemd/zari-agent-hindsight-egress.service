@@ -1,0 +1,14 @@
+[Unit]
+Description=Restrict Multica agent OS user from bypassing Hindsight MCP bank gateway
+Documentation=https://hindsight.vectorize.io/developer/configuration
+After=local-fs.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '/usr/sbin/iptables -C OUTPUT -m owner --uid-owner 997 -p tcp --dport 8888 -j REJECT || /usr/sbin/iptables -I OUTPUT 1 -m owner --uid-owner 997 -p tcp --dport 8888 -j REJECT'
+ExecStart=/bin/sh -c '/usr/sbin/iptables -C OUTPUT -m owner --uid-owner 997 -p tcp --dport 9999 -j REJECT || /usr/sbin/iptables -I OUTPUT 1 -m owner --uid-owner 997 -p tcp --dport 9999 -j REJECT'
+
+[Install]
+WantedBy=multi-user.target
