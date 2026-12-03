@@ -5,15 +5,24 @@
   "desired_state": "masked",
   "service_unit_unchanged": "mcp-autodeploy.service",
   "apply": [
+    ["validate-regular-file-no-symlink", "/etc/systemd/system/mcp-autodeploy.timer"],
+    ["backup-and-verify-sha256", "/etc/systemd/system/mcp-autodeploy.timer", "/var/lib/mcp-autodeploy-retirement/backups/timer.before"],
     ["systemctl", "disable", "--now", "mcp-autodeploy.timer"],
+    ["atomic-rename-to-same-directory", "/etc/systemd/system/mcp-autodeploy.timer", "/etc/systemd/system/.mcp-autodeploy.timer.retirement"],
     ["systemctl", "mask", "--force", "mcp-autodeploy.timer"],
     ["systemctl", "daemon-reload"]
   ],
+  "failure_recovery": [
+    "If mask or daemon-reload fails, inspect target_path with lstat/readlink; unlink it only when it is a symlink whose exact target is /dev/null. Refuse any other existing target.",
+    "Require the staging path to be a regular non-symlink file with SHA-256 equal to the recorded backup, require target_path absent, atomically rename the staged original file back, verify SHA-256 and byte equality, then run daemon-reload.",
+    "Never activate the timer during failure recovery; preserve its disabled and inactive state.",
+    "Refuse recovery if target_path, staged path, or backup is a symlink, unexpected file, or has a digest other than the recorded original."
+  ],
   "rollback": [
     ["systemctl", "unmask", "mcp-autodeploy.timer"],
-    ["restore-backed-up-timer", "/etc/systemd/system/mcp-autodeploy.timer"],
+    ["restore-backed-up-timer-atomically-and-verify-sha256", "/etc/systemd/system/mcp-autodeploy.timer"],
     ["systemctl", "daemon-reload"],
-    ["systemctl", "enable", "--now", "mcp-autodeploy.timer"]
+    ["verify-disabled-and-inactive", "mcp-autodeploy.timer"]
   ],
   "unmodified_timers": [
     "zis-ci-image-retention.timer",

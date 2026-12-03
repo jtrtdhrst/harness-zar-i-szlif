@@ -24,42 +24,81 @@ confirm the target still matches, and retain the per-UUID release HOLD. Do not
 perform these steps as part of a source PR. They do not stop MCP services, alter
 Compose/Coolify, or affect the static service unit.
 
-Before applying, preserve the existing timer bytes and digest:
+Before applying, preserve the existing timer bytes and digest. The target and
+staging paths below are fixed; do not generalize this procedure into deletion
+of arbitrary unit files. Run as root only after re-reading the exact source,
+confirming `/etc/systemd/system` is the expected directory (not a symlink), and
+confirming the target is a regular, non-symlink file. Stop on any mismatch or if
+the staging path already exists:
 
 ```sh
 install -o root -g root -m 0700 -d /var/lib/mcp-autodeploy-retirement/backups
+test -d /etc/systemd/system && test ! -L /etc/systemd/system
+test -f /etc/systemd/system/mcp-autodeploy.timer && test ! -L /etc/systemd/system/mcp-autodeploy.timer
+test ! -e /etc/systemd/system/.mcp-autodeploy.timer.retirement && test ! -L /etc/systemd/system/.mcp-autodeploy.timer.retirement
 install -o root -g root -m 0600 /etc/systemd/system/mcp-autodeploy.timer /var/lib/mcp-autodeploy-retirement/backups/timer.before
+cmp -- /etc/systemd/system/mcp-autodeploy.timer /var/lib/mcp-autodeploy-retirement/backups/timer.before
 sha256sum /var/lib/mcp-autodeploy-retirement/backups/timer.before
 systemctl show mcp-autodeploy.timer -p LoadState -p UnitFileState -p ActiveState -p SubState
 systemctl show mcp-autodeploy.service -p LoadState -p UnitFileState -p ActiveState -p SubState -p ExecStart
 ```
 
 Stop if the unit path/state or service trigger differs from the confirmed
-readback. After recording the backup digest, the operator applies the native
-systemd mask to exactly the timer:
+readback. Record the backup digest. Because `systemctl mask --force` will not
+replace a regular local unit file, atomically rename only this verified file to
+a fixed sibling staging path on the same filesystem, then mask the exact timer.
+Do not use `rm`, wildcard paths, or a path supplied by external input. The
+staging rename preserves the original bytes and permissions for recovery.
 
 ```sh
 systemctl disable --now mcp-autodeploy.timer
+mv /etc/systemd/system/mcp-autodeploy.timer /etc/systemd/system/.mcp-autodeploy.timer.retirement
 systemctl mask --force mcp-autodeploy.timer
 systemctl daemon-reload
 ```
 
+Treat any nonzero `mv`, `mask`, or `daemon-reload` result as a failure. If mask
+or reload fails, do not retry unchanged and do not activate the timer. If the
+target is absent or is exactly a symlink to `/dev/null`, remove only that
+verified mask symlink with `unlink /etc/systemd/system/mcp-autodeploy.timer`; if
+it is anything else, stop for operator investigation. Recheck the staging path
+does not exist before each move; never let `mv` replace an existing path.
+Require the staging path to be a regular non-symlink file whose SHA-256 matches
+the recorded backup, then atomically move it back and verify the restored digest
+and `cmp` against the backup. Run `systemctl daemon-reload` and verify the timer
+remains disabled and inactive. Preserve the backup. This recovers the exact
+pre-mask unit even when mask or reload failed partway through.
+
 Read back `LoadState=masked`, `UnitFileState=masked`, and
 `ActiveState=inactive` for the timer; verify
 `/etc/systemd/system/mcp-autodeploy.timer` is a symlink to `/dev/null`. Also
-verify `mcp-autodeploy.service` remains installed and unchanged. No other timer
+verify `mcp-autodeploy.service` remains installed and unchanged. Once the mask
+readback succeeds, verify the staged file still matches the backup before
+removing that exact staged file; retain the backup. No other timer
 (including backup, Opik, and RepoWise timers) is targeted. Record the exact
 unit readback and backup digest on this issue. No MCP service or deployment
 should change.
 
-Rollback only by an authorized operator: run `systemctl unmask mcp-autodeploy.timer`;
-restore `timer.before` to
-`/etc/systemd/system/mcp-autodeploy.timer` as `root:root` mode `0644`; run
-`systemctl daemon-reload`; then `systemctl enable --now mcp-autodeploy.timer`.
-Verify the timer returns to `UnitFileState=enabled` and `ActiveState=active`,
-and verify its restored file digest against the recorded backup. This restores
-the previously observed enabled/active state; it is not permission to bypass
-the COO release gate or per-UUID HOLD.
+Rollback only by an authorized operator. Confirm the backup is a regular
+non-symlink file and its digest matches the recorded original. Run
+`systemctl unmask mcp-autodeploy.timer`. Refuse to proceed if either fixed
+staging path exists or is a symlink. Stage the backup in the same directory,
+verify it, then rename it into the absent target path:
+
+```sh
+test ! -e /etc/systemd/system/mcp-autodeploy.timer && test ! -L /etc/systemd/system/mcp-autodeploy.timer
+test ! -e /etc/systemd/system/.mcp-autodeploy.timer.restore && test ! -L /etc/systemd/system/.mcp-autodeploy.timer.restore
+install -o root -g root -m 0644 /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/.mcp-autodeploy.timer.restore
+cmp /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/.mcp-autodeploy.timer.restore
+mv /etc/systemd/system/.mcp-autodeploy.timer.restore /etc/systemd/system/mcp-autodeploy.timer
+systemctl daemon-reload
+cmp /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/mcp-autodeploy.timer
+sha256sum /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/mcp-autodeploy.timer
+```
+
+Keep the timer disabled and inactive during rollback; re-enabling it requires
+separate explicit authorization and is not part of recovery. Rollback is not
+permission to bypass the COO release gate or per-UUID HOLD.
 
 Until steps 1-9 are completed and read back, the live behaviour is unchanged and
 the release lane stays `BLOCKED`: the installed controller still promotes a
