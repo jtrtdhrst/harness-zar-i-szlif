@@ -194,14 +194,19 @@ class SegmentationTest(unittest.TestCase):
     def test_authenticated_catalog_name_is_written_and_read_back(self):
         issue, run = source_data()
         saved = []
-        def cli(_workspace, *args):
+        def cli(_workspace, *args, with_stderr=False):
             if args[:2] == ("workspace", "list"):
                 return [{"id": WORKSPACE_ID}]
             if args[:2] == ("issue", "list"):
-                self.assertIn("project_id", args[-1])
-                return {"issues": [issue], "has_more": False}
-            if args[:2] == ("issue", "runs"):
-                return [run]
+                self.assertIn("project_id", args[args.index("--fields") + 1].split(","))
+                offset = int(args[args.index("--offset") + 1])
+                return {"issues": [issue] if offset == 0 else [], "has_more": False}
+            if args[:2] == ("agent", "list"):
+                return [{"id": AGENT_ID, "workspace_id": WORKSPACE_ID}]
+            if args[:2] == ("agent", "tasks"):
+                self.assertEqual(args[args.index("--limit") + 1], "200")
+                task_run = dict(run, issue_id=ISSUE_ID)
+                return ([task_run], "") if with_stderr else [task_run]
             if args[:2] == ("project", "list"):
                 return [{"id": PROJECT_ID, "title": LABEL, "workspace_id": WORKSPACE_ID}]
             raise AssertionError("unexpected CLI invocation " + str(args))
@@ -222,13 +227,17 @@ class SegmentationTest(unittest.TestCase):
 
     def test_inaccessible_catalog_project_rejected(self):
         issue, run = source_data()
-        def cli(_workspace, *args):
+        def cli(_workspace, *args, with_stderr=False):
             if args[:2] == ("workspace", "list"):
                 return [{"id": WORKSPACE_ID}]
             if args[:2] == ("issue", "list"):
-                return {"issues": [issue], "has_more": False}
-            if args[:2] == ("issue", "runs"):
-                return [run]
+                offset = int(args[args.index("--offset") + 1])
+                return {"issues": [issue] if offset == 0 else [], "has_more": False}
+            if args[:2] == ("agent", "list"):
+                return [{"id": AGENT_ID, "workspace_id": WORKSPACE_ID}]
+            if args[:2] == ("agent", "tasks"):
+                task_run = dict(run, issue_id=ISSUE_ID)
+                return ([task_run], "") if with_stderr else [task_run]
             if args[:2] == ("project", "list"):
                 return []
             raise AssertionError(args)

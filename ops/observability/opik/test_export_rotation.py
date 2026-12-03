@@ -8,8 +8,41 @@ import datetime
 import math
 import threading
 import time
+import uuid
 import export
 from export import rotation_offset
+
+WORKSPACE_ID=export.WORKSPACES['zar']['workspace_id']
+ISSUE_ID='01a23c9b-4449-7706-a6ca-cdb5e9aca85d'
+AGENT_IDS=[str(uuid.UUID(int=100+i)) for i in range(12)]
+
+def inventory_issue(issue_id=ISSUE_ID):
+    return dict(id=issue_id,identifier='ZARI-440',workspace_id=WORKSPACE_ID,
+                status='in_progress',project_id='d48d10af-68ec-4d93-9c1e-11a087df16a1')
+
+def inventory_run(run_id,agent_id,issue_id=ISSUE_ID,started='2026-12-03T19:00:00Z',
+                  completed='2026-12-03T19:01:00Z',status='completed'):
+    return dict(id=run_id,agent_id=agent_id,issue_id=issue_id,status=status,
+                created_at=started,dispatched_at=started,started_at=started,
+                completed_at=completed,attempt=1)
+
+def inventory_cli(agents,issues,pages,errors=None,calls=None):
+    errors=errors or {};calls=calls if calls is not None else []
+    def fake(_workspace,*args,with_stderr=False):
+        args=tuple(args);calls.append(args)
+        if args[:2]==('issue','list'):
+            offset=int(args[args.index('--offset')+1]);page=offset//100
+            return {'issues':issues if page==0 else [],'has_more':False}
+        if args[:2]==('agent','list'):
+            if 'agents' in errors:raise export.NativeCLIError(errors['agents'])
+            return [{'id':agent_id,'workspace_id':WORKSPACE_ID} for agent_id in agents]
+        if args[:2]==('agent','tasks'):
+            agent_id=args[2];before=args[args.index('--before')+1] if '--before' in args else None
+            if (agent_id,before) in errors:raise export.NativeCLIError(errors[(agent_id,before)])
+            response,stderr=pages.get((agent_id,before),([],''))
+            return (response,stderr) if with_stderr else response
+        raise AssertionError(f'unexpected CLI call: {args!r}')
+    return fake
 
 def test_rotation_covers_every_item():
     total, limit = 17, 5
@@ -268,13 +301,115 @@ def test_interrupted_fresh_batch_resumes_without_duplicate_ids():
     assert committed.issubset(set(first))
     assert len(committed|set(second))==11
 
+def test_agent_tasks_sort_recent_completion_and_dedupe_across_agents():
+    a1,a2=AGENT_IDS[:2]
+    old_start=inventory_run(str(uuid.UUID(int=20001)),a1,started='2026-11-01T00:00:00Z',completed='2026-12-03T19:59:00Z')
+    recent_start=inventory_run(str(uuid.UUID(int=20002)),a1,started='2026-12-03T19:57:00Z',completed='2026-12-03T19:58:00Z')
+    duplicate=dict(old_start)
+    same_issue_other_agent=inventory_run(str(uuid.UUID(int=20003)),a2,completed='2026-12-03T19:58:30Z')
+    cursor='2026-12-03T19:56:00Z|'+str(uuid.UUID(int=20004))
+    pages={
+        (a1,None):([old_start,recent_start],f'More runs available; use --before "{cursor}" to fetch the next page.'),
+        (a1,cursor):([duplicate],''),
+        (a2,None):([same_issue_other_agent],''),
+    }
+    calls=[];fake=inventory_cli([a1,a2],[inventory_issue()],pages,calls=calls)
+    with patch.object(export,'cli',side_effect=fake),patch.object(export,'MAX_TASK_PAGES_PER_AGENT',2):
+        items,incomplete,pending=export.collect_terminal_runs(export.WORKSPACES['zar'],3)
+    assert [item['id'] for item in items]==[old_start['id'],same_issue_other_agent['id'],recent_start['id']]
+    assert len({item['id'] for item in items})==3
+    assert not incomplete and pending==0
+    assert any(call[:3]==('agent','tasks',a1) and call[call.index('--before')+1]==cursor for call in calls if '--before' in call)
+    assert not any(call[:2]==('issue','runs') for call in calls)
+
+def test_agent_inventory_1200_backlog_preserves_two_cycle_freshness():
+    now=datetime.datetime.now(datetime.timezone.utc)
+    base=now-datetime.timedelta(minutes=20)
+    tasks={agent_id:[] for agent_id in AGENT_IDS}
+    fresh_ids=set()
+    for i in range(1200):
+        agent_id=AGENT_IDS[i%len(AGENT_IDS)]
+        completed=(base+datetime.timedelta(seconds=i)).isoformat().replace('+00:00','Z')
+        started=(base+datetime.timedelta(seconds=i-1)).isoformat().replace('+00:00','Z')
+        run_id=str(uuid.UUID(int=30000+i))
+        tasks[agent_id].append(inventory_run(run_id,agent_id,started=started,completed=completed))
+        if i>=1184:fresh_ids.add(run_id)
+    for rows in tasks.values():rows.sort(key=lambda r:r['completed_at'],reverse=True)
+    pages={(agent_id,None):(rows,'') for agent_id,rows in tasks.items()}
+    fake=inventory_cli(AGENT_IDS,[inventory_issue()],pages)
+    with patch.object(export,'cli',side_effect=fake):
+        items,incomplete,pending=export.collect_terminal_runs(export.WORKSPACES['zar'],3)
+    assert len(items)==1200 and not incomplete and pending==0
+    assert [item['id'] for item in items[:16]]==[
+        str(uuid.UUID(int=30000+i)) for i in range(1199,1183,-1)]
+    exported=set()
+    def lookup(trace_id):
+        if trace_id in fresh_ids and trace_id not in exported:return 404,{}
+        return 200,{'project_id':'project','metadata':{'source_run_id':trace_id}}
+    now=datetime.datetime.now(datetime.timezone.utc)
+    for tick in range(2):
+        fresh,_,_=export.select_fresh_indices(items,8,now+datetime.timedelta(minutes=5*tick),lookup,'project')
+        assert len(fresh)<=8 and not exported.intersection(fresh)
+        exported.update(fresh)
+    assert exported==fresh_ids
+
+def test_agent_tasks_missing_issue_is_partial_and_fail_closed():
+    agent_id=AGENT_IDS[0]
+    missing=str(uuid.UUID(int=40001))
+    run=inventory_run(str(uuid.UUID(int=40002)),agent_id,issue_id=missing)
+    fake=inventory_cli([agent_id],[inventory_issue()],{(agent_id,None):([run],'')})
+    with patch.object(export,'cli',side_effect=fake):
+        items,incomplete,pending=export.collect_terminal_runs(export.WORKSPACES['zar'],3)
+    assert items==[] and incomplete['missing_workspace_issue']==1 and pending==0
+
+def test_agent_task_auth_401_403_and_agent_list_auth_are_reported():
+    a1,a2,a3=AGENT_IDS[:3]
+    errors={(a1,None):'multica_http_401',(a2,None):'multica_http_403'}
+    run=inventory_run(str(uuid.UUID(int=41001)),a3)
+    fake=inventory_cli([a1,a2,a3],[inventory_issue()],{(a3,None):([run],'')},errors)
+    with patch.object(export,'cli',side_effect=fake):
+        items,incomplete,_=export.collect_terminal_runs(export.WORKSPACES['zar'],3)
+    assert len(items)==1
+    assert incomplete['agent_tasks_multica_http_401']==1
+    assert incomplete['agent_tasks_multica_http_403']==1
+    fake=inventory_cli([],[],{},errors={'agents':'multica_http_403'})
+    with patch.object(export,'cli',side_effect=fake):
+        try:export.collect_terminal_runs(export.WORKSPACES['zar'],3)
+        except export.RunInventoryError as exc:assert exc.reason=='agent_list_multica_http_403'
+        else:raise AssertionError('agent list 403 was treated as complete')
+
+def test_agent_task_cursor_cap_is_explicitly_incomplete():
+    agent_id=AGENT_IDS[0]
+    cursor1='2026-12-03T19:00:00Z|'+str(uuid.UUID(int=42001))
+    cursor2='2026-12-03T18:00:00Z|'+str(uuid.UUID(int=42002))
+    pages={
+      (agent_id,None):([] ,f'More runs available; use --before "{cursor1}" to fetch the next page.'),
+      (agent_id,cursor1):([] ,f'More runs available; use --before "{cursor2}" to fetch the next page.'),
+    }
+    calls=[];fake=inventory_cli([agent_id],[inventory_issue()],pages,calls=calls)
+    with patch.object(export,'cli',side_effect=fake),patch.object(export,'MAX_TASK_PAGES_PER_AGENT',2):
+        items,incomplete,pending=export.collect_terminal_runs(export.WORKSPACES['zar'],3)
+    assert items==[] and pending==1 and incomplete['agent_task_page_cap']==1
+    assert any('--before' in call and call[call.index('--before')+1]==cursor1 for call in calls)
+
+def test_agent_cli_http_failures_are_classified_without_exposing_body():
+    for code in ('401','403'):
+        with patch.object(export,'CYCLE_DEADLINE',None),patch.object(export.subprocess,'run',return_value=SimpleNamespace(returncode=1,stdout='',stderr=f'HTTP {code} token=must-not-print')):
+            try:export.cli(export.WORKSPACES['zar'],'agent','list')
+            except export.NativeCLIError as exc:assert exc.reason=='multica_http_'+code
+            else:raise AssertionError(f'HTTP {code} failure was accepted')
+
 def test_main_dry_run_skips_trace_probes():
     workspace = export.WORKSPACES['test']
-    def fake_cli(_workspace, *args):
+    def fake_cli(_workspace, *args, with_stderr=False):
         if args[:2] == ('workspace', 'list'):
             return [{'id': workspace['workspace_id']}]
         if args[:2] == ('issue', 'list'):
             return {'issues': [], 'has_more': False}
+        if args[:2] == ('agent', 'list'):
+            return [{'id': AGENT_IDS[0], 'workspace_id': workspace['workspace_id']}]
+        if args[:2] == ('agent', 'tasks'):
+            return ([], '') if with_stderr else []
         raise AssertionError(f'unexpected CLI call: {args!r}')
     with patch.object(export.sys, 'argv', ['export.py', '--profile', 'test', '--max-items', '1', '--dry-run']), \
          patch.object(export, 'cli', side_effect=fake_cli), \
@@ -307,6 +442,12 @@ if __name__ == '__main__':
     test_six_hundred_slow_cli_scans_stop_at_cycle_deadline()
     test_deadline_expiry_reports_partial_not_success()
     test_interrupted_fresh_batch_resumes_without_duplicate_ids()
+    test_agent_tasks_sort_recent_completion_and_dedupe_across_agents()
+    test_agent_inventory_1200_backlog_preserves_two_cycle_freshness()
+    test_agent_tasks_missing_issue_is_partial_and_fail_closed()
+    test_agent_task_auth_401_403_and_agent_list_auth_are_reported()
+    test_agent_task_cursor_cap_is_explicitly_incomplete()
+    test_agent_cli_http_failures_are_classified_without_exposing_body()
     test_main_dry_run_skips_trace_probes()
     test_main_rejects_explicit_negative_offset()
-    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (17)')
+    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (23)')

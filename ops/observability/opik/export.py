@@ -4,7 +4,7 @@ Reads official Multica CLI as workspace-authenticated Unix users.
 Never exports prompt, model response, errors, paths, comments or credentials.
 """
 import argparse,datetime,json,re,subprocess,sys,time,urllib.error,urllib.parse,urllib.request,uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor,as_completed
 from pathlib import Path
 from value_metrics import price_usage, objective_scores
 from admission_metrics import classify_run, admission_scores
@@ -24,12 +24,27 @@ FRESH_PROBE_LIMIT=32
 FRESH_PROBE_MAX_WORKERS=4
 CYCLE_DEADLINE_SECONDS=200
 SYSTEMD_TIMEOUT_SECONDS=240
+MAX_AGENT_COUNT=16
+MAX_TASK_PAGES_PER_AGENT=6
+MAX_ISSUE_PAGES=6
+
 CYCLE_DEADLINE=None
 CYCLE_PROGRESS={}
+TASK_CURSOR_RE=re.compile(r'More runs available; use --before "([^"]+)"')
 
 class CycleDeadlineExceeded(RuntimeError):
   """The exporter stopped safely before systemd's hard cycle timeout."""
   def __init__(self,reason='cycle_deadline_exhausted'):
+    self.reason=reason
+    super().__init__(reason)
+
+class NativeCLIError(RuntimeError):
+  def __init__(self,reason):
+    self.reason=reason
+    super().__init__(reason)
+
+class RunInventoryError(RuntimeError):
+  def __init__(self,reason):
     self.reason=reason
     super().__init__(reason)
 
@@ -126,7 +141,7 @@ def timer_cycle_indices(items,fresh_ids,existing_ids,limit,when,probe_window):
   if len(selected)!=len(set(selected)):raise RuntimeError('duplicate_timer_selection')
   return selected
 
-def cli(workspace,*args):
+def cli(workspace,*args,with_stderr=False):
   command=['runuser','-u',workspace['user'],'--',CLI]
   if workspace['profile']:command+=['--profile',workspace['profile']]
   command+=list(args)+['--output','json']
@@ -135,10 +150,12 @@ def cli(workspace,*args):
     ensure_cycle_budget()
     raise CycleDeadlineExceeded('multica_cli_timeout')
   ensure_cycle_budget()
-  if p.returncode!=0:raise RuntimeError('multica_auth_or_cli_unavailable')
+  if p.returncode!=0:
+    match=re.search(r'\b(401|403)\b',p.stderr or '')
+    raise NativeCLIError('multica_http_'+match.group(1) if match else 'multica_cli_unavailable')
   result=json.loads(p.stdout)
   ensure_cycle_budget()
-  return result
+  return (result,p.stderr or '') if with_stderr else result
 def api(method,path,body=None):
   data=None if body is None else json.dumps(body,separators=(',',':')).encode()
   req=urllib.request.Request(BASE+path,data=data,method=method,headers={'Content-Type':'application/json','Accept':'application/json'})
@@ -222,6 +239,182 @@ def run_payload(run,issue,workspace):
               environment='production' if workspace['project']=='multica-zar-i-szlif' else 'isolated-e2e',
               input={'issue_identifier':identifier,'run_id':run_id,'project_id':project_id},
               output={'status':status},metadata=meta)
+
+def next_task_cursor(stderr):
+  match=TASK_CURSOR_RE.search(stderr or '')
+  return match.group(1) if match else None
+
+def collect_terminal_runs(workspace,scan_window_days=None):
+  """Collect bounded workspace runs by agent, then join only owned issues.
+
+  Agent task pages replace one issue-runs subprocess per issue. The page cap is
+  explicit: anything beyond it is reported incomplete, never called complete.
+  """
+  issues={};incomplete={}
+  cutoff=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=scan_window_days)
+          if scan_window_days is not None else None)
+  bounds_now=datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')
+  issue_bounds=['--updated-since','1970-01-01T00:00:00Z','--updated-until',bounds_now]
+  requests=[(('issue',page),('issue','list','--limit','100','--offset',str(page*100),
+             *issue_bounds,'--fields','id,identifier,workspace_id,status,project_id'))
+            for page in range(MAX_ISSUE_PAGES)]
+  requests.append((('agents',None),('agent','list')))
+  def fetch_index(key,args):
+    try:return key,cli(workspace,*args),None
+    except CycleDeadlineExceeded as exc:
+      if exc.reason=='cycle_deadline_exhausted':raise
+      return key,None,exc.reason
+    except NativeCLIError as exc:return key,None,exc.reason
+    except Exception:return key,None,'multica_cli_unavailable'
+  index_results={}
+  with ThreadPoolExecutor(max_workers=min(FRESH_PROBE_MAX_WORKERS,len(requests))) as pool:
+    futures=[pool.submit(fetch_index,key,args) for key,args in requests]
+    for future in as_completed(futures):
+      key,result,error=future.result()
+      index_results[key]=(result,error)
+  agent_response=None
+  for key,_ in requests:
+    result,error=index_results[key]
+    if key[0]=='agents':
+      if error is not None:raise RunInventoryError('agent_list_'+error)
+      agent_response=result
+      continue
+    page=key[1]
+    if error is not None:
+      name='issue_page_'+str(page)+'_'+error
+      incomplete[name]=incomplete.get(name,0)+1
+      continue
+    if not isinstance(result,dict) or not isinstance(result.get('issues'),list) or type(result.get('has_more'))!=bool:
+      incomplete['issue_page_invalid']=incomplete.get('issue_page_invalid',0)+1
+      continue
+    if page==MAX_ISSUE_PAGES-1 and result['has_more']:
+      incomplete['issue_page_cap']=incomplete.get('issue_page_cap',0)+1
+    for issue in result['issues']:
+      if not isinstance(issue,dict):
+        incomplete['invalid_issue_record']=incomplete.get('invalid_issue_record',0)+1
+        continue
+      if issue.get('workspace_id')!=workspace['workspace_id']:
+        raise RunInventoryError('cross_workspace_issue_rejected')
+      try:issue_id=safe_uuid(issue['id'])
+      except (KeyError,TypeError,ValueError):
+        incomplete['invalid_issue_id']=incomplete.get('invalid_issue_id',0)+1
+        continue
+      issues[issue_id]=issue
+
+  agents=[]
+  for agent in native_items(agent_response):
+    if not isinstance(agent,dict):
+      incomplete['invalid_agent_record']=incomplete.get('invalid_agent_record',0)+1
+      continue
+    if agent.get('workspace_id')!=workspace['workspace_id']:
+      incomplete['agent_workspace_mismatch']=incomplete.get('agent_workspace_mismatch',0)+1
+      continue
+    try:agent_id=safe_uuid(agent['id'])
+    except (KeyError,TypeError,ValueError):
+      incomplete['invalid_agent_id']=incomplete.get('invalid_agent_id',0)+1
+      continue
+    agents.append(agent_id)
+  agents=sorted(set(agents))
+  if not agents:raise RunInventoryError('no_workspace_agents')
+  if len(agents)>MAX_AGENT_COUNT:
+    incomplete['agent_count_cap']=len(agents)-MAX_AGENT_COUNT
+    agents=agents[:MAX_AGENT_COUNT]
+
+  collected={};identity_by_id={};conflicted=set();pending_cursors=0
+  cursors={agent_id:None for agent_id in agents}
+  active=set(agents)
+  def fetch_agent_page(agent_id,before):
+    args=['agent','tasks',agent_id,'--limit','200']
+    if before is not None:args+=['--before',before]
+    try:return agent_id,cli(workspace,*args,with_stderr=True),None
+    except CycleDeadlineExceeded as exc:
+      if exc.reason=='cycle_deadline_exhausted':raise
+      return agent_id,None,exc.reason
+    except NativeCLIError as exc:return agent_id,None,exc.reason
+    except Exception:return agent_id,None,'agent_tasks_unavailable'
+  for page in range(MAX_TASK_PAGES_PER_AGENT):
+    if not active:break
+    page_results={}
+    with ThreadPoolExecutor(max_workers=min(FRESH_PROBE_MAX_WORKERS,len(active))) as pool:
+      futures=[pool.submit(fetch_agent_page,agent_id,cursors[agent_id]) for agent_id in active]
+      for future in as_completed(futures):
+        agent_id,response,error=future.result()
+        page_results[agent_id]=(response,error)
+    next_active=set()
+    for agent_id in sorted(active):
+      response,error=page_results[agent_id]
+      if error is not None:
+        key='agent_tasks_'+error
+        incomplete[key]=incomplete.get(key,0)+1
+        continue
+      response,stderr=response
+      rows=native_items(response)
+      if not isinstance(rows,list):
+        incomplete['agent_tasks_invalid_page']=incomplete.get('agent_tasks_invalid_page',0)+1
+        continue
+      for raw in rows:
+        if not isinstance(raw,dict) or raw.get('status') not in FINAL:continue
+        try:
+          run_id=safe_uuid(raw['id']);run_agent_id=safe_uuid(raw['agent_id'])
+          issue_id=safe_uuid(raw['issue_id'])
+        except (KeyError,TypeError,ValueError):
+          incomplete['invalid_terminal_run_identity']=incomplete.get('invalid_terminal_run_identity',0)+1
+          continue
+        if run_agent_id!=agent_id:
+          incomplete['agent_task_identity_mismatch']=incomplete.get('agent_task_identity_mismatch',0)+1
+          continue
+        try:completed_at=iso(raw.get('completed_at'))
+        except Exception:
+          incomplete['terminal_run_invalid_completion_time']=incomplete.get('terminal_run_invalid_completion_time',0)+1
+          continue
+        if not completed_at:
+          incomplete['terminal_run_missing_completion_time']=incomplete.get('terminal_run_missing_completion_time',0)+1
+          continue
+        if cutoff is not None and completed_at<cutoff.isoformat().replace('+00:00','Z'):
+          continue
+        issue=issues.get(issue_id)
+        if issue is None:
+          incomplete['missing_workspace_issue']=incomplete.get('missing_workspace_issue',0)+1
+          continue
+        run=dict(raw)
+        if run.get('workspace_id') not in (None,workspace['workspace_id']):
+          incomplete['cross_workspace_run_rejected']=incomplete.get('cross_workspace_run_rejected',0)+1
+          continue
+        # Workspace ownership is established by both the listed agent and
+        # issue before the native task record is normalized for run_payload.
+        run['workspace_id']=workspace['workspace_id']
+        identity=(run_agent_id,issue_id,run.get('status'),run.get('completed_at'),
+                  run.get('started_at'),run.get('created_at'),run.get('dispatched_at'),run.get('attempt'))
+        if run_id in conflicted:continue
+        if run_id in identity_by_id:
+          if identity_by_id[run_id]!=identity:
+            collected.pop(run_id,None);conflicted.add(run_id)
+            incomplete['conflicting_duplicate_run_id']=incomplete.get('conflicting_duplicate_run_id',0)+1
+          continue
+        identity_by_id[run_id]=identity
+        try:item=run_payload(run,issue,workspace)
+        except Exception:
+          incomplete['invalid_terminal_run_metadata']=incomplete.get('invalid_terminal_run_metadata',0)+1
+          continue
+        if item is not None:collected[run_id]=item
+      following=next_task_cursor(stderr)
+      if following is None:
+        if 'More runs available' in (stderr or ''):
+          incomplete['task_cursor_unparseable']=incomplete.get('task_cursor_unparseable',0)+1
+        continue
+      if following==cursors[agent_id]:
+        incomplete['task_cursor_repeated']=incomplete.get('task_cursor_repeated',0)+1
+        continue
+      if page==MAX_TASK_PAGES_PER_AGENT-1:
+        pending_cursors+=1
+        incomplete['agent_task_page_cap']=incomplete.get('agent_task_page_cap',0)+1
+        continue
+      cursors[agent_id]=following
+      next_active.add(agent_id)
+    active=next_active
+  ordered=sorted(collected.values(),key=lambda item:item['end_time'],reverse=True)
+  return ordered,incomplete,pending_cursors
+
 def sdk_within_native_run(item,record):
   """Require a closed SDK trace fully inside the native execution interval.
   Same-session data from another day/run must never be attributed by name alone.
@@ -355,24 +548,14 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     print('SKIP',profile,'reason=owner_auth_unavailable' if profile=='zar' else 'reason=test_cli_unavailable')
     return 0
   if not any(x.get('id')==workspace['workspace_id'] for x in native_items(visible)):raise RuntimeError('wrong_workspace_auth')
-  collected=[]
-  # Stable bounds across pagination. A later update is picked up next timer cycle.
-  filters=[]
-  if scan_window_days is not None:
-    now=datetime.datetime.now(datetime.timezone.utc)
-    since=now-datetime.timedelta(days=scan_window_days)
-    filters=['--updated-since',since.isoformat().replace('+00:00','Z'),
-             '--updated-until',now.isoformat().replace('+00:00','Z')]
-  for page in range(6):
-    d=cli(workspace,'issue','list','--limit','100','--offset',str(page*100),
-          *filters,'--fields','id,identifier,workspace_id,status,project_id')
-    for issue in d.get('issues',[]):
-      if issue.get('workspace_id')!=workspace['workspace_id']:raise RuntimeError('cross_workspace_issue_rejected')
-      for run in native_items(cli(workspace,'issue','runs',issue['id'])):
-        item=run_payload(run,issue,workspace)
-        if item:collected.append(item)
-    if not d.get('has_more'):break
-  collected.sort(key=lambda x:x['end_time'],reverse=True)
+  try:collected,inventory_incomplete,pending_cursors=collect_terminal_runs(workspace,scan_window_days)
+  except RunInventoryError as e:
+    print('EXPORT_PARTIAL',profile,'confirmed_created',CYCLE_PROGRESS.get('confirmed_created',0),
+          'reason='+e.reason,'next_tick=retry_bounded_inventory',file=sys.stderr)
+    return 75
+  CYCLE_PROGRESS['inventory_incomplete']=inventory_incomplete
+  CYCLE_PROGRESS['pending_cursors']=pending_cursors
+  incomplete_summary=','.join(f'{reason}:{count}' for reason,count in sorted(inventory_incomplete.items())) or 'none'
   # Derive display labels from the authenticated native Multica project catalog.
   # Fail closed on foreign or inaccessible projects: never misattribute telemetry.
   if collected:
@@ -391,6 +574,10 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
         raise RuntimeError('source_project_not_visible')
       item['metadata']['source_project_name']=catalog.get(pid) if pid else None
   if dry:
+    if inventory_incomplete:
+      print('DRY_RUN_PARTIAL',profile,'eligible',len(collected),'incomplete_reasons',len(inventory_incomplete),
+            'inventory='+incomplete_summary,'pending_cursors',pending_cursors,file=sys.stderr)
+      return 75
     print('DRY_RUN',profile,'eligible',len(collected),'planned_max',limit)
     return 0
   proj=ensure_project(workspace['project'])
@@ -471,6 +658,15 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     CYCLE_PROGRESS['confirmed_created']=count
     CYCLE_PROGRESS['confirmed_existing']=already
     CYCLE_PROGRESS['processed']=count+already
+  if inventory_incomplete:
+    CYCLE_PROGRESS['confirmed_created']=count
+    CYCLE_PROGRESS['confirmed_existing']=already
+    CYCLE_PROGRESS['processed']=count+already
+    print('EXPORT_PARTIAL',profile,'confirmed_created',count,'confirmed_existing',already,
+          'processed',count+already,'incomplete_reasons',len(inventory_incomplete),
+          'inventory='+incomplete_summary,'pending_cursors',pending_cursors,'reason=run_inventory_incomplete',
+          'next_tick=retry_bounded_inventory',file=sys.stderr)
+    return 75
   print('EXPORT',profile,'eligible',len(collected),'created',count,'existing',already,'project',workspace['project'])
   return count
 def main():
@@ -491,7 +687,8 @@ def main():
   for profile in ['test','zar'] if args.profile=='both' else [args.profile]:
     CYCLE_PROGRESS={'profile':profile,'confirmed_created':0,'confirmed_existing':0,'processed':0}
     try:
-      export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset)
+      result=export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset)
+      if result==75:return 75
     except CycleDeadlineExceeded as e:
       print('EXPORT_PARTIAL',profile,'confirmed_created',CYCLE_PROGRESS['confirmed_created'],
             'confirmed_existing',CYCLE_PROGRESS['confirmed_existing'],'processed',CYCLE_PROGRESS['processed'],
