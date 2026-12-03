@@ -3,7 +3,7 @@
 Reads official Multica CLI as workspace-authenticated Unix users.
 Never exports prompt, model response, errors, paths, comments or credentials.
 """
-import argparse,datetime,json,re,subprocess,sys,urllib.error,urllib.parse,urllib.request,uuid
+import argparse,datetime,json,re,subprocess,sys,time,urllib.error,urllib.parse,urllib.request,uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from value_metrics import price_usage, objective_scores
@@ -19,8 +19,31 @@ SAFE_ID=re.compile(r'^[A-Z][A-Z0-9-]{1,30}-[0-9]{1,8}$')
 SAFE_SESSION=re.compile(r'^(?:local-[0-9a-f]{64}|ses_[A-Za-z0-9_-]{6,100})$')
 FINAL={'completed','failed','cancelled'}
 API_TIMEOUT_SECONDS=12
+CLI_TIMEOUT_SECONDS=35
 FRESH_PROBE_LIMIT=32
 FRESH_PROBE_MAX_WORKERS=4
+CYCLE_DEADLINE_SECONDS=200
+SYSTEMD_TIMEOUT_SECONDS=240
+CYCLE_DEADLINE=None
+CYCLE_PROGRESS={}
+
+class CycleDeadlineExceeded(RuntimeError):
+  """The exporter stopped safely before systemd's hard cycle timeout."""
+  def __init__(self,reason='cycle_deadline_exhausted'):
+    self.reason=reason
+    super().__init__(reason)
+
+def ensure_cycle_budget():
+  if CYCLE_DEADLINE is not None and time.monotonic()>=CYCLE_DEADLINE:
+    raise CycleDeadlineExceeded('cycle_deadline_exhausted')
+
+def call_timeout(cap_seconds):
+  """Clamp each blocking operation to the same monotonic cycle budget."""
+  ensure_cycle_budget()
+  if CYCLE_DEADLINE is None:return cap_seconds
+  remaining=CYCLE_DEADLINE-time.monotonic()
+  if remaining<=0:raise CycleDeadlineExceeded('cycle_deadline_exhausted')
+  return min(cap_seconds,remaining)
 
 def rotation_offset(total,limit,slot):
   """Return a bounded rotating start so later batches cannot starve."""
@@ -56,6 +79,7 @@ def select_fresh_indices(items,limit,when,lookup,project_id,probe_limit=FRESH_PR
     for offset in range(0,len(candidates),max_workers):
       batch=candidates[offset:offset+max_workers]
       try:results=list(pool.map(lambda item:lookup(item['id']),batch))
+      except CycleDeadlineExceeded:raise
       except Exception:raise RuntimeError('fresh_trace_probe_failed')
       for item,result in zip(batch,results):
         if not isinstance(result,tuple) or len(result)!=2:
@@ -106,18 +130,31 @@ def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
   if workspace['profile']:command+=['--profile',workspace['profile']]
   command+=list(args)+['--output','json']
-  p=subprocess.run(command,capture_output=True,text=True,timeout=35)
+  try:p=subprocess.run(command,capture_output=True,text=True,timeout=call_timeout(CLI_TIMEOUT_SECONDS))
+  except subprocess.TimeoutExpired:
+    ensure_cycle_budget()
+    raise CycleDeadlineExceeded('multica_cli_timeout')
+  ensure_cycle_budget()
   if p.returncode!=0:raise RuntimeError('multica_auth_or_cli_unavailable')
-  return json.loads(p.stdout)
+  result=json.loads(p.stdout)
+  ensure_cycle_budget()
+  return result
 def api(method,path,body=None):
   data=None if body is None else json.dumps(body,separators=(',',':')).encode()
   req=urllib.request.Request(BASE+path,data=data,method=method,headers={'Content-Type':'application/json','Accept':'application/json'})
   try:
-    with urllib.request.urlopen(req,timeout=API_TIMEOUT_SECONDS) as r:
+    with urllib.request.urlopen(req,timeout=call_timeout(API_TIMEOUT_SECONDS)) as r:
       raw=r.read(400000)
-      return r.status,json.loads(raw) if raw else {}
+      ensure_cycle_budget()
+      result=json.loads(raw) if raw else {}
+      ensure_cycle_budget()
+      return r.status,result
   except urllib.error.HTTPError as e:
+    ensure_cycle_budget()
     e.close();return e.code,{}
+  except (TimeoutError,urllib.error.URLError) as e:
+    ensure_cycle_budget()
+    raise CycleDeadlineExceeded('opik_request_timeout') from e
 def iso(value):
   try:
     d=datetime.datetime.fromisoformat(value.replace('Z','+00:00'))
@@ -308,6 +345,12 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
   workspace=WORKSPACES[profile]
   try:
     visible=cli(workspace,'workspace','list')
+  except CycleDeadlineExceeded:
+    raise
+  except RuntimeError as e:
+    if isinstance(e,CycleDeadlineExceeded):raise
+    print('SKIP',profile,'reason=owner_auth_unavailable' if profile=='zar' else 'reason=test_cli_unavailable')
+    return 0
   except Exception:
     print('SKIP',profile,'reason=owner_auth_unavailable' if profile=='zar' else 'reason=test_cli_unavailable')
     return 0
@@ -371,6 +414,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     if thread:session_frequency[thread]=session_frequency.get(thread,0)+1
   quality_remaining=quality_items
   for index in batch_indices:
+    ensure_cycle_budget()
     item=collected[index]
     status,old=prechecked.get(item['id']) or api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
     if status==200 and (old.get('project_id')!=proj or (old.get('metadata') or {}).get('source_run_id')!=item['id']):
@@ -404,7 +448,12 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
         if verify_status!=200 or any((verify.get('metadata') or {}).get(k)!=v for k,v in requested_meta.items()):
           raise RuntimeError('opik_trace_metadata_patch_verify_failed')
       sync_objective_scores(item,old,proj)
-      already+=1;continue
+      already+=1
+      if CYCLE_PROGRESS:
+        CYCLE_PROGRESS['confirmed_created']=count
+        CYCLE_PROGRESS['confirmed_existing']=already
+        CYCLE_PROGRESS['processed']=count+already
+      continue
     if status!=404:raise RuntimeError('opik_trace_read_http_'+str(status))
     status,_=api('POST','/traces',item)
     if status!=201:raise RuntimeError('opik_trace_write_http_'+str(status))
@@ -413,6 +462,15 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
       raise RuntimeError('opik_trace_readback_failed')
     sync_objective_scores(item,readback,proj)
     count+=1
+    if CYCLE_PROGRESS:
+      CYCLE_PROGRESS['confirmed_created']=count
+      CYCLE_PROGRESS['confirmed_existing']=already
+      CYCLE_PROGRESS['processed']=count+already
+  ensure_cycle_budget()
+  if CYCLE_PROGRESS:
+    CYCLE_PROGRESS['confirmed_created']=count
+    CYCLE_PROGRESS['confirmed_existing']=already
+    CYCLE_PROGRESS['processed']=count+already
   print('EXPORT',profile,'eligible',len(collected),'created',count,'existing',already,'project',workspace['project'])
   return count
 def main():
@@ -428,10 +486,20 @@ def main():
   if args.scan_window_days is not None and not 1<=args.scan_window_days<=30:raise RuntimeError('invalid_scan_window')
   if args.quality_items<0 or args.quality_items>args.max_items:raise RuntimeError('invalid_quality_items')
   if args.offset is not None and args.offset<0:raise RuntimeError('invalid_offset')
+  global CYCLE_DEADLINE,CYCLE_PROGRESS
+  CYCLE_DEADLINE=time.monotonic()+CYCLE_DEADLINE_SECONDS
   for profile in ['test','zar'] if args.profile=='both' else [args.profile]:
-    export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset)
+    CYCLE_PROGRESS={'profile':profile,'confirmed_created':0,'confirmed_existing':0,'processed':0}
+    try:
+      export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset)
+    except CycleDeadlineExceeded as e:
+      print('EXPORT_PARTIAL',profile,'confirmed_created',CYCLE_PROGRESS['confirmed_created'],
+            'confirmed_existing',CYCLE_PROGRESS['confirmed_existing'],'processed',CYCLE_PROGRESS['processed'],
+            'reason='+e.reason,'next_tick=resume_idempotently',file=sys.stderr)
+      return 75
+  return 0
 if __name__=='__main__':
-  try:main()
+  try:sys.exit(main())
   except Exception as e:
     print('EXPORTER_ERROR',type(e).__name__,str(e)[:80],file=sys.stderr)
     sys.exit(1)

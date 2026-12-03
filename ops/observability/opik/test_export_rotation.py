@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Bounded backfill rotation regressions; no external services required."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 import datetime
 import math
@@ -178,6 +179,95 @@ def test_existing_recent_enrichment_is_fair_and_wrong_identity_fails_closed():
     else:
         raise AssertionError('mismatched source run was trusted')
 
+def test_cycle_deadline_clamps_serial_calls_with_systemd_margin():
+    now=[0.0]
+    with patch.object(export,'CYCLE_DEADLINE',export.CYCLE_DEADLINE_SECONDS), \
+         patch.object(export.time,'monotonic',side_effect=lambda:now[0]):
+        elapsed=0.0
+        while now[0]<export.CYCLE_DEADLINE_SECONDS:
+            timeout=export.call_timeout(export.API_TIMEOUT_SECONDS)
+            assert timeout<=export.API_TIMEOUT_SECONDS
+            now[0]+=timeout;elapsed+=timeout
+        assert elapsed==export.CYCLE_DEADLINE_SECONDS
+        try:export.call_timeout(export.CLI_TIMEOUT_SECONDS)
+        except export.CycleDeadlineExceeded:pass
+        else:raise AssertionError('cycle deadline did not stop further calls')
+    assert export.CYCLE_DEADLINE_SECONDS<export.SYSTEMD_TIMEOUT_SECONDS
+    assert export.SYSTEMD_TIMEOUT_SECONDS-export.CYCLE_DEADLINE_SECONDS==40
+    probe_worst=math.ceil(export.FRESH_PROBE_LIMIT/export.FRESH_PROBE_MAX_WORKERS)*export.API_TIMEOUT_SECONDS
+    assert probe_worst==96 and probe_worst<export.CYCLE_DEADLINE_SECONDS
+
+def test_api_and_cli_use_remaining_cycle_timeout():
+    class Response:
+        status=200
+        def __enter__(self):return self
+        def __exit__(self,*_):return False
+        def read(self,_):return b'{}'
+    with patch.object(export,'CYCLE_DEADLINE',100), \
+         patch.object(export.time,'monotonic',return_value=97), \
+         patch.object(export.urllib.request,'urlopen',return_value=Response()) as open_url:
+        assert export.api('GET','/traces/x')==(200,{})
+        assert open_url.call_args.kwargs['timeout']==3
+    with patch.object(export,'CYCLE_DEADLINE',100), \
+         patch.object(export.time,'monotonic',return_value=96), \
+         patch.object(export.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout='{}')) as run:
+        assert export.cli(export.WORKSPACES['test'],'workspace','list')=={}
+        assert run.call_args.kwargs['timeout']==4
+
+def test_six_hundred_slow_cli_scans_stop_at_cycle_deadline():
+    clock=[0.0];timeouts=[]
+    def slow_cli(_command,**kwargs):
+        timeout=kwargs['timeout'];timeouts.append(timeout);clock[0]+=timeout
+        if timeout<export.CLI_TIMEOUT_SECONDS:
+            raise export.subprocess.TimeoutExpired('multica',timeout)
+        return SimpleNamespace(returncode=0,stdout='[]')
+    with patch.object(export,'CYCLE_DEADLINE',200.0), \
+         patch.object(export.time,'monotonic',side_effect=lambda:clock[0]), \
+         patch.object(export.subprocess,'run',side_effect=slow_cli):
+        try:
+            for issue_number in range(600):
+                export.cli(export.WORKSPACES['zar'],'issue','runs',str(issue_number))
+        except export.CycleDeadlineExceeded:
+            pass
+        else:
+            raise AssertionError('600 slow CLI scans passed without deadline stop')
+    assert len(timeouts)==6
+    assert sum(timeouts)==200.0
+    assert timeouts[-1]==25.0
+
+def test_deadline_expiry_reports_partial_not_success():
+    def expire(*_args,**_kwargs):
+        export.CYCLE_PROGRESS['confirmed_created']=3
+        raise export.CycleDeadlineExceeded('cycle_deadline_exhausted')
+    output=StringIO();errors=StringIO()
+    with patch.object(export.sys,'argv',['export.py','--profile','zar','--max-items','8']), \
+         patch.object(export.time,'monotonic',return_value=10), \
+         patch.object(export,'export_one',side_effect=expire), \
+         redirect_stdout(output),redirect_stderr(errors):
+        result=export.main()
+    assert result==75
+    assert 'EXPORT_PARTIAL zar confirmed_created 3' in errors.getvalue()
+    assert 'next_tick=resume_idempotently' in errors.getvalue()
+    assert 'EXPORT zar' not in output.getvalue()
+
+def test_interrupted_fresh_batch_resumes_without_duplicate_ids():
+    now=datetime.datetime(2026,12,3,16,5,tzinfo=datetime.timezone.utc)
+    items=[dict(id=f'run-{i:04d}',end_time=f'2026-12-03T16:{59-i//60:02d}:{59-i%60:02d}Z') for i in range(1200)]
+    items.sort(key=lambda item:item['end_time'],reverse=True)
+    candidates={item['id'] for item in items[:16]}
+    committed=set()
+    def lookup(trace_id):
+        if trace_id in committed:return 200,{'project_id':'project','metadata':{'source_run_id':trace_id}}
+        if trace_id in candidates:return 404,{}
+        return 200,{'project_id':'project','metadata':{'source_run_id':trace_id}}
+    first,_,_=export.select_fresh_indices(items,8,now,lookup,'project')
+    committed.update(first[:3])  # partial durable writes before the deadline
+    second,_,_=export.select_fresh_indices(items,8,now+datetime.timedelta(minutes=5),lookup,'project')
+    assert len(first)==len(second)==8
+    assert committed.isdisjoint(second)
+    assert committed.issubset(set(first))
+    assert len(committed|set(second))==11
+
 def test_main_dry_run_skips_trace_probes():
     workspace = export.WORKSPACES['test']
     def fake_cli(_workspace, *args):
@@ -212,6 +302,11 @@ if __name__ == '__main__':
     test_fresh_selection_handles_no_new_runs_wrap_and_probe_errors()
     test_fresh_probe_concurrency_budget_and_timeout_fail_closed()
     test_existing_recent_enrichment_is_fair_and_wrong_identity_fails_closed()
+    test_cycle_deadline_clamps_serial_calls_with_systemd_margin()
+    test_api_and_cli_use_remaining_cycle_timeout()
+    test_six_hundred_slow_cli_scans_stop_at_cycle_deadline()
+    test_deadline_expiry_reports_partial_not_success()
+    test_interrupted_fresh_batch_resumes_without_duplicate_ids()
     test_main_dry_run_skips_trace_probes()
     test_main_rejects_explicit_negative_offset()
-    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (12)')
+    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (17)')
