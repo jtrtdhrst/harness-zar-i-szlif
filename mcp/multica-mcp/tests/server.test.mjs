@@ -1,21 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 
-const dir = mkdtempSync(join(tmpdir(), 'multica-mcp-test-'));
+const dir = mkdtempSync(join(process.cwd(), '.multica-mcp-test-'));
 const fakeCli = join(dir, 'fake-multica.mjs');
 writeFileSync(fakeCli, `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === '--version') { console.log('multica 0.8.1 (commit b1ea927de, built test)'); process.exit(0); }
+if (args[0] === '--version') { console.log('multica 0.13.0 (commit: 35b54a374, built test)'); process.exit(0); }
 const help = args.at(-1) === '--help';
 const command = args.filter((x) => x !== '--server-url' && x !== '--workspace-id');
 const path = command.filter((x) => !x.startsWith('--') && x !== 'https://multica.zariszlif.pl');
-if (help && path.length === 1 && path[0] === 'issue') { console.log('COMMANDS\\n  create: create\\n  get: get\\n\\nFLAGS\\n'); process.exit(0); }
+if (help && path.length === 1 && path[0] === 'issue') { console.log('COMMANDS\\n  create: create\\n  get: get\\n  update: update\\n  wakeup: wakeup\\n\\nFLAGS\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue create') { console.log('FLAGS\\n  --title string       Issue title (required)\\n  --output string      Output format\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue get') { console.log('USAGE\\n  multica issue get <id> [flags]\\n\\nFLAGS\\n  --output string      Output format\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue update') { console.log('USAGE\\n  multica issue update <id> [flags]\\n\\nFLAGS\\n  --status string      Issue status\\n  --no-start bool      Do not start an agent\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue wakeup') { console.log('COMMANDS\\n  create: create\\n\\nFLAGS\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue wakeup create') { console.log('USAGE\\n  multica issue wakeup create <issue-id> [flags]\\n\\nFLAGS\\n  --event string       Event name\\n  --instruction string Instruction\\n'); process.exit(0); }
 if (help && path.length === 1 && path[0] === 'project') { console.log('COMMANDS\\n  delete: delete\\n\\nFLAGS\\n'); process.exit(0); }
 if (help && path.join(' ') === 'project delete') { console.log('USAGE\\n  multica project delete <id> [flags]\\n\\nFLAGS\\n'); process.exit(0); }
 if (help && path.length === 1 && path[0] === 'daemon') { console.log('COMMANDS\\n  status: status\\n\\nFLAGS\\n'); process.exit(0); }
@@ -58,15 +60,21 @@ test('HTTP transport authenticates, exposes the CLI catalog, and forwards caller
   const headers = { authorization: 'Bearer mat_testtoken123456789abc', 'content-type': 'application/json' };
   const init = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) }).then((r) => r.json());
   assert.equal(init.result.serverInfo.name, 'multica-control-plane');
+  assert.match(init.result.instructions, /v0\.13\.0/);
   const listing = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) }).then((r) => r.json());
   const names = listing.result.tools.map((tool) => tool.name);
   assert(names.includes('multica__issue__create'));
   assert(!names.includes('multica__daemon__status'));
 
+  const resources = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 30, method: 'resources/list' }) }).then((r) => r.json());
+  assert(resources.result.resources.some((resource) => resource.uri === 'multica://capabilities/v0.13.0.json'));
+  const catalog = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 31, method: 'resources/read', params: { uri: 'multica://capabilities/v0.13.0.json' } }) }).then((r) => r.json());
+  assert.equal(JSON.parse(catalog.result.contents[0].text).multica.version, '0.13.0');
+
   const result = await fetch(`${base}/mcp`, {
     method: 'POST', headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: {
-      name: 'multica__issue__create', arguments: { workspace_id: 'f45460f5-76a8-4c2f-b3eb-5d025a8f8726', title: 'catalog e2e' },
+      name: 'multica__issue__create', arguments: { workspace_id: 'f45460f5-76a8-4c2f-b3eb-5d025a8f8726', title: 'catalog e2e', confirm: true },
     } }),
   }).then((r) => r.json());
   assert.equal(result.result.isError, false);
@@ -80,7 +88,7 @@ test('HTTP transport authenticates, exposes the CLI catalog, and forwards caller
   const invalid = await fetch(`${base}/mcp`, {
     method: 'POST', headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: {
-      name: 'multica__issue__create', arguments: { title: 'x', unknown: 'bad' },
+      name: 'multica__issue__create', arguments: { title: 'x', unknown: 'bad', confirm: true },
     } }),
   }).then((r) => r.json());
   assert.equal(invalid.result.isError, true);
@@ -94,6 +102,44 @@ test('HTTP transport authenticates, exposes the CLI catalog, and forwards caller
   }).then((r) => r.json());
   assert.equal(destructive.result.isError, true);
   assert.match(destructive.result.content[0].text, /confirm=true/);
+});
+
+test('run-creating updates and wakeup registration require explicit confirmation', async (t) => {
+  const server = startHttpServer(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => {
+    server.closeAllConnections();
+    server.close(resolve);
+  }));
+  const base = `http://127.0.0.1:${server.address().port}/mcp`;
+  const headers = { authorization: 'Bearer mat_testtoken123456789abc', 'content-type': 'application/json' };
+  const call = (name, args, id) => fetch(base, {
+    method: 'POST', headers,
+    body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+  }).then((response) => response.json());
+
+  for (const [id, name, args] of [
+    [40, 'multica__issue__update', { id: 'issue-id', status: 'todo' }],
+    [41, 'multica__issue__wakeup__create', { 'issue-id': 'issue-id', event: 'issue.updated' }],
+  ]) {
+    const denied = await call(name, args, id);
+    assert.equal(denied.result.isError, true);
+    assert.match(denied.result.content[0].text, /confirm=true/);
+  }
+  for (const [id, name, args] of [
+    [43, 'multica__issue__update', { id: 'issue-id', status: 'todo', confirm: true }],
+    [44, 'multica__issue__wakeup__create', { 'issue-id': 'issue-id', event: 'issue.updated', confirm: true }],
+  ]) {
+    const allowed = await call(name, args, id);
+    assert.equal(allowed.result.isError, false);
+    assert.equal(allowed.result.structuredContent.argv.includes('--confirm'), false, 'confirmation is adapter-only and must not be passed through');
+  }
+
+  const listed = await fetch(base, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 42, method: 'tools/list' }) }).then((response) => response.json());
+  for (const name of ['multica__issue__update', 'multica__issue__wakeup__create']) {
+    const tool = listed.result.tools.find((candidate) => candidate.name === name);
+    assert.equal(tool.inputSchema.properties.confirm.type, 'boolean');
+  }
 });
 
 test('stdio transport returns MCP initialization and tool call responses', { timeout: 30000 }, async () => {
