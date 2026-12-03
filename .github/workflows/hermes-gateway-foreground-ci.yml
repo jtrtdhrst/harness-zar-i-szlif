@@ -1,0 +1,23 @@
+name: Hermes gateway foreground config CI
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/hermes/**'
+      - '.github/workflows/hermes-gateway-foreground-ci.yml'
+permissions:
+  contents: read
+jobs:
+  source-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact review head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Validate isolated Hermes service desired state
+        run: |
+          python3 -m json.tool ops/hermes/gateway-foreground.json > /dev/null
+          python3 -m unittest -v ops/hermes/test_gateway_foreground.py
