@@ -105,8 +105,8 @@ class Auth(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             with LOCK:
-                complete_inventory = len(TOKENS) == len(TARGETS)
-            self._respond(200 if complete_inventory else 503)
+                any_usable_target = bool(TOKENS)
+            self._respond(200 if any_usable_target else 503)
             return
 
         slug = self.path[len("/validate/") :] if self.path.startswith("/validate/") else ""

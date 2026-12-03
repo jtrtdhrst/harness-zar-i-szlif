@@ -133,7 +133,7 @@ class MCPPreauthTests(unittest.TestCase):
             self.request("/validate/emailens", "emailens-mcp.zariszlif.pl",
                          "synthetic-emailens-token-456"), 401
         )
-        self.assertEqual(self.request("/health", "localhost"), 503)
+        self.assertEqual(self.request("/health", "localhost"), 200)
 
     def test_available_plasmic_and_emailens_credentials_authenticate(self):
         self.set_tokens(
@@ -226,7 +226,12 @@ class MCPPreauthTests(unittest.TestCase):
     def test_health_reflects_any_usable_target_not_all_targets(self):
         self.assertEqual(self.request("/health", "localhost"), 503)
         self.set_tokens(emailens="synthetic-emailens-token-456")
-        self.assertEqual(self.request("/health", "localhost"), 503)
+        self.assertEqual(self.request("/health", "localhost"), 200)
+        self.set_tokens(
+            plasmic="synthetic-plasmic-token-123",
+            emailens="synthetic-emailens-token-456",
+        )
+        self.assertEqual(self.request("/health", "localhost"), 200)
         self.set_tokens(
             plasmic="synthetic-plasmic-token-123",
             emailens="synthetic-emailens-token-456",

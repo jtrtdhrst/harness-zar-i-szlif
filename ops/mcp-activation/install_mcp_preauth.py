@@ -20,7 +20,7 @@ BACKUP_DIR = Path("/var/lib/mcp-activation/backups/zari-446")
 BACKUP_NAME = "mcp-preauth.py.before-zari-446"
 METADATA_NAME = "mcp-preauth.py.before-zari-446.json"
 BASELINE_SOURCE_SHA256 = "e9377417feec1abbbe5b7a20e6d0465fb1e29225877c2bfcff389ca232557851"
-PINNED_SOURCE_SHA256 = "3adab108370c143fa94ecc5ee37d6ec199c821516675d350a6e2d67dca58b177"
+PINNED_SOURCE_SHA256 = "24a5870133b239f99f56a0b3066a3c4aef73c5a95c2c7ed112d4006128cd6c6a"
 
 REQUIRED_UNIT_LINES = frozenset(
     {
