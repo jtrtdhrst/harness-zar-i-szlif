@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "target_unit": "mcp-autodeploy.timer",
+  "target_path": "/etc/systemd/system/mcp-autodeploy.timer",
+  "desired_state": "masked",
+  "service_unit_unchanged": "mcp-autodeploy.service",
+  "apply": [
+    ["systemctl", "disable", "--now", "mcp-autodeploy.timer"],
+    ["systemctl", "mask", "--force", "mcp-autodeploy.timer"],
+    ["systemctl", "daemon-reload"]
+  ],
+  "rollback": [
+    ["systemctl", "unmask", "mcp-autodeploy.timer"],
+    ["restore-backed-up-timer", "/etc/systemd/system/mcp-autodeploy.timer"],
+    ["systemctl", "daemon-reload"],
+    ["systemctl", "enable", "--now", "mcp-autodeploy.timer"]
+  ],
+  "unmodified_timers": [
+    "zis-ci-image-retention.timer",
+    "repowise-freshness-check.timer",
+    "repowise-github-sync.timer",
+    "multica-opik-export.timer"
+  ]
+}
