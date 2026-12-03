@@ -3,12 +3,21 @@
   "target_unit": "mcp-autodeploy.timer",
   "target_path": "/etc/systemd/system/mcp-autodeploy.timer",
   "desired_state": "masked",
+  "expected_original_sha256": "0ebb4478574f92aa77969ca3488e3977ec02f4564d9ee585b42f3be3863deae7",
+  "exclusive_lock": "/run/lock/mcp-autodeploy-retirement.lock",
+  "file_safety": {
+    "backup_existing": "verify SHA-256 and byte equality; never overwrite",
+    "backup_create": "O_CREAT|O_EXCL|O_NOFOLLOW temporary file, fsync, atomic no-clobber hard link",
+    "stage_and_restore": "same-directory hard link with atomic EEXIST failure; verify inode and bytes before unlink",
+    "masked_retry": "validate exact /dev/null mask and inactive readback, then no-op successfully"
+  },
   "service_unit_unchanged": "mcp-autodeploy.service",
   "apply": [
+    ["flock", "-x", "/run/lock/mcp-autodeploy-retirement.lock"],
     ["validate-regular-file-no-symlink", "/etc/systemd/system/mcp-autodeploy.timer"],
-    ["backup-and-verify-sha256", "/etc/systemd/system/mcp-autodeploy.timer", "/var/lib/mcp-autodeploy-retirement/backups/timer.before"],
+    ["create-or-verify-backup-no-clobber", "/etc/systemd/system/mcp-autodeploy.timer", "/var/lib/mcp-autodeploy-retirement/backups/timer.before", "0ebb4478574f92aa77969ca3488e3977ec02f4564d9ee585b42f3be3863deae7"],
     ["systemctl", "disable", "--now", "mcp-autodeploy.timer"],
-    ["atomic-rename-to-same-directory", "/etc/systemd/system/mcp-autodeploy.timer", "/etc/systemd/system/.mcp-autodeploy.timer.retirement"],
+    ["atomic-link-no-replace-then-verify-inode-and-unlink", "/etc/systemd/system/mcp-autodeploy.timer", "/etc/systemd/system/.mcp-autodeploy.timer.retirement"],
     ["systemctl", "mask", "--force", "mcp-autodeploy.timer"],
     ["systemctl", "daemon-reload"]
   ],
@@ -19,8 +28,8 @@
     "Refuse recovery if target_path, staged path, or backup is a symlink, unexpected file, or has a digest other than the recorded original."
   ],
   "rollback": [
-    ["systemctl", "unmask", "mcp-autodeploy.timer"],
-    ["restore-backed-up-timer-atomically-and-verify-sha256", "/etc/systemd/system/mcp-autodeploy.timer"],
+    ["flock", "-x", "/run/lock/mcp-autodeploy-retirement.lock"],
+    ["restore-backed-up-timer-using-exclusive-temp-and-atomic-link-no-replace", "/etc/systemd/system/mcp-autodeploy.timer"],
     ["systemctl", "daemon-reload"],
     ["verify-disabled-and-inactive", "mcp-autodeploy.timer"]
   ],
