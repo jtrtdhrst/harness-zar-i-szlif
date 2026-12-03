@@ -27,7 +27,7 @@ class GatewayForegroundConfigTests(unittest.TestCase):
     def test_independent_release_gate_cannot_be_waived(self):
         a = CONFIG["admission"]
         self.assertTrue(all(a.values()), a)
-        self.assertIn("coo_exact_sha_uuid_hold", a)
+        self.assertIn("require_coo_exact_sha_uuid_hold", a)
 
     def test_recovery_is_exact_and_never_automatically_reenables_old_behavior(self):
         self.assertEqual(CONFIG["rollback"]["restore_only_command"], CONFIG["baseline"]["command"])
