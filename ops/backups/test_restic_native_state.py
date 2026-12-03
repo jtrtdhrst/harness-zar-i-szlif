@@ -39,8 +39,11 @@ class FleetBackupScope(unittest.TestCase):
         self.assertIn("NATIVE_ROLE_ROOT_UNTRUSTED", SCRIPT)
         self.assertIn("native_role_count < 6", SCRIPT)
         self.assertIn('"${native_candidates[@]}"', SCRIPT)
-        self.assertIn("timeout --signal=TERM --kill-after=30s 20m", SCRIPT)
-        self.assertNotIn("--exclude", SCRIPT)
+        self.assertIn("timeout --signal=TERM --kill-after=30s 5h30m", SCRIPT)
+        self.assertIn('[[ -d "$volume/root/.cache/uv" && ! -L "$volume/root/.cache/uv" ]]', SCRIPT)
+        self.assertIn('uv_cache_excludes+=(--exclude "$volume/root/.cache/uv")', SCRIPT)
+        self.assertIn('"${uv_cache_excludes[@]}" "${volumes[@]}"', SCRIPT)
+        self.assertNotIn("20m \\\n  restic --no-cache backup", SCRIPT)
 
     def test_full_collection_denies_required_and_role_symlink_escape(self):
         start = SCRIPT.index("native_path_within_root() {")

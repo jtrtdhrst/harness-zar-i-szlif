@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Existing R2 fleet timer. Back up durable Multica/Hermes role configuration
-# and memory via explicit paths, without rescanning rebuildable runtime caches.
+# and memory via explicit paths, excluding only the uv download cache.
 set -euo pipefail
 umask 077
 exec 8>/run/lock/restic-r2-fleet.lock
@@ -11,6 +11,13 @@ set +a
 docker info >/dev/null
 mapfile -d "" -t volumes < <(find /var/lib/docker/volumes -mindepth 2 -maxdepth 2 -type d -name _data -print0 | sort -z)
 if (( ${#volumes[@]} < 1 )); then echo "NO_DOCKER_VOLUMES"; exit 1; fi
+# uv's cache holds downloadable wheels and metadata, not installed packages or
+# application state. Exclude only this exact cache path within Docker volumes.
+uv_cache_excludes=()
+for volume in "${volumes[@]}"; do
+  [[ -d "$volume/root/.cache/uv" && ! -L "$volume/root/.cache/uv" ]] &&
+    uv_cache_excludes+=(--exclude "$volume/root/.cache/uv")
+done
 rootless=()
 if [[ -d /home/opencode/.local/share/docker/volumes ]]; then
   mapfile -d "" -t rootless < <(find /home/opencode/.local/share/docker/volumes -mindepth 2 -maxdepth 2 -type d -name _data -print0 | sort -z)
@@ -115,9 +122,9 @@ collect_native_candidates /srv/multica-zar/hermes-native-agent-homes \
   /srv/multica-zar/.multica/profiles/zar-prod \
   /srv/multica-zar/hermes-clean-20261127/data || exit 1
 echo "FLEET_BACKUP_START=$(date -u +%FT%TZ) ROOTFUL=${#volumes[@]} ROOTLESS=${#rootless[@]} EXTRA=${#extras[@]} NATIVE=${#native_candidates[@]} ROLES=$native_role_count LEGACY_LINKS=$native_legacy_refs_count"
-timeout --signal=TERM --kill-after=30s 20m \
+timeout --signal=TERM --kill-after=30s 5h30m \
   restic --no-cache backup --retry-lock 20m --tag fleet-coverage \
-    "${volumes[@]}" "${rootless[@]}" "${extras[@]}" "${native_candidates[@]}"
+    "${uv_cache_excludes[@]}" "${volumes[@]}" "${rootless[@]}" "${extras[@]}" "${native_candidates[@]}"
 echo "FLEET_BACKUP_COMPLETE=$(date -u +%FT%TZ)"
 if ! restic --no-cache forget --retry-lock 20m --tag fleet-coverage --group-by host,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6; then
   echo "FLEET_RETENTION_DEFERRED" >&2
