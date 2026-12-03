@@ -3,7 +3,7 @@
 Reads official Multica CLI as workspace-authenticated Unix users.
 Never exports prompt, model response, errors, paths, comments or credentials.
 """
-import argparse,datetime,json,re,subprocess,sys,urllib.error,urllib.parse,urllib.request,uuid
+import argparse,datetime,json,math,re,subprocess,sys,urllib.error,urllib.parse,urllib.request,uuid
 from pathlib import Path
 from value_metrics import price_usage, objective_scores
 from admission_metrics import classify_run, admission_scores
@@ -34,10 +34,23 @@ def timer_rotation_offset(total,limit,when):
   return (slot*limit)%total
 
 def timer_batch_indices(total,limit,when):
-  """Return one bounded cyclic batch, including a short wrapped tail."""
+  """Prioritize recent runs and rotate the bounded backfill remainder.
+
+  Runs are sorted newest-first before selection. Half the timer budget is
+  reserved for that fresh prefix; the other half rotates over older items.
+  """
   if total<0 or limit<1:raise ValueError('invalid_backfill_window')
-  start=timer_rotation_offset(total,limit,when)
-  return [(start+i)%total for i in range(min(total,limit))] if total else []
+  if not total:return []
+  fresh=min(total,(limit+1)//2)
+  backfill_total=total-fresh
+  backfill_limit=min(limit-fresh,backfill_total)
+  if not backfill_limit:return list(range(fresh))
+  slot=int(when.timestamp()//300)
+  stride=backfill_limit+1
+  while math.gcd(stride,backfill_total)!=1:stride+=1
+  start=(slot*stride)%backfill_total
+  backfill=[fresh+(start+i)%backfill_total for i in range(backfill_limit)]
+  return list(range(fresh))+backfill
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
