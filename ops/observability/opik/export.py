@@ -3,7 +3,7 @@
 Reads official Multica CLI as workspace-authenticated Unix users.
 Never exports prompt, model response, errors, paths, comments or credentials.
 """
-import argparse,datetime,json,math,re,subprocess,sys,urllib.error,urllib.parse,urllib.request,uuid
+import argparse,datetime,json,re,subprocess,sys,urllib.error,urllib.parse,urllib.request,uuid
 from pathlib import Path
 from value_metrics import price_usage, objective_scores
 from admission_metrics import classify_run, admission_scores
@@ -34,23 +34,40 @@ def timer_rotation_offset(total,limit,when):
   return (slot*limit)%total
 
 def timer_batch_indices(total,limit,when):
-  """Prioritize recent runs and rotate the bounded backfill remainder.
-
-  Runs are sorted newest-first before selection. Half the timer budget is
-  reserved for that fresh prefix; the other half rotates over older items.
-  """
+  """Return one bounded cyclic batch, including a short wrapped tail."""
   if total<0 or limit<1:raise ValueError('invalid_backfill_window')
-  if not total:return []
-  fresh=min(total,(limit+1)//2)
-  backfill_total=total-fresh
-  backfill_limit=min(limit-fresh,backfill_total)
-  if not backfill_limit:return list(range(fresh))
-  slot=int(when.timestamp()//300)
-  stride=backfill_limit+1
-  while math.gcd(stride,backfill_total)!=1:stride+=1
-  start=(slot*stride)%backfill_total
-  backfill=[fresh+(start+i)%backfill_total for i in range(backfill_limit)]
-  return list(range(fresh))+backfill
+  start=timer_rotation_offset(total,limit,when)
+  return [(start+i)%total for i in range(min(total,limit))] if total else []
+
+def select_fresh_indices(items,limit,when,lookup,probe_limit=32):
+  """Probe newest completed traces and choose only not-yet-exported runs.
+
+  ``items`` must be sorted by completion time descending. At most probe_limit
+  trace reads are made; existing trace responses are returned for reuse.
+  """
+  if limit<1 or probe_limit<1:raise ValueError('invalid_fresh_probe_window')
+  chosen=[];cached={}
+  for item in items[:probe_limit]:
+    result=lookup(item['id'])
+    if not isinstance(result,tuple) or len(result)!=2:
+      raise RuntimeError('invalid_trace_probe_result')
+    status,old=result
+    if status not in (200,404):raise RuntimeError('fresh_trace_probe_http_'+str(status))
+    cached[item['id']]=result
+    if status==404:
+      chosen.append(item['id'])
+      if len(chosen)==limit:break
+  return chosen,cached
+
+def timer_backfill_indices(total,limit,when,probe_window):
+  """Select a fair rotating batch strictly outside the freshness probe set."""
+  if total<0 or limit<1 or probe_window<0:raise ValueError('invalid_backfill_window')
+  start=min(total,probe_window)
+  remaining=total-start
+  if not remaining:return []
+  count=min(limit,remaining)
+  offset=timer_rotation_offset(remaining,count,when)
+  return [start+(offset+i)%remaining for i in range(count)]
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
@@ -279,7 +296,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
         item=run_payload(run,issue,workspace)
         if item:collected.append(item)
     if not d.get('has_more'):break
-  collected.sort(key=lambda x:x['start_time'],reverse=True)
+  collected.sort(key=lambda x:x['end_time'],reverse=True)
   # Derive display labels from the authenticated native Multica project catalog.
   # Fail closed on foreign or inaccessible projects: never misattribute telemetry.
   if collected:
@@ -297,16 +314,25 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
       if pid is not None and pid not in catalog:
         raise RuntimeError('source_project_not_visible')
       item['metadata']['source_project_name']=catalog.get(pid) if pid else None
-  if offset is None:
-    # A five-minute timer tick advances by a whole batch; avoid reprocessing
-    # almost the same run IDs and starving older eligible runs.
-    batch_indices=timer_batch_indices(len(collected),limit,datetime.datetime.now(datetime.timezone.utc))
-  else:
-    batch_indices=range(offset,min(len(collected),offset+limit))
   if dry:
     print('DRY_RUN',profile,'eligible',len(collected),'planned_max',limit)
     return 0
   proj=ensure_project(workspace['project'])
+  prechecked={}
+  if offset is None:
+    # Probe the newest completions first. Reuse those GETs below, and use any
+    # unused write capacity for a separate fair historical backfill batch.
+    now=datetime.datetime.now(datetime.timezone.utc)
+    fresh_ids,prechecked=select_fresh_indices(
+      collected,limit,now,
+      lambda trace_id: api('GET','/traces/'+urllib.parse.quote(trace_id,safe='')))
+    index_by_id={item['id']:i for i,item in enumerate(collected)}
+    batch_indices=[index_by_id[trace_id] for trace_id in fresh_ids]
+    remaining=limit-len(batch_indices)
+    if remaining:
+      batch_indices.extend(timer_backfill_indices(len(collected),remaining,now,min(32,len(collected))))
+  else:
+    batch_indices=range(offset,min(len(collected),offset+limit))
   count=0;already=0
   session_frequency={}
   for entry in collected:
@@ -315,7 +341,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
   quality_remaining=quality_items
   for index in batch_indices:
     item=collected[index]
-    status,old=api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
+    status,old=prechecked.get(item['id']) or api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
     if status==200 and (old.get('project_id')!=proj or (old.get('metadata') or {}).get('source_run_id')!=item['id']):
       raise RuntimeError('trace_id_conflict')
     prior_meta=old.get('metadata') or {} if status==200 else {}

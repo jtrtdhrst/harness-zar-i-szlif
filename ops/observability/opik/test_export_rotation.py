@@ -36,11 +36,10 @@ def test_timer_batch_advances_and_covers_backlog():
     base = datetime.datetime(2026, 11, 30, 18, 2, 30, tzinfo=datetime.timezone.utc)
     for total in (9, 2054, 2081):
         limit = 8
-        required = total + 864
+        required = math.ceil(total / limit)
         covered = set()
         for i in range(required):
             batch = export.timer_batch_indices(total, limit, base + datetime.timedelta(minutes=5*i))
-            assert batch[:4] == list(range(min(total, 4)))
             covered.update(batch)
         assert set(range(total)).issubset(covered), (total, len(covered))
         starts = []
@@ -55,7 +54,7 @@ def test_timer_batch_advances_and_covers_backlog():
             seen.update(batch)
         assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=2)) == starts[0]
         assert export.timer_rotation_offset(total, limit, base + datetime.timedelta(minutes=5)) != starts[0]
-        assert len(seen) > 0
+        assert seen == set(range(total)), (total, len(seen), sorted(set(range(total))-seen))
     try:
         export.timer_rotation_offset(total, limit, base.replace(tzinfo=None))
     except ValueError:
@@ -65,21 +64,65 @@ def test_timer_batch_advances_and_covers_backlog():
 
 def test_timer_batch_prioritizes_fresh_prefix_and_rotates_backfill():
     base = datetime.datetime(2026, 12, 3, 15, 0, tzinfo=datetime.timezone.utc)
-    first = export.timer_batch_indices(1200, 8, base)
-    second = export.timer_batch_indices(1200, 8, base + datetime.timedelta(minutes=5))
-    assert first[:4] == second[:4] == [0, 1, 2, 3]
+    first = export.timer_backfill_indices(1200, 8, base, 32)
+    second = export.timer_backfill_indices(1200, 8, base + datetime.timedelta(minutes=5), 32)
     assert len(first) == len(set(first)) == 8
     assert len(second) == len(set(second)) == 8
-    assert set(first[4:]).isdisjoint(second[4:])
-    assert min(first[4:]) >= 4 and min(second[4:]) >= 4
+    assert set(first).isdisjoint(second)
+    assert min(first) >= 32 and min(second) >= 32
+    covered=set()
+    for cycle in range(math.ceil((1200-32)/8)):
+        covered.update(export.timer_backfill_indices(1200,8,base+datetime.timedelta(minutes=5*cycle),32))
+    assert covered==set(range(32,1200))
 
-def test_main_default_offset_reaches_rotation_without_network():
+def test_fresh_completion_bursts_fit_two_cycles_with_bounded_probes():
+    now = datetime.datetime(2026, 12, 3, 16, 5, tzinfo=datetime.timezone.utc)
+    for burst in (5, 8, 10, 16):
+        items = [dict(id=f'run-{i}', end_time=f'2026-12-03T16:{burst-i:02d}:00Z',
+                      start_time='2026-12-03T00:00:00Z') for i in range(burst)]
+        items.sort(key=lambda item:item['end_time'], reverse=True)
+        exported=set();writes=[]
+        for cycle in range(2):
+            probes=[]
+            def lookup(trace_id):
+                probes.append(trace_id)
+                return (200, {'id':trace_id}) if trace_id in exported else (404,{})
+            fresh,cached=export.select_fresh_indices(items,8,now+datetime.timedelta(minutes=5*cycle),lookup)
+            assert len(probes)<=32
+            assert len(fresh)<=8
+            assert all(cached[trace_id][0]==404 for trace_id in fresh)
+            assert not exported.intersection(fresh)
+            exported.update(fresh);writes.append(fresh)
+        assert len(exported)==burst, (burst,exported)
+        assert all(len(batch)<=8 for batch in writes)
+
+def test_fresh_selection_orders_by_completion_not_start():
+    items=[
+      dict(id='long-old-start',start_time='2026-12-01T00:00:00Z',end_time='2026-12-03T16:04:00Z'),
+      dict(id='recent-start-old-end',start_time='2026-12-03T16:03:00Z',end_time='2026-12-03T15:00:00Z'),
+    ]
+    items.sort(key=lambda item:item['end_time'],reverse=True)
+    fresh,_=export.select_fresh_indices(items,8,datetime.datetime(2026,12,3,16,5,tzinfo=datetime.timezone.utc),lambda _: (404,{}))
+    assert fresh==['long-old-start','recent-start-old-end']
+
+def test_fresh_selection_handles_no_new_runs_wrap_and_probe_errors():
+    now=datetime.datetime(2026,12,3,16,5,tzinfo=datetime.timezone.utc)
+    items=[dict(id=f'old-{i}',end_time='2026-12-01T00:00:00Z') for i in range(40)]
+    fresh,cached=export.select_fresh_indices(items,8,now,lambda _: (200,{}))
+    assert fresh==[] and len(cached)==32
+    before=export.timer_backfill_indices(1200,8,now,32)
+    wrap_time=now+datetime.timedelta(minutes=5*144)
+    after=export.timer_backfill_indices(1200,8,wrap_time,32)
+    assert len(before)==len(after)==8
+    try:
+        export.select_fresh_indices(items,8,now,lambda _: (503,{}))
+    except RuntimeError as exc:
+        assert str(exc)=='fresh_trace_probe_http_503'
+    else:
+        raise AssertionError('failed trace probe was accepted')
+
+def test_main_dry_run_skips_trace_probes():
     workspace = export.WORKSPACES['test']
-    calls = []
-    real_batch = export.timer_batch_indices
-    def observed_batch(total, limit, when):
-        calls.append((total, limit))
-        return real_batch(total, limit, when)
     def fake_cli(_workspace, *args):
         if args[:2] == ('workspace', 'list'):
             return [{'id': workspace['workspace_id']}]
@@ -88,10 +131,9 @@ def test_main_default_offset_reaches_rotation_without_network():
         raise AssertionError(f'unexpected CLI call: {args!r}')
     with patch.object(export.sys, 'argv', ['export.py', '--profile', 'test', '--max-items', '1', '--dry-run']), \
          patch.object(export, 'cli', side_effect=fake_cli), \
-         patch.object(export, 'timer_batch_indices', side_effect=observed_batch), \
+         patch.object(export, 'api', side_effect=AssertionError('dry run made an Opik API call')), \
          redirect_stdout(StringIO()):
         export.main()
-    assert calls == [(0, 1)]
 
 def test_main_rejects_explicit_negative_offset():
     with patch.object(export.sys, 'argv', ['export.py', '--profile', 'test', '--offset', '-1']):
@@ -108,6 +150,9 @@ if __name__ == '__main__':
     test_rotation_rejects_invalid_inputs()
     test_timer_batch_advances_and_covers_backlog()
     test_timer_batch_prioritizes_fresh_prefix_and_rotates_backfill()
-    test_main_default_offset_reaches_rotation_without_network()
+    test_fresh_completion_bursts_fit_two_cycles_with_bounded_probes()
+    test_fresh_selection_orders_by_completion_not_start()
+    test_fresh_selection_handles_no_new_runs_wrap_and_probe_errors()
+    test_main_dry_run_skips_trace_probes()
     test_main_rejects_explicit_negative_offset()
-    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (7)')
+    print('BOUNDED_BACKFILL_ROTATION_TESTS PASS (10)')
