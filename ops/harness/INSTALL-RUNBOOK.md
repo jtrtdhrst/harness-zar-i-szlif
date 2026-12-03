@@ -7,6 +7,60 @@ the reviewed admission-gated delivery path, and pointing the unit's `ExecStart`
 at it. No agent may perform any step here (no sudo, no `systemctl`, no root file
 writes, no hold changes, no deploy).
 
+## Retire the legacy MCP autodeploy timer (operator-only)
+
+The source-managed desired state is declared in
+`ops/systemd/mcp-autodeploy-retirement.json`; this runbook is the operator
+installation root for `/etc/systemd/system`. The owner-provided host readback
+identified `/etc/systemd/system/mcp-autodeploy.timer`, triggering the static
+`mcp-autodeploy.service`, whose `ExecStart` runs
+`/usr/local/libexec/mcp-autodeploy.py`. No canonical source file for that host
+script or timer was established. This declaration retires only the timer; it
+does not claim ownership of or replace the script/service.
+
+This is a source contract, **not an installation or release receipt**. An
+authorized operator must re-read the live unit immediately before applying it,
+confirm the target still matches, and retain the per-UUID release HOLD. Do not
+perform these steps as part of a source PR. They do not stop MCP services, alter
+Compose/Coolify, or affect the static service unit.
+
+Before applying, preserve the existing timer bytes and digest:
+
+```sh
+install -o root -g root -m 0700 -d /var/lib/mcp-autodeploy-retirement/backups
+install -o root -g root -m 0600 /etc/systemd/system/mcp-autodeploy.timer /var/lib/mcp-autodeploy-retirement/backups/timer.before
+sha256sum /var/lib/mcp-autodeploy-retirement/backups/timer.before
+systemctl show mcp-autodeploy.timer -p LoadState -p UnitFileState -p ActiveState -p SubState
+systemctl show mcp-autodeploy.service -p LoadState -p UnitFileState -p ActiveState -p SubState -p ExecStart
+```
+
+Stop if the unit path/state or service trigger differs from the confirmed
+readback. After recording the backup digest, the operator applies the native
+systemd mask to exactly the timer:
+
+```sh
+systemctl disable --now mcp-autodeploy.timer
+systemctl mask --force mcp-autodeploy.timer
+systemctl daemon-reload
+```
+
+Read back `LoadState=masked`, `UnitFileState=masked`, and
+`ActiveState=inactive` for the timer; verify
+`/etc/systemd/system/mcp-autodeploy.timer` is a symlink to `/dev/null`. Also
+verify `mcp-autodeploy.service` remains installed and unchanged. No other timer
+(including backup, Opik, and RepoWise timers) is targeted. Record the exact
+unit readback and backup digest on this issue. No MCP service or deployment
+should change.
+
+Rollback only by an authorized operator: run `systemctl unmask mcp-autodeploy.timer`;
+restore `timer.before` to
+`/etc/systemd/system/mcp-autodeploy.timer` as `root:root` mode `0644`; run
+`systemctl daemon-reload`; then `systemctl enable --now mcp-autodeploy.timer`.
+Verify the timer returns to `UnitFileState=enabled` and `ActiveState=active`,
+and verify its restored file digest against the recorded backup. This restores
+the previously observed enabled/active state; it is not permission to bypass
+the COO release gate or per-UUID HOLD.
+
 Until steps 1-9 are completed and read back, the live behaviour is unchanged and
 the release lane stays `BLOCKED`: the installed controller still promotes a
 merged `main` SHA without consulting `ops/release-lanes.json`, the per-UUID
