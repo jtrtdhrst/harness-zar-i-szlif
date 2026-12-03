@@ -101,7 +101,7 @@ describe('tool registry privilege policy', () => {
         list_rls_policies: 'regular',
         list_triggers: 'regular',
         list_database_functions: 'regular',
-        get_function_definition: 'regular',
+        get_function_definition: 'sensitive',
         get_trigger_definition: 'regular',
         get_rls_status: 'regular',
         list_extensions: 'regular',
@@ -170,6 +170,16 @@ describe('tool registry privilege policy', () => {
             expect(canAccessTool('authenticated', tool.privilegeLevel)).toBe(false);
             expect(canAccessTool('admin', tool.privilegeLevel)).toBe(false);
         }
+    });
+
+    test('function source is denied to authenticated, anon, and unknown roles', () => {
+        const tool = ALL_TOOLS.find((candidate) => candidate.name === 'get_function_definition');
+        expect(tool).toBeDefined();
+        expect(tool?.privilegeLevel).toBe('sensitive');
+        expect(canAccessTool('authenticated', tool!.privilegeLevel)).toBe(false);
+        expect(canAccessTool('anon', tool!.privilegeLevel)).toBe(false);
+        expect(canAccessTool('unknown_role', tool!.privilegeLevel)).toBe(false);
+        expect(canAccessTool('service_role', tool!.privilegeLevel)).toBe(true);
     });
 
     test('buildToolRegistry refuses tools without a privilege level', () => {

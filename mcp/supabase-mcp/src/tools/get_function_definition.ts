@@ -51,7 +51,7 @@ const argTypesPattern = /^[a-zA-Z0-9_$,\s\[\]()]+$/;
 export const getFunctionDefinitionTool = {
     name: 'get_function_definition',
     description: 'Gets the full source code definition of a database function. Use argument_types if there are overloaded functions with the same name.',
-    privilegeLevel: 'regular' as ToolPrivilegeLevel,
+    privilegeLevel: 'sensitive' as ToolPrivilegeLevel,
     inputSchema: GetFunctionDefinitionInputSchema,
     mcpInputSchema: mcpInputSchema,
     outputSchema: GetFunctionDefinitionOutputSchema,
