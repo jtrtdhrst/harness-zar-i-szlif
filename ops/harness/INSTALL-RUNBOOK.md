@@ -24,81 +24,294 @@ confirm the target still matches, and retain the per-UUID release HOLD. Do not
 perform these steps as part of a source PR. They do not stop MCP services, alter
 Compose/Coolify, or affect the static service unit.
 
-Before applying, preserve the existing timer bytes and digest. The target and
-staging paths below are fixed; do not generalize this procedure into deletion
-of arbitrary unit files. Run as root only after re-reading the exact source,
-confirming `/etc/systemd/system` is the expected directory (not a symlink), and
-confirming the target is a regular, non-symlink file. Stop on any mismatch or if
-the staging path already exists:
+The target, backup and sibling staging names are fixed. Run the transaction as
+root only after re-reading the exact unit and service trigger. The recorded
+SHA-256 below is the verified original unit/backup digest for this host; if the
+unit or protected backup differs, stop and obtain a reviewed policy update.
+The whole operation, including retries and rollback, takes one exclusive
+`flock` lock. File creation uses `O_EXCL|O_NOFOLLOW`; same-filesystem hard-link
+creation is atomic and fails if the destination already exists. Never use
+overwrite-style `install` or check-then-`mv` for the protected backup or unit.
 
 ```sh
-install -o root -g root -m 0700 -d /var/lib/mcp-autodeploy-retirement/backups
-test -d /etc/systemd/system && test ! -L /etc/systemd/system
-test -f /etc/systemd/system/mcp-autodeploy.timer && test ! -L /etc/systemd/system/mcp-autodeploy.timer
-test ! -e /etc/systemd/system/.mcp-autodeploy.timer.retirement && test ! -L /etc/systemd/system/.mcp-autodeploy.timer.retirement
-install -o root -g root -m 0600 /etc/systemd/system/mcp-autodeploy.timer /var/lib/mcp-autodeploy-retirement/backups/timer.before
-cmp -- /etc/systemd/system/mcp-autodeploy.timer /var/lib/mcp-autodeploy-retirement/backups/timer.before
-sha256sum /var/lib/mcp-autodeploy-retirement/backups/timer.before
-systemctl show mcp-autodeploy.timer -p LoadState -p UnitFileState -p ActiveState -p SubState
-systemctl show mcp-autodeploy.service -p LoadState -p UnitFileState -p ActiveState -p SubState -p ExecStart
+flock -x /run/lock/mcp-autodeploy-retirement.lock python3 - <<'PY'
+import hashlib
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+UNIT = Path("/etc/systemd/system/mcp-autodeploy.timer")
+UNIT_DIR = UNIT.parent
+STAGE = UNIT_DIR / ".mcp-autodeploy.timer.retirement"
+RESTORE = UNIT_DIR / ".mcp-autodeploy.timer.restore"
+BACKUP_DIR = Path("/var/lib/mcp-autodeploy-retirement/backups")
+BACKUP = BACKUP_DIR / "timer.before"
+EXPECTED = "0ebb4478574f92aa77969ca3488e3977ec02f4564d9ee585b42f3be3863deae7"
+MODE = os.environ.get("RETIREMENT_ACTION", "apply")  # apply | rollback
+
+def fail(message):
+    raise RuntimeError(message)
+
+def lstat_or_none(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+def regular_bytes(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            fail(f"not a regular file: {path}")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                return info, b"".join(chunks)
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+
+def fsync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+def verify_digest(data, label):
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != EXPECTED:
+        fail(f"{label} SHA-256 mismatch: {actual}")
+    return data
+
+def verify_backup(source_data=None):
+    info = lstat_or_none(BACKUP)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        fail("protected backup missing, symlinked, or not regular; refuse replacement")
+    _, backup_data = regular_bytes(BACKUP)
+    verify_digest(backup_data, "protected backup")
+    if source_data is not None and backup_data != source_data:
+        fail("protected backup differs byte-for-byte from the original unit")
+    return backup_data
+
+def create_backup(source_data):
+    verify_digest(source_data, "original unit")
+    if lstat_or_none(BACKUP) is not None:
+        return verify_backup(source_data)
+    BACKUP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if BACKUP_DIR.is_symlink() or not BACKUP_DIR.is_dir():
+        fail("backup directory is unsafe")
+    tmp = BACKUP_DIR / ".timer.before.create"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        view = memoryview(source_data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.link(tmp, BACKUP, follow_symlinks=False)
+        fsync_dir(BACKUP_DIR)
+    except FileExistsError:
+        verify_backup(source_data)
+    finally:
+        os.unlink(tmp)
+        fsync_dir(BACKUP_DIR)
+    return verify_backup(source_data)
+
+def unit_masked():
+    info = lstat_or_none(UNIT)
+    if info is None or not stat.S_ISLNK(info.st_mode):
+        return False
+    if os.readlink(UNIT) != "/dev/null":
+        fail("unit target is a foreign symlink")
+    shown = subprocess.run(
+        ["systemctl", "show", "mcp-autodeploy.timer", "-p", "LoadState", "-p", "UnitFileState", "-p", "ActiveState"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    if not all(value in shown.splitlines() for value in (
+        "LoadState=masked", "UnitFileState=masked", "ActiveState=inactive",
+    )):
+        fail("masked unit readback is incomplete")
+    return True
+
+def verify_service_unchanged():
+    shown = subprocess.run(
+        ["systemctl", "show", "mcp-autodeploy.service", "-p", "LoadState", "-p", "ActiveState"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    if not all(value in shown.splitlines() for value in (
+        "LoadState=loaded", "ActiveState=inactive",
+    )):
+        fail("static service is not loaded/inactive as expected")
+
+def link_no_replace(source, destination):
+    # link(2) is atomic and returns EEXIST rather than replacing destination.
+    os.link(source, destination, follow_symlinks=False)
+    fsync_dir(destination.parent)
+
+def restore_staged(backup_data):
+    staged_info, staged_data = regular_bytes(STAGE)
+    verify_digest(staged_data, "staged unit")
+    if staged_data != backup_data:
+        fail("staged unit differs from the verified backup")
+    target_info = lstat_or_none(UNIT)
+    if target_info is not None:
+        if not stat.S_ISLNK(target_info.st_mode) or os.readlink(UNIT) != "/dev/null":
+            fail("refuse to remove unexpected restore target")
+        os.unlink(UNIT)
+        fsync_dir(UNIT_DIR)
+    link_no_replace(STAGE, UNIT)
+    restored_info, restored_data = regular_bytes(UNIT)
+    if (restored_info.st_dev, restored_info.st_ino) != (staged_info.st_dev, staged_info.st_ino):
+        fail("restored target inode changed unexpectedly")
+    if restored_data != backup_data:
+        fail("restored target does not match the protected backup")
+    os.unlink(STAGE)
+    fsync_dir(UNIT_DIR)
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+def restore_backup(backup_data):
+    target_info = lstat_or_none(UNIT)
+    if target_info is not None:
+        if not stat.S_ISLNK(target_info.st_mode) or os.readlink(UNIT) != "/dev/null":
+            fail("refuse to overwrite an unexpected rollback target")
+        os.unlink(UNIT)
+        fsync_dir(UNIT_DIR)
+    fd = os.open(RESTORE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        if os.geteuid() == 0:
+            os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o644)
+        view = memoryview(backup_data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        link_no_replace(RESTORE, UNIT)
+        restored_info, restored_data = regular_bytes(UNIT)
+        temp_info = RESTORE.lstat()
+        if (restored_info.st_dev, restored_info.st_ino) != (temp_info.st_dev, temp_info.st_ino):
+            fail("rollback target inode changed unexpectedly")
+        if restored_data != backup_data:
+            fail("rollback target differs from protected backup")
+    finally:
+        if lstat_or_none(RESTORE) is not None:
+            os.unlink(RESTORE)
+            fsync_dir(UNIT_DIR)
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+try:
+    if UNIT_DIR.is_symlink() or not UNIT_DIR.is_dir():
+        fail("unit directory is missing or symlinked")
+    if BACKUP_DIR.is_symlink() or (BACKUP_DIR.exists() and not BACKUP_DIR.is_dir()):
+        fail("protected backup directory is unsafe")
+    target_info = lstat_or_none(UNIT)
+    if MODE == "rollback":
+        backup_data = verify_backup()
+        if lstat_or_none(STAGE) is not None:
+            fail("staging path exists; resolve it before rollback")
+        if lstat_or_none(RESTORE) is not None:
+            fail("restore staging path exists; refuse to overwrite it")
+        restore_backup(backup_data)
+        sys.exit(0)
+    if MODE != "apply":
+        fail("unknown action")
+    if target_info is not None and stat.S_ISREG(target_info.st_mode):
+        _, source_data = regular_bytes(UNIT)
+        backup_data = create_backup(source_data)
+    else:
+        backup_data = verify_backup()
+    if unit_masked():
+        verify_service_unchanged()
+        stage_info = lstat_or_none(STAGE)
+        if stage_info is not None:
+            _, stage_data = regular_bytes(STAGE)
+            if stage_data != backup_data:
+                fail("unexpected staging file beside an already-masked unit")
+            os.unlink(STAGE)
+            fsync_dir(UNIT_DIR)
+        sys.exit(0)  # Verified masked state is an idempotent no-op.
+    if target_info is not None and not stat.S_ISREG(target_info.st_mode):
+        fail("unit path is not a regular file")
+    subprocess.run(["systemctl", "disable", "--now", "mcp-autodeploy.timer"], check=True)
+    target_info = lstat_or_none(UNIT)
+    stage_info = lstat_or_none(STAGE)
+    if target_info is None and stage_info is not None:
+        _, stage_data = regular_bytes(STAGE)
+        if stage_data != backup_data:
+            fail("existing stage is not the verified original unit")
+    elif target_info is not None:
+        if stage_info is not None:
+            _, stage_data = regular_bytes(STAGE)
+            _, current_data = regular_bytes(UNIT)
+            current_info = UNIT.lstat()
+            stage_current = STAGE.lstat()
+            if stage_data != backup_data or current_data != backup_data or (stage_current.st_dev, stage_current.st_ino) != (current_info.st_dev, current_info.st_ino):
+                fail("pre-existing stage is foreign or does not match the unit")
+        else:
+            current_info, current_data = regular_bytes(UNIT)
+            if current_data != backup_data:
+                fail("unit changed since backup")
+            link_no_replace(UNIT, STAGE)
+            stage_current = STAGE.lstat()
+            if (stage_current.st_dev, stage_current.st_ino) != (current_info.st_dev, current_info.st_ino):
+                fail("staged inode does not match source unit")
+        current_info = UNIT.lstat()
+        stage_current = STAGE.lstat()
+        if (current_info.st_dev, current_info.st_ino) != (stage_current.st_dev, stage_current.st_ino):
+            fail("unit changed before unlink")
+        os.unlink(UNIT)
+        fsync_dir(UNIT_DIR)
+    else:
+        fail("unit and staging path are both absent")
+    try:
+        subprocess.run(["systemctl", "mask", "--force", "mcp-autodeploy.timer"], check=True)
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        if not unit_masked():
+            fail("systemd did not leave the timer masked")
+        verify_service_unchanged()
+        _, stage_data = regular_bytes(STAGE)
+        if stage_data != backup_data:
+            fail("staged original changed before cleanup")
+        os.unlink(STAGE)
+        fsync_dir(UNIT_DIR)
+    except Exception:
+        restore_staged(backup_data)
+        raise
+except Exception as exc:
+    print(f"MCP timer retirement refused: {exc}", file=sys.stderr)
+    sys.exit(1)
+PY
 ```
 
-Stop if the unit path/state or service trigger differs from the confirmed
-readback. Record the backup digest. Because `systemctl mask --force` will not
-replace a regular local unit file, atomically rename only this verified file to
-a fixed sibling staging path on the same filesystem, then mask the exact timer.
-Do not use `rm`, wildcard paths, or a path supplied by external input. The
-staging rename preserves the original bytes and permissions for recovery.
+The script preserves a pre-existing backup only when its SHA-256 equals the
+recorded original and its bytes equal the live unit; a mismatch is a hard stop.
+If no backup exists, it creates one through an exclusive temporary file and an
+atomic no-clobber hard link, fsyncs file and directory, then verifies it. A
+pre-existing stage/restore target is never overwritten. The masked-state path
+validates the backup and systemd readback, cleans only an exact verified staged
+duplicate, and exits successfully without disabling or re-masking the unit.
+Mask/reload failure restores the verified staged inode using another no-clobber
+hard link; rollback uses an exclusive restore file and no-clobber link, and
+always leaves the timer disabled/inactive. No other unit or timer is targeted.
+Before invoking with `RETIREMENT_ACTION=rollback`, verify the backup digest and
+ensure there is no staging or restore file. Do not re-enable the timer during
+rollback; any later activation requires separate explicit authorization.
 
-```sh
-systemctl disable --now mcp-autodeploy.timer
-mv /etc/systemd/system/mcp-autodeploy.timer /etc/systemd/system/.mcp-autodeploy.timer.retirement
-systemctl mask --force mcp-autodeploy.timer
-systemctl daemon-reload
-```
-
-Treat any nonzero `mv`, `mask`, or `daemon-reload` result as a failure. If mask
-or reload fails, do not retry unchanged and do not activate the timer. If the
-target is absent or is exactly a symlink to `/dev/null`, remove only that
-verified mask symlink with `unlink /etc/systemd/system/mcp-autodeploy.timer`; if
-it is anything else, stop for operator investigation. Recheck the staging path
-does not exist before each move; never let `mv` replace an existing path.
-Require the staging path to be a regular non-symlink file whose SHA-256 matches
-the recorded backup, then atomically move it back and verify the restored digest
-and `cmp` against the backup. Run `systemctl daemon-reload` and verify the timer
-remains disabled and inactive. Preserve the backup. This recovers the exact
-pre-mask unit even when mask or reload failed partway through.
-
-Read back `LoadState=masked`, `UnitFileState=masked`, and
-`ActiveState=inactive` for the timer; verify
-`/etc/systemd/system/mcp-autodeploy.timer` is a symlink to `/dev/null`. Also
-verify `mcp-autodeploy.service` remains installed and unchanged. Once the mask
-readback succeeds, verify the staged file still matches the backup before
-removing that exact staged file; retain the backup. No other timer
-(including backup, Opik, and RepoWise timers) is targeted. Record the exact
-unit readback and backup digest on this issue. No MCP service or deployment
-should change.
-
-Rollback only by an authorized operator. Confirm the backup is a regular
-non-symlink file and its digest matches the recorded original. Run
-`systemctl unmask mcp-autodeploy.timer`. Refuse to proceed if either fixed
-staging path exists or is a symlink. Stage the backup in the same directory,
-verify it, then rename it into the absent target path:
-
-```sh
-test ! -e /etc/systemd/system/mcp-autodeploy.timer && test ! -L /etc/systemd/system/mcp-autodeploy.timer
-test ! -e /etc/systemd/system/.mcp-autodeploy.timer.restore && test ! -L /etc/systemd/system/.mcp-autodeploy.timer.restore
-install -o root -g root -m 0644 /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/.mcp-autodeploy.timer.restore
-cmp /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/.mcp-autodeploy.timer.restore
-mv /etc/systemd/system/.mcp-autodeploy.timer.restore /etc/systemd/system/mcp-autodeploy.timer
-systemctl daemon-reload
-cmp /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/mcp-autodeploy.timer
-sha256sum /var/lib/mcp-autodeploy-retirement/backups/timer.before /etc/systemd/system/mcp-autodeploy.timer
-```
-
-Keep the timer disabled and inactive during rollback; re-enabling it requires
-separate explicit authorization and is not part of recovery. Rollback is not
-permission to bypass the COO release gate or per-UUID HOLD.
+Read back `LoadState=masked`, `UnitFileState=masked`, and `ActiveState=inactive`
+for the timer and verify `/etc/systemd/system/mcp-autodeploy.timer` is a symlink
+to `/dev/null`. Also verify `mcp-autodeploy.service` remains installed and
+unchanged. Record the exact unit readback and backup digest on this issue. No
+MCP service or deployment should change. Rollback is not permission to bypass
+the COO release gate or per-UUID HOLD.
 
 Until steps 1-9 are completed and read back, the live behaviour is unchanged and
 the release lane stays `BLOCKED`: the installed controller still promotes a
