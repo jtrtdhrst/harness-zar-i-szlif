@@ -39,8 +39,16 @@ class FleetBackupScope(unittest.TestCase):
         self.assertIn("NATIVE_ROLE_ROOT_UNTRUSTED", SCRIPT)
         self.assertIn("native_role_count < 6", SCRIPT)
         self.assertIn('"${native_candidates[@]}"', SCRIPT)
-        self.assertIn("timeout --signal=TERM --kill-after=30s 20m", SCRIPT)
-        self.assertNotIn("--exclude", SCRIPT)
+        self.assertIn("timeout --signal=TERM --kill-after=30s 5h \\\n  restic --no-cache backup", SCRIPT)
+        self.assertIn('for uv_cache in "$volume/cache/uv" "$volume/root/.cache/uv"; do', SCRIPT)
+        self.assertIn('[[ -d "$uv_cache" && ! -L "$uv_cache" ]]', SCRIPT)
+        self.assertIn('uv_cache_excludes+=(--exclude "$uv_cache")', SCRIPT)
+        self.assertIn('"${uv_cache_excludes[@]}" "${volumes[@]}"', SCRIPT)
+        self.assertIn("timeout --signal=TERM --kill-after=30s 20m \\\n  restic --no-cache forget", SCRIPT)
+        self.assertIn("timeout --signal=TERM --kill-after=30s 10m /usr/local/sbin/supabase-db-backup-r2", SCRIPT)
+        self.assertLess(SCRIPT.index("restic --no-cache backup"), SCRIPT.index("FLEET_BACKUP_SUCCESS=YES"))
+        self.assertLess(SCRIPT.index("/usr/local/sbin/supabase-db-backup-r2"), SCRIPT.index("FLEET_BACKUP_SUCCESS=YES"))
+        self.assertLess(SCRIPT.index("restic --no-cache forget"), SCRIPT.index("FLEET_BACKUP_SUCCESS=YES"))
 
     def test_full_collection_denies_required_and_role_symlink_escape(self):
         start = SCRIPT.index("native_path_within_root() {")
@@ -142,6 +150,43 @@ class FleetBackupScope(unittest.TestCase):
         for forbidden in ("restic init", "create bucket", "rclone", "aws s3",
                           "docker system prune", "rm -rf"):
             self.assertNotIn(forbidden, SCRIPT.lower())
+
+    def test_uv_cache_exclusion_matches_active_volume_layout_and_rejects_symlinks(self):
+        start = SCRIPT.index("uv_cache_excludes=()")
+        end = SCRIPT.index("rootless=()", start)
+        collector = SCRIPT[start:end]
+        with tempfile.TemporaryDirectory() as temp:
+            volume = Path(temp) / "_data"
+            active_cache = volume / "cache" / "uv"
+            active_cache.mkdir(parents=True)
+            (volume / "persistent.db").write_text("must remain included")
+            (volume / "root" / ".cache" / "uv").mkdir(parents=True)
+
+            def collect():
+                command = ('volume="$1"; volumes=("$volume"); ' + collector +
+                           'printf "%s\\n" "${uv_cache_excludes[@]}"')
+                return subprocess.run(
+                    ["bash", "-c", command, "bash", str(volume)],
+                    capture_output=True, text=True, check=False,
+                )
+
+            result = collect()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [
+                "--exclude", str(active_cache),
+                "--exclude", str(volume / "root" / ".cache" / "uv"),
+            ])
+            self.assertTrue((volume / "persistent.db").is_file())
+
+            active_cache.rmdir()
+            outside = Path(temp) / "outside-cache"
+            outside.mkdir()
+            (volume / "cache" / "uv").symlink_to(outside, target_is_directory=True)
+            linked = collect()
+            self.assertEqual(linked.returncode, 0, linked.stderr)
+            self.assertEqual(linked.stdout.splitlines(), [
+                "--exclude", str(volume / "root" / ".cache" / "uv"),
+            ])
 
 
 if __name__ == "__main__":
