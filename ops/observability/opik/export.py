@@ -4,6 +4,7 @@ Reads official Multica CLI as workspace-authenticated Unix users.
 Never exports prompt, model response, errors, paths, comments or credentials.
 """
 import argparse,datetime,json,re,subprocess,sys,urllib.error,urllib.parse,urllib.request,uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from value_metrics import price_usage, objective_scores
 from admission_metrics import classify_run, admission_scores
@@ -17,6 +18,9 @@ WORKSPACES={
 SAFE_ID=re.compile(r'^[A-Z][A-Z0-9-]{1,30}-[0-9]{1,8}$')
 SAFE_SESSION=re.compile(r'^(?:local-[0-9a-f]{64}|ses_[A-Za-z0-9_-]{6,100})$')
 FINAL={'completed','failed','cancelled'}
+API_TIMEOUT_SECONDS=12
+FRESH_PROBE_LIMIT=32
+FRESH_PROBE_MAX_WORKERS=4
 
 def rotation_offset(total,limit,slot):
   """Return a bounded rotating start so later batches cannot starve."""
@@ -39,25 +43,34 @@ def timer_batch_indices(total,limit,when):
   start=timer_rotation_offset(total,limit,when)
   return [(start+i)%total for i in range(min(total,limit))] if total else []
 
-def select_fresh_indices(items,limit,when,lookup,probe_limit=32):
+def select_fresh_indices(items,limit,when,lookup,project_id,probe_limit=FRESH_PROBE_LIMIT,max_workers=FRESH_PROBE_MAX_WORKERS):
   """Probe newest completed traces and choose only not-yet-exported runs.
 
   ``items`` must be sorted by completion time descending. At most probe_limit
   trace reads are made; existing trace responses are returned for reuse.
   """
-  if limit<1 or probe_limit<1:raise ValueError('invalid_fresh_probe_window')
-  chosen=[];cached={}
-  for item in items[:probe_limit]:
-    result=lookup(item['id'])
-    if not isinstance(result,tuple) or len(result)!=2:
-      raise RuntimeError('invalid_trace_probe_result')
-    status,old=result
-    if status not in (200,404):raise RuntimeError('fresh_trace_probe_http_'+str(status))
-    cached[item['id']]=result
-    if status==404:
-      chosen.append(item['id'])
-      if len(chosen)==limit:break
-  return chosen,cached
+  if limit<1 or probe_limit<1 or not 1<=max_workers<=4:raise ValueError('invalid_fresh_probe_window')
+  candidates=items[:probe_limit]
+  chosen=[];cached={};existing=[]
+  with ThreadPoolExecutor(max_workers=max_workers) as pool:
+    for offset in range(0,len(candidates),max_workers):
+      batch=candidates[offset:offset+max_workers]
+      try:results=list(pool.map(lambda item:lookup(item['id']),batch))
+      except Exception:raise RuntimeError('fresh_trace_probe_failed')
+      for item,result in zip(batch,results):
+        if not isinstance(result,tuple) or len(result)!=2:
+          raise RuntimeError('invalid_trace_probe_result')
+        status,old=result
+        if status not in (200,404):raise RuntimeError('fresh_trace_probe_http_'+str(status))
+        if status==200:
+          metadata=old.get('metadata') or {}
+          if old.get('project_id')!=project_id or metadata.get('source_run_id')!=item['id']:
+            raise RuntimeError('trace_id_conflict')
+          existing.append(item['id'])
+        cached[item['id']]=result
+        if status==404:chosen.append(item['id'])
+      if len(chosen)>=limit:break
+  return chosen[:limit],cached,existing
 
 def timer_backfill_indices(total,limit,when,probe_window):
   """Select a fair rotating batch strictly outside the freshness probe set."""
@@ -68,6 +81,26 @@ def timer_backfill_indices(total,limit,when,probe_window):
   count=min(limit,remaining)
   offset=timer_rotation_offset(remaining,count,when)
   return [start+(offset+i)%remaining for i in range(count)]
+
+def select_existing_for_enrichment(existing_ids,when):
+  """Rotate one already-exported recent run for opportunistic reconciliation."""
+  if not existing_ids:return None
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  return existing_ids[int(when.timestamp()//300)%len(existing_ids)]
+
+def timer_cycle_indices(items,fresh_ids,existing_ids,limit,when,probe_window):
+  """Prioritize fresh writes, then one recent reconciliation, then backfill."""
+  index_by_id={item['id']:i for i,item in enumerate(items)}
+  selected=[index_by_id[trace_id] for trace_id in fresh_ids]
+  if len(selected)>limit:raise ValueError('fresh_selection_exceeds_limit')
+  remaining=limit-len(selected)
+  if remaining and existing_ids:
+    selected.append(index_by_id[select_existing_for_enrichment(existing_ids,when)])
+    remaining-=1
+  if remaining:
+    selected.extend(timer_backfill_indices(len(items),remaining,when,probe_window))
+  if len(selected)!=len(set(selected)):raise RuntimeError('duplicate_timer_selection')
+  return selected
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
@@ -80,7 +113,7 @@ def api(method,path,body=None):
   data=None if body is None else json.dumps(body,separators=(',',':')).encode()
   req=urllib.request.Request(BASE+path,data=data,method=method,headers={'Content-Type':'application/json','Accept':'application/json'})
   try:
-    with urllib.request.urlopen(req,timeout=12) as r:
+    with urllib.request.urlopen(req,timeout=API_TIMEOUT_SECONDS) as r:
       raw=r.read(400000)
       return r.status,json.loads(raw) if raw else {}
   except urllib.error.HTTPError as e:
@@ -323,14 +356,12 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     # Probe the newest completions first. Reuse those GETs below, and use any
     # unused write capacity for a separate fair historical backfill batch.
     now=datetime.datetime.now(datetime.timezone.utc)
-    fresh_ids,prechecked=select_fresh_indices(
+    fresh_ids,prechecked,existing_ids=select_fresh_indices(
       collected,limit,now,
-      lambda trace_id: api('GET','/traces/'+urllib.parse.quote(trace_id,safe='')))
-    index_by_id={item['id']:i for i,item in enumerate(collected)}
-    batch_indices=[index_by_id[trace_id] for trace_id in fresh_ids]
-    remaining=limit-len(batch_indices)
-    if remaining:
-      batch_indices.extend(timer_backfill_indices(len(collected),remaining,now,min(32,len(collected))))
+      lambda trace_id: api('GET','/traces/'+urllib.parse.quote(trace_id,safe='')),
+      proj)
+    batch_indices=timer_cycle_indices(
+      collected,fresh_ids,existing_ids,limit,now,min(FRESH_PROBE_LIMIT,len(collected)))
   else:
     batch_indices=range(offset,min(len(collected),offset+limit))
   count=0;already=0
