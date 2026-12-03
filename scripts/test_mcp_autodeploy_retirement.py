@@ -70,9 +70,18 @@ def systemctl_mock(args, check=False, capture_output=False, text=False):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _command(self, action="apply", **extra_env):
+    def _command(self, action="apply", inject_stage_race=False, **extra_env):
         script = self.transaction.replace("subprocess.run(", "systemctl_mock(")
         script = script.replace("import hashlib\n", self.mock_prelude + "\nimport hashlib\n")
+        if inject_stage_race:
+            script = script.replace(
+                "    os.link(source, destination, follow_symlinks=False)",
+                "    if destination == STAGE and os.environ.get('MOCK_RACE_STAGE'):\n"
+                "        race_fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n"
+                "        os.write(race_fd, b'concurrent foreign destination')\n"
+                "        os.close(race_fd)\n"
+                "    os.link(source, destination, follow_symlinks=False)",
+            )
         replacements = {
             'Path("/etc/systemd/system/mcp-autodeploy.timer")': f"Path({str(self.unit)!r})",
             'Path("/var/lib/mcp-autodeploy-retirement/backups")': f"Path({str(self.backup_dir)!r})",
@@ -161,6 +170,14 @@ def systemctl_mock(args, check=False, capture_output=False, text=False):
         result = self._command()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(os.readlink(self.unit), str(outside))
+        self.assertFalse(any(call.startswith("mask ") for call in self._calls()))
+
+    def test_concurrent_stage_destination_arrival_is_not_clobbered(self):
+        result = self._command(inject_stage_race=True, MOCK_RACE_STAGE="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.unit.read_bytes(), UNIT_TEXT)
+        self.assertEqual(self.stage.read_bytes(), b"concurrent foreign destination")
+        self.assertEqual(self.backup.read_bytes(), UNIT_TEXT)
         self.assertFalse(any(call.startswith("mask ") for call in self._calls()))
 
     def test_mask_failure_after_creating_symlink_restores_original_and_backup(self):
