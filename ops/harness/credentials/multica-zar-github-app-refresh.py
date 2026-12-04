@@ -388,7 +388,7 @@ def _checked_agent_environment(agent_id):
             agent.get("runtime_id") != AGENT_RUNTIME_ID or
             agent.get("permission_mode") != "private"):
         raise RuntimeError("Agent identity/workspace/runtime mismatch")
-    answer = _native_agent_cli("agent", "env", "get", agent_id)
+    answer = _native_agent_cli("agent", "env", "get", agent_id, "--show-values")
     values = answer.get("custom_env")
     if not isinstance(values, dict) or any(
             not isinstance(k, str) or not isinstance(v, str) or v == "****"
