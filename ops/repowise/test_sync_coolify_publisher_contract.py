@@ -20,10 +20,17 @@ def discover(payloads):
     return subprocess.run([sys.executable, "-c", discovery],
                           input="\n".join(json.dumps(x) for x in payloads), text=True, capture_output=True)
 
+def stopped_guard():
+    script = SOURCE.read_text(encoding="utf-8")
+    marker = 'KNOWN_STOPPED_INSPECT" | python3 -c '
+    payload = script.split(marker, 1)[1].split("\n", 1)[1]
+    return payload.split("\n' || fail", 1)[0]
+
 def fixture():
     def mount(dest, source, rw):
         return {"Destination": dest, "Source": source, "RW": rw}
     return {
+        "State": {"Status": "running", "Running": True},
         "Config": {
             "User": "999:999",
             "Labels": {
@@ -55,6 +62,12 @@ class CoolifyPublisherSyncContractTests(unittest.TestCase):
     def test_positive_expected_isolation(self):
         result = check(fixture())
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_running_discovery_candidate_that_is_no_longer_running_is_denied(self):
+        payload = fixture()
+        payload["State"] = {"Status": "exited", "Running": False}
+        result = check(payload)
+        self.assertIn("publisher_not_running", result.stderr)
 
     def test_negative_writable_product_mount(self):
         payload = fixture()
@@ -103,8 +116,54 @@ class CoolifyPublisherSyncContractTests(unittest.TestCase):
         self.assertIn("publisher-gl8bvfjtw2af8hkox4mguzzr", result.stdout)
         self.assertIn("publisher_identity_changed", check(payload).stderr)
 
+    def test_unknown_nested_product_bind_mount_is_denied(self):
+        payload = fixture()
+        payload["Name"] = "/unknown-container"
+        payload["Config"]["Labels"] = {}
+        payload["Mounts"] = [{"Source": PRODUCT + "/.repowise/foreign", "Destination": "/data", "RW": True}]
+        result = discover([payload])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unknown-container", result.stdout)
+        self.assertIn("publisher_identity_changed", check(payload).stderr)
+
     def test_discovery_no_publisher_fails_closed(self):
-        self.assertNotEqual(discover([{"Name":"/unrelated","Mounts":[],"Config":{"Labels":{}}}]).returncode, 0)
+        result = discover([{"Name":"/unrelated","Mounts":[],"Config":{"Labels":{}}}])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "NO_RUNNING_PUBLISHER")
+
+    def test_exact_known_stopped_publisher_without_live_mount_is_admitted(self):
+        payload = fixture()
+        payload["Name"] = "/publisher-gl8bvfjtw2af8hkox4mguzzr-20261122T155230"
+        payload["State"] = {"Status": "exited", "Running": False}
+        payload["Mounts"] = []
+        result = subprocess.run([sys.executable, "-c", stopped_guard()],
+                                input=json.dumps(payload), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_stopped_publisher_wrong_identity_or_unexpected_state_is_denied(self):
+        payload = fixture()
+        payload["Name"] = "/publisher-gl8bvfjtw2af8hkox4mguzzr-20261122T155230"
+        payload["State"] = {"Status": "exited", "Running": False}
+        payload["Mounts"] = []
+        payload["Config"]["Labels"]["coolify.applicationUuid"] = "wrong"
+        wrong_identity = subprocess.run([sys.executable, "-c", stopped_guard()],
+                                         input=json.dumps(payload), text=True, capture_output=True)
+        self.assertIn("stopped_publisher_identity_changed", wrong_identity.stderr)
+        payload["Config"]["Labels"]["coolify.applicationUuid"] = "gl8bvfjtw2af8hkox4mguzzr"
+        del payload["Config"]["Labels"]["coolify.applicationUuid"]
+        missing_identity = subprocess.run([sys.executable, "-c", stopped_guard()],
+                                          input=json.dumps(payload), text=True, capture_output=True)
+        self.assertIn("stopped_publisher_identity_changed", missing_identity.stderr)
+        payload["Config"]["Labels"]["coolify.applicationUuid"] = "gl8bvfjtw2af8hkox4mguzzr"
+        payload["Name"] = "/unexpected-container"
+        wrong_name = subprocess.run([sys.executable, "-c", stopped_guard()],
+                                    input=json.dumps(payload), text=True, capture_output=True)
+        self.assertIn("stopped_publisher_name_mismatch", wrong_name.stderr)
+        payload["Name"] = "/publisher-gl8bvfjtw2af8hkox4mguzzr-20261122T155230"
+        payload["State"] = {"Status": "running", "Running": True}
+        running = subprocess.run([sys.executable, "-c", stopped_guard()],
+                                 input=json.dumps(payload), text=True, capture_output=True)
+        self.assertIn("stopped_publisher_not_exited", running.stderr)
 
     def test_discovery_two_candidates_fails_closed(self):
         payload = fixture()
@@ -118,6 +177,9 @@ class CoolifyPublisherSyncContractTests(unittest.TestCase):
         self.assertIn('RUNNING_IDS=$(docker ps --quiet) || fail "coolify-docker-list-failed"', s)
         self.assertIn('ALL_RUNNING_INSPECT=$(docker inspect --format "$INSPECT_FORMAT" $RUNNING_IDS) || fail "coolify-docker-inspect-failed"', s)
         self.assertIn('|| fail "coolify-publisher-discovery-failed"', s)
+        self.assertIn('docker inspect --format "$INSPECT_FORMAT" "$KNOWN_STOPPED_PUBLISHER") ||', s)
+        self.assertIn('fail "coolify-known-stopped-publisher-inspect-failed"', s)
+        self.assertIn('state.get("Running") is not True', s)
 
     def test_inspect_projection_never_reads_environment_values(self):
         s = SOURCE.read_text(encoding="utf-8")
@@ -134,7 +196,11 @@ class CoolifyPublisherSyncContractTests(unittest.TestCase):
     def test_order_precedes_swap_and_rollback(self):
         s = SOURCE.read_text(encoding="utf-8")
         self.assertIn("SYNC_COOLIFY_PUBLISHER_INCLUDED", s)
-        self.assertLess(s.index("COOLIFY_PUBLISHERS"), s.index("prepare_live_sources\ncheck_live_worktrees\nstop_consumers"))
+        self.assertIn("SYNC_COOLIFY_PUBLISHER_STOPPED_VERIFIED", s)
+        self.assertLess(s.index("SYNC_COOLIFY_PUBLISHER_INCLUDED"), s.index("prepare_live_sources\ncheck_live_worktrees\nstop_consumers"))
+        stopped_branch = s.split('if [[ $COOLIFY_PUBLISHER == NO_RUNNING_PUBLISHER ]]; then', 1)[1].split('\nelse\n', 1)[0]
+        self.assertNotIn('docker start "$KNOWN_STOPPED_PUBLISHER"', stopped_branch)
+        self.assertNotIn('CONSUMERS+=("$KNOWN_STOPPED_PUBLISHER")', stopped_branch)
         self.assertIn("--require-stopped", s)
 
 if __name__ == "__main__":
