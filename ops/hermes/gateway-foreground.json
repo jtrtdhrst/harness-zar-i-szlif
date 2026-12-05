@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "resource": {
+    "platform": "coolify",
+    "type": "service",
+    "uuid": "fpe7gmkwires5abh6byx2os5",
+    "compose_service": "hermes"
+  },
+  "baseline": {
+    "image": "nousresearch/hermes-agent:v0.22.5",
+    "image_id": "sha256:9c5561579f3ffdf333401797094ac3a743738d6c25d40f4331c7bf77b694238d",
+    "command": [
+      "gateway",
+      "run"
+    ]
+  },
+  "desired": {
+    "command": [
+      "gateway",
+      "run",
+      "--no-supervise"
+    ]
+  },
+  "intent": "Keep the existing gateway process in foreground under Docker PID 1; do not add a controller or replace the container image.",
+  "admission": {
+    "require_independent_source_review": true,
+    "require_formal_github_approval": true,
+    "require_coo_exact_sha_uuid_hold": true,
+    "require_existing_compose_backup": true,
+    "require_no_active_conflicting_deployment": true
+  },
+  "verification": {
+    "source_image_digest_unchanged": true,
+    "service_uuid_unchanged": true,
+    "secret_keys_unchanged": true,
+    "health": "healthy after two consecutive health probes",
+    "native_hermes_gateway_live": true,
+    "existing_profiles_preserved": true,
+    "failed_authorization_still_denied": true
+  },
+  "rollback": {
+    "mode": "native_coolify_service_configuration",
+    "restore_only_command": [
+      "gateway",
+      "run"
+    ],
+    "never_bypass_hold": true
+  }
+}
