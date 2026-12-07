@@ -21,7 +21,6 @@ REPO_NAMES = ("harness-zar-i-szlif", "zar-i-szlif")
 DEST = Path("/etc/multica-git-credential/roles")
 # A dedicated RO directory bind exposes only the AlphaVault grant to Hermes.
 # Mounting a single atomically rotated token file pins an obsolete Docker inode.
-AV_DEST = DEST / "alpha-vault"
 ROLE_PERMISSIONS = {
     "implementer": {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
     "reviewer": {"contents": "read", "pull_requests": "write", "checks": "read", "metadata": "read"},
@@ -235,7 +234,7 @@ def mint(role):
 
 
 def write_token(role, payload):
-    directory = AV_DEST if role == "implementer-av" else DEST
+    directory = DEST / "alpha-vault" if role == "implementer-av" else DEST
     target = directory / f"{role}.json"
     tempname = None
     try:
@@ -510,8 +509,6 @@ def _refresh_core(*, reader_only=False):
     checked_directory(DEST.parent)
     DEST.mkdir(mode=0o700, exist_ok=True)
     checked_directory(DEST)
-    AV_DEST.mkdir(mode=0o700, exist_ok=True)
-    checked_directory(AV_DEST)
     fd = os.open(DEST / ".refresh.lock",
                  os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
     info = os.fstat(fd)
@@ -524,6 +521,9 @@ def _refresh_core(*, reader_only=False):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if reader_only:
             return refresh_bgh_reader()
+        av_dest = DEST / "alpha-vault"
+        av_dest.mkdir(mode=0o700, exist_ok=True)
+        checked_directory(av_dest)
         # The same refresh lock MUST cover mint, remote revoke, all local
         # projections, image-reader projection and every failure cleanup.
         # The independent writer projector obtains this same lock.
