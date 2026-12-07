@@ -19,6 +19,9 @@ INSTALLATION_ID = 173456397
 REPOS = ("jtrtdhrst/harness-zar-i-szlif", "jtrtdhrst/zar-i-szlif")
 REPO_NAMES = ("harness-zar-i-szlif", "zar-i-szlif")
 DEST = Path("/etc/multica-git-credential/roles")
+# A dedicated RO directory bind exposes only the AlphaVault grant to Hermes.
+# Mounting a single atomically rotated token file pins an obsolete Docker inode.
+AV_DEST = DEST / "alpha-vault"
 ROLE_PERMISSIONS = {
     "implementer": {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
     "reviewer": {"contents": "read", "pull_requests": "write", "checks": "read", "metadata": "read"},
@@ -58,6 +61,10 @@ ROLE_PERMISSIONS["implementer-mcp-product"] = {
 }
 ROLE_REPOS["implementer-mcp-product"] = (REPOS[1],)
 ROLE_REPO_NAMES["implementer-mcp-product"] = (REPO_NAMES[1],)
+# Hermes AlphaVault is a standalone project, never a Multica task or shared grant.
+ROLE_PERMISSIONS["implementer-av"] = dict(ROLE_PERMISSIONS["implementer"])
+ROLE_REPOS["implementer-av"] = ("jtrtdhrst/av",)
+ROLE_REPO_NAMES["implementer-av"] = ("av",)
 RUNTIME_GID = 981
 # The writer role is not automatically activated by a source deployment.
 # Until independent release authorization is present, the root-owned systemd
@@ -228,10 +235,11 @@ def mint(role):
 
 
 def write_token(role, payload):
-    target = DEST / f"{role}.json"
+    directory = AV_DEST if role == "implementer-av" else DEST
+    target = directory / f"{role}.json"
     tempname = None
     try:
-        out_fd, tempname = tempfile.mkstemp(prefix=f".{role}-", dir=DEST)
+        out_fd, tempname = tempfile.mkstemp(prefix=f".{role}-", dir=directory)
         os.fchown(out_fd, 0, 0)
         os.fchmod(out_fd, 0o600)
         with os.fdopen(out_fd, "w") as out:
@@ -502,6 +510,8 @@ def _refresh_core(*, reader_only=False):
     checked_directory(DEST.parent)
     DEST.mkdir(mode=0o700, exist_ok=True)
     checked_directory(DEST)
+    AV_DEST.mkdir(mode=0o700, exist_ok=True)
+    checked_directory(AV_DEST)
     fd = os.open(DEST / ".refresh.lock",
                  os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
     info = os.fstat(fd)
