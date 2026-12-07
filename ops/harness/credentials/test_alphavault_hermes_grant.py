@@ -47,7 +47,7 @@ class AlphaVaultGrantIsolation(unittest.TestCase):
             grant_directory.mkdir(mode=0o700)
             with patch.dict(
                 self.module["write_token"].__globals__,
-                {"AV_DEST": grant_directory},
+                {"DEST": Path(temp)},
             ), patch.object(os, "fchown"):
                 self.module["write_token"](role, payload)
                 token_file = grant_directory / "implementer-av.json"
