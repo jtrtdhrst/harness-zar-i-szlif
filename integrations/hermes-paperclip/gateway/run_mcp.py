@@ -25,7 +25,7 @@ _DEFAULT_MCP_URLS = "https://paperclip-mcp.zariszlif.pl/mcp"
 # Paperclip Core issues short-lived heartbeat_run gateway tokens for this exact
 # public origin. The gateway ID is a server-minted opaque hex identifier, never
 # a caller-chosen URL. No wildcard hostname, arbitrary path, query or redirect.
-_PAPERCLIP_CORE_HOST = "paperclip.kompaszbiorek.pl"
+_PAPERCLIP_CORE_HOST = "paperclip.zariszlif.pl"
 _NATIVE_GATEWAY_PATH = re.compile(r"^/mcp/gateways/gw_[0-9a-f]{32}$")
 _NATIVE_CORE_MCP_PATHS = frozenset({"/api/mcp/project-tools", "/mcp/runtime-tools"})
 
