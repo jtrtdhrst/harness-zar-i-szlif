@@ -13,7 +13,7 @@ tool relay, global MCP token or vendor file edit is introduced.
 - Active **reviewer only**: Paperclip agent ID `e3646cdf-8093-4645-a391-0418a0bcdcc4`.
 - Named Hermes Gateway profile `zari-github-pr-reviewer` must use its *own*
   `API_SERVER_KEY`, not CHO/default identity. No credentials in Git.
-- Paperclip-to-Hermes localhost connector `127.0.0.1:18642` must forward to
+- **Trust precondition:** the built-in `hermes_gateway` adapter supports `local`, not\n  a Paperclip sandbox. The existing `low_trust_review` preset rejects execution;\n  an explicit reviewer-only `standard` trust decision is required for this\n  route, while all unrelated agents remain unchanged. This is a material\n  reduction in sandbox isolation and requires independent security approval.\n  If sandbox isolation is non-negotiable, STOP rather than bypass it.\n- Paperclip-to-Hermes localhost connector `127.0.0.1:18642` must forward to
   reviewed Coolify Gateway UUID `2sganhxhhnioiqh4an9g2f4k`, never the separate
   plain `hermes-fpe...` instance.
 - Paperclip `PAPERCLIP_API_URL` must be a reachable, trusted public HTTPS base
