@@ -67,9 +67,9 @@ class RunMcpGrantTests(unittest.TestCase):
     def test_paperclip_native_issuer_run_gateway_and_core_tool_endpoints(self):
         """Only Paperclip's exact host and server-minted gateway IDs are admitted."""
         urls = (
-            "https://paperclip.kompaszbiorek.pl/mcp/gateways/gw_" + "a" * 32,
-            "https://paperclip.kompaszbiorek.pl/api/mcp/project-tools",
-            "https://paperclip.kompaszbiorek.pl/mcp/runtime-tools",
+            "https://paperclip.zariszlif.pl/mcp/gateways/gw_" + "a" * 32,
+            "https://paperclip.zariszlif.pl/api/mcp/project-tools",
+            "https://paperclip.zariszlif.pl/mcp/runtime-tools",
         )
         for url in urls:
             with self.subTest(url=url):
@@ -80,9 +80,10 @@ class RunMcpGrantTests(unittest.TestCase):
                 self.assertEqual(scope, "paperclip-run:cho:run-1")
 
     def test_native_issuer_urls_deny_cross_origin_redirect_and_path_variants(self):
-        base = "https://paperclip.kompaszbiorek.pl"
+        base = "https://paperclip.zariszlif.pl"
         gateway = base + "/mcp/gateways/gw_" + "a" * 32
         rejected = (
+            "https://paperclip.kompaszbiorek.pl/mcp/gateways/gw_" + "a" * 32,
             gateway + "?to=evil", gateway + "#ignore", gateway + "/..",
             base + "/mcp/gateways/gw_" + "z" * 32,
             base + "/mcp/gateways/gw_" + "a" * 31,
@@ -91,10 +92,10 @@ class RunMcpGrantTests(unittest.TestCase):
             base + "/api/mcp/project-tools/../secrets",
             base + "/api/mcp/project-tools/",
             base + "/mcp/gateway", base + "/api/secrets", base + "/mcp",
-            "https://paperclip.kompaszbiorek.pl.evil.example/mcp/gateways/gw_" + "a" * 32,
-            "https://attacker@paperclip.kompaszbiorek.pl/mcp/gateways/gw_" + "a" * 32,
-            "https://paperclip.kompaszbiorek.pl:8443/mcp/gateways/gw_" + "a" * 32,
-            "http://paperclip.kompaszbiorek.pl/mcp/gateways/gw_" + "a" * 32,
+            "https://paperclip.zariszlif.pl.evil.example/mcp/gateways/gw_" + "a" * 32,
+            "https://attacker@paperclip.zariszlif.pl/mcp/gateways/gw_" + "a" * 32,
+            "https://paperclip.zariszlif.pl:8443/mcp/gateways/gw_" + "a" * 32,
+            "http://paperclip.zariszlif.pl/mcp/gateways/gw_" + "a" * 32,
         )
         for url in rejected:
             with self.subTest(url=url), self.assertRaises(InvalidRunGrant):
@@ -106,7 +107,7 @@ class RunMcpGrantTests(unittest.TestCase):
         import os
         from unittest.mock import patch
         native = {**self.grant, "servers": [{
-            "name": "paperclip", "url": "https://paperclip.kompaszbiorek.pl/mcp/gateways/gw_" + "a" * 32,
+            "name": "paperclip", "url": "https://paperclip.zariszlif.pl/mcp/gateways/gw_" + "a" * 32,
             "token": "opaque",
         }]}
         with patch.dict(os.environ, {"HERMES_PAPERCLIP_MCP_URLS": ""}):
