@@ -23,6 +23,14 @@ tool relay, global MCP token or vendor file edit is introduced.
 - The Hermes receiver verifies the profile/run pairing and short-lived grant;
   the Paperclip Tool Gateway re-verifies permission, identity, expiry and
   revocation for each individual MCP tool call.
+- **OPEN SECURITY GATE:** the pinned built-in Hermes Gateway adapter currently
+  invokes `fetch()` without `redirect: 'error'`. The wrapper constrains the
+  initial destination to the trusted loopback bridge, but has NOT proven that a
+  307/308 response from that backend cannot redirect a request containing an
+  ephemeral bearer. The synthetic wire test does not claim redirect protection.
+  Before promotion, independently assess this issue and obtain negative
+  end-to-end redirection evidence or an approved bounded transport mechanism;
+  do NOT relax release HOLD on the basis of initial-URL validation alone.
 - Only `https://paperclip.zariszlif.pl/mcp/gateways/gw_<32 hex>` and the two
   documented first-party MCP paths (plus the existing *exact* legacy `/mcp`)
   can receive a bearer. No redirect, untrusted host, sandbox bypass, broad token,
