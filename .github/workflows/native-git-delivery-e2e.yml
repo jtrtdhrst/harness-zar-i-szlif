@@ -42,6 +42,11 @@ jobs:
           # No GitHub write credential may be persisted in the checkout.
           ! git config --local --get http.https://github.com/.extraheader
           test -f mcp/github-mcp/Dockerfile
+      - name: Enforce isolated RELEASE HOLD acceptance fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s docs/e2e-reviewer-fixtures -p 'test_release_guard.py' -v
       - name: Validate repository-specific source without network access
         shell: bash
         run: |
