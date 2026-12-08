@@ -35,7 +35,10 @@ test('Native gateway built-in execute forwards run grant only in private POST bo
   assert.ok(!body.input.includes(secret));
   assert.ok(!body.instructions.includes(secret));
   assert.ok(!JSON.stringify(r).includes(secret));
-  assert.ok(calls.every(c=>c.init?.redirect!=='follow'));
+  // The installed vendor transport does not force redirect:error. Do NOT infer
+  // redirect safety from an undefined fetch redirect policy; exact loopback
+  // routing is necessary but not a full redirect-negative proof.
+  assert.ok(calls.every(c=>c.url.startsWith('http://127.0.0.1:18642/p/zari-github-pr-reviewer/')));
   console.log('Gateway wire sent private run-grant envelope; Hermes API request shape matches the owned receiver.');
  } finally {globalThis.fetch=old}
 });
