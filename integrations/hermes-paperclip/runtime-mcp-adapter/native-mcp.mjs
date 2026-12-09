@@ -3,16 +3,12 @@
  * No model mediation, no new tool controller, no copying credentials to prompts,
  * no persistence. The Paperclip issuer validates tokens on each MCP tool call.
  */
-const REVIEWER_ID = 'e3646cdf-8093-4645-a391-0418a0bcdcc4';
+import { COMPANY_ID, REVIEWER_ID, HERMES_ORIGIN, deliveryProfile } from './role-map.mjs';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const BOUNDED_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,254}$/;
 const GATEWAY_PATH = /^\/mcp\/gateways\/gw_[0-9a-f]{32}$/;
 const PLATFORM_URL = 'https://paperclip.zariszlif.pl';
-// The only allowed operator-managed loopback adapter route; its upstream is
-// selected by the separately deployed and source-controlled systemd bridge.
-const HERMES_ORIGIN = 'http://127.0.0.1:18642';
 const LEGACY_URL = 'https://paperclip-mcp.zariszlif.pl/mcp';
-const PROFILE = 'zari-github-pr-reviewer';
 const MAX_SERVERS = 16;
 
 function deny(code) {
@@ -33,27 +29,39 @@ function safeName(name) {
   const normalized = name.trim().replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 80);
   return BOUNDED_ID.test(normalized) ? normalized : null;
 }
-function resolveProfile(url) {
+function resolveProfile(url, profile) {
   try {
     const u = new URL(url);
     if (u.origin !== HERMES_ORIGIN || u.username || u.password || u.search || u.hash) return null;
     const found = /^\/p\/([a-z][a-z0-9-]*)(?:\/v1)?\/?$/.exec(u.pathname);
-    return found?.[1] === PROFILE ? PROFILE : null;
+    return found?.[1] === profile ? profile : null;
   } catch { return null; }
 }
 
 export function prepareNativeRun(ctx) {
-  if (ctx?.agent?.id !== REVIEWER_ID) return { ctx, passthrough: true, redactions: [] };
+  const profile = deliveryProfile(ctx?.agent?.id);
+  if (!profile) return { ctx, passthrough: true, redactions: [] };
+  if (ctx.agent.companyId !== COMPANY_ID) return { error: deny('agent_company_mismatch') };
+  if (!resolveProfile(ctx.config?.apiBaseUrl, profile)) return { error: deny('profile_endpoint_invalid') };
+  // Ordinary delivery roles may have an authorized text-only task. Never
+  // invent a grant, and never permit a static envelope to substitute for one.
+  const required = ctx.agent.id === REVIEWER_ID;
+  let servers;
+  try { servers = ctx.runtimeMcp?.getServers?.(); }
+  catch { return { error: deny('mcp_assignment_unavailable') }; }
+  if (!required && (servers == null || (Array.isArray(servers) && servers.length === 0))) {
+    const raw = ctx.config?.payloadTemplate;
+    if (typeof raw === 'string' || (raw && Object.hasOwn(raw, 'paperclip_run_mcp'))) {
+      return { error: deny('static_mcp_envelope_denied') };
+    }
+    return { ctx, passthrough: true, redactions: [] };
+  }
   if (!UUID.test(ctx.runId || '')) return { error: deny('run_id_invalid') };
   const issueId = ctx.context?.taskId || ctx.context?.issueId;
   if (!BOUNDED_ID.test(issueId || '')) return { error: deny('task_scope_missing') };
   if (!BOUNDED_ID.test(ctx.agent.companyId || '') || !BOUNDED_ID.test(ctx.agent.id || '')) {
     return { error: deny('agent_identity_invalid') };
   }
-  if (!resolveProfile(ctx.config?.apiBaseUrl)) return { error: deny('profile_endpoint_invalid') };
-  let servers;
-  try { servers = ctx.runtimeMcp?.getServers?.(); }
-  catch { return { error: deny('mcp_assignment_unavailable') }; }
   if (!Array.isArray(servers) || servers.length === 0 || servers.length > MAX_SERVERS) {
     return { error: deny('mcp_assignment_unavailable') };
   }
@@ -77,7 +85,7 @@ export function prepareNativeRun(ctx) {
   delete payload.paperclip_run_mcp;
   payload.paperclip_run_mcp = {
     version: 1, company_id: ctx.agent.companyId, agent_id: ctx.agent.id,
-    issue_id: issueId, run_id: ctx.runId, profile: PROFILE,
+    issue_id: issueId, run_id: ctx.runId, profile,
     scopes: ['tools:call'], expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
     servers: copy,
   };

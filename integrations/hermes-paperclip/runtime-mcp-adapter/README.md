@@ -10,9 +10,13 @@ tool relay, global MCP token or vendor file edit is introduced.
 ## Version and security contract
 
 - Exact base adapter `@paperclipai/hermes-paperclip-adapter@2026.1207.0`.
-- Active **reviewer only**: Paperclip agent ID `e3646cdf-8093-4645-a391-0418a0bcdcc4`.
-- Named Hermes Gateway profile `zari-github-pr-reviewer` must use its *own*
-  `API_SERVER_KEY`, not CHO/default identity. No credentials in Git.
+- The explicit `role-map.mjs` allowlist binds eight existing delivery agents to
+  their exact company and named Hermes profiles. Each profile must use its own
+  `API_SERVER_KEY`. Only Paperclip-issued `runtimeMcp` assignments are forwarded;
+  no new tool permissions are granted by the map. A reviewer run requires a
+  nonempty native assignment. Ordinary text-only tasks may run without one,
+  but static caller-supplied MCP envelopes are rejected. Unmapped agents remain
+  on the built-in adapter. No credentials in Git.
 - **Trust precondition (release HOLD):** Paperclip `low_trust_review` requires a
   real `sandbox` environment driver and an isolated execution workspace. The
   current Coolify-hosted Hermes Gateway is outside that Paperclip sandbox, so
@@ -34,11 +38,13 @@ tool relay, global MCP token or vendor file edit is introduced.
   built-in Hermes Gateway adapter uses implicit redirect-following fetch, which
   a negative HTTP 307 fixture proved can forward a synthetic run token off the
   original trusted loopback endpoint. The owned plugin now uses an
-  `AsyncLocalStorage`-scoped fetch guard **only for reviewer runs**, enforcing
+  `AsyncLocalStorage`-scoped fetch guard **for the eight mapped delivery roles**, enforcing
   an exact trusted endpoint and `redirect: error` for create/SSE/poll/stop.
   Real localhost HTTP 302/307/308 negative tests assert zero requests reached
-  a separate collector; normal native wire tests still pass. This does **not**
+  a separate collector for concurrent reviewer and Engineer runs; cross-profile
+  fetches are denied and normal native wire tests still pass. This does **not**
   independently approve a production rollout, solve the sandbox incompatibility,
+  or provide OS/filesystem isolation between shared-profile runtimes,
   or protect against an external actor replacing the process-wide fetch during
   an in-flight call. Reject if a previously installed fetch wrapper was changed.
   The plugin must remain subject to independent review and a verified sandbox
@@ -55,7 +61,9 @@ tool relay, global MCP token or vendor file edit is introduced.
 2. Confirm Hermes Coolify image digest/SHA and named reviewer profile/key.
 3. Install/reload the *reviewed* Paperclip external adapter through the native
    Adapter Manager, scoped to the existing `hermes_gateway` type with built-in
-   fallback; configure the named endpoint and issue-bound reviewer permissions.
+   fallback; configure each named endpoint and separately verify least-privilege
+   native tool assignments. This transport does not mint Paperclip task API keys,
+   create project GitHub grants, or supply a sandbox provider.
 4. Install the *reviewed* `roles/paperclip-hermes-connect.sh` into the existing
    `paperclip-hermes-bridge.service` target and verify actual upstream/image.
 5. Send an authorized test PR through GitHub App -> Paperclip -> Hermes Gateway

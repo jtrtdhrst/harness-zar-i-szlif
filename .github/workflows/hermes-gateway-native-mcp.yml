@@ -44,4 +44,6 @@ jobs:
         working-directory: integrations/hermes-paperclip/runtime-mcp-adapter
         run: npm test
       - name: Verify native Hermes receiver grant validation
-        run: python3 -m unittest discover -s integrations/hermes-paperclip/gateway/tests -p 'test_run_mcp.py' -v
+        run: |
+          python3 -m unittest discover -s integrations/hermes-paperclip/gateway/tests -p 'test_run_mcp.py' -v
+          PYTHONPATH=integrations/hermes-paperclip/gateway python3 -m unittest discover -s integrations/hermes-paperclip/gateway/tests -p 'test_run_mcp_projection.py' -v

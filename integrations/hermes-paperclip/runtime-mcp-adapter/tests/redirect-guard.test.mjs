@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createServerAdapter } from '../index.mjs';
-import { guardedReviewerExecute } from '../fetch-guard.mjs';
+import { guardedDeliveryExecute } from '../fetch-guard.mjs';
 
 const run = '00000000-0000-4000-8000-000000000001';
 const syntheticToken = 'synthetic-only-run-token-not-secret-1234567';
@@ -38,22 +38,33 @@ test('Native fetch prevents cross-origin HTTP 302/307/308 token forwarding and d
     return fetchBefore(original.replace('http://127.0.0.1:18642', `http://127.0.0.1:${originalHop.address().port}`), init);
   };
   try {
+    const engineer = ctx();
+    engineer.agent.id = 'f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
+    engineer.config.apiBaseUrl = 'http://127.0.0.1:18642/p/zari-engineer';
+    engineer.runId = '00000000-0000-4000-8000-000000000002';
     for (status of [302, 307, 308]) {
-      const output = await createServerAdapter().execute(ctx());
-      assert.notEqual(output.exitCode, 0, `unexpected success on redirect ${status}`);
+      const outputs = await Promise.all([ctx(), engineer].map(c => createServerAdapter().execute(c)));
+      for (const output of outputs) {
+        assert.notEqual(output.exitCode, 0, `unexpected success on redirect ${status}`);
+        assert.equal(JSON.stringify(output).includes(syntheticToken), false, 'token in returned output');
+      }
       assert.equal(received.length, 0, `followed HTTP ${status} Location`);
-      assert.equal(JSON.stringify(output).includes(syntheticToken), false, 'token in returned output');
     }
-    assert.throws(() => guardedReviewerExecute(ctx(), () => globalThis.fetch('http://127.0.0.1:7777/foreign', { method: 'POST', body: syntheticToken })), /target denied/);
+    await Promise.all([ctx(), engineer].map(c => guardedDeliveryExecute(c, async () => {
+      await Promise.resolve();
+      const otherProfile = c === engineer ? 'zari-github-pr-reviewer' : 'zari-engineer';
+      assert.throws(() => globalThis.fetch(`http://127.0.0.1:18642/p/${otherProfile}/v1/runs`), /target denied/);
+    })));
+    assert.throws(() => guardedDeliveryExecute(ctx(), () => globalThis.fetch('http://127.0.0.1:7777/foreign', { method: 'POST', body: syntheticToken })), /target denied/);
     assert.equal(received.length, 0);
     // If any other plugin overwrites the singleton fetch wrapper, protected
-    // reviewer runs must fail closed instead of silently running unguarded.
+    // delivery runs must fail closed instead of silently running unguarded.
     const installed = globalThis.fetch;
     globalThis.fetch = fetchBefore;
     const denied = await createServerAdapter().execute(ctx());
     assert.equal(denied.errorCode, 'fetch_guard_unavailable');
     globalThis.fetch = installed;
-    const passthrough = await guardedReviewerExecute({ agent: { id: 'unrelated-agent' } }, () => Promise.resolve('unrelated-ok'));
+    const passthrough = await guardedDeliveryExecute({ agent: { id: 'unrelated-agent' } }, () => Promise.resolve('unrelated-ok'));
     assert.equal(passthrough, 'unrelated-ok');
   } finally {
     globalThis.fetch = fetchBefore;
