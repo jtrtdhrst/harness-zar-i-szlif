@@ -65,13 +65,13 @@ test('Prepares exact one-hop receiver payload and strips bearer from logs/result
 test('Core /mcp gateway supports exact endpoints only',()=>{
  for(const endpoint of [url,'https://paperclip.zariszlif.pl/api/mcp/project-tools','https://paperclip.zariszlif.pl/mcp/runtime-tools','https://paperclip-mcp.zariszlif.pl/mcp']){
   const c=ctx();c.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
-  c.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';
+  c.config.apiBaseUrl='http://127.0.0.1:18642/p/engineer';
   c.runtimeMcp={getServers:()=>[{name:'Paperclip',url:endpoint,token:secret}]};
   assert.equal(prepareNativeRun(c).error,undefined,endpoint);
  }
  for(const endpoint of ['http://paperclip.zariszlif.pl/mcp/gateways/gw_'+'a'.repeat(32),'https://paperclip.zariszlif.pl.evil.com/mcp/gateways/gw_'+'a'.repeat(32),'https://paperclip.zariszlif.pl:8443/mcp/gateways/gw_'+'a'.repeat(32)]){
   const c=ctx();c.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
-  c.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';
+  c.config.apiBaseUrl='http://127.0.0.1:18642/p/engineer';
   c.runtimeMcp={getServers:()=>[{name:'Paperclip',url:endpoint,token:secret}]};
   assert.equal(prepareNativeRun(c).error.errorCode,'mcp_assignment_invalid');
  }
@@ -85,13 +85,13 @@ test('Provider/transport failure fails closed without bearer leaks',async()=>{
 
 test('All eight delivery agents map only to their own named Hermes profile',()=>{
  const pairs=[
-  ['f0ca0d73-8503-44c6-9ca3-5a568c6a620d','zari-engineer'],
-  ['a4441248-5acc-4c49-87ef-a2a65b875351','zari-harness-engineer'],
-  ['d1bfaecc-430b-4971-a88a-74497df70617','zari-cto'],
-  ['7a169068-165a-4bef-a54f-a21ce586d652','zari-cho'],
-  ['cc206bfe-fdc6-4d44-829a-6f9ab509a3b0','zari-coo'],
-  ['88cdeddf-9106-4692-afc1-ecf0df3f1a2f','zari-mcp-engineer'],
-  ['c95016db-207d-4d6f-b907-1f125317b959','zari-ui-qa'],
+  ['f0ca0d73-8503-44c6-9ca3-5a568c6a620d','engineer'],
+  ['a4441248-5acc-4c49-87ef-a2a65b875351','harness-engineer'],
+  ['d1bfaecc-430b-4971-a88a-74497df70617','cto'],
+  ['7a169068-165a-4bef-a54f-a21ce586d652','cho'],
+  ['cc206bfe-fdc6-4d44-829a-6f9ab509a3b0','coo'],
+  ['88cdeddf-9106-4692-afc1-ecf0df3f1a2f','mcp-engineer'],
+  ['c95016db-207d-4d6f-b907-1f125317b959','ui-qa'],
   [reviewer,'zari-github-pr-reviewer'],
  ];
  for (const [id,profile] of pairs){
@@ -102,13 +102,13 @@ test('All eight delivery agents map only to their own named Hermes profile',()=>
   assert.equal(prepared.ctx.config.payloadTemplate.paperclip_run_mcp.servers.length,1);
   c.agent.companyId='foreign-company';assert.equal(prepareNativeRun(c).error.errorCode,'agent_company_mismatch');
   c.agent.companyId='901fdd99-c51e-4542-826d-27b222dd30f0';
-  c.config.apiBaseUrl=`http://127.0.0.1:18642/p/${profile==='zari-engineer'?'zari-cto':'zari-engineer'}`;
+  c.config.apiBaseUrl=`http://127.0.0.1:18642/p/${profile==='engineer'?'cto':'engineer'}`;
   assert.equal(prepareNativeRun(c).error.errorCode,'profile_endpoint_invalid');
  }
 });
 test('Ordinary text-only tasks receive no fabricated grant; forged static envelopes are denied',()=>{
  const c=ctx();c.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
- c.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';c.runtimeMcp=undefined;
+ c.config.apiBaseUrl='http://127.0.0.1:18642/p/engineer';c.runtimeMcp=undefined;
  assert.equal(prepareNativeRun(c).error.errorCode,'static_mcp_envelope_denied');
  c.config.payloadTemplate=JSON.stringify({paperclip_run_mcp:{token:'forged'}});
  assert.equal(prepareNativeRun(c).error.errorCode,'static_mcp_envelope_denied');
@@ -131,7 +131,7 @@ test('Native connection controls reach task-bound development runs, not low-trus
  assert.ok(!JSON.stringify(reviewed.ctx.config.payloadTemplate).includes(control.token));
  r.runtimeMcp={getServers:()=>[assigned,{...control,url:'https://paperclip.zariszlif.pl/api/mcp/project-tools'}]};
  assert.equal(prepareNativeRun(r).error.errorCode,'review_project_control_denied');
- const e=ctx();e.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';e.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';e.runtimeMcp={getServers:()=>[control]};
+ const e=ctx();e.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';e.config.apiBaseUrl='http://127.0.0.1:18642/p/engineer';e.runtimeMcp={getServers:()=>[control]};
  const dev=prepareNativeRun(e);assert.equal(dev.error,undefined);assert.equal(dev.ctx.config.payloadTemplate.paperclip_run_mcp.servers[0].token,control.token);
  e.context={};delete e.config.payloadTemplate;assert.equal(prepareNativeRun(e).passthrough,true);
  e.runtimeMcp={getServers:()=>[assigned]};assert.equal(prepareNativeRun(e).error.errorCode,'task_scope_missing');

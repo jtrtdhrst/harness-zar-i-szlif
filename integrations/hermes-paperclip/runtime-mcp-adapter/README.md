@@ -1,3 +1,16 @@
+## Verified profile routing
+
+The current Coolify Hermes multiplexer serves `engineer`, `harness-engineer`,
+`cto`, `cho`, `coo`, `mcp-engineer`, `ui-qa`, and `zari-github-pr-reviewer`.
+Requests to the seven former `zari-*` development routes returned HTTP 404,
+while their canonical routes returned HTTP 200. Native Paperclip adapter tests
+using the existing secret references and an isolated staging bridge passed for
+all eight canonical routes (8/8). This changes the owned adapter's identity
+allowlist only; the production Paperclip `apiBaseUrl` values and bridge must be
+migrated atomically via an authorized deployment before any actual run can use
+this mapping. Do not copy or rotate credentials, expose the Gateway publicly,
+or enable reviewer `low_trust_review` without a genuine sandbox driver.
+
 # Native Paperclip MCP handoff to Hermes Gateway
 
 This *owned transport-only* Paperclip adapter override uses Paperclip's supported

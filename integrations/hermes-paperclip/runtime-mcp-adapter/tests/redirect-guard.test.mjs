@@ -40,7 +40,7 @@ test('Native fetch prevents cross-origin HTTP 302/307/308 token forwarding and d
   try {
     const engineer = ctx();
     engineer.agent.id = 'f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
-    engineer.config.apiBaseUrl = 'http://127.0.0.1:18642/p/zari-engineer';
+    engineer.config.apiBaseUrl = 'http://127.0.0.1:18642/p/engineer';
     engineer.runId = '00000000-0000-4000-8000-000000000002';
     for (status of [302, 307, 308]) {
       const outputs = await Promise.all([ctx(), engineer].map(c => createServerAdapter().execute(c)));
@@ -52,7 +52,7 @@ test('Native fetch prevents cross-origin HTTP 302/307/308 token forwarding and d
     }
     await Promise.all([ctx(), engineer].map(c => guardedDeliveryExecute(c, async () => {
       await Promise.resolve();
-      const otherProfile = c === engineer ? 'zari-github-pr-reviewer' : 'zari-engineer';
+      const otherProfile = c === engineer ? 'zari-github-pr-reviewer' : 'engineer';
       assert.throws(() => globalThis.fetch(`http://127.0.0.1:18642/p/${otherProfile}/v1/runs`), /target denied/);
     })));
     assert.throws(() => guardedDeliveryExecute(ctx(), () => globalThis.fetch('http://127.0.0.1:7777/foreign', { method: 'POST', body: syntheticToken })), /target denied/);

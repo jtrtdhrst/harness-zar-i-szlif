@@ -18,18 +18,18 @@ test('Concurrent native gateway runs forward distinct grants only to their own p
  engineer.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
  engineer.agent.name='Engineer';
  engineer.runId='00000000-0000-4000-8000-000000000002';
- engineer.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';
+ engineer.config.apiBaseUrl='http://127.0.0.1:18642/p/engineer';
  const engineerToken='synthetic-engineer-token-123456789012345';
  engineer.runtimeMcp={getServers:()=>[{name:'Assigned tools',url:'https://paperclip.zariszlif.pl/mcp/gateways/gw_'+'b'.repeat(32),token:engineerToken}]};
  globalThis.fetch=async (input,init)=>{
   const url=String(input);calls.push({url,init});
-  const runId=url.includes('/p/zari-engineer/')?'hermes-engineer-2':'hermes-reviewer-1';
+  const runId=url.includes('/p/engineer/')?'hermes-engineer-2':'hermes-reviewer-1';
   if(url.endsWith('/v1/runs'))return new Response(JSON.stringify({run_id:runId,status:'started'}),{status:200,headers:{'content-type':'application/json'}});
   if(url.endsWith('/events'))return new Response('event: run.completed\ndata: '+JSON.stringify({run_id:runId,status:'completed',output:'done'})+'\n\n',{status:200,headers:{'content-type':'text/event-stream'}});
   return new Response(JSON.stringify({run_id:runId,status:'completed',output:'done'}),{status:200,headers:{'content-type':'application/json'}});
  };
  try {
-  const cases=[[ctx(),'zari-github-pr-reviewer',secret,engineerToken],[engineer,'zari-engineer',engineerToken,secret]];
+  const cases=[[ctx(),'zari-github-pr-reviewer',secret,engineerToken],[engineer,'engineer',engineerToken,secret]];
   const adapter=createServerAdapter();
   assert.equal(adapter.runtimeToolDelivery,'native_mcp');
   assert.equal(adapter.supportsLocalAgentJwt,false);
