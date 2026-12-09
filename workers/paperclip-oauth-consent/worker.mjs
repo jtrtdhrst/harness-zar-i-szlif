@@ -45,4 +45,4 @@ export async function handle(request, env, upstream = fetch) {
     "X-Paperclip-OAuth-Consent":"explicit-opt-in"
   }});
 }
-export default { fetch: handle };
+export default { fetch(request, env) { return handle(request, env); } };
