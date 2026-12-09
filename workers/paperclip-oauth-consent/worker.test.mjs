@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {handle} from "./worker.mjs";
+import worker, {handle} from "./worker.mjs";
 const origin="https://paperclip.zariszlif.pl";
 const client="https://example.invalid/synthetic-chatgpt-client";
 const env={OAUTH_CLIENT_ID_SHA256:createHash("sha256").update(client).digest("hex")};
@@ -44,4 +44,11 @@ test("preview does not contact the real OAuth server",async()=>{
 });
 test("missing client binding fails closed for augmentation",async()=>{
  assert.equal((await handle(request(),{},upstream)).status,202);
+});
+
+test("deployed Worker entrypoint renders consent without contacting upstream", async () => {
+ const result = await worker.fetch(request(), env);
+ assert.equal(result.status, 200);
+ assert.equal(result.headers.get("X-Paperclip-OAuth-Consent"), "explicit-opt-in");
+ assert.match(await result.text(), /offline_access/);
 });
