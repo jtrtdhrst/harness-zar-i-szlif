@@ -19,6 +19,8 @@ SPEC.loader.exec_module(module)
 
 def good_record(role: str) -> dict:
     name = module.REPOWISE_SCOPES[role]
+    if name is None:
+        return {"mcp_servers": {}}
     return {
         "mcp_servers": {
             name: {
@@ -37,8 +39,58 @@ class RepoWiseGatewayScopeTests(unittest.TestCase):
         self.assertEqual(set(manifest), set(module.REPOWISE_SCOPES))
         for role, tools in manifest.items():
             aliases = {tool for tool in tools if tool.startswith("repowise")}
-            self.assertEqual(aliases, {module.REPOWISE_SCOPES[role]})
+            expected = module.REPOWISE_SCOPES[role]
+            self.assertEqual(aliases, {expected} if expected else set())
             module.verify_repo_scope(role, good_record(role))
+
+    def test_native_multica_active_role_read_grants(self):
+        # Active Multica agent.mcp.list readback, 2026-12-09.
+        # Disabled grants must not become Hermes API tools on replay.
+        expected = {
+            "cho": "repowise_harness",
+            "cmo": None,
+            "coo": "repowise_product",
+            "cto": "repowise_product",
+            "designer": "repowise_product",
+            "email-creative": None,
+            "engineer": "repowise_product",
+            "harness-engineer": "repowise_harness",
+            "lifecycle-ops": None,
+            "mascot-designer": None,
+            "mcp-engineer": "repowise_product",
+            "ui-qa": "repowise_product",
+        }
+        for role, alias in expected.items():
+            with self.subTest(role=role):
+                self.assertEqual(module.REPOWISE_SCOPES[role], alias)
+        self.assertEqual(set(module.REPOWISE_SCOPES) - set(expected), {"ceo", "cpo"})
+
+    def test_ungranted_roles_reject_enabled_or_implicit_repo_mcp(self):
+        for role in ("cmo", "email-creative", "lifecycle-ops", "mascot-designer"):
+            module.verify_repo_scope(role, good_record(role))
+            record = {"mcp_servers": {
+                "repowise_product": {
+                    "enabled": False, "url": module.REPOWISE_ENDPOINTS["repowise_product"]
+                }
+            }}
+            module.verify_repo_scope(role, record)
+            for value in (True, None, "true", 1):
+                with self.subTest(role=role, value=str(value)):
+                    record["mcp_servers"]["repowise_product"]["enabled"] = value
+                    with self.assertRaisesRegex(RuntimeError, "RepoWise"):
+                        module.verify_repo_scope(role, record)
+            record["mcp_servers"]["repowise_product"].pop("enabled")
+            with self.assertRaisesRegex(RuntimeError, "RepoWise"):
+                module.verify_repo_scope(role, record)
+
+    def test_ungranted_role_manifest_rejects_added_repo_tool(self):
+        source = json.loads((ROLES / "gateway-api-toolsets.json").read_text())
+        source["profiles"]["cmo"].append("repowise_product")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "manifest.json"
+            path.write_text(json.dumps(source))
+            with self.assertRaisesRegex(RuntimeError, "RepoWise"):
+                module.check_manifest(path)
 
     def test_manifest_rejects_broader_workspace_tool_for_restricted_role(self):
         source = json.loads((ROLES / "gateway-api-toolsets.json").read_text())
