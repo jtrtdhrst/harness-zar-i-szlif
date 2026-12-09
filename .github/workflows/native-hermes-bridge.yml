@@ -1,0 +1,25 @@
+name: Native Hermes Gateway Bridge
+
+on:
+  pull_request:
+    paths:
+      - 'integrations/hermes-paperclip/roles/paperclip-hermes-connect.sh'
+      - 'integrations/hermes-paperclip/roles/test-native-gateway-bridge.sh'
+      - 'integrations/hermes-paperclip/roles/NATIVE_GATEWAY_BRIDGE.md'
+      - '.github/workflows/native-hermes-bridge.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'integrations/hermes-paperclip/roles/paperclip-hermes-connect.sh'
+      - 'integrations/hermes-paperclip/roles/test-native-gateway-bridge.sh'
+      - '.github/workflows/native-hermes-bridge.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh integrations/hermes-paperclip/roles/test-native-gateway-bridge.sh
