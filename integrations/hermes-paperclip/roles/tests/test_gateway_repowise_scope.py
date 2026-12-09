@@ -87,6 +87,20 @@ class RepoWiseGatewayScopeTests(unittest.TestCase):
         }
         module.verify_repo_scope("ui-qa", record)
 
+    def test_selected_repo_connection_requires_enabled_true(self):
+        for role in ("ui-qa", "harness-engineer"):
+            for state in ("missing", "null", "false", "zero", "string"):
+                with self.subTest(role=role, state=state):
+                    record = good_record(role)
+                    cfg = record["mcp_servers"][module.REPOWISE_SCOPES[role]]
+                    if state == "missing":
+                        cfg.pop("enabled")
+                    else:
+                        cfg["enabled"] = {"null": None, "false": False,
+                                          "zero": 0, "string": "true"}[state]
+                    with self.assertRaisesRegex(RuntimeError, "RepoWise"):
+                        module.verify_repo_scope(role, record)
+
     def test_missing_or_plaintext_auth_header_is_rejected(self):
         for authorization in [None, "Bearer plaintext", ""]:
             with self.subTest(authorization=bool(authorization)):
