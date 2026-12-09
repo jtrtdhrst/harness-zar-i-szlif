@@ -61,7 +61,7 @@ def verify_repo_scope(profile: str, record: dict) -> None:
     if not isinstance(servers, dict):
         raise RuntimeError("Missing MCP servers for " + profile)
     selected = servers.get(expected)
-    if (not isinstance(selected, dict) or selected.get("enabled") is False
+    if (not isinstance(selected, dict) or selected.get("enabled") is not True
             or selected.get("url") != REPOWISE_ENDPOINTS[expected]
             or (selected.get("headers") or {}).get("Authorization")
             != "Bearer ${MCP_REPOWISE_API_KEY}"):
