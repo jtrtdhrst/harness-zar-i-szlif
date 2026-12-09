@@ -26,8 +26,50 @@ DENIED = frozenset(
 )
 SAFE = frozenset(
     ("clarify", "image_gen", "memory", "skills", "todo", "tts",
-     "vision", "web", "wiki_fs")
+     "vision", "web", "wiki_fs", "repowise", "repowise_product",
+     "repowise_harness")
 )
+
+
+REPOWISE_SCOPES = {
+    "ceo": "repowise",
+    "cho": "repowise",
+    "cmo": "repowise_product",
+    "coo": "repowise",
+    "cpo": "repowise_product",
+    "cto": "repowise",
+    "designer": "repowise_product",
+    "email-creative": "repowise_product",
+    "engineer": "repowise_product",
+    "harness-engineer": "repowise_harness",
+    "lifecycle-ops": "repowise_product",
+    "mascot-designer": "repowise_product",
+    "mcp-engineer": "repowise_harness",
+    "ui-qa": "repowise_product",
+}
+REPOWISE_ENDPOINTS = {
+    "repowise": "http://repowise-mcp:7338/mcp",
+    "repowise_product": "http://repowise-product-mcp:7338/mcp",
+    "repowise_harness": "http://repowise-harness-mcp:7338/mcp",
+}
+
+
+def verify_repo_scope(profile: str, record: dict) -> None:
+    """Fail closed if a role can load a broader or foreign RepoWise MCP server."""
+    expected = REPOWISE_SCOPES[profile]
+    servers = record.get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise RuntimeError("Missing MCP servers for " + profile)
+    selected = servers.get(expected)
+    if (not isinstance(selected, dict) or selected.get("enabled") is False
+            or selected.get("url") != REPOWISE_ENDPOINTS[expected]
+            or (selected.get("headers") or {}).get("Authorization")
+            != "Bearer ${MCP_REPOWISE_API_KEY}"):
+        raise RuntimeError("RepoWise server identity/credential mismatch for " + profile)
+    for name, cfg in servers.items():
+        if name.startswith("repowise") and name != expected:
+            if not isinstance(cfg, dict) or cfg.get("enabled") is not False:
+                raise RuntimeError("Foreign RepoWise MCP enabled for " + profile)
 
 
 def check_manifest(path: Path) -> dict[str, list[str]]:
@@ -42,6 +84,8 @@ def check_manifest(path: Path) -> dict[str, list[str]]:
                 or not {"memory", "skills", "wiki_fs"} <= set(items)
                 or not set(items) <= SAFE or set(items) & DENIED):
             raise RuntimeError("Invalid API toolset for " + profile)
+        if {name for name in items if name.startswith("repowise")} != {REPOWISE_SCOPES.get(profile)}:
+            raise RuntimeError("Incorrect RepoWise role toolset for " + profile)
     return roles
 
 
@@ -70,6 +114,7 @@ def main() -> None:
         wiki = record.get("mcp_servers", {}).get("wiki_fs", {})
         if wiki.get("args", [])[-2:] != ["--profile", role]:
             raise RuntimeError("Scoped Wiki not configured: " + role)
+        verify_repo_scope(role, record)
         if set(record.get("platform_toolsets", {}).get("api_server", [])) & DENIED:
             raise RuntimeError("Current API toolset still unsafe: " + role)
         nextrecord = dict(record)
@@ -108,6 +153,7 @@ def main() -> None:
         "mode": "APPLY" if args.apply else "DRY_RUN",
         "verified_banks": 14,
         "verified_scoped_wiki": 14,
+        "verified_repo_scopes": 14,
         "profiles": [{
             "profile": role, "before": before, "after": after,
             "changed": before != after,
