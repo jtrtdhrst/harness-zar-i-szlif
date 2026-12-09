@@ -34,7 +34,9 @@ jobs:
           cache: npm
           cache-dependency-path: integrations/hermes-paperclip/runtime-mcp-adapter/package-lock.json
       - name: Validate source-controlled Coolify bridge
-        run: sh -n integrations/hermes-paperclip/roles/paperclip-hermes-connect.sh
+        run: |
+          test -x integrations/hermes-paperclip/roles/paperclip-hermes-connect.sh
+          sh -n integrations/hermes-paperclip/roles/paperclip-hermes-connect.sh
       - name: Install only version-pinned runtime adapter dependency
         working-directory: integrations/hermes-paperclip/runtime-mcp-adapter
         run: npm ci --ignore-scripts --no-audit --no-fund
