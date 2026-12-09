@@ -58,16 +58,28 @@ REPOWISE_ENDPOINTS = {
 
 
 def verify_repo_scope(profile: str, record: dict) -> None:
-    """Fail closed if a role can load a broader or foreign RepoWise MCP server."""
+    """Fail closed on any unauthorized MCP identity, not only RepoWise aliases."""
     expected = REPOWISE_SCOPES[profile]
     servers = record.get("mcp_servers", {})
     if not isinstance(servers, dict):
         raise RuntimeError("Missing MCP servers for " + profile)
+
+    # A name such as 'research' must not evade the role's RepoWise policy.
+    # Wiki is the one other approved server, with exact scoped stdio identity.
+    wiki = servers.get("wiki_fs")
+    if (not isinstance(wiki, dict) or wiki.get("enabled") is not True
+            or wiki.get("command") != "/opt/hermes/.venv/bin/python"
+            or wiki.get("args") != [
+                "/opt/data/mcp/wiki_scoped.py", "--profile", profile]
+            or "url" in wiki):
+        raise RuntimeError("Invalid scoped Wiki MCP identity for " + profile)
+    allowed_names = {"wiki_fs"} | ({expected} if expected else set())
+    for name, cfg in servers.items():
+        if name not in allowed_names:
+            if not isinstance(cfg, dict) or cfg.get("enabled") is not False:
+                raise RuntimeError("Foreign RepoWise/MCP enabled for " + profile)
+
     if expected is None:
-        for name, cfg in servers.items():
-            if name.startswith("repowise"):
-                if not isinstance(cfg, dict) or cfg.get("enabled") is not False:
-                    raise RuntimeError("RepoWise not authorized for " + profile)
         return
     selected = servers.get(expected)
     if (not isinstance(selected, dict) or selected.get("enabled") is not True
@@ -75,10 +87,6 @@ def verify_repo_scope(profile: str, record: dict) -> None:
             or (selected.get("headers") or {}).get("Authorization")
             != "Bearer ${MCP_REPOWISE_API_KEY}"):
         raise RuntimeError("RepoWise server identity/credential mismatch for " + profile)
-    for name, cfg in servers.items():
-        if name.startswith("repowise") and name != expected:
-            if not isinstance(cfg, dict) or cfg.get("enabled") is not False:
-                raise RuntimeError("Foreign RepoWise MCP enabled for " + profile)
 
 
 def check_manifest(path: Path) -> dict[str, list[str]]:
