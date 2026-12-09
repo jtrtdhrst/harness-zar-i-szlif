@@ -8,7 +8,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise"
     ],
     "cho": [
       "clarify",
@@ -16,7 +17,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise"
     ],
     "cmo": [
       "clarify",
@@ -26,7 +28,8 @@
       "todo",
       "vision",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "coo": [
       "clarify",
@@ -34,7 +37,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise"
     ],
     "cpo": [
       "clarify",
@@ -43,7 +47,8 @@
       "skills",
       "todo",
       "vision",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "cto": [
       "clarify",
@@ -51,7 +56,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise"
     ],
     "designer": [
       "clarify",
@@ -60,7 +66,8 @@
       "skills",
       "todo",
       "vision",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "email-creative": [
       "clarify",
@@ -68,7 +75,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "engineer": [
       "clarify",
@@ -76,7 +84,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "harness-engineer": [
       "clarify",
@@ -84,7 +93,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_harness"
     ],
     "lifecycle-ops": [
       "clarify",
@@ -92,7 +102,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "mascot-designer": [
       "clarify",
@@ -101,7 +112,8 @@
       "skills",
       "todo",
       "vision",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "mcp-engineer": [
       "clarify",
@@ -109,7 +121,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_harness"
     ],
     "ui-qa": [
       "clarify",
@@ -117,7 +130,8 @@
       "skills",
       "todo",
       "vision",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ]
   }
 }
