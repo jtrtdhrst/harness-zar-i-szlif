@@ -23,14 +23,19 @@ tool relay, global MCP token or vendor file edit is introduced.
 - The Hermes receiver verifies the profile/run pairing and short-lived grant;
   the Paperclip Tool Gateway re-verifies permission, identity, expiry and
   revocation for each individual MCP tool call.
-- **OPEN SECURITY GATE:** the pinned built-in Hermes Gateway adapter currently
-  invokes `fetch()` without `redirect: 'error'`. The wrapper constrains the
-  initial destination to the trusted loopback bridge, but has NOT proven that a
-  307/308 response from that backend cannot redirect a request containing an
-  ephemeral bearer. The synthetic wire test does not claim redirect protection.
-  Before promotion, independently assess this issue and obtain negative
-  end-to-end redirection evidence or an approved bounded transport mechanism;
-  do NOT relax release HOLD on the basis of initial-URL validation alone.
+- **Redirect security mitigation (requires independent review):** the pinned
+  built-in Hermes Gateway adapter uses implicit redirect-following fetch, which
+  a negative HTTP 307 fixture proved can forward a synthetic run token off the
+  original trusted loopback endpoint. The owned plugin now uses an
+  `AsyncLocalStorage`-scoped fetch guard **only for reviewer runs**, enforcing
+  an exact trusted endpoint and `redirect: error` for create/SSE/poll/stop.
+  Real localhost HTTP 302/307/308 negative tests assert zero requests reached
+  a separate collector; normal native wire tests still pass. This does **not**
+  independently approve a production rollout, solve the sandbox incompatibility,
+  or protect against an external actor replacing the process-wide fetch during
+  an in-flight call. Reject if a previously installed fetch wrapper was changed.
+  The plugin must remain subject to independent review and a verified sandbox
+  execution model; HOLD stays in force.
 - Only `https://paperclip.zariszlif.pl/mcp/gateways/gw_<32 hex>` and the two
   documented first-party MCP paths (plus the existing *exact* legacy `/mcp`)
   can receive a bearer. No redirect, untrusted host, sandbox bypass, broad token,
