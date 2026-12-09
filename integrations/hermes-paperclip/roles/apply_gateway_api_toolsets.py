@@ -32,21 +32,24 @@ SAFE = frozenset(
 
 
 REPOWISE_SCOPES = {
+    # None = no native Multica RepoWise grant. Admin-only legacy profiles
+    # (ceo, cpo) are not mapped to an active Multica agent.
     "ceo": "repowise",
-    "cho": "repowise",
-    "cmo": "repowise_product",
-    "coo": "repowise",
+    "cho": "repowise_harness",
+    "cmo": None,
+    "coo": "repowise_product",
     "cpo": "repowise_product",
-    "cto": "repowise",
+    "cto": "repowise_product",
     "designer": "repowise_product",
-    "email-creative": "repowise_product",
+    "email-creative": None,
     "engineer": "repowise_product",
     "harness-engineer": "repowise_harness",
-    "lifecycle-ops": "repowise_product",
-    "mascot-designer": "repowise_product",
-    "mcp-engineer": "repowise_harness",
+    "lifecycle-ops": None,
+    "mascot-designer": None,
+    "mcp-engineer": "repowise_product",
     "ui-qa": "repowise_product",
 }
+
 REPOWISE_ENDPOINTS = {
     "repowise": "http://repowise-mcp:7338/mcp",
     "repowise_product": "http://repowise-product-mcp:7338/mcp",
@@ -60,6 +63,12 @@ def verify_repo_scope(profile: str, record: dict) -> None:
     servers = record.get("mcp_servers", {})
     if not isinstance(servers, dict):
         raise RuntimeError("Missing MCP servers for " + profile)
+    if expected is None:
+        for name, cfg in servers.items():
+            if name.startswith("repowise"):
+                if not isinstance(cfg, dict) or cfg.get("enabled") is not False:
+                    raise RuntimeError("RepoWise not authorized for " + profile)
+        return
     selected = servers.get(expected)
     if (not isinstance(selected, dict) or selected.get("enabled") is not True
             or selected.get("url") != REPOWISE_ENDPOINTS[expected]
@@ -77,14 +86,15 @@ def check_manifest(path: Path) -> dict[str, list[str]]:
     if doc.get("schema_version") != 1 or not isinstance(doc.get("profiles"), dict):
         raise RuntimeError("Unsupported manifest schema")
     roles = doc["profiles"]
-    if len(roles) != 14:
-        raise RuntimeError("Expected exactly 14 active profiles")
+    if set(roles) != set(REPOWISE_SCOPES):
+        raise RuntimeError("Unexpected Hermes role inventory")
     for profile, items in roles.items():
         if (not isinstance(items, list) or len(set(items)) != len(items)
                 or not {"memory", "skills", "wiki_fs"} <= set(items)
                 or not set(items) <= SAFE or set(items) & DENIED):
             raise RuntimeError("Invalid API toolset for " + profile)
-        if {name for name in items if name.startswith("repowise")} != {REPOWISE_SCOPES.get(profile)}:
+        expected = REPOWISE_SCOPES.get(profile)
+        if {name for name in items if name.startswith("repowise")} != ({expected} if expected else set()):
             raise RuntimeError("Incorrect RepoWise role toolset for " + profile)
     return roles
 
