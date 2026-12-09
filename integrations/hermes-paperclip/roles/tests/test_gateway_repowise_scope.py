@@ -19,17 +19,22 @@ SPEC.loader.exec_module(module)
 
 def good_record(role: str) -> dict:
     name = module.REPOWISE_SCOPES[role]
-    if name is None:
-        return {"mcp_servers": {}}
-    return {
+    result = {
         "mcp_servers": {
-            name: {
+            "wiki_fs": {
                 "enabled": True,
-                "url": module.REPOWISE_ENDPOINTS[name],
-                "headers": {"Authorization": "Bearer ${MCP_REPOWISE_API_KEY}"},
+                "command": "/opt/hermes/.venv/bin/python",
+                "args": ["/opt/data/mcp/wiki_scoped.py", "--profile", role],
             },
         },
     }
+    if name is not None:
+        result["mcp_servers"][name] = {
+            "enabled": True,
+            "url": module.REPOWISE_ENDPOINTS[name],
+            "headers": {"Authorization": "Bearer ${MCP_REPOWISE_API_KEY}"},
+        }
+    return result
 
 
 class RepoWiseGatewayScopeTests(unittest.TestCase):
@@ -68,11 +73,10 @@ class RepoWiseGatewayScopeTests(unittest.TestCase):
     def test_ungranted_roles_reject_enabled_or_implicit_repo_mcp(self):
         for role in ("cmo", "email-creative", "lifecycle-ops", "mascot-designer"):
             module.verify_repo_scope(role, good_record(role))
-            record = {"mcp_servers": {
-                "repowise_product": {
-                    "enabled": False, "url": module.REPOWISE_ENDPOINTS["repowise_product"]
-                }
-            }}
+            record = good_record(role)
+            record["mcp_servers"]["repowise_product"] = {
+                "enabled": False, "url": module.REPOWISE_ENDPOINTS["repowise_product"]
+            }
             module.verify_repo_scope(role, record)
             for value in (True, None, "true", 1):
                 with self.subTest(role=role, value=str(value)):
@@ -91,6 +95,33 @@ class RepoWiseGatewayScopeTests(unittest.TestCase):
             path.write_text(json.dumps(source))
             with self.assertRaisesRegex(RuntimeError, "RepoWise"):
                 module.check_manifest(path)
+
+    def test_foreign_mcp_alias_cannot_bypass_role_scope(self):
+        for role in ("cmo", "ui-qa", "cho"):
+            record = good_record(role)
+            record["mcp_servers"]["research"] = {
+                "enabled": True,
+                "url": module.REPOWISE_ENDPOINTS["repowise_product"],
+                "headers": {"Authorization": "Bearer ${MCP_REPOWISE_API_KEY}"},
+            }
+            with self.subTest(role=role):
+                with self.assertRaisesRegex(RuntimeError, "Foreign RepoWise"):
+                    module.verify_repo_scope(role, record)
+            record["mcp_servers"]["research"]["enabled"] = False
+            module.verify_repo_scope(role, record)
+
+    def test_wiki_identity_cannot_be_repointed(self):
+        for role in ("cmo", "harness-engineer"):
+            record = good_record(role)
+            record["mcp_servers"]["wiki_fs"]["url"] = module.REPOWISE_ENDPOINTS["repowise"]
+            with self.subTest(role=role):
+                with self.assertRaisesRegex(RuntimeError, "Wiki"):
+                    module.verify_repo_scope(role, record)
+            record["mcp_servers"]["wiki_fs"].pop("url")
+            record["mcp_servers"]["wiki_fs"]["args"] = [
+                "/opt/data/mcp/wiki_scoped.py", "--profile", "other"]
+            with self.assertRaisesRegex(RuntimeError, "Wiki"):
+                module.verify_repo_scope(role, record)
 
     def test_manifest_rejects_broader_workspace_tool_for_restricted_role(self):
         source = json.loads((ROLES / "gateway-api-toolsets.json").read_text())
