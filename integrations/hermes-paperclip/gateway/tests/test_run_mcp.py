@@ -35,6 +35,17 @@ class RunMcpGrantTests(unittest.TestCase):
             with self.subTest(grant=grant), self.assertRaises(InvalidRunGrant):
                 validate_grant(grant, authenticated_profile="cho", run_id="run-1", now=self.now)
 
+    def test_far_future_grants_are_rejected_with_bounded_expiry(self):
+        # The runtime grants 10 minutes; 15 minutes is the maximum skew margin.
+        for value in ("2026-11-04T00:15:01Z", "2026-11-05T00:00:00Z"):
+            with self.subTest(value=value), self.assertRaises(InvalidRunGrant):
+                validate_grant({**self.grant, "expires_at": value},
+                               authenticated_profile="cho", run_id="run-1", now=self.now)
+        valid = {**self.grant, "expires_at": "2026-11-04T00:15:00Z"}
+        servers, scope = validate_grant(valid, authenticated_profile="cho", run_id="run-1", now=self.now)
+        self.assertEqual(len(servers), 1)
+        self.assertEqual(scope, "paperclip-run:cho:run-1")
+
     def test_unknown_fields_and_plaintext_http_are_rejected(self):
         for grant in ({**self.grant, "extra": "ignored?"},
                       {**self.grant, "servers": [{"name": "paperclip", "url": "http://mcp", "token": "opaque"}]}):
