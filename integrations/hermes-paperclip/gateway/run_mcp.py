@@ -6,7 +6,7 @@ session-local MCP facility. The MCP server remains the authority for token valid
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 import os
 import re
@@ -103,7 +103,10 @@ def validate_grant(envelope: object, *, authenticated_profile: str, run_id: str,
         if not isinstance(scopes, list) or not scopes or not set(scopes) <= _ALLOWED_SCOPES:
             _reject("scopes")
         expiry = datetime.fromisoformat(envelope["expires_at"].replace("Z", "+00:00"))
-        if expiry.tzinfo is None or expiry <= (now or datetime.now(timezone.utc)):
+        checked_at = now or datetime.now(timezone.utc)
+        # The issuer normally grants 10 minutes. A bounded 15-minute window
+        # prevents replayable far-future grants if a request is tampered with.
+        if (expiry.tzinfo is None or expiry <= checked_at or expiry > checked_at + timedelta(minutes=15)):
             _reject("expiry")
         servers = envelope["servers"]
         if not isinstance(servers, list) or not 1 <= len(servers) <= 16:
