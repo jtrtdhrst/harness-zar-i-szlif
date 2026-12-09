@@ -64,11 +64,15 @@ test('Prepares exact one-hop receiver payload and strips bearer from logs/result
 });
 test('Core /mcp gateway supports exact endpoints only',()=>{
  for(const endpoint of [url,'https://paperclip.zariszlif.pl/api/mcp/project-tools','https://paperclip.zariszlif.pl/mcp/runtime-tools','https://paperclip-mcp.zariszlif.pl/mcp']){
-  const c=ctx();c.runtimeMcp={getServers:()=>[{name:'Paperclip',url:endpoint,token:secret}]};
+  const c=ctx();c.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
+  c.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';
+  c.runtimeMcp={getServers:()=>[{name:'Paperclip',url:endpoint,token:secret}]};
   assert.equal(prepareNativeRun(c).error,undefined,endpoint);
  }
  for(const endpoint of ['http://paperclip.zariszlif.pl/mcp/gateways/gw_'+'a'.repeat(32),'https://paperclip.zariszlif.pl.evil.com/mcp/gateways/gw_'+'a'.repeat(32),'https://paperclip.zariszlif.pl:8443/mcp/gateways/gw_'+'a'.repeat(32)]){
-  const c=ctx();c.runtimeMcp={getServers:()=>[{name:'Paperclip',url:endpoint,token:secret}]};
+  const c=ctx();c.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';
+  c.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';
+  c.runtimeMcp={getServers:()=>[{name:'Paperclip',url:endpoint,token:secret}]};
   assert.equal(prepareNativeRun(c).error.errorCode,'mcp_assignment_invalid');
  }
 });
@@ -113,4 +117,22 @@ test('Ordinary text-only tasks receive no fabricated grant; forged static envelo
  c.runtimeMcp={getServers:()=>[]};assert.equal(prepareNativeRun(c).passthrough,true);
  c.runtimeMcp={getServers:()=>({unexpected:'shape'})};assert.equal(prepareNativeRun(c).error.errorCode,'mcp_assignment_unavailable');
  c.runtimeMcp={getServers:()=>{throw Error('issuer failure')}};assert.equal(prepareNativeRun(c).error.errorCode,'mcp_assignment_unavailable');
+});
+
+
+test('Native connection controls reach task-bound development runs, not low-trust reviews',()=>{
+ const control={name:'Paperclip connections',url:'https://paperclip.zariszlif.pl/mcp/runtime-tools',token:'synthetic-control-token-123456789'};
+ const assigned={name:'Assigned tools',url,token:secret};
+ const r=ctx();r.runtimeMcp={getServers:()=>[control]};
+ assert.equal(prepareNativeRun(r).error.errorCode,'review_assignment_unavailable');
+ r.runtimeMcp={getServers:()=>[control,assigned]};
+ const reviewed=prepareNativeRun(r);assert.equal(reviewed.error,undefined);
+ assert.equal(reviewed.ctx.config.payloadTemplate.paperclip_run_mcp.servers.length,1);
+ assert.ok(!JSON.stringify(reviewed.ctx.config.payloadTemplate).includes(control.token));
+ r.runtimeMcp={getServers:()=>[assigned,{...control,url:'https://paperclip.zariszlif.pl/api/mcp/project-tools'}]};
+ assert.equal(prepareNativeRun(r).error.errorCode,'review_project_control_denied');
+ const e=ctx();e.agent.id='f0ca0d73-8503-44c6-9ca3-5a568c6a620d';e.config.apiBaseUrl='http://127.0.0.1:18642/p/zari-engineer';e.runtimeMcp={getServers:()=>[control]};
+ const dev=prepareNativeRun(e);assert.equal(dev.error,undefined);assert.equal(dev.ctx.config.payloadTemplate.paperclip_run_mcp.servers[0].token,control.token);
+ e.context={};delete e.config.payloadTemplate;assert.equal(prepareNativeRun(e).passthrough,true);
+ e.runtimeMcp={getServers:()=>[assigned]};assert.equal(prepareNativeRun(e).error.errorCode,'task_scope_missing');
 });

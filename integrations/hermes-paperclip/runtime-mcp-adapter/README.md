@@ -54,6 +54,18 @@ tool relay, global MCP token or vendor file edit is introduced.
   can receive a bearer. No redirect, untrusted host, sandbox bypass, broad token,
   or second controller.
 
+## Native connection-control delivery
+
+The adapter explicitly declares `runtimeToolDelivery: native_mcp` so Paperclip
+can include its run-scoped connection discovery/request MCP server in
+`runtimeMcp`. Ordinary task-bound delivery roles forward it through the same
+private envelope. Non-task heartbeats do not receive unscoped controls. The
+low-trust reviewer never receives this connection-control server or project
+control credentials, and requires a real named assigned-tool gateway.
+`supportsLocalAgentJwt` remains false: the remote gateway is not a trusted
+local agent process. Connection discovery/request tools are not task-completion
+credentials and cannot authorize repository access by themselves.
+
 ## Controlled promotion and E2E
 
 1. Source branch/PR with passing `Native MCP Transport CI`, required base CI,

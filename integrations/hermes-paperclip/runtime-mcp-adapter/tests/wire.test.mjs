@@ -30,7 +30,10 @@ test('Concurrent native gateway runs forward distinct grants only to their own p
  };
  try {
   const cases=[[ctx(),'zari-github-pr-reviewer',secret,engineerToken],[engineer,'zari-engineer',engineerToken,secret]];
-  const outputs=await Promise.all(cases.map(([c])=>createServerAdapter().execute(c)));
+  const adapter=createServerAdapter();
+  assert.equal(adapter.runtimeToolDelivery,'native_mcp');
+  assert.equal(adapter.supportsLocalAgentJwt,false);
+  const outputs=await Promise.all(cases.map(([c])=>adapter.execute(c)));
   for(const [c,profile,token,foreignToken] of cases){
    const prefix=`http://127.0.0.1:18642/p/${profile}/`;
    const own=calls.filter(x=>x.url.startsWith(prefix));

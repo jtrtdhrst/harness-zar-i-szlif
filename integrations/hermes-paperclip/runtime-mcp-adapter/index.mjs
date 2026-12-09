@@ -5,5 +5,5 @@ import { guardedDeliveryExecute } from './fetch-guard.mjs';
 export function createServerAdapter() {
   const original = builtinHermesGateway();
   if (original.type !== 'hermes_gateway') throw Error('Unsupported built-in Hermes adapter');
-  return { ...original, execute(ctx) { return guardedDeliveryExecute(ctx, (activeCtx) => executeNativeRun(activeCtx, original.execute)); } };
+  return { ...original, runtimeToolDelivery: 'native_mcp', execute(ctx) { return guardedDeliveryExecute(ctx, (activeCtx) => executeNativeRun(activeCtx, original.execute)); } };
 }

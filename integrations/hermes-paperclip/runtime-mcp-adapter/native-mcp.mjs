@@ -49,6 +49,26 @@ export function prepareNativeRun(ctx) {
   let servers;
   try { servers = ctx.runtimeMcp?.getServers?.(); }
   catch { return { error: deny('mcp_assignment_unavailable') }; }
+  // Core supplies connection discovery/request tools when the adapter advertises
+  // native_mcp. Do not expose that control plane to the low-trust reviewer.
+  // Its required assignment must be the issuer's actual named tool gateway.
+  const runtimeToolsUrl = `${PLATFORM_URL}/mcp/runtime-tools`;
+  if (required && Array.isArray(servers)) {
+    servers = servers.filter(server => server?.url !== runtimeToolsUrl);
+    if (!servers.some(server => {
+      try { const u = new URL(server?.url); return u.origin === PLATFORM_URL && GATEWAY_PATH.test(u.pathname) && validGatewayUrl(server.url); }
+      catch { return false; }
+    })) return { error: deny('review_assignment_unavailable') };
+    if (servers.some(server => server?.url === `${PLATFORM_URL}/api/mcp/project-tools`)) {
+      return { error: deny('review_project_control_denied') };
+    }
+  }
+  if (!required && !ctx.context?.taskId && !ctx.context?.issueId && Array.isArray(servers) &&
+      servers.every(server => server?.url === runtimeToolsUrl)) {
+    // Non-task heartbeat: the current receiver requires a durable issue scope.
+    // Do not forward control grants to an unscoped run.
+    servers = [];
+  }
   if (!required && (servers == null || (Array.isArray(servers) && servers.length === 0))) {
     const raw = ctx.config?.payloadTemplate;
     if (typeof raw === 'string' || (raw && Object.hasOwn(raw, 'paperclip_run_mcp'))) {
