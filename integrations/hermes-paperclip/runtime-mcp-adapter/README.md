@@ -1,3 +1,21 @@
+## Authenticated run admission (not public health)
+
+The built-in Hermes `testEnvironment` previously counted `/health` HTTP 200 as
+PASS even when the API bearer was invalid. A real, read-only Paperclip task
+assigned to Engineer (`ARI-20`, run `42b42538-ac96-47ab-aac0-330e605b3332`)
+failed at `POST /p/engineer/v1/runs` with HTTP 401 and
+`hermes_gateway_auth_failed`; Hermes itself logged an invalid API key. The
+agent and temporary staging bridge were rolled back after this test.
+
+The owned adapter now extends testEnvironment with a *nonmutating*
+`GET /p/<profile>/v1/runs/<fresh UUID>` using the configured bearer and
+`redirect: error`. Real Hermes authenticates before returning a JSON
+`run_not_found` 404. Only that specific authenticated 404 passes; HTTP 401,
+403, unexpected proxy 404, redirects, failures and foreign-origin requests
+fail closed. The bearer is not included in returned diagnostics or issue text.
+This validates profile credential matching but does not replace an actual
+model run, granted MCP tool call, formal review or production E2E.
+
 ## Verified profile routing
 
 The current Coolify Hermes multiplexer serves `engineer`, `harness-engineer`,
