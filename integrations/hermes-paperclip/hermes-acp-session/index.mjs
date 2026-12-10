@@ -32,7 +32,7 @@ export function prepareHermesRun(ctx) {
     throw new Error('Hermes ACP reviewer requires a verified sandbox; local execution denied');
   }
   const config = ctx.config ?? {};
-  if (config.agentCommand !== undefined || config.acpxAgent !== undefined ||
+  if (config.agentCommand !== undefined || config.agent !== undefined || config.acpxAgent !== undefined ||
       config.provider !== undefined || config.profile !== undefined || config.mode !== undefined ||
       config.permissionMode !== undefined || config.nonInteractivePermissions !== undefined ||
       config.warmHandleIdleMs !== undefined) {
@@ -47,7 +47,7 @@ export function prepareHermesRun(ctx) {
       ...config,
       model: 'gpt-6-luna',
       provider: 'acpx',
-      acpxAgent: 'custom',
+      agent: 'custom',
       agentCommand: HERMES_COMMAND,
       mode: 'oneshot',
       permissionMode: 'deny',
@@ -57,10 +57,39 @@ export function prepareHermesRun(ctx) {
   };
 }
 
+export async function executeHermesAcp(ctx, executeAcp = runAcpEngine) {
+  // ACPX returns its final assistant text in result.summary. In Hermes ACP,
+  // no text_delta is guaranteed, so Paperclip must receive the final output.
+  // Never send a duplicate if the stream already delivered assistant text.
+  let streamed = false;
+  const wrapped = {
+    ...ctx,
+    onLog: async (stream, chunk) => {
+      if (stream === 'stdout' && typeof chunk === 'string') {
+        try {
+          const parsed = JSON.parse(chunk);
+          if (parsed.type === 'acpx.text_delta' && parsed.channel === 'output' &&
+              typeof parsed.text === 'string' && parsed.text.length > 0) streamed = true;
+        } catch { /* Ordinary non-JSON logs never count as assistant output. */ }
+      }
+      await ctx.onLog(stream, chunk);
+    },
+  };
+  const result = await executeAcp(prepareHermesRun(wrapped));
+  const finalText = typeof result?.summary === 'string' ? result.summary.trim() : '';
+  if (result?.exitCode === 0 && !streamed && finalText &&
+      !['completed', 'end_turn', 'end_turn_with_draft'].includes(finalText)) {
+    await ctx.onLog('stdout', JSON.stringify({
+      type: 'acpx.text_delta', text: finalText, channel: 'output', tag: 'final',
+    }) + '\n');
+  }
+  return result;
+}
+
 export function createServerAdapter({ executeAcp = runAcpEngine, checkBinary = runBinary } = {}) {
   return {
     type,
-    execute(ctx) { return executeAcp(prepareHermesRun(ctx)); },
+    execute(ctx) { return executeHermesAcp(ctx, executeAcp); },
     async testEnvironment(ctx) {
       try {
         prepareHermesRun({
@@ -71,6 +100,12 @@ export function createServerAdapter({ executeAcp = runAcpEngine, checkBinary = r
         const result = await checkBinary(HERMES_BINARY, ['-p', HERMES_PROFILE, 'acp', '--check'],
           { timeout: 10000, maxBuffer: 4096 });
         if (!/Hermes ACP check OK/.test(result.stdout ?? '')) throw new Error('ACP check did not confirm ready');
+        for (const [field, expected] of [['model.provider', 'openai-codex'], ['model.default', 'gpt-6-luna']]) {
+          const checked = await checkBinary(HERMES_BINARY,
+            ['-p', HERMES_PROFILE, 'config', 'get', field],
+            {timeout: 10000, maxBuffer: 4096});
+          if (checked.stdout?.trim() !== expected) throw new Error('Hermes profile model pin missing');
+        }
         return { status: 'pass', checks: [{ code: 'hermes_acp_ready', level: 'info',
           message: 'Hermes ACP executable is ready; agent authorization and tool delivery still require a real run.' }] };
       } catch {
