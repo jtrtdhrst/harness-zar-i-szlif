@@ -114,6 +114,10 @@ export function createServerAdapter({ executeAcp = runAcpEngine, checkBinary = r
       }
     },
     sessionCodec,
+    // Opt into Paperclip's issuer-bound, per-run MCP grants. Without this declaration
+    // the ACP engine receives no authorized GitHub tools even though Hermes supports
+    // session/new MCP registration. Never substitute a persistent Hermes MCP token.
+    runtimeToolDelivery: 'native_mcp',
     supportsLocalAgentJwt: true,
     supportsInstructionsBundle: false,
     requiresMaterializedRuntimeSkills: false,
