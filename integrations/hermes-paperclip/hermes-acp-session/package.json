@@ -1,0 +1,11 @@
+{
+  "name": "@zari/hermes-acp-session",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": { ".": "./index.mjs" },
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test tests/*.test.mjs" },
+  "dependencies": { "@paperclipai/adapter-utils": "2026.1207.0" }
+}
