@@ -18,7 +18,7 @@ test('adapter is a separate owned type and preserves session codec', () => {
   assert.equal(a.type, type);
   assert.ok(a.sessionCodec);
   assert.equal(a.supportsLocalAgentJwt, true);
-  assert.equal(a.runtimeToolDelivery, undefined);
+  assert.equal(a.runtimeToolDelivery, 'native_mcp');
 });
 
 test('runs exclusively through Hermes ACP with no Codex/OpenCode fallback', async () => {
@@ -34,6 +34,22 @@ test('runs exclusively through Hermes ACP with no Codex/OpenCode fallback', asyn
   assert.equal(captured.runId, 'run-test');
   assert.equal(captured.config.env.GITHUB_TOKEN, 'synthetic-fixture-not-a-token');
   assert.equal(captured.config.cwd, '/tmp/worktree');
+});
+
+test('passes issuer-scoped native MCP grants into the actual ACP engine without persisting credentials', async () => {
+  const grant = { name: 'GitHub Bot', url: 'https://paperclip.zariszlif.pl/mcp/gateways/gw_test',
+    token: 'synthetic-only-not-a-secret', connectionId: 'staging-grant' };
+  const runtimeMcp = { getServers: () => [grant] };
+  let received;
+  const adapter = createServerAdapter({ executeAcp: async ctx => {
+    received = ctx;
+    return { exitCode: 0 };
+  } });
+  await adapter.execute(ctx({runtimeMcp}));
+  assert.equal(received.runtimeMcp, runtimeMcp);
+  assert.deepEqual(received.runtimeMcp.getServers(), [grant]);
+  assert.equal(received.config.env.GITHUB_TOKEN, 'synthetic-fixture-not-a-token');
+  assert.equal(received.config.runtimeMcp, undefined);
 });
 
 test('rejects other agents, company, missing run ID and remote execution', () => {
