@@ -1,0 +1,29 @@
+name: Hermes ACP Adapter Contract
+
+on:
+  pull_request:
+    paths:
+      - 'integrations/hermes-paperclip/hermes-acp-session/**'
+      - '.github/workflows/hermes-acp-contract.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-acp-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: integrations/hermes-paperclip/hermes-acp-session
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: integrations/hermes-paperclip/hermes-acp-session/package-lock.json
+      - run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+      - run: node --check index.mjs
+      - run: npm test
