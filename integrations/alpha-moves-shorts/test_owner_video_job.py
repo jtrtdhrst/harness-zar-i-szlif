@@ -54,6 +54,7 @@ def load(root):
     exec(compile(source, str(SOURCE), "exec"), ns)
     ns["ROOT"] = root
     ns["DELIVERY_DB"] = root / "delivery.sqlite"
+    ns["verify_official_feed"] = lambda _: {"channel_id": "expected-channel", "durationSeconds": 580}
     ns["get_job"] = lambda _: {"status": "completed"}
     return types.SimpleNamespace(ns=ns, importer=imported, calls=calls)
 
@@ -95,6 +96,7 @@ class OwnerVideoTests(unittest.TestCase):
     def test_foreign_source_denied(self):
         self.fx.importer.inspect_owned_video = lambda _: {
             "channel_id": "wrong-channel", "durationSeconds": 580}
+        self.n["verify_official_feed"] = lambda _: {"channel_id": "wrong-channel", "durationSeconds": 580}
         with self.assertRaisesRegex(ValueError, "ownership mismatch"):
             self.n["ensure"](VIDEO, "chart")
 
