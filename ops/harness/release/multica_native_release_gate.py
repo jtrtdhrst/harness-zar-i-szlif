@@ -274,14 +274,9 @@ def _release_target_uuids(content):
     return _canonical_target_uuids(lines[0].split(","), "release_target_set_malformed")
 
 
-def _expected_target_uuids(repo, supplied):
-    if supplied is not None:
-        if supplied == "NONE":
-            return []
-        return _canonical_target_uuids(
-            supplied.split(","), "expected_release_target_set_missing_or_invalid")
-    if repo != PRODUCT_REPOSITORY:
-        raise Denied("expected_release_target_set_missing_or_invalid")
+def _expected_target_uuids(repo):
+    # The checked-in release-lane manifest is the authority for the complete
+    # production target set. Never let a caller narrow it via CLI/API input.
     lanes_path = Path(__file__).resolve().parents[3] / "ops" / "release-lanes.json"
     if lanes_path.is_symlink() or not lanes_path.is_file():
         raise Denied("release_lane_targets_unavailable")
@@ -297,7 +292,10 @@ def _expected_target_uuids(repo, supplied):
                and lane.get("environment") == "production"]
     if not targets:
         raise Denied("release_lane_targets_invalid")
-    return _canonical_target_uuids(targets, "release_lane_targets_invalid")
+    if not all(isinstance(target, str) and SERVICE_UUID.fullmatch(target)
+               and target == target.lower() for target in targets):
+        raise Denied("release_lane_targets_invalid")
+    return _canonical_target_uuids(sorted(targets), "release_lane_targets_invalid")
 
 
 def _verify_task(task_id, expected_agent, issue_id, db_container, role):
@@ -311,12 +309,10 @@ def _verify_task(task_id, expected_agent, issue_id, db_container, role):
     return task
 
 
-def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container,
-           expected_target_uuids=None):
+def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
     validate_input(repo, pr, head_sha, merge_sha, issue_ref)
     enforce_persistent_security_hold(db_container)
-    expected_targets = _canonical_target_uuids(
-        expected_target_uuids, "expected_release_target_set_missing_or_invalid")
+    expected_targets = _expected_target_uuids(repo)
     if not isinstance(row, dict):
         raise Denied("missing_or_ambiguous_issue")
     if row.get("issue_status") not in ("done", "in_review", "awaiting_deployment"):
@@ -455,10 +451,6 @@ def main(argv=None):
     parser.add_argument("--head-sha", required=True)
     parser.add_argument("--merge-sha", required=True)
     parser.add_argument("--issue-ref", default=None)
-    parser.add_argument(
-        "--target-uuids", default=None,
-        help="complete expected target UUID set (comma-separated), or NONE for a source-only release",
-    )
     parser.add_argument("--db-container", default=os.environ.get("MULTICA_DB_CONTAINER", "postgres-6ihjnudsifbcvklz5hqxdldc"))
     args = parser.parse_args(argv)
     try:
@@ -466,9 +458,8 @@ def main(argv=None):
         rows = read_rows(query(args.repo, args.pr, args.issue_ref), args.db_container)
         if len(rows) != 1:
             raise Denied("missing_or_ambiguous_issue")
-        expected_targets = _expected_target_uuids(args.repo, args.target_uuids)
         print(json.dumps(verify(rows[0], args.repo, args.pr, args.head_sha, args.merge_sha,
-                                args.issue_ref, args.db_container, expected_targets), sort_keys=True))
+                                args.issue_ref, args.db_container), sort_keys=True))
         return 0
     except Denied as error:
         print(json.dumps({"verified": False, "reason": str(error)}), file=sys.stderr)

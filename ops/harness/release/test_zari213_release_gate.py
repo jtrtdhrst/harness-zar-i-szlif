@@ -1,5 +1,8 @@
 """Offline regression tests for existing native Multica release admission gate."""
+from contextlib import redirect_stderr
 import importlib.util
+from io import StringIO
+from itertools import combinations
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -23,9 +26,12 @@ PRODUCER_TASK = "5d21fdf1-44bc-4515-a111-3d5be75e00a9"
 HARNESS = "jtrtdhrst/harness-zar-i-szlif"
 PRODUCT = "jtrtdhrst/zar-i-szlif"
 TARGET_UUIDS = [
-    "k0vwdsjazxguvgmh4qixjgxn",
-    "yh20mb2rurecnmn60t5vfc3s",
+    "2omzqpy8dxgmhuwfbzo7bvvv",
+    "2sganhxhhnioiqh4an9g2f4k",
+    "gevr1m6rdj4t4fbhcjvqv8gg",
+    "kkhfw0napmeaqewgdirwhc1h",
 ]
+PRODUCT_TARGET_UUIDS = ["k0vwdsjazxguvgmh4qixjgxn"]
 
 
 class RepoAdmissionTests(unittest.TestCase):
@@ -65,9 +71,11 @@ class RepoAdmissionTests(unittest.TestCase):
             gate.validate_input(HARNESS, 215, HEAD, MERGE, "213")
 
     def approval_row(self, *, repo=HARNESS, pr=215, status="in_review", reviewer=None, producer=None,
-                     target_uuids=TARGET_UUIDS):
+                     target_uuids=None):
         reviewer = reviewer or (CHO if repo == HARNESS else CTO)
         producer = producer or (HE if repo == HARNESS else ENGINEER)
+        if target_uuids is None:
+            target_uuids = TARGET_UUIDS if repo == HARNESS else PRODUCT_TARGET_UUIDS
         target_claim = "NONE" if not target_uuids else ",".join(target_uuids)
         return {
             "issue_id": "01a1e0ac-5d9e-7c46-8add-67be5ff69dcc",
@@ -90,8 +98,7 @@ class RepoAdmissionTests(unittest.TestCase):
             }],
         }
 
-    def verify_row(self, row, repo=HARNESS, pr=215, task_records=None, producer_task=True,
-                   expected_target_uuids=TARGET_UUIDS):
+    def verify_row(self, row, repo=HARNESS, pr=215, task_records=None, producer_task=True):
         code_comment = next((c for c in row["comments"] if "CODE_ONLY_APPROVED" in c.get("content", "")), {})
         reviewer = code_comment.get("author_id")
         issue_id = row["issue_id"]
@@ -110,7 +117,7 @@ class RepoAdmissionTests(unittest.TestCase):
                            if producer_task else None)
         with patch.object(gate, "task_record", side_effect=task_lookup), \
                 patch.object(gate, "completed_producer_task", return_value=producer_record):
-            return gate.verify(row, repo, pr, HEAD, MERGE, "ZARI-316", "fake", expected_target_uuids)
+            return gate.verify(row, repo, pr, HEAD, MERGE, "ZARI-316", "fake")
 
     def test_unreviewed_issue_statuses_denied_even_after_hold_clear(self):
         for status in ("todo", "in_progress", "blocked"):
@@ -131,14 +138,22 @@ class RepoAdmissionTests(unittest.TestCase):
         self.assertEqual(outcome["producer_agent_id"], HE)
 
     def test_release_authorization_requires_exact_complete_target_set(self):
+        for size in range(len(TARGET_UUIDS)):
+            for subset in combinations(TARGET_UUIDS, size):
+                with self.subTest(subset=subset), self.assertRaisesRegex(
+                    gate.Denied, "release_target_set_mismatch"
+                ):
+                    self.verify_row(self.approval_row(target_uuids=list(subset)))
+
+        expanded = sorted(TARGET_UUIDS + ["hut52do8jdwumzdnaphtnmfp"])
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_mismatch"):
+            self.verify_row(self.approval_row(target_uuids=expanded))
+
         row = self.approval_row()
-        with self.assertRaisesRegex(gate.Denied, "release_target_set_mismatch"):
-            self.verify_row(row, expected_target_uuids=TARGET_UUIDS[:1])
-        with self.assertRaisesRegex(gate.Denied, "release_target_set_mismatch"):
-            self.verify_row(row, expected_target_uuids=sorted(TARGET_UUIDS + [
-                "2sganhxhhnioiqh4an9g2f4k"]))
-        with self.assertRaisesRegex(gate.Denied, "expected_release_target_set_missing_or_invalid"):
-            self.verify_row(row, expected_target_uuids=None)
+        row["comments"][1]["content"] = row["comments"][1]["content"].replace(
+            "TARGET_UUIDS " + ",".join(TARGET_UUIDS), "")
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_missing_or_ambiguous"):
+            self.verify_row(row)
 
     def test_release_target_set_must_be_explicit_canonical_and_unambiguous(self):
         row = self.approval_row(target_uuids=TARGET_UUIDS[:1])
@@ -148,25 +163,29 @@ class RepoAdmissionTests(unittest.TestCase):
 
         row = self.approval_row(target_uuids=[TARGET_UUIDS[0], TARGET_UUIDS[0]])
         with self.assertRaisesRegex(gate.Denied, "release_target_set_malformed"):
-            self.verify_row(row, expected_target_uuids=TARGET_UUIDS[:1])
+            self.verify_row(row)
 
         row = self.approval_row(target_uuids=["not-a-uuid"])
         with self.assertRaisesRegex(gate.Denied, "release_target_set_malformed"):
-            self.verify_row(row, expected_target_uuids=TARGET_UUIDS[:1])
+            self.verify_row(row)
 
-    def test_source_only_authorization_is_explicitly_bound_to_empty_target_set(self):
+    def test_source_only_none_is_denied_when_production_targets_exist(self):
         row = self.approval_row(target_uuids=[])
-        outcome = self.verify_row(row, expected_target_uuids=[])
-        self.assertEqual(outcome["authorized_target_uuids"], [])
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_mismatch"):
+            self.verify_row(row)
 
-    def test_cli_expected_targets_use_production_lane_or_explicit_harness_scope(self):
+    def test_expected_targets_are_derived_from_complete_production_lane_manifest(self):
         self.assertEqual(
-            gate._expected_target_uuids(PRODUCT, None),
-            ["k0vwdsjazxguvgmh4qixjgxn"],
+            gate._expected_target_uuids(PRODUCT),
+            PRODUCT_TARGET_UUIDS,
         )
-        self.assertEqual(gate._expected_target_uuids(HARNESS, "NONE"), [])
-        with self.assertRaisesRegex(gate.Denied, "expected_release_target_set_missing_or_invalid"):
-            gate._expected_target_uuids(HARNESS, None)
+        self.assertEqual(gate._expected_target_uuids(HARNESS), TARGET_UUIDS)
+
+    def test_cli_rejects_caller_supplied_target_set(self):
+        common = ["--repo", HARNESS, "--pr", "215", "--head-sha", HEAD, "--merge-sha", MERGE]
+        for supplied in ("NONE", ",".join(TARGET_UUIDS[:1])):
+            with self.subTest(supplied=supplied), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                gate.main(common + ["--target-uuids", supplied])
 
     def test_product_cto_review_and_engineer_producer_can_pass(self):
         outcome = self.verify_row(self.approval_row(repo=PRODUCT, pr=202), PRODUCT, 202)
