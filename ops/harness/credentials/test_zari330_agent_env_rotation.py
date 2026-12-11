@@ -152,9 +152,9 @@ class ScopedRotationTests(unittest.TestCase):
         self.assertEqual(m.ROLE_REPO_NAMES["release"], m.REPO_NAMES)
         self.assertEqual(m.ROLE_PERMISSIONS["release"], {
             "contents": "write", "pull_requests": "write", "checks": "read",
-            "metadata": "read",
+            "metadata": "read", "administration": "read",
         })
-        self.assertNotIn("administration", m.ROLE_PERMISSIONS["release"])
+        self.assertNotEqual(m.ROLE_PERMISSIONS["release"]["administration"], "write")
         self.assertNotIn("workflows", m.ROLE_PERMISSIONS["release"])
         self.assertEqual(set(m.AGENT_BINDINGS), {
             "c1c8b457-e602-4eda-8ac7-67b994348878",

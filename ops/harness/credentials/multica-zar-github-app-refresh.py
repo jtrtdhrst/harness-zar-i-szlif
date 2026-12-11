@@ -22,7 +22,7 @@ DEST = Path("/etc/multica-git-credential/roles")
 ROLE_PERMISSIONS = {
     "implementer": {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
     "reviewer": {"contents": "read", "pull_requests": "write", "checks": "read", "metadata": "read"},
-    "release": {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
+    "release": {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read", "administration": "read"},
     "runner": {"actions": "write", "administration": "write", "contents": "read", "metadata": "read"},
     "harness-reader": {"contents": "read", "metadata": "read"},
     "cache-reader": {"contents": "read", "metadata": "read"},

@@ -14,6 +14,14 @@ spec.loader.exec_module(refresh)
 
 
 class ChecksPublisherScopeTests(unittest.TestCase):
+    def test_coo_release_can_read_ruleset_but_writer_and_publisher_cannot_administer(self):
+        release = refresh.ROLE_PERMISSIONS["release"]
+        self.assertEqual(release.get("administration"), "read")
+        self.assertNotEqual(release.get("administration"), "write")
+        for role in ("implementer-harness", "reviewer-harness", "coo-check-publisher"):
+            with self.subTest(role=role):
+                self.assertNotIn("administration", refresh.ROLE_PERMISSIONS[role])
+
     def test_exact_narrow_grant_and_two_repository_allowlist(self):
         role = refresh.CHECK_PUBLISHER_ROLE
         self.assertEqual(refresh.ROLE_PERMISSIONS[role], {
