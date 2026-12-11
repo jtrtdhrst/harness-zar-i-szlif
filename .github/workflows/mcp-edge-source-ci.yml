@@ -1,0 +1,71 @@
+name: MCP Edge owned source CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'gateways/mcp-edge/**'
+      - '.github/workflows/mcp-edge-source-ci.yml'
+      - 'scripts/test_independent_source_root_ci.py'
+  push:
+    branches: [main]
+    paths:
+      - 'gateways/mcp-edge/**'
+      - '.github/workflows/mcp-edge-source-ci.yml'
+      - 'scripts/test_independent_source_root_ci.py'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test MCP Edge and validate its Dockerfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: gateways/mcp-edge/package-lock.json
+      - name: Verify independent source-root CI contract
+        run: python3 scripts/test_independent_source_root_ci.py --exclude-dockerfile
+      - name: Install MCP Edge dependencies without lifecycle scripts
+        working-directory: gateways/mcp-edge
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck MCP Edge
+        working-directory: gateways/mcp-edge
+        run: npm run typecheck
+      - name: Test available MCP Edge cases and report cross-root skips
+        working-directory: gateways/mcp-edge
+        shell: bash
+        run: |
+          set -euo pipefail
+          tests=()
+          skipped_list=""
+          for test_file in test/*.test.mjs; do
+            fixture=""
+            case "$test_file" in
+              test/paperclip-owner-oauth.test.mjs)
+                fixture="../../paperclip/mcp-gateway/owner-oauth-policy.mjs"
+                ;;
+              test/paperclip-principal.test.mjs)
+                fixture="../../paperclip/mcp-gateway/principal.mjs"
+                ;;
+            esac
+            if [[ -n "$fixture" && ! -f "$fixture" ]]; then
+              skipped_list+=$'\n  - '"$test_file (missing tracked sibling fixture: $fixture)"
+            else
+              tests+=("$test_file")
+            fi
+          done
+          if [[ -n "$skipped_list" ]]; then
+            printf 'NOT_RUN: cross-root Paperclip tests require untracked sibling fixtures:%s\n' "$skipped_list" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          node --experimental-strip-types --test "${tests[@]}"
+      - name: Static-validate MCP Edge Dockerfile (PR only)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/test_independent_source_root_ci.py IndependentSourceRootCITests.test_edge_dockerfile_static_contract
