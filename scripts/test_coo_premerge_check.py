@@ -1,5 +1,7 @@
 """Adversarial tests for the dormant trusted-check decision layer."""
+import json
 import unittest
+from pathlib import Path
 
 import coo_premerge_check as check
 from test_coo_premerge_grant import CHECKS, HEAD, KEY, NOW, UUIDS, fixture
@@ -62,6 +64,15 @@ class CheckDecisionTests(unittest.TestCase):
             check.evaluate(**self.evidence(expected_head_sha="a" * 39 + "b"))
         with self.assertRaisesRegex(Denied, "security_hold"):
             check.evaluate(**self.evidence(security_hold=True))
+
+    def test_activation_manifest_is_explicitly_unarmed_and_preserves_baseline(self):
+        manifest_path = Path(__file__).with_name("coo_premerge_activation_manifest.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "NOT_ARMED")
+        self.assertIsNone(manifest["required_check"]["integration_id"])
+        self.assertEqual(manifest["bypass_actors"], [])
+        self.assertEqual(manifest["pull_request_policy"]["required_approving_review_count"], 1)
+        self.assertEqual(len(manifest["preserve_required_checks"]), 2)
 
 
 if __name__ == "__main__":
