@@ -102,7 +102,11 @@ $r=Illuminate\Support\Facades\Http::GitSource($a->api_url)->withHeaders([
  "repositories"=>{repos},
  "permissions"=>{perms}
 ]);
-if($r->status()!==201){throw new \RuntimeException("Scoped installation grant refused: status=".$r->status());}
+if($r->status()!==201){echo json_encode(["status"=>$r->status(),"app_id"=>(int)$a->app_id,
+ "installation_id"=>(int)$a->installation_id,"token"=>null,
+ "expires_at"=>null,"permissions"=>$r->json("permissions"),
+ "repositories"=>array_map(fn($v)=>data_get($v,"full_name"),$r->json("repositories")??[])
+],JSON_UNESCAPED_SLASHES); return;}
 echo json_encode(["status"=>$r->status(),"app_id"=>(int)$a->app_id,
  "installation_id"=>(int)$a->installation_id,"token"=>$r->json("token"),
  "expires_at"=>$r->json("expires_at"),"permissions"=>$r->json("permissions"),
