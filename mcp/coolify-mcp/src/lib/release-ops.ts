@@ -121,6 +121,7 @@ interface RuntimeObservation {
   runtime_image_digest?: string | null;
   latest_deployments?: ApplicationRuntimeObservation["latest_deployments"];
   provenance_status: "UNKNOWN" | "MISMATCH" | "MATCHED_APPROVED_CATALOG";
+  /** Full match against Coolify-reported config, healthy status, image digest, and source SHA; not signed attestation. */
   provenance_verified: boolean;
   observation_gaps: string[];
   release_authorized: false;
@@ -233,20 +234,34 @@ export async function observeRuntime(
   const configuration = evaluateConfig(target, evidence);
   const expectedDigest = target.image.match(PINNED)?.[2] ?? null;
   const runtimeDigest = runtime.current_image_digest;
+  const runtimeSourceSha = runtime.application.git_commit_sha;
+  const sourceShaAvailable = typeof runtimeSourceSha === "string" && SHA.test(runtimeSourceSha);
+  const sourceShaMatches = sourceShaAvailable && runtimeSourceSha === target.source_sha;
+  const applicationHealthy = runtime.application.status === "running:healthy";
   const hasImmutableRuntimeImage = Boolean(
-    runtime.current_image_reference && runtimeDigest,
+    runtime.current_image_reference && runtimeDigest && DIGEST.test(runtimeDigest),
   );
   const exactImageMatch =
     runtime.current_image_reference === target.image &&
     Boolean(expectedDigest && runtimeDigest === expectedDigest);
-  const provenanceStatus = !hasImmutableRuntimeImage
-    ? ("UNKNOWN" as const)
-    : exactImageMatch
-      ? ("MATCHED_APPROVED_CATALOG" as const)
-      : ("MISMATCH" as const);
   const gaps = [...runtime.observation_gaps];
-  if (!runtimeDigest && !gaps.includes("immutable_image_digest"))
+  if (!hasImmutableRuntimeImage && !gaps.includes("immutable_image_digest"))
     gaps.push("immutable_image_digest");
+  if (!applicationHealthy && !gaps.includes("application_not_running_healthy"))
+    gaps.push("application_not_running_healthy");
+  if (!sourceShaAvailable && !gaps.includes("runtime_source_sha_unavailable"))
+    gaps.push("runtime_source_sha_unavailable");
+  else if (!sourceShaMatches && !gaps.includes("runtime_source_sha_mismatch"))
+    gaps.push("runtime_source_sha_mismatch");
+  const observedMismatch =
+    !configuration.config_matches_catalog || (hasImmutableRuntimeImage && !exactImageMatch) ||
+    (sourceShaAvailable && !sourceShaMatches);
+  const requiredEvidenceMissing = !hasImmutableRuntimeImage || !applicationHealthy || !sourceShaAvailable;
+  const provenanceStatus = observedMismatch
+    ? ("MISMATCH" as const)
+    : requiredEvidenceMissing
+      ? ("UNKNOWN" as const)
+      : ("MATCHED_APPROVED_CATALOG" as const);
 
   return {
     requested_uuid: uuid,
@@ -263,7 +278,7 @@ export async function observeRuntime(
     runtime_image_digest: runtimeDigest,
     latest_deployments: runtime.latest_deployments,
     provenance_status: provenanceStatus,
-    provenance_verified: exactImageMatch,
+    provenance_verified: provenanceStatus === "MATCHED_APPROVED_CATALOG",
     observation_gaps: gaps,
     release_authorized: false as const,
     production_e2e_verified: false as const,
