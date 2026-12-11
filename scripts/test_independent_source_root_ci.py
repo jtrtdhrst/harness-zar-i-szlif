@@ -39,6 +39,23 @@ def matches_any(path, patterns):
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
 
 
+def workflow_trigger_events(workflow):
+    match = re.search(r"(?ms)^on:\s*\n(.*?)(?=^[^\s#][^:\n]*:|\Z)", workflow)
+    if not match:
+        raise AssertionError("missing top-level on trigger block")
+    return set(re.findall(r"(?m)^  ([A-Za-z_][\w-]*):\s*$", match.group(1)))
+
+
+def assert_allowed_workflow_triggers(workflow):
+    allowed = {"pull_request", "push"}
+    events = workflow_trigger_events(workflow)
+    if events != allowed:
+        raise AssertionError(f"workflow trigger events must be {sorted(allowed)}, got {sorted(events)}")
+    for event in sorted(allowed):
+        if "branches: [main]" not in event_block(workflow, event):
+            raise AssertionError(f"{event} trigger must be scoped to main")
+
+
 class IndependentSourceRootCITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -74,6 +91,19 @@ class IndependentSourceRootCITests(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertEqual(event_paths(self.edge, event), expected)
                 self.assertIn("branches: [main]", event_block(self.edge, event))
+
+    def test_workflows_allow_only_main_push_and_pull_request_triggers(self):
+        for name, workflow in (("plasmic", self.plasmic), ("edge", self.edge)):
+            with self.subTest(workflow=name):
+                assert_allowed_workflow_triggers(workflow)
+
+    def test_workflow_trigger_allowlist_rejects_added_events(self):
+        workflow = PLASMIC_WORKFLOW.read_text(encoding="utf-8")
+        for extra in ("workflow_dispatch", "schedule", "workflow_call", "repository_dispatch", "custom_event"):
+            with self.subTest(event=extra):
+                mutated = workflow.replace("  push:\n", f"  {extra}:\n    branches: [main]\n  push:\n", 1)
+                with self.assertRaisesRegex(AssertionError, "trigger events"):
+                    assert_allowed_workflow_triggers(mutated)
 
     def test_root_filters_are_positive_and_do_not_cross_trigger(self):
         for event in ("pull_request", "push"):
