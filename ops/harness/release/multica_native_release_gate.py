@@ -29,9 +29,11 @@ REVIEWERS = {
     "jtrtdhrst/zar-i-szlif": {"3a54e0b4-6526-4de5-a1fd-e66e205cb3b4"},  # CTO
 }
 RELEASE_AUTHORIZER = "774ab8a9-4e60-42a1-af03-c1c09860c15f"  # COO
+PRODUCT_REPOSITORY = "jtrtdhrst/zar-i-szlif"
 SHA = re.compile(r"^[a-f0-9]{40}$")
 ISSUE_REF = re.compile(r"^[A-Z][A-Z0-9]*-([0-9]{1,7})$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+SERVICE_UUID = re.compile(r"^[a-z0-9]{24}$")
 CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$")
 
 
@@ -251,6 +253,53 @@ def completed_producer_task(issue_id, producer_id, db_container):
     return task
 
 
+def _canonical_target_uuids(values, reason):
+    if not isinstance(values, (list, tuple)):
+        raise Denied(reason)
+    result = list(values)
+    if (not all(isinstance(value, str) and SERVICE_UUID.fullmatch(value) and value == value.lower()
+                for value in result)
+            or result != sorted(set(result))):
+        raise Denied(reason)
+    return result
+
+
+def _release_target_uuids(content):
+    lines = [line[len("TARGET_UUIDS "):] for line in content.splitlines()
+             if line.startswith("TARGET_UUIDS ")]
+    if len(lines) != 1:
+        raise Denied("release_target_set_missing_or_ambiguous")
+    if lines[0] == "NONE":
+        return []
+    return _canonical_target_uuids(lines[0].split(","), "release_target_set_malformed")
+
+
+def _expected_target_uuids(repo, supplied):
+    if supplied is not None:
+        if supplied == "NONE":
+            return []
+        return _canonical_target_uuids(
+            supplied.split(","), "expected_release_target_set_missing_or_invalid")
+    if repo != PRODUCT_REPOSITORY:
+        raise Denied("expected_release_target_set_missing_or_invalid")
+    lanes_path = Path(__file__).resolve().parents[3] / "ops" / "release-lanes.json"
+    if lanes_path.is_symlink() or not lanes_path.is_file():
+        raise Denied("release_lane_targets_unavailable")
+    try:
+        manifest = json.loads(lanes_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        raise Denied("release_lane_targets_unavailable") from None
+    lanes = manifest.get("lanes") if isinstance(manifest, dict) else None
+    if not isinstance(lanes, list):
+        raise Denied("release_lane_targets_invalid")
+    targets = [lane.get("coolify_uuid") for lane in lanes
+               if isinstance(lane, dict) and lane.get("repository") == repo
+               and lane.get("environment") == "production"]
+    if not targets:
+        raise Denied("release_lane_targets_invalid")
+    return _canonical_target_uuids(targets, "release_lane_targets_invalid")
+
+
 def _verify_task(task_id, expected_agent, issue_id, db_container, role):
     task = task_record(task_id, db_container, role)
     if task.get("agent_id") != expected_agent:
@@ -262,9 +311,12 @@ def _verify_task(task_id, expected_agent, issue_id, db_container, role):
     return task
 
 
-def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
+def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container,
+           expected_target_uuids=None):
     validate_input(repo, pr, head_sha, merge_sha, issue_ref)
     enforce_persistent_security_hold(db_container)
+    expected_targets = _canonical_target_uuids(
+        expected_target_uuids, "expected_release_target_set_missing_or_invalid")
     if not isinstance(row, dict):
         raise Denied("missing_or_ambiguous_issue")
     if row.get("issue_status") not in ("done", "in_review", "awaiting_deployment"):
@@ -287,7 +339,7 @@ def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
         raise Denied("missing_release_approval")
 
     pattern = re.compile(
-        r"^\s*RELEASE_APPROVED\s+([a-f0-9]{40})\b.*?^\s*REPOSITORY\s+([a-z0-9_.-]+/[a-z0-9_.-]+)\s*$.*?^\s*PR\s+([0-9]+)\s*$.*?^\s*PRODUCER\s+([0-9a-f-]{36})\b",
+        r"^\s*RELEASE_APPROVED\s+([a-f0-9]{40})\b.*?^\s*REPOSITORY\s+([a-z0-9_.-]+/[a-z0-9_.-]+)\s*$.*?^\s*PR\s+([0-9]+)\s*$.*?^\s*PRODUCER\s+([0-9a-f-]{36})\s*$",
         re.IGNORECASE | re.MULTILINE | re.DOTALL,
     )
     release_approval = None
@@ -303,14 +355,17 @@ def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
         if match.group(1).lower() != head_sha.lower():
             stale_release_approval = True
             continue
-        release_approval = (comment, match.group(1).lower(), match.group(4).lower())
+        authorized_targets = _release_target_uuids(str(comment.get("content") or ""))
+        if authorized_targets != expected_targets:
+            raise Denied("release_target_set_mismatch")
+        release_approval = (comment, match.group(1).lower(), match.group(4).lower(), authorized_targets)
         break
     if release_approval is None and stale_release_approval:
         raise Denied("stale_release_approval")
     if release_approval is None:
         raise Denied("missing_release_approval")
 
-    release_comment, approved_sha, producer = release_approval
+    release_comment, approved_sha, producer, authorized_targets = release_approval
     if release_comment.get("author_type") != "agent" or release_comment.get("author_id") != RELEASE_AUTHORIZER:
         raise Denied("release_author_not_authorized")
     release_task = _verify_task(
@@ -389,6 +444,7 @@ def verify(row, repo, pr, head_sha, merge_sha, issue_ref, db_container):
         "code_approval_comment_id": code_approval.get("id"),
         "release_approval_comment_id": release_comment.get("id"),
         "approved_head_sha": approved_sha,
+        "authorized_target_uuids": authorized_targets,
     }
 
 
@@ -399,6 +455,10 @@ def main(argv=None):
     parser.add_argument("--head-sha", required=True)
     parser.add_argument("--merge-sha", required=True)
     parser.add_argument("--issue-ref", default=None)
+    parser.add_argument(
+        "--target-uuids", default=None,
+        help="complete expected target UUID set (comma-separated), or NONE for a source-only release",
+    )
     parser.add_argument("--db-container", default=os.environ.get("MULTICA_DB_CONTAINER", "postgres-6ihjnudsifbcvklz5hqxdldc"))
     args = parser.parse_args(argv)
     try:
@@ -406,8 +466,9 @@ def main(argv=None):
         rows = read_rows(query(args.repo, args.pr, args.issue_ref), args.db_container)
         if len(rows) != 1:
             raise Denied("missing_or_ambiguous_issue")
+        expected_targets = _expected_target_uuids(args.repo, args.target_uuids)
         print(json.dumps(verify(rows[0], args.repo, args.pr, args.head_sha, args.merge_sha,
-                                args.issue_ref, args.db_container), sort_keys=True))
+                                args.issue_ref, args.db_container, expected_targets), sort_keys=True))
         return 0
     except Denied as error:
         print(json.dumps({"verified": False, "reason": str(error)}), file=sys.stderr)

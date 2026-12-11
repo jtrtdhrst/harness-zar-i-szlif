@@ -22,6 +22,10 @@ RELEASE_TASK = "4d21fdf1-44bc-4515-a111-3d5be75e00a9"
 PRODUCER_TASK = "5d21fdf1-44bc-4515-a111-3d5be75e00a9"
 HARNESS = "jtrtdhrst/harness-zar-i-szlif"
 PRODUCT = "jtrtdhrst/zar-i-szlif"
+TARGET_UUIDS = [
+    "k0vwdsjazxguvgmh4qixjgxn",
+    "yh20mb2rurecnmn60t5vfc3s",
+]
 
 
 class RepoAdmissionTests(unittest.TestCase):
@@ -60,9 +64,11 @@ class RepoAdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.Denied, "invalid_issue_ref"):
             gate.validate_input(HARNESS, 215, HEAD, MERGE, "213")
 
-    def approval_row(self, *, repo=HARNESS, pr=215, status="in_review", reviewer=None, producer=None):
+    def approval_row(self, *, repo=HARNESS, pr=215, status="in_review", reviewer=None, producer=None,
+                     target_uuids=TARGET_UUIDS):
         reviewer = reviewer or (CHO if repo == HARNESS else CTO)
         producer = producer or (HE if repo == HARNESS else ENGINEER)
+        target_claim = "NONE" if not target_uuids else ",".join(target_uuids)
         return {
             "issue_id": "01a1e0ac-5d9e-7c46-8add-67be5ff69dcc",
             "issue_number": 316,
@@ -77,13 +83,15 @@ class RepoAdmissionTests(unittest.TestCase):
             }, {
                 "author_type": "agent",
                 "author_id": COO,
-                "content": f"RELEASE_APPROVED {HEAD}\nREPOSITORY {repo}\nPR {pr}\nPRODUCER {producer}",
+                "content": (f"RELEASE_APPROVED {HEAD}\nREPOSITORY {repo}\nPR {pr}\nPRODUCER {producer}\n"
+                            f"TARGET_UUIDS {target_claim}"),
                 "source_task_id": RELEASE_TASK,
                 "created_at": "2026-11-22T16:00:00Z",
             }],
         }
 
-    def verify_row(self, row, repo=HARNESS, pr=215, task_records=None, producer_task=True):
+    def verify_row(self, row, repo=HARNESS, pr=215, task_records=None, producer_task=True,
+                   expected_target_uuids=TARGET_UUIDS):
         code_comment = next((c for c in row["comments"] if "CODE_ONLY_APPROVED" in c.get("content", "")), {})
         reviewer = code_comment.get("author_id")
         issue_id = row["issue_id"]
@@ -102,7 +110,7 @@ class RepoAdmissionTests(unittest.TestCase):
                            if producer_task else None)
         with patch.object(gate, "task_record", side_effect=task_lookup), \
                 patch.object(gate, "completed_producer_task", return_value=producer_record):
-            return gate.verify(row, repo, pr, HEAD, MERGE, "ZARI-316", "fake")
+            return gate.verify(row, repo, pr, HEAD, MERGE, "ZARI-316", "fake", expected_target_uuids)
 
     def test_unreviewed_issue_statuses_denied_even_after_hold_clear(self):
         for status in ("todo", "in_progress", "blocked"):
@@ -118,8 +126,47 @@ class RepoAdmissionTests(unittest.TestCase):
         outcome = self.verify_row(self.approval_row())
         self.assertTrue(outcome["verified"])
         self.assertEqual(outcome["head_sha"], HEAD)
+        self.assertEqual(outcome["authorized_target_uuids"], TARGET_UUIDS)
         self.assertEqual(outcome["reviewer_agent_id"], CHO)
         self.assertEqual(outcome["producer_agent_id"], HE)
+
+    def test_release_authorization_requires_exact_complete_target_set(self):
+        row = self.approval_row()
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_mismatch"):
+            self.verify_row(row, expected_target_uuids=TARGET_UUIDS[:1])
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_mismatch"):
+            self.verify_row(row, expected_target_uuids=sorted(TARGET_UUIDS + [
+                "2sganhxhhnioiqh4an9g2f4k"]))
+        with self.assertRaisesRegex(gate.Denied, "expected_release_target_set_missing_or_invalid"):
+            self.verify_row(row, expected_target_uuids=None)
+
+    def test_release_target_set_must_be_explicit_canonical_and_unambiguous(self):
+        row = self.approval_row(target_uuids=TARGET_UUIDS[:1])
+        row["comments"][1]["content"] += "\nTARGET_UUIDS " + TARGET_UUIDS[1]
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_missing_or_ambiguous"):
+            self.verify_row(row)
+
+        row = self.approval_row(target_uuids=[TARGET_UUIDS[0], TARGET_UUIDS[0]])
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_malformed"):
+            self.verify_row(row, expected_target_uuids=TARGET_UUIDS[:1])
+
+        row = self.approval_row(target_uuids=["not-a-uuid"])
+        with self.assertRaisesRegex(gate.Denied, "release_target_set_malformed"):
+            self.verify_row(row, expected_target_uuids=TARGET_UUIDS[:1])
+
+    def test_source_only_authorization_is_explicitly_bound_to_empty_target_set(self):
+        row = self.approval_row(target_uuids=[])
+        outcome = self.verify_row(row, expected_target_uuids=[])
+        self.assertEqual(outcome["authorized_target_uuids"], [])
+
+    def test_cli_expected_targets_use_production_lane_or_explicit_harness_scope(self):
+        self.assertEqual(
+            gate._expected_target_uuids(PRODUCT, None),
+            ["k0vwdsjazxguvgmh4qixjgxn"],
+        )
+        self.assertEqual(gate._expected_target_uuids(HARNESS, "NONE"), [])
+        with self.assertRaisesRegex(gate.Denied, "expected_release_target_set_missing_or_invalid"):
+            gate._expected_target_uuids(HARNESS, None)
 
     def test_product_cto_review_and_engineer_producer_can_pass(self):
         outcome = self.verify_row(self.approval_row(repo=PRODUCT, pr=202), PRODUCT, 202)
