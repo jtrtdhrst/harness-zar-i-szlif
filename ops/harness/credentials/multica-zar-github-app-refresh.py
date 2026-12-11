@@ -557,16 +557,20 @@ def _refresh_core(*, reader_only=False):
         # The same refresh lock MUST cover mint, remote revoke, all local
         # projections, image-reader projection and every failure cleanup.
         # The independent writer projector obtains this same lock.
+        writer_cleanup_attempted = False
+        publisher_cleanup_attempted = False
         try:
             roles = selected_roles()
             summary = {}
             writer_blocked = False
             publisher_blocked = False
             if CHECK_PUBLISHER_ROLE not in roles:
+                publisher_cleanup_attempted = True
                 retire_check_publisher_grant()
             if WRITER_ROLE not in roles:
                 # A failed revocation blocks all subsequent mints even if
                 # the local copies were removed. Do not silently continue.
+                writer_cleanup_attempted = True
                 cleanup_failed_writer()
             for role in roles:
                 try:
@@ -577,6 +581,7 @@ def _refresh_core(*, reader_only=False):
                             raise
                         # A missing App maximum permission is optional for
                         # ordinary rotation; retire only this publisher grant.
+                        publisher_cleanup_attempted = True
                         retire_check_publisher_grant()
                         publisher_blocked = True
                         continue
@@ -584,6 +589,7 @@ def _refresh_core(*, reader_only=False):
                     # not be verified is NEVER an optional grant refusal.
                     if role != WRITER_ROLE or isinstance(error, WriterGrantPostIssueError):
                         raise
+                    writer_cleanup_attempted = True
                     cleanup_failed_writer()
                     writer_blocked = True
                     continue
@@ -630,8 +636,24 @@ def _refresh_core(*, reader_only=False):
                               "check_publisher_grant_blocked": publisher_blocked,
                               "expiry": min(summary.values())}))
             return 0
-        except Exception:
-            cleanup_failed_writer()
+        except Exception as refresh_error:
+            cleanup_errors = []
+            if not writer_cleanup_attempted:
+                writer_cleanup_attempted = True
+                try:
+                    cleanup_failed_writer()
+                except Exception:
+                    cleanup_errors.append("writer")
+            if not publisher_cleanup_attempted:
+                publisher_cleanup_attempted = True
+                try:
+                    retire_check_publisher_grant()
+                except Exception:
+                    cleanup_errors.append("check publisher")
+            if cleanup_errors:
+                raise RuntimeError(
+                    "Credential cleanup incomplete after failed refresh: " +
+                    ", ".join(cleanup_errors)) from refresh_error
             raise
 
 

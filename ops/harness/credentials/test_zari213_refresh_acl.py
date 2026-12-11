@@ -333,6 +333,63 @@ if __name__ == "__main__":
 
 
 class FailClosedRefreshIntegration(unittest.TestCase):
+    def test_later_refresh_failure_revokes_publisher_but_preserves_unrelated_roles(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = pathlib.Path(temporary) / "roles"
+            target.mkdir(mode=0o700)
+            unrelated = target / "release.json"
+            unrelated.write_text('{"role":"release","marker":"preserve"}\n')
+            unrelated.chmod(0o600)
+            publisher_role = refresh.CHECK_PUBLISHER_ROLE
+            publisher = {
+                "token": "ghs_" + "p" * 50,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "app_id": refresh.APP_ID,
+                "installation_id": refresh.INSTALLATION_ID,
+                "repositories": sorted(refresh.REPOS),
+                "permissions": refresh.ROLE_PERMISSIONS[publisher_role],
+                "role": publisher_role,
+            }
+            writer = {
+                "token": "ghs_" + "w" * 50,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "app_id": refresh.APP_ID,
+                "installation_id": refresh.INSTALLATION_ID,
+                "repositories": sorted(refresh.REPOS),
+                "permissions": refresh.ROLE_PERMISSIONS[refresh.WRITER_ROLE],
+                "role": refresh.WRITER_ROLE,
+            }
+            original_fstat = os.fstat
+
+            def root_owned_fstat(fd):
+                info = original_fstat(fd)
+                return types.SimpleNamespace(st_mode=info.st_mode, st_uid=0,
+                                             st_gid=0, st_nlink=info.st_nlink)
+
+            with patch.object(refresh, "DEST", target), \
+                 patch.object(refresh.os, "geteuid", return_value=0), \
+                 patch.object(refresh.os, "fstat", side_effect=root_owned_fstat), \
+                 patch.object(refresh.os, "fchown"), \
+                 patch.object(refresh, "selected_roles",
+                              return_value=[refresh.WRITER_ROLE, publisher_role]), \
+                 patch.object(refresh, "mint",
+                              side_effect=[writer, publisher]), \
+                 patch.object(refresh, "cleanup_failed_writer") as writer_cleanup, \
+                 patch.object(refresh, "revoke_new_writer_token", return_value=True) as revoke, \
+                 patch.dict(os.environ, {
+                     "GITHUB_OPS_IMAGE_APP_UUID": "fixture-app",
+                     "GITHUB_OPS_IMAGE_READER_VOLUME": "",
+                 }, clear=True):
+                with self.assertRaisesRegex(RuntimeError,
+                                            "Incomplete image-reader rotation configuration"):
+                    refresh._refresh_core()
+
+            self.assertFalse((target / f"{publisher_role}.json").exists())
+            self.assertEqual(unrelated.read_text(),
+                             '{"role":"release","marker":"preserve"}\n')
+            writer_cleanup.assert_called_once_with()
+            revoke.assert_called_once_with(publisher["token"])
+
     def test_main_does_not_cleanup_after_core_releases_lock(self):
         # Lifecycle cleanup is performed inside _refresh_core while flock is
         # held. An outer catch would reintroduce a cross-refresh race.
