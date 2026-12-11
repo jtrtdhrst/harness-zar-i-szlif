@@ -20,6 +20,8 @@ on:
       - 'ops/harness/landlock/test_zari213_vision_cache.py'
       - 'ops/harness/release/multica_native_release_gate.py'
       - 'ops/harness/release/test_zari213_release_gate.py'
+      - 'ops/harness/release/hold_attestation.py'
+      - 'ops/harness/release/test_zari469_hold_attestation.py'
       - 'ops/harness/credentials/README-zari213-daemon-cache-reader.md'
       - 'ops/harness/credentials/test_zari263_broker_scope.py'
       - 'ops/harness/credentials/multica-zar-git-credential'
@@ -52,6 +54,8 @@ on:
       - 'ops/harness/landlock/test_zari213_vision_cache.py'
       - 'ops/harness/release/multica_native_release_gate.py'
       - 'ops/harness/release/test_zari213_release_gate.py'
+      - 'ops/harness/release/hold_attestation.py'
+      - 'ops/harness/release/test_zari469_hold_attestation.py'
       - 'ops/harness/credentials/README-zari213-daemon-cache-reader.md'
       - 'ops/harness/credentials/test_zari263_broker_scope.py'
       - 'ops/harness/credentials/multica-zar-git-credential'
@@ -106,6 +110,8 @@ jobs:
         run: python3 -m unittest discover -s ops/harness/landlock -p 'test_zari213_*.py' -v
       - name: Verify native release gate owner, HOLD and SHA review restrictions
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
+      - name: Verify signed role-scoped HOLD attestation fails closed
+        run: python3 -m unittest ops.harness.release.test_zari469_hold_attestation -v
       - name: Scoped repository grants and credential broker negatives
         run: python3 ops/harness/credentials/test_zari263_broker_scope.py -q
       - name: Verify root-owned credential provenance and pinned native Git helper
