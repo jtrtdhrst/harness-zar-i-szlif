@@ -60,6 +60,10 @@ class NativeTaskConfigTest(unittest.TestCase):
                 self.assertIn("gpt-6-luna", config)
                 self.assertIn("  backend: docker\n", config)
                 self.assertIn("  docker_image_pinned: true\n", config)
+                if role == "harness-engineer":
+                    self.assertIn("  container_memory: 2048\n", config)
+                else:
+                    self.assertIn("  container_memory: 1024\n", config)
                 self.assertIn("  docker_mount_cwd_to_workspace: true\n", config)
                 self.assertIn("  docker_volumes: []\n", config)
                 self.assertIn("  docker_extra_args: []\n", config)
