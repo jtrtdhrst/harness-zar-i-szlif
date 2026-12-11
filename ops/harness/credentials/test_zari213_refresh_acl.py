@@ -75,7 +75,8 @@ class SafeRefreshPathTests(unittest.TestCase):
         self.target = self.parent / "roles"
         self.original_fstat = os.fstat
 
-    def run_refresh(self, *, uid=0, gid=0, lock_uid=0, writer_enabled='false', writer_denied=False):
+    def run_refresh(self, *, uid=0, gid=0, lock_uid=0, writer_enabled='false', writer_denied=False,
+                    publisher_enabled='false', publisher_denied=False):
         def root_fstat(fd):
             info = self.original_fstat(fd)
             owner = lock_uid if stat.S_ISREG(info.st_mode) else uid
@@ -84,19 +85,24 @@ class SafeRefreshPathTests(unittest.TestCase):
         def mint_role(role):
             if writer_denied and role == refresh.WRITER_ROLE:
                 raise RuntimeError("GitHub App writer permission not granted")
+            if publisher_denied and role == refresh.CHECK_PUBLISHER_ROLE:
+                raise RuntimeError("GitHub App checks permission not granted")
             return {"expires_at": "2099-01-01T00:00:00Z"}
-        with patch.dict(refresh.os.environ, {refresh.WRITER_OPT_IN: writer_enabled}), \
+        with patch.dict(refresh.os.environ, {
+                refresh.WRITER_OPT_IN: writer_enabled,
+                refresh.CHECK_PUBLISHER_OPT_IN: publisher_enabled}), \
              patch.object(refresh, "DEST", self.target), \
              patch.object(refresh.os, "geteuid", return_value=0), \
              patch.object(refresh.os, "fstat", side_effect=root_fstat), \
              patch.object(refresh, "mint", side_effect=mint_role) as minted, \
              patch.object(refresh, "write_token") as wrote, \
-             patch.object(refresh, "cleanup_failed_writer", side_effect=refresh.retire_writer_grant):
+             patch.object(refresh, "cleanup_failed_writer", side_effect=refresh.retire_writer_grant) as cleanup:
             try:
                 refresh.main()
             finally:
                 self.minted_count = minted.call_count
                 self.wrote_count = wrote.call_count
+                self.cleanup_count = cleanup.call_count
 
     def test_good_0700_real_directory_and_0600_lock(self):
         self.run_refresh()
@@ -121,6 +127,13 @@ class SafeRefreshPathTests(unittest.TestCase):
         self.run_refresh(writer_enabled='true', writer_denied=True)
         self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 1)
         self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 2)
+
+    def test_refused_optional_publisher_grant_does_not_break_other_role_rotation(self):
+        self.run_refresh(writer_enabled='true', publisher_enabled='true', publisher_denied=True)
+        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS))
+        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        self.assertEqual(self.cleanup_count, 0,
+                         "publisher refusal must not trigger writer cleanup")
 
     def test_disabled_writer_revokes_stale_role_file(self):
         self.target.mkdir(mode=0o700)

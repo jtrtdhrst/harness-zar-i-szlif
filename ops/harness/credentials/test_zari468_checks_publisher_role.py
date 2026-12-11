@@ -15,12 +15,30 @@ spec.loader.exec_module(refresh)
 
 class ChecksPublisherScopeTests(unittest.TestCase):
     def test_coo_release_can_read_ruleset_but_writer_and_publisher_cannot_administer(self):
+        coo_role = refresh.AGENT_BINDINGS[
+            "774ab8a9-4e60-42a1-af03-c1c09860c15f"]["GH_TOKEN"]
+        self.assertEqual(coo_role, "release")
         release = refresh.ROLE_PERMISSIONS["release"]
         self.assertEqual(release.get("administration"), "read")
         self.assertNotEqual(release.get("administration"), "write")
-        for role in ("implementer-harness", "reviewer-harness", "coo-check-publisher"):
+        for role in ("implementer-harness", "implementer-product",
+                     "reviewer-harness", "coo-check-publisher"):
             with self.subTest(role=role):
                 self.assertNotIn("administration", refresh.ROLE_PERMISSIONS[role])
+
+    def test_missing_checks_write_maximum_is_a_clean_optional_refusal(self):
+        role = refresh.CHECK_PUBLISHER_ROLE
+        denied = {"status": 403, "app_id": refresh.APP_ID,
+                  "installation_id": refresh.INSTALLATION_ID, "token": None,
+                  "expires_at": None, "permissions": {"checks": "read"},
+                  "repositories": list(refresh.REPOS)}
+        result = types.SimpleNamespace(returncode=0, stdout=json.dumps(denied), stderr="")
+        with patch.object(refresh.subprocess, "run", return_value=result), \
+             patch.object(refresh, "revoke_new_writer_token") as revoke:
+            with self.assertRaisesRegex(RuntimeError, "installation identity / token grant mismatch") as caught:
+                refresh.mint(role)
+        self.assertNotIsInstance(caught.exception, refresh.WriterGrantPostIssueError)
+        revoke.assert_not_called()
 
     def test_exact_narrow_grant_and_two_repository_allowlist(self):
         role = refresh.CHECK_PUBLISHER_ROLE
