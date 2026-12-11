@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 const here = dirname(fileURLToPath(import.meta.url));
 const PROXY_FILE = process.env.PROXY_FILE || join(here, "..", "idle-proxy.cjs");
 const STUB = join(here, "fixtures", "stub-mcp-backend.mjs");
+const TEST_TOKEN = "playwright-fixture-" + "x".repeat(48);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -36,7 +37,7 @@ async function freePort() {
   return port;
 }
 
-async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false } = {}) {
+async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, authToken = TEST_TOKEN, rejectClosedToolList = false } = {}) {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), "pw-proxy-"));
   const startsFile = join(dir, "backend-starts.log");
@@ -44,11 +45,13 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
     env: {
       ...process.env,
       IDLE_SECONDS: String(idleSeconds),
+      MCP_AUTH_TOKEN: authToken,
       LISTEN_PORTS: String(port),
       BACKEND_ENTRY: STUB,
       STUB_STARTS_FILE: startsFile,
       ...(requestTimeoutMs ? { REQUEST_TIMEOUT_MS: String(requestTimeoutMs) } : {}),
       ...(stubSilent ? { STUB_SILENT: "1" } : {}),
+      ...(rejectClosedToolList ? { STUB_REJECT_CLOSED_TOOL_LIST: "1" } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -60,7 +63,7 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
   for (;;) {
     try {
       const h = await jsonRequest(port, { method: "GET", path: "/healthz" });
-      if (h.status === 200) break;
+      if (h.status === (authToken.length >= 32 ? 200 : 503)) break;
     } catch {
       /* not listening yet */
     }
@@ -81,7 +84,8 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
 
 function jsonRequest(port, { method = "POST", path = "/mcp", headers = {}, body, timeout = 90000 }) {
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, method, path, headers, timeout, agent: false }, (res) => {
+    const effectiveHeaders = path === "/mcp" ? { authorization: "Bearer " + TEST_TOKEN, ...headers } : headers;
+    const req = request({ host: "127.0.0.1", port, method, path, headers: effectiveHeaders, timeout, agent: false }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
@@ -225,7 +229,7 @@ test("a held SSE stream counts as live traffic", async () => {
     const sid = await initialize(p.port);
     const before = payload(await toolCall(p.port, sid, "state"), "state");
     const stream = request(
-      { host: "127.0.0.1", port: p.port, method: "GET", path: "/mcp", headers: { accept: "text/event-stream", "mcp-session-id": sid }, agent: false },
+      { host: "127.0.0.1", port: p.port, method: "GET", path: "/mcp", headers: { accept: "text/event-stream", "mcp-session-id": sid, authorization: "Bearer " + TEST_TOKEN }, agent: false },
       (res) => { res.on("data", () => {}); },
     );
     stream.on("error", () => {});
@@ -255,7 +259,7 @@ test("a SILENT client-held stream is not severed by the POST request timeout", a
     let ended = false;
     let status = null;
     const stream = request(
-      { host: "127.0.0.1", port: p.port, method: "GET", path: "/mcp", headers: { accept: "text/event-stream", "mcp-session-id": sid }, agent: false },
+      { host: "127.0.0.1", port: p.port, method: "GET", path: "/mcp", headers: { accept: "text/event-stream", "mcp-session-id": sid, authorization: "Bearer " + TEST_TOKEN }, agent: false },
       (res) => {
         status = res.statusCode;
         res.on("data", () => {});
@@ -308,6 +312,81 @@ test("negative control: a genuinely idle backend is still stopped", async () => 
     // Diagnostics are additive; assert them only when the proxy exposes them.
     if ("inFlight" in h.json) assert.equal(h.json.inFlight, 0);
     if ("openStreams" in h.json) assert.equal(h.json.openStreams, 0);
+  } finally {
+    await p.stop();
+  }
+});
+
+
+test("valid proxy token is never forwarded to browser backend on POST, GET or DELETE", async () => {
+  const p = await startProxy();
+  try {
+    const init = await mcp(p.port, {
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "auth-boundary-fixture", version: "1" } },
+    });
+    assert.equal(init.status, 200);
+    assert.equal(init.headers["x-stub-auth-present"], "false", "POST forwarded the Bearer secret");
+    const sid = init.headers["mcp-session-id"];
+    assert.ok(sid);
+    const listing = await mcp(p.port, { sid, method: "tools/list" });
+    assert.equal(listing.status, 200);
+    assert.equal(listing.headers["x-stub-auth-present"], "false", "POST with session leaked secret");
+    const get = await new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: p.port, method: "GET", path: "/mcp",
+        headers: { authorization: "Bearer " + TEST_TOKEN, "mcp-session-id": sid, accept: "text/event-stream" }, agent: false },
+        (res) => { const observation = { status: res.statusCode, exposed: res.headers["x-stub-auth-present"] }; res.destroy(); resolve(observation); });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(get.status, 200);
+    assert.equal(get.exposed, "false", "GET stream leaked the Bearer secret");
+    const del = await jsonRequest(p.port, { method: "DELETE", headers: { "mcp-session-id": sid } });
+    assert.equal(del.status, 200);
+    assert.equal(del.headers["x-stub-auth-present"], "false", "DELETE leaked the Bearer secret");
+  } finally { await p.stop(); }
+});
+
+test("missing, malformed or incorrect token cannot start a browser backend", async () => {
+  const p = await startProxy();
+  try {
+    const body = { jsonrpc: "2.0", id: 99, method: "tools/list", params: {} };
+    for (const authorization of ["", "Bearer wrong", "Basic " + TEST_TOKEN]) {
+      const reply = await jsonRequest(p.port, { body, headers: { authorization } });
+      assert.equal(reply.status, 401);
+      assert.equal(reply.json.error, "unauthorized");
+      assert.equal(p.starts().length, 0);
+    }
+    const ready = await jsonRequest(p.port, { method: "GET", path: "/healthz" });
+    assert.equal(ready.status, 200);
+  } finally { await p.stop(); }
+});
+
+test("missing server-side token fails health and HTTP authorization closed", async () => {
+  const p = await startProxy({ authToken: "" });
+  try {
+    const ready = await jsonRequest(p.port, { method: "GET", path: "/healthz" });
+    assert.equal(ready.status, 503);
+    assert.equal(ready.json.ok, false);
+    const response = await jsonRequest(p.port, { body: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+    assert.equal(response.status, 401);
+    assert.equal(p.starts().length, 0);
+  } finally { await p.stop(); }
+});
+
+test("sessionful tools/list calls reject closed upstream transport across client connections", async () => {
+  const p = await startProxy({ rejectClosedToolList: true });
+  try {
+    const sid = await initialize(p.port);
+    const before = payload(await toolCall(p.port, sid, "state"), "state");
+    for (let id = 1; id <= 8; id++) {
+      const r = await mcp(p.port, { sid, method: "tools/list", id });
+      assert.equal(r.status, 200, "tools/list failed after client connection " + id + ": " + r.raw);
+      assert.ok(Array.isArray(r.json?.result?.tools), "tools/list returned no tool list");
+    }
+    const after = payload(await toolCall(p.port, sid, "state"), "state");
+    assert.equal(after.pid, before.pid, "backend process changed between sessionful tools/list calls");
+    assert.equal(p.starts().length, 1, "the backend was unnecessarily restarted");
   } finally {
     await p.stop();
   }

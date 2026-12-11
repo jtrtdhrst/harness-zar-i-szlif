@@ -3,6 +3,7 @@
 // Session-less clients (Paperclip Apps check: bare tools/list) get a shared
 // backend session created on their behalf. Logs to stderr only.
 const http = require("http");
+const { timingSafeEqual } = require("node:crypto");
 const { spawn } = require("child_process");
 
 const IDLE_SECONDS = (() => {
@@ -21,6 +22,18 @@ const REQUEST_TIMEOUT_MS = (() => {
 // Entry point of the real MCP server. Overridable only so the lifecycle
 // regression suite can drive a stub backend; the shipped default is unchanged.
 const BACKEND_ENTRY = process.env.BACKEND_ENTRY || "/app/cli.js";
+// Fail-closed transport authentication. The app must provision a strong,
+ // separate token before /healthz can report ready or an MCP request may spawn
+ // a browser backend. Keep the secret out of logs and response bodies.
+const AUTH_TOKEN = (process.env.MCP_AUTH_TOKEN || "").trim();
+const AUTH_EXPECTED = Buffer.from(AUTH_TOKEN, "utf8");
+const AUTH_CONFIGURED = AUTH_EXPECTED.length >= 32;
+function authorized(header) {
+  if (!AUTH_CONFIGURED || typeof header !== "string" || !header.startsWith("Bearer ")) return false;
+  const actual = Buffer.from(header.slice("Bearer ".length), "utf8");
+  return actual.length === AUTH_EXPECTED.length && timingSafeEqual(actual, AUTH_EXPECTED);
+}
+
 const BACKEND_ARGS = ["--headless", "--browser", "chromium", "--no-sandbox",
   "--port", "0", "--host", "127.0.0.1", "--allowed-hosts", "*"];
 
@@ -147,8 +160,12 @@ async function handleMcp(clientReq, clientRes, chunks) {
     ensureBackend((err) => {
       if (err || !backend) { clientRes.writeHead(502).end('{"error":"backend unavailable"}'); return; }
       const be = backend;
-      const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" };
+      const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}` };
+      delete headers["connection"];
       delete headers["content-length"];
+      // Consume transport authentication at the proxy trust boundary only.
+      delete headers.authorization;
+      delete headers["proxy-authorization"];
       inFlight++;
       let released = false;
       const release = () => { if (released) return; released = true; inFlight--; };
@@ -202,11 +219,16 @@ async function handleMcp(clientReq, clientRes, chunks) {
 function handler(clientReq, clientRes) {
   const url = new URL(clientReq.url || "/", "http://x");
   if (url.pathname === "/healthz") {
-    clientRes.writeHead(200, { "content-type": "application/json" });
-    clientRes.end(JSON.stringify({ ok: true, backend: !!backend, idleSeconds: Math.round((Date.now() - lastActive) / 1000), inFlight, openStreams }));
+    clientRes.writeHead(AUTH_CONFIGURED ? 200 : 503, { "content-type": "application/json" });
+    clientRes.end(JSON.stringify({ ok: AUTH_CONFIGURED, backend: !!backend, idleSeconds: Math.round((Date.now() - lastActive) / 1000), inFlight, openStreams }));
     return;
   }
   if (url.pathname !== "/mcp") { clientRes.writeHead(404).end('{"error":"not found"}'); return; }
+  if (!authorized(clientReq.headers.authorization)) {
+    clientRes.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
+    clientRes.end('{"error":"unauthorized"}');
+    return;
+  }
   if (clientReq.method === "POST") {
     touch(); // only real MCP traffic keeps the backend alive
     const chunks = [];
@@ -231,7 +253,12 @@ function handler(clientReq, clientRes) {
         // POST deadline on it severed live event channels and dropped
         // `openStreams` to 0, which then let the idle watcher kill a backend
         // whose browser context was still in use.
-        headers: { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" } },
+        headers: (() => {
+          const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" };
+          delete headers.authorization;
+          delete headers["proxy-authorization"];
+          return headers;
+        })() },
         (bRes) => {
           const h = { ...bRes.headers }; delete h["connection"]; delete h["transfer-encoding"];
           clientRes.writeHead(bRes.statusCode, h);

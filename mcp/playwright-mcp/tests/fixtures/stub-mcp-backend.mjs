@@ -58,6 +58,13 @@ async function handlePost(req, res) {
   } catch {
     return json(res, 400, { error: "bad json" });
   }
+  if (
+    process.env.STUB_REJECT_CLOSED_TOOL_LIST === "1" &&
+    msg.method === "tools/list" &&
+    req.headers.connection === "close"
+  ) {
+    return json(res, 400, { error: "upstream closed session transport" });
+  }
   if (msg.method === "initialize") {
     const sid = randomUUID();
     sessions.set(sid, { url: "about:blank" });
@@ -132,6 +139,8 @@ function handleGet(req, res) {
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
   if (path !== "/mcp") return json(res, 404, { error: "not found" });
+  // Test-only observation: expose the presence, never the value, of a leaked credential.
+  res.setHeader("x-stub-auth-present", String(Boolean(req.headers.authorization)));
   if (req.method === "POST") {
     handlePost(req, res).catch(() => {
       if (!res.headersSent) json(res, 500, { error: "internal" });

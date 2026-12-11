@@ -50,3 +50,25 @@ suite can drive a stub backend. Do not change it in production.
 ```bash
 npm test           # lifecycle regression suite (stub backend, no Chromium)
 ```
+
+
+## HTTP MCP authentication (candidate hardening, 2026-11-28)
+
+The existing idle proxy previously accepted unauthenticated `POST /mcp`:
+a live internal-network canary returned HTTP 200 with 25 browser tools.
+The owned proxy now requires a strong (32+ byte) `MCP_AUTH_TOKEN` before
+ANY MCP POST/GET/DELETE may start or reach the browser backend. Missing,
+invalid or empty credentials return HTTP 401, and `GET /healthz`
+returns HTTP 503 if no strong token is provisioned. The Dockerfile
+and Compose healthchecks use this readiness endpoint rather than merely
+checking that a TCP port is listening.
+
+Before promoting this image, provision a scoped `PLAYWRIGHT_MCP_TOKEN`
+as a Coolify secret for the Playwright MCP service, configure each intended
+authorized MCP client to send `Authorization: Bearer <secret>` over its
+approved secure route, and run positive/negative live MCP tests.
+Do not move the production service to this image until existing client
+connections and rollback have been verified. No secret value is stored in Git.
+
+This change is limited to the existing owned idle proxy; it does not modify
+the upstream Playwright MCP package or Multica source.
