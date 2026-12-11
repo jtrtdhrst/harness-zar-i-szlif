@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "status": "NOT_ARMED",
+  "repository": "jtrtdhrst/harness-zar-i-szlif",
+  "default_branch": "main",
+  "ruleset_id": 27806176,
+  "required_check": {
+    "context": "COO pre-merge release admission",
+    "integration_id": null,
+    "integration_id_state": "MUST_BE_FILLED_FROM_VERIFIED_DEDICATED_CHECK_APP_BEFORE_ACTIVATION"
+  },
+  "preserve_required_checks": [
+    {"context": "PR baseline", "integration_id": 15368},
+    {"context": "Verify GitHub PR and main checkout", "integration_id": 15368}
+  ],
+  "pull_request_policy": {
+    "required_approving_review_count": 1,
+    "require_last_push_approval": true,
+    "dismiss_stale_reviews_on_push": true,
+    "allowed_merge_methods": ["squash"]
+  },
+  "bypass_actors": [],
+  "trusted_publisher": {
+    "integration_id": null,
+    "required_permissions": ["Checks:write"],
+    "must_be_distinct_from_shared_github_actions_integration_id": 15368,
+    "source_execution": "default-branch immutable code only; never execute PR-controlled workflow/source with write authority"
+  },
+  "coo_signer": {
+    "principal": null,
+    "key_source": "protected non-PR-controlled environment",
+    "must_be_unavailable_to_implementers_and_PR_code": true
+  },
+  "activation_prerequisites": [
+    "Independently verify dedicated publisher App identity and restricted Checks:write authority.",
+    "Provision and independently verify COO-only signing key; never put key material in this manifest or repository.",
+    "Run authorized and unauthorized exact-HEAD canary tests; unauthorized merge must be denied.",
+    "Authorized repository administrator with Administration:write installs the new context pinned to the verified integration_id while preserving both existing checks, one fresh approval, strict policy, and no bypass actors.",
+    "Read back exact active ruleset JSON and repeat the unauthorized-merge negative and authorized-merge positive canaries."
+  ],
+  "activation_blockers": [
+    "Dedicated trusted check publisher identity/integration_id is not established.",
+    "COO signing principal/key is not provisioned or verified in this session.",
+    "Repository Administration:write activation capability is not established in this session."
+  ],
+  "production_release": "OUT_OF_SCOPE; no production deployment or live gate claim"
+}
