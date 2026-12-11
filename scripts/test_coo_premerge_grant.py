@@ -114,6 +114,14 @@ class GrantVerifierTests(unittest.TestCase):
         self.denied("security_hold_active_or_unknown", security_hold=None)
         self.denied("revision_mismatch", expected_revision=2)
 
+    def test_signed_boolean_schema_version_is_not_integer_one(self):
+        payload = fixture(schema_version=True)
+        self.denied("revision_mismatch", payload)
+
+    def test_signed_boolean_pr_is_not_integer_one(self):
+        payload = fixture(pr=True)
+        self.denied("pr_mismatch", payload, expected_pr=1)
+
     def test_malformed_and_naive_timestamps_deny(self):
         self.denied("timestamp_must_be_utc", fixture(not_before="2026-12-11T17:00:00"))
 

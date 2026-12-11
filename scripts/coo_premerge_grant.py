@@ -72,7 +72,9 @@ def verify(payload, *, expected_repository, expected_pr, expected_head_sha,
         _deny("signature_invalid")
     if security_hold is not False:
         _deny("security_hold_active_or_unknown")
-    if payload.get("schema_version") != expected_revision:
+    schema_version = payload.get("schema_version")
+    if (not isinstance(schema_version, int) or isinstance(schema_version, bool)
+            or schema_version != expected_revision):
         _deny("revision_mismatch")
     if payload.get("issuer_role") != COO_ROLE or signer_role != COO_ROLE:
         _deny("wrong_issuer_role")
@@ -80,7 +82,10 @@ def verify(payload, *, expected_repository, expected_pr, expected_head_sha,
         _deny("wrong_issuer")
     if payload.get("repository") != expected_repository or expected_repository != REPOSITORY:
         _deny("repository_mismatch")
-    if isinstance(expected_pr, bool) or not isinstance(expected_pr, int) or expected_pr < 1 or payload.get("pr") != expected_pr:
+    payload_pr = payload.get("pr")
+    if (isinstance(expected_pr, bool) or not isinstance(expected_pr, int) or expected_pr < 1
+            or isinstance(payload_pr, bool) or not isinstance(payload_pr, int)
+            or payload_pr != expected_pr):
         _deny("pr_mismatch")
     if not isinstance(expected_head_sha, str) or not SHA.fullmatch(expected_head_sha) or payload.get("head_sha") != expected_head_sha:
         _deny("head_sha_mismatch")
