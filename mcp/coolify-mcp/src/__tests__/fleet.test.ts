@@ -1,6 +1,11 @@
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { CoolifyMcpServer, FLEET_ONLY_TOOLS, TOOL_ANNOTATIONS } from '../lib/mcp-server.js';
+import {
+  CoolifyMcpServer,
+  FLEET_ONLY_TOOLS,
+  RELEASE_ONLY_TOOLS,
+  TOOL_ANNOTATIONS,
+} from '../lib/mcp-server.js';
 import { InstanceRegistry, UnknownInstanceError, registryFromEnv } from '../lib/instances.js';
 
 const PROD = 'https://prod.example.com';
@@ -238,7 +243,10 @@ describe('fleet mode (#367)', () => {
     const server = new CoolifyMcpServer(fleetRegistry());
     const registered = (server as unknown as { _registeredTools: Record<string, unknown> })
       ._registeredTools;
-    expect(Object.keys(TOOL_ANNOTATIONS).sort()).toEqual(Object.keys(registered).sort());
+    const expected = Object.keys(TOOL_ANNOTATIONS).filter(
+      (name) => !RELEASE_ONLY_TOOLS.has(name as keyof typeof TOOL_ANNOTATIONS),
+    );
+    expect(expected.sort()).toEqual(Object.keys(registered).sort());
     for (const name of FLEET_ONLY_TOOLS) expect(registered[name]).toBeDefined();
   });
 

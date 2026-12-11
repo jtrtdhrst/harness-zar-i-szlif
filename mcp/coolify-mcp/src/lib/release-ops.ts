@@ -6,7 +6,7 @@
  * The trusted release catalog is mounted by the operator, not writable via MCP.
  */
 import { lstatSync, readFileSync } from 'node:fs';
-import type { CoolifyClient } from './coolify-client.js';
+import type { ApplicationRuntimeObservation, CoolifyClient } from './coolify-client.js';
 
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
@@ -106,11 +106,32 @@ export interface ConfigEvidence {
   base_directory?: string | null;
   dockerfile_location?: string | null;
 }
+interface RuntimeObservation {
+  requested_uuid: string;
+  resource_kind?: ReleaseTarget["kind"];
+  component_uuid?: string | null;
+  application?: ApplicationRuntimeObservation["application"];
+  configured_image?: string | null;
+  configuration_matches_catalog?: boolean;
+  configuration_blockers?: string[];
+  catalog_source_sha?: string;
+  catalog_image_reference?: string;
+  catalog_image_digest?: string | null;
+  runtime_image_reference?: string | null;
+  runtime_image_digest?: string | null;
+  latest_deployments?: ApplicationRuntimeObservation["latest_deployments"];
+  provenance_status: "UNKNOWN" | "MISMATCH" | "MATCHED_APPROVED_CATALOG";
+  provenance_verified: boolean;
+  observation_gaps: string[];
+  release_authorized: false;
+  production_e2e_verified: false;
+}
 export async function getConfigEvidence(client: CoolifyClient, target: ReleaseTarget): Promise<ConfigEvidence> {
   if (target.kind === 'service') {
     const s = await client.getService(target.uuid) as {
       uuid?: string; status?: string; applications?: Array<{uuid?: string; image?: string; status?: string}>;
     };
+    if (s.uuid !== target.uuid) throw new ReleaseRefusal('resource_mismatch');
     const comps = s.applications ?? [];
     const matched = target.component_uuid
       ? comps.filter((c) => c.uuid === target.component_uuid)
@@ -127,6 +148,7 @@ export async function getConfigEvidence(client: CoolifyClient, target: ReleaseTa
     docker_registry_image_tag?: string; git_repository?: string; git_branch?: string;
     base_directory?: string; dockerfile_location?: string;
   };
+  if (a.uuid !== target.uuid) throw new ReleaseRefusal('resource_mismatch');
   // Coolify exposes registry name/tag here, but not necessarily the container's live digest.
   const image = a.docker_registry_image_name
     ? a.docker_registry_image_name + (a.docker_registry_image_tag ? ':' + a.docker_registry_image_tag : '')
@@ -166,6 +188,88 @@ export async function releaseStatus(client: CoolifyClient, uuid: string, filenam
   const evidence = await getConfigEvidence(client, target);
   return evaluateConfig(target, evidence);
 }
+
+export async function observeRuntime(
+  client: CoolifyClient,
+  uuid: string,
+  filename?: string,
+): Promise<RuntimeObservation> {
+  const unknown = (reason: string): RuntimeObservation => ({
+    requested_uuid: uuid,
+    provenance_status: "UNKNOWN" as const,
+    provenance_verified: false,
+    observation_gaps: [reason],
+    release_authorized: false as const,
+    production_e2e_verified: false as const,
+  });
+  if (!UUID.test(uuid)) return unknown("invalid_uuid");
+
+  let target: ReleaseTarget;
+  let evidence: ConfigEvidence;
+  try {
+    target = targetByUuid(readReleaseCatalog(filename), uuid);
+    evidence = await getConfigEvidence(client, target);
+  } catch (error) {
+    return unknown(
+      error instanceof ReleaseRefusal
+        ? error.code
+        : "coolify_config_read_failed",
+    );
+  }
+
+  const componentUuid =
+    target.kind === "service" ? evidence.component_uuid : uuid;
+  if (!componentUuid) return unknown("compose_component_ambiguous_or_missing");
+
+  let runtime: ApplicationRuntimeObservation;
+  try {
+    runtime = await client.observeApplicationRuntime(componentUuid);
+    if (runtime.application_uuid !== componentUuid)
+      return unknown("resource_mismatch");
+  } catch {
+    return unknown("coolify_runtime_read_failed");
+  }
+
+  const configuration = evaluateConfig(target, evidence);
+  const expectedDigest = target.image.match(PINNED)?.[2] ?? null;
+  const runtimeDigest = runtime.current_image_digest;
+  const hasImmutableRuntimeImage = Boolean(
+    runtime.current_image_reference && runtimeDigest,
+  );
+  const exactImageMatch =
+    runtime.current_image_reference === target.image &&
+    Boolean(expectedDigest && runtimeDigest === expectedDigest);
+  const provenanceStatus = !hasImmutableRuntimeImage
+    ? ("UNKNOWN" as const)
+    : exactImageMatch
+      ? ("MATCHED_APPROVED_CATALOG" as const)
+      : ("MISMATCH" as const);
+  const gaps = [...runtime.observation_gaps];
+  if (!runtimeDigest && !gaps.includes("immutable_image_digest"))
+    gaps.push("immutable_image_digest");
+
+  return {
+    requested_uuid: uuid,
+    resource_kind: target.kind,
+    component_uuid: target.kind === "service" ? componentUuid : null,
+    application: runtime.application,
+    configured_image: evidence.configured_image,
+    configuration_matches_catalog: configuration.config_matches_catalog,
+    configuration_blockers: configuration.blockers,
+    catalog_source_sha: target.source_sha,
+    catalog_image_reference: target.image,
+    catalog_image_digest: expectedDigest,
+    runtime_image_reference: runtime.current_image_reference,
+    runtime_image_digest: runtimeDigest,
+    latest_deployments: runtime.latest_deployments,
+    provenance_status: provenanceStatus,
+    provenance_verified: exactImageMatch,
+    observation_gaps: gaps,
+    release_authorized: false as const,
+    production_e2e_verified: false as const,
+  };
+}
+
 export async function releaseDrift(client: CoolifyClient, filename?: string) {
   const catalog = readReleaseCatalog(filename);
   const results = [];

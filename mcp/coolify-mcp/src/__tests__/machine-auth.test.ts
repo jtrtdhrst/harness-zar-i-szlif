@@ -1,4 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHttpApp } from '../lib/http-server.js';
 import { parseMachinePrincipals, verifyMachinePrincipal } from '../lib/machine-auth.js';
 
@@ -63,7 +66,27 @@ describe('non-interactive machine principal isolation', () => {
   });
 
   it('routes an authenticated machine to read-only tools while rejecting writes and strangers', async () => {
-    const coo = token();
+    const uiQa = token();
+    const serviceUuid = 'f7smgdueq8frlex9lfhp9iji';
+    const componentUuid = '4stkxzxvghaogtvnqpymacll';
+    const approvedImage = 'ghcr.io/jtrtdhrst/coolify-mcp@sha256:' + 'c'.repeat(64);
+    const catalogDir = mkdtempSync(join(tmpdir(), 'zis-machine-release-'));
+    const catalogFile = join(catalogDir, 'catalog.json');
+    const oldCatalogFile = process.env.COOLIFY_RELEASE_CATALOG_FILE;
+    const oldReleaseTools = process.env.COOLIFY_ZIS_RELEASE_TOOLS;
+    writeFileSync(catalogFile, JSON.stringify({
+      schema_version: 1,
+      targets: [{
+        uuid: serviceUuid,
+        kind: 'service',
+        component_uuid: componentUuid,
+        source_sha: 'a'.repeat(40),
+        image: approvedImage,
+        promotion: 'manual',
+      }],
+    }), { mode: 0o600 });
+    process.env.COOLIFY_RELEASE_CATALOG_FILE = catalogFile;
+    process.env.COOLIFY_ZIS_RELEASE_TOOLS = 'true';
     const app = createHttpApp({
       coolify: { baseUrl: 'http://127.0.0.1:1', accessToken: 'unusable-test-token' },
       publicUrl: 'https://mcp.example.com',
@@ -72,9 +95,10 @@ describe('non-interactive machine principal isolation', () => {
       stateFile: '',
       readonly: false,
       machinePrincipals: parseMachinePrincipals(
-        JSON.stringify([{ id: 'coo', token_sha256: fingerprint(coo) }]),
+        JSON.stringify([{ id: 'ui-qa', token_sha256: fingerprint(uiQa) }]),
       ),
     });
+    const originalFetch = global.fetch;
     let id = 1;
     async function call(
       bearer: string | null,
@@ -82,7 +106,14 @@ describe('non-interactive machine principal isolation', () => {
       params: unknown,
     ): Promise<{
       status: number;
-      json: { result?: { tools?: Array<{ name: string }>; isError?: boolean }; error?: unknown };
+      json: {
+        result?: {
+          tools?: Array<{ name: string }>;
+          isError?: boolean;
+          content?: Array<{ text?: string }>;
+        };
+        error?: unknown;
+      };
     }> {
       const headers: Record<string, string> = {
         accept: 'application/json, text/event-stream',
@@ -101,23 +132,133 @@ describe('non-interactive machine principal isolation', () => {
       return { status: response.status, json: data ? JSON.parse(data[1]) : JSON.parse(body) };
     }
     try {
-      const listed = await call(coo, 'tools/list', {});
+      const listed = await call(uiQa, 'tools/list', {});
       expect(listed.status).toBe(200);
       const names = (listed.json.result?.tools ?? []).map((x) => x.name);
       expect(names).toContain('get_version');
       expect(names).toContain('list_servers');
+      expect(names).toContain('observe_application_runtime');
       expect(names).not.toContain('deploy_application');
       expect(names).not.toContain('delete_application');
       expect(names).not.toContain('application_logs');
       expect(names).not.toContain('get_database');
-      expect(names).toHaveLength(6);
+      expect(names).not.toContain('release_catalog');
+      expect(names).not.toContain('release_inventory');
+      expect(names).not.toContain('release_status');
+      expect(names).not.toContain('release_drift');
+      expect(names).not.toContain('release_preflight');
+      expect(names).toHaveLength(7);
 
-      const version = await call(coo, 'tools/call', { name: 'get_mcp_version', arguments: {} });
+      const version = await call(uiQa, 'tools/call', { name: 'get_mcp_version', arguments: {} });
       expect(version.status).toBe(200);
       expect(version.json.result?.isError).not.toBe(true);
       expect(JSON.stringify(version.json.result)).toContain('3.10.1');
 
-      const write = await call(coo, 'tools/call', {
+      const upstreamResponses: unknown[] = [
+        [],
+        [],
+        {
+          uuid: serviceUuid,
+          name: 'coolify-mcp',
+          status: 'running:healthy',
+          applications: [{ uuid: componentUuid, image: approvedImage, status: 'running:healthy' }],
+        },
+        {
+          id: 1,
+          uuid: componentUuid,
+          name: 'harness-coolify-mcp',
+          status: 'running:healthy',
+          git_branch: 'main',
+          git_commit_sha: 'a'.repeat(40),
+          base_directory: '/mcp/coolify-mcp',
+          watch_paths: 'mcp/coolify-mcp/**',
+          manual_webhook_secret_github: 'must-not-leak',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-02T00:00:00Z',
+        },
+        {
+          count: 1,
+          deployments: [
+            {
+              id: 2,
+              uuid: 'deployment-row-1',
+              deployment_uuid: 'deployment-1',
+              application_uuid: componentUuid,
+              status: 'finished',
+              commit: 'b'.repeat(40),
+              force_rebuild: false,
+              is_webhook: true,
+              is_api: false,
+              restart_only: false,
+              created_at: '2026-01-03T00:00:00Z',
+              updated_at: '2026-01-03T00:05:00Z',
+              logs: 'must-not-leak-either',
+            },
+          ],
+        },
+        { current: approvedImage, images: [] },
+      ];
+      const upstreamUrls: string[] = [];
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        upstreamUrls.push(url.pathname + url.search);
+        const payload = upstreamResponses.shift();
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch;
+      const broadRead = await call(uiQa, 'tools/call', {
+        name: 'release_inventory', arguments: {},
+      });
+      expect(broadRead.json.error || broadRead.json.result?.isError).toBeTruthy();
+      expect(upstreamUrls).toEqual([]);
+      const applications = await call(uiQa, 'tools/call', {
+        name: 'list_applications', arguments: {},
+      });
+      const deployments = await call(uiQa, 'tools/call', {
+        name: 'list_deployments', arguments: {},
+      });
+      expect(applications.status).toBe(200);
+      expect(applications.json.result?.isError).not.toBe(true);
+      expect(deployments.status).toBe(200);
+      expect(deployments.json.result?.isError).not.toBe(true);
+      const observation = await call(uiQa, 'tools/call', {
+        name: 'observe_application_runtime',
+        arguments: { uuid: serviceUuid },
+      });
+      expect(observation.status).toBe(200);
+      expect(observation.json.result?.isError).not.toBe(true);
+      const observationData = JSON.parse(
+        observation.json.result?.content?.[0]?.text ?? 'null',
+      ) as { provenance_status: string; provenance_verified: boolean };
+      expect(observationData.provenance_status).toBe('MATCHED_APPROVED_CATALOG');
+      expect(observationData.provenance_verified).toBe(true);
+      expect(JSON.stringify(observationData)).toContain('mcp/coolify-mcp/**');
+      expect(JSON.stringify(observationData)).not.toContain('must-not-leak');
+      expect(JSON.stringify(observationData)).not.toContain('must-not-leak-either');
+      expect(upstreamUrls).toEqual([
+        '/api/v1/applications',
+        '/api/v1/deployments',
+        '/api/v1/services/' + serviceUuid,
+        '/api/v1/applications/' + componentUuid,
+        '/api/v1/deployments/applications/' + componentUuid + '?skip=0&take=5',
+        '/api/v1/applications/' + componentUuid + '/rollback-images',
+      ]);
+
+      const foreign = await call(uiQa, 'tools/call', {
+        name: 'observe_application_runtime',
+        arguments: { uuid: 'z'.repeat(24) },
+      });
+      expect(foreign.status).toBe(200);
+      const foreignData = JSON.parse(foreign.json.result?.content?.[0]?.text ?? 'null') as {
+        provenance_status: string; provenance_verified: boolean;
+      };
+      expect(foreignData.provenance_status).toBe('UNKNOWN');
+      expect(foreignData.provenance_verified).toBe(false);
+      expect(upstreamUrls).toHaveLength(6);
+
+      const write = await call(uiQa, 'tools/call', {
         name: 'deploy_application',
         arguments: { uuid: 'aaaaaaaaaaaaaaaaaaaa' },
       });
@@ -128,7 +269,13 @@ describe('non-interactive machine principal isolation', () => {
       const missing = await call(null, 'tools/list', {});
       expect(missing.status).toBe(401);
     } finally {
+      global.fetch = originalFetch;
       app.provider.flush();
+      if (oldCatalogFile === undefined) delete process.env.COOLIFY_RELEASE_CATALOG_FILE;
+      else process.env.COOLIFY_RELEASE_CATALOG_FILE = oldCatalogFile;
+      if (oldReleaseTools === undefined) delete process.env.COOLIFY_ZIS_RELEASE_TOOLS;
+      else process.env.COOLIFY_ZIS_RELEASE_TOOLS = oldReleaseTools;
+      rmSync(catalogDir, { recursive: true, force: true });
     }
   });
 

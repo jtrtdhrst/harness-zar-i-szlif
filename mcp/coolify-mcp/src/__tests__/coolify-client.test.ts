@@ -901,6 +901,141 @@ describe('CoolifyClient', () => {
       expect(result).toEqual(mockApps);
     });
 
+    it('observes one exact application without exposing secrets or claiming attestation', async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          mockResponse({
+            id: 1,
+            uuid: 'app-uuid',
+            name: 'harness-coolify-mcp',
+            status: 'running:healthy',
+            git_branch: 'main',
+            git_commit_sha: 'a'.repeat(40),
+            base_directory: '/mcp/coolify-mcp',
+            watch_paths: 'mcp/coolify-mcp/**',
+            docker_registry_image_name: 'ghcr.io/example/app',
+            docker_registry_image_tag: 'a'.repeat(40),
+            manual_webhook_secret_github: 'never-return-this',
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-02T00:00:00Z',
+          }),
+        )
+        .mockResolvedValueOnce(
+          mockResponse({
+            count: 1,
+            deployments: [
+              {
+                id: 2,
+                uuid: 'deployment-row-1',
+                deployment_uuid: 'deployment-1',
+                application_uuid: 'app-uuid',
+                status: 'finished',
+                commit: 'b'.repeat(40),
+                force_rebuild: false,
+                is_webhook: true,
+                is_api: false,
+                restart_only: false,
+                created_at: '2026-01-03T00:00:00Z',
+                updated_at: '2026-01-03T00:05:00Z',
+                logs: 'must not be included',
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          mockResponse({
+            current: 'ghcr.io/example/app:a'.repeat(1),
+            images: [{ tag: 'a'.repeat(40), is_current: true }],
+          }),
+        );
+
+      const result = await client.observeApplicationRuntime('app-uuid');
+
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        1,
+        'http://localhost:3000/api/v1/applications/app-uuid',
+        expect.anything(),
+      );
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        2,
+        'http://localhost:3000/api/v1/deployments/applications/app-uuid?skip=0&take=5',
+        expect.anything(),
+      );
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        3,
+        'http://localhost:3000/api/v1/applications/app-uuid/rollback-images',
+        expect.anything(),
+      );
+      expect(result.application_uuid).toBe('app-uuid');
+      expect(result.application).toEqual({
+        name: 'harness-coolify-mcp',
+        status: 'running:healthy',
+        git_branch: 'main',
+        git_commit_sha: 'a'.repeat(40),
+        base_directory: '/mcp/coolify-mcp',
+        watch_paths: 'mcp/coolify-mcp/**',
+        docker_registry_image_name: 'ghcr.io/example/app',
+        docker_registry_image_tag: 'a'.repeat(40),
+      });
+      expect(result.current_image_reference).toBe('ghcr.io/example/app:a'.repeat(1));
+      expect(result.current_image_digest).toBeNull();
+      expect(result.provenance_verified).toBe(false);
+      expect(result.latest_deployments).toEqual([
+        {
+          deployment_uuid: 'deployment-1',
+          status: 'finished',
+          commit: 'b'.repeat(40),
+          is_webhook: true,
+          is_api: false,
+          created_at: '2026-01-03T00:00:00Z',
+          updated_at: '2026-01-03T00:05:00Z',
+        },
+      ]);
+      expect(JSON.stringify(result)).not.toContain('never-return-this');
+      expect(JSON.stringify(result)).not.toContain('must not be included');
+    });
+
+    it('rejects an application detail response for a different UUID', async () => {
+      mockFetch.mockResolvedValueOnce(
+        mockResponse({
+          id: 1,
+          uuid: 'other-app',
+          name: 'not-the-requested-app',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-02T00:00:00Z',
+        }),
+      );
+
+      await expect(client.observeApplicationRuntime('app-uuid')).rejects.toThrow(
+        'Exact application UUID could not be verified',
+      );
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports unavailable image and deployment evidence as unknown', async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          mockResponse({
+            id: 1,
+            uuid: 'app-uuid',
+            name: 'test-app',
+            status: 'running',
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-02T00:00:00Z',
+          }),
+        )
+        .mockResolvedValueOnce(mockResponse({ message: 'Unavailable' }, false, 503))
+        .mockResolvedValueOnce(mockResponse({ message: 'Unavailable' }, false, 404));
+
+      const result = await client.observeApplicationRuntime('app-uuid');
+
+      expect(result.latest_deployments).toEqual([]);
+      expect(result.current_image_reference).toBeNull();
+      expect(result.current_image_digest).toBeNull();
+      expect(result.provenance_verified).toBe(false);
+      expect(result.observation_gaps).toEqual(['deployment_history', 'current_image']);
+    });
+
     it('should start an application', async () => {
       mockFetch.mockResolvedValueOnce(
         mockResponse({ message: 'Started', deployment_uuid: 'dep-uuid' }),

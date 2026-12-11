@@ -174,6 +174,34 @@ export interface ApplicationSummary {
   git_branch?: string;
 }
 
+export interface ApplicationRuntimeObservation {
+  application_uuid: string;
+  application: {
+    name: string;
+    status: string | null;
+    git_branch: string | null;
+    git_commit_sha: string | null;
+    base_directory: string | null;
+    watch_paths: string | null;
+    docker_registry_image_name: string | null;
+    docker_registry_image_tag: string | null;
+  };
+  current_image_reference: string | null;
+  current_image_digest: string | null;
+  latest_deployments: Array<{
+    deployment_uuid: string;
+    status: string;
+    commit: string | null;
+    is_webhook: boolean;
+    is_api: boolean;
+    created_at: string;
+    updated_at: string;
+  }>;
+  /** Always false: the Coolify API view is not signed image provenance. */
+  provenance_verified: false;
+  observation_gaps: Array<'deployment_history' | 'current_image' | 'immutable_image_digest'>;
+}
+
 export interface DatabaseSummary {
   uuid: string;
   name: string;
@@ -1496,6 +1524,70 @@ export class CoolifyClient {
       {},
       { reveal: options?.reveal },
     );
+  }
+
+  /**
+   * Observe one exact application using bounded, secret-minimizing projections.
+   * Coolify's API view is not a signed running-image attestation; this method
+   * must never claim immutable provenance from configured fields or image tags.
+   */
+  async observeApplicationRuntime(uuid: string): Promise<ApplicationRuntimeObservation> {
+    if (!uuid.trim()) throw new Error('An exact application UUID is required');
+    const application = await this.getApplication(uuid);
+    if (!application || application.uuid !== uuid) {
+      throw new Error('Exact application UUID could not be verified');
+    }
+
+    const [historyResult, imageResult] = await Promise.allSettled([
+      this.listApplicationDeployments(uuid, { page: 1, perPage: 5 }),
+      this.listRollbackImages(uuid),
+    ]);
+    const observationGaps: ApplicationRuntimeObservation['observation_gaps'] = [];
+    let latestDeployments: ApplicationRuntimeObservation['latest_deployments'] = [];
+    if (historyResult.status === 'fulfilled') {
+      latestDeployments = historyResult.value.deployments.slice(0, 5).map((deployment) => ({
+        deployment_uuid: deployment.deployment_uuid,
+        status: deployment.status,
+        commit: deployment.commit ?? null,
+        is_webhook: deployment.is_webhook,
+        is_api: deployment.is_api,
+        created_at: deployment.created_at,
+        updated_at: deployment.updated_at,
+      }));
+    } else {
+      observationGaps.push('deployment_history');
+    }
+
+    const currentImageReference =
+      imageResult.status === 'fulfilled' && typeof imageResult.value.current === 'string'
+        ? imageResult.value.current
+        : null;
+    if (!currentImageReference) observationGaps.push('current_image');
+    const digestMatch = currentImageReference?.match(/(?:@)?(sha256:[a-f0-9]{64})$/i);
+    const currentImageDigest = digestMatch?.[1] ?? null;
+    if (currentImageReference && !currentImageDigest) {
+      observationGaps.push('immutable_image_digest');
+    }
+
+    const app = application as Application & { watch_paths?: string };
+    return {
+      application_uuid: uuid,
+      application: {
+        name: app.name,
+        status: app.status ?? null,
+        git_branch: app.git_branch ?? null,
+        git_commit_sha: app.git_commit_sha ?? null,
+        base_directory: app.base_directory ?? null,
+        watch_paths: app.watch_paths ?? null,
+        docker_registry_image_name: app.docker_registry_image_name ?? null,
+        docker_registry_image_tag: app.docker_registry_image_tag ?? null,
+      },
+      current_image_reference: currentImageReference,
+      current_image_digest: currentImageDigest,
+      latest_deployments: latestDeployments,
+      provenance_verified: false,
+      observation_gaps: observationGaps,
+    };
   }
 
   /**
