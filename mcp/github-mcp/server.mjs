@@ -36,6 +36,32 @@ const TOOLS = [
   ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant and GitHub native rules (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
+// This list is derived from ops/release-lanes.json by a focused regression test.
+// Callers can inspect only these production Harness targets, never choose a set.
+export const HOLD_SERVICE_UUIDS = Object.freeze([
+  '2sganhxhhnioiqh4an9g2f4k', '2omzqpy8dxgmhuwfbzo7bvvv',
+  'gevr1m6rdj4t4fbhcjvqv8gg', 'kkhfw0napmeaqewgdirwhc1h',
+]);
+const HOLD_SERVICE_UUID_SET = new Set(HOLD_SERVICE_UUIDS);
+const HOLD_TOOL_NAME = 'harness_get_release_hold_attestation';
+const HOLD_ROLES = new Set(['coo', 'ui_qa']);
+const HOLD_FIELDS = [
+  'schema_version', 'issuer', 'audience', 'service_uuid', 'root_source',
+  'service_source', 'root_hold', 'service_hold', 'issued_at', 'expires_at',
+];
+const HOLD_TOOL = {
+  name: HOLD_TOOL_NAME,
+  description: 'Read a fresh signed root and service release HOLD observation for one manifest-authorized Harness production target; read-only.',
+  securitySchemes: [{ type: 'oauth2', scopes: [] }],
+  _meta: { securitySchemes: [{ type: 'oauth2', scopes: [] }] },
+  inputSchema: {
+    type: 'object',
+    properties: { service_uuid: { type: 'string', enum: HOLD_SERVICE_UUIDS } },
+    required: ['service_uuid'],
+    additionalProperties: false,
+  },
+};
+
 // Branches a live Coolify application tracks. Deletion is refused for any of
 // them even though the name passes assertBranch: the ref is a deployment pin,
 // not a leftover. Keep in sync with ops/release-lanes.json.
@@ -116,6 +142,63 @@ function secureEqual(a,b) {
   return aa.length===bb.length && aa.length>0 && timingSafeEqual(aa,bb);
 }
 const error = (code,msg)=>Object.assign(new Error(msg),{code});
+
+function validateHoldEnvelope(envelope, publicKey, role, serviceUuid) {
+  const denied = () => { throw error('HOLD_ATTESTATION_DENIED', 'Signed HOLD observation is missing, invalid, stale, or out of scope'); };
+  if(!envelope||typeof envelope!=='object'||Array.isArray(envelope)||
+      Object.keys(envelope).sort().join(',')!=='payload,signature')denied();
+  const payload=envelope.payload, signature=envelope.signature;
+  if(!payload||typeof payload!=='object'||Array.isArray(payload)||
+      Object.keys(payload).sort().join(',')!==[...HOLD_FIELDS].sort().join(','))denied();
+  if(payload.schema_version!==1||payload.issuer!=='harness-hold-attestor'||
+      payload.audience!==`multica:release-hold:${role}`||payload.service_uuid!==serviceUuid||
+      payload.root_source!=='/usr/local/libexec/security-hold.json'||
+      payload.service_source!=='coolify:service.release_hold'||
+      typeof payload.root_hold!=='boolean'||typeof payload.service_hold!=='boolean')denied();
+  if(typeof payload.issued_at!=='string'||typeof payload.expires_at!=='string'||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(payload.issued_at)||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(payload.expires_at))denied();
+  const issued=Date.parse(payload.issued_at),expires=Date.parse(payload.expires_at),now=Date.now();
+  const canonical=Buffer.from(JSON.stringify(Object.fromEntries(
+    [...HOLD_FIELDS].sort().map(key=>[key,payload[key]])
+  )));
+  if(!Number.isFinite(issued)||!Number.isFinite(expires)||
+      new Date(issued).toISOString().replace('.000Z','Z')!==payload.issued_at||
+      new Date(expires).toISOString().replace('.000Z','Z')!==payload.expires_at||
+      expires<=issued||expires-issued>300_000||issued>now||expires<=now)denied();
+  if(typeof signature!=='string'||!/^([A-Za-z0-9+/]{4}){21}[A-Za-z0-9+/]{2}==$/.test(signature))denied();
+  const rawSignature=Buffer.from(signature,'base64');
+  if(rawSignature.length!==64||rawSignature.toString('base64')!==signature)denied();
+  try{if(!verifySignature(null,canonical,publicKey,rawSignature))denied();}
+  catch{denied();}
+  return {
+    decision:payload.root_hold||payload.service_hold?'DENY':'CLEAR',
+    schema_version:payload.schema_version,signature,
+    issuer:payload.issuer,audience:payload.audience,role,service_uuid:serviceUuid,
+    root_source:payload.root_source,service_source:payload.service_source,
+    root_hold:payload.root_hold,service_hold:payload.service_hold,
+    issued_at:payload.issued_at,expires_at:payload.expires_at,
+  };
+}
+
+async function readBoundedBody(response, limit=16384) {
+  const reader=response.body?.getReader();
+  if(!reader)throw error('HOLD_RESPONSE_INVALID','Attestor returned no response body');
+  const chunks=[];let size=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.byteLength;
+      if(size>limit){await reader.cancel().catch(()=>{});throw error('HOLD_RESPONSE_INVALID','Attestor response exceeds size limit');}
+      chunks.push(Buffer.from(value));
+    }
+  }catch(e){
+    if(e.code==='HOLD_RESPONSE_INVALID')throw e;
+    throw error('HOLD_RESPONSE_INVALID','Attestor response could not be read');
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 
  // Cloudflare verifies user identity at the edge, but the origin MUST verify
  // Cf-Access-Jwt-Assertion too: Docker peers can bypass the edge.
@@ -278,6 +361,23 @@ function githubClient({token,getToken,fetchImpl=fetch}){
 }
 export function makeServer(config={}) {
   const callerToken=config.callerToken??process.env.GITHUB_OPS_CALLER_TOKEN??'';
+  const configuredHoldTokens=config.holdAttestationRoleTokens??{
+    coo:process.env.GITHUB_OPS_HOLD_ATTESTATION_COO_TOKEN??'',
+    ui_qa:process.env.GITHUB_OPS_HOLD_ATTESTATION_UI_QA_TOKEN??'',
+  };
+  if(!configuredHoldTokens||typeof configuredHoldTokens!=='object'||Array.isArray(configuredHoldTokens)||
+      Object.keys(configuredHoldTokens).some(role=>!HOLD_ROLES.has(role)))
+    throw error('HOLD_AUTH_CONFIGURATION_INVALID','Unsupported HOLD attestation caller role configuration');
+  const holdRoleTokens=new Map();
+  for(const role of HOLD_ROLES){
+    const token=configuredHoldTokens[role]??'';
+    if(token==='')continue;
+    if(typeof token!=='string'||Buffer.byteLength(token)<32||secureEqual(token,callerToken)||
+        [...holdRoleTokens.values()].some(existing=>secureEqual(existing,token)))
+      throw error('HOLD_AUTH_CONFIGURATION_INVALID','HOLD role credentials must be distinct high-entropy tokens');
+    holdRoleTokens.set(role,token);
+  }
+  const holdRoleForToken=token=>[...holdRoleTokens].find(([,expected])=>secureEqual(token,expected))?.[0]??null;
   const githubToken=config.githubToken??process.env.GITHUB_TOKEN??'';
   const tokenFile=config.tokenFile??process.env.GITHUB_OPS_TOKEN_FILE??'';
   const tokenFileRole=config.tokenFileRole??process.env.GITHUB_OPS_TOKEN_FILE_ROLE??'github-ops-reader';
@@ -309,6 +409,64 @@ export function makeServer(config={}) {
     return b;
   };
   const api=githubClient({token:githubToken,getToken:tokenFile?()=>scopedTokenFromFile(tokenFile,tokenFileRole):null,fetchImpl:config.fetchImpl});
+  const holdProviderUrl=config.holdAttestationProviderUrl??process.env.GITHUB_OPS_HOLD_ATTESTATION_PROVIDER_URL??'';
+  const holdPublicKeyFile=config.holdAttestationPublicKeyFile??process.env.GITHUB_OPS_HOLD_ATTESTATION_PUBLIC_KEY_FILE??'';
+  const holdPublicKeyOverride=config.holdAttestationTrustedPublicKey;
+  const holdFetch=config.holdAttestationFetchImpl??config.fetchImpl??fetch;
+  const readHoldPublicKey=async()=>{
+    let bytes;
+    if(holdPublicKeyOverride!==undefined){
+      bytes=Buffer.isBuffer(holdPublicKeyOverride)?holdPublicKeyOverride:typeof holdPublicKeyOverride==='string'?Buffer.from(holdPublicKeyOverride):null;
+    }else{
+      if(typeof holdPublicKeyFile!=='string'||!holdPublicKeyFile.startsWith('/'))
+        throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD issuer key is not configured');
+      let handle;
+      try{
+        handle=await openFile(holdPublicKeyFile,fsConstants.O_RDONLY|(fsConstants.O_NOFOLLOW??0));
+        const stat=await handle.stat();
+        if(!stat.isFile()||stat.size>4096||(stat.mode&0o022)!==0)
+          throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD issuer key file is unsafe');
+        bytes=await handle.readFile();
+      }catch(e){
+        if(e.code==='HOLD_ATTESTATION_NOT_CONFIGURED')throw e;
+        throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD issuer key is unavailable');
+      }finally{await handle?.close().catch(()=>{});}
+    }
+    if(!bytes||bytes.length===0||bytes.length>4096||!bytes.toString().startsWith('-----BEGIN PUBLIC KEY-----'))
+      throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD issuer key is unavailable');
+    let key;
+    try{key=createPublicKey(bytes);}catch{throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD issuer key is invalid');}
+    if(key.asymmetricKeyType!=='ed25519')
+      throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD issuer key must be Ed25519');
+    return key;
+  };
+  const getHoldAttestation=async(serviceUuid,context)=>{
+    if(!HOLD_SERVICE_UUID_SET.has(serviceUuid))
+      throw error('SERVICE_UUID_DENIED','Service UUID is not an authorized Harness production target');
+    let endpoint;
+    try{endpoint=new URL(holdProviderUrl);}catch{throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD provider is not configured');}
+    if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash||
+        endpoint.pathname!=='/v1/attestation')
+      throw error('HOLD_ATTESTATION_NOT_CONFIGURED','Trusted HOLD provider URL is invalid');
+    const publicKey=await readHoldPublicKey();
+    let response;
+    try{
+      response=await holdFetch(endpoint.toString(),{
+        method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+        headers:{Accept:'application/json','Content-Type':'application/json',Authorization:`Bearer ${context.token}`},
+        body:JSON.stringify({service_uuid:serviceUuid}),
+      });
+    }catch{throw error('HOLD_PROVIDER_UNAVAILABLE','Trusted HOLD provider could not be reached');}
+    if(response.status===401||response.status===403)
+      throw error('HOLD_PROVIDER_DENIED','Trusted HOLD provider denied this role or service');
+    if(!response.ok)throw error('HOLD_PROVIDER_UNAVAILABLE','Trusted HOLD provider returned an error');
+    if((response.headers.get('content-type')??'').split(';',1)[0].trim().toLowerCase()!=='application/json')
+      throw error('HOLD_RESPONSE_INVALID','Trusted HOLD provider returned a non-JSON response');
+    let envelope;
+    try{envelope=JSON.parse(await readBoundedBody(response));}
+    catch(e){if(e.code==='HOLD_RESPONSE_INVALID')throw e;throw error('HOLD_RESPONSE_INVALID','Trusted HOLD provider returned invalid JSON');}
+    return validateHoldEnvelope(envelope,publicKey,context.role,serviceUuid);
+  };
   const readWriterToken=async()=>{
     if(writerTokenFile)return scopedTokenFromFile(writerTokenFile,'github-ops-writer');
     if(injectedWriterToken)return injectedWriterToken;
@@ -430,7 +588,15 @@ export function makeServer(config={}) {
     if(rules.length)throw error('RULES_PRESENT','Repository rules apply to this branch');
     return {rules:'none',count:rules.length};
   }
-  async function execute(name,p={}){
+  async function execute(name,p={},holdContext=null){
+    if(name===HOLD_TOOL_NAME){
+      if(!holdContext)throw error('HOLD_CALLER_ROLE_REQUIRED','A dedicated COO or UI QA role credential is required');
+      if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==1||!Object.hasOwn(p,'service_uuid'))
+        throw error('HOLD_REQUEST_INVALID','Only one manifest-authorized service UUID may be requested');
+      if(typeof p.service_uuid!=='string'||!HOLD_SERVICE_UUID_SET.has(p.service_uuid))
+        throw error('SERVICE_UUID_DENIED','Service UUID is not an authorized Harness production target');
+      return getHoldAttestation(p.service_uuid,holdContext);
+    }
     const repo=assertRepo(p.repo);
     if(!readerRepositories.has(repo))
       throw error('REPO_DENIED','Repository outside the configured reader role');
@@ -718,8 +884,9 @@ export function makeServer(config={}) {
     if(req.url!=='/mcp'||req.method!=='POST')return json(404,{error:'not_found'});
     const bearer=req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]??'';
     const bearerAuthorized=Boolean(callerToken&&secureEqual(bearer,callerToken));
-    const accessAuthorized=bearerAuthorized?false:await access(req.headers['cf-access-jwt-assertion']);
-    if(!bearerAuthorized&&!accessAuthorized){
+    const holdRole=bearerAuthorized?null:holdRoleForToken(bearer);
+    const accessAuthorized=bearerAuthorized||holdRole?false:await access(req.headers['cf-access-jwt-assertion']);
+    if(!bearerAuthorized&&!holdRole&&!accessAuthorized){
       res.writeHead(401,{'content-type':'application/json','cache-control':'no-store','www-authenticate':authChallenge});
       return res.end(JSON.stringify({error:'invalid_token',error_description:'OAuth authentication required'}));
     }
@@ -730,12 +897,16 @@ export function makeServer(config={}) {
       if(v.jsonrpc!=='2.0'||typeof v.method!=='string')throw error('INVALID_REQUEST','Invalid JSON-RPC');
       if(v.method==='notifications/initialized')return json(202,{});
       if(v.method==='initialize')return json(200,{jsonrpc:'2.0',id,result:{protocolVersion:'2025-03-26',capabilities:{tools:{listChanged:false}},serverInfo:{name:'github-ops-mcp',version:'1.2.0'}}});
-      if(v.method==='tools/list')return json(200,{jsonrpc:'2.0',id,result:{tools:TOOLS.map(([name,description,required])=>({name,description,securitySchemes:[{type:'oauth2',scopes:[]}],_meta:{securitySchemes:[{type:'oauth2',scopes:[]}]},inputSchema:{type:'object',properties:{repo:{type:'string',enum:[...REPOS]},branch:{type:'string'},expected_sha:{type:'string',pattern:SHA.source},sha:{type:'string',pattern:SHA.source},run_id:{type:'integer'},path:{type:'string'},content:{type:'string'},blob_sha:{type:'string',pattern:SHA.source},commit_message:{type:'string'},head:{type:'string'},base:{type:'string'},title:{type:'string'},body:{type:'string'},state:{type:'string',enum:['open','closed','all']},pr_number:{type:'integer'},merge_method:{type:'string',enum:['squash','merge','rebase']}},required,additionalProperties:false}}))}});
+      if(v.method==='tools/list')return json(200,{jsonrpc:'2.0',id,result:{tools:holdRole?[HOLD_TOOL]:TOOLS.map(([name,description,required])=>({name,description,securitySchemes:[{type:'oauth2',scopes:[]}],_meta:{securitySchemes:[{type:'oauth2',scopes:[]}]},inputSchema:{type:'object',properties:{repo:{type:'string',enum:[...REPOS]},branch:{type:'string'},expected_sha:{type:'string',pattern:SHA.source},sha:{type:'string',pattern:SHA.source},run_id:{type:'integer'},path:{type:'string'},content:{type:'string'},blob_sha:{type:'string',pattern:SHA.source},commit_message:{type:'string'},head:{type:'string'},base:{type:'string'},title:{type:'string'},body:{type:'string'},state:{type:'string',enum:['open','closed','all']},pr_number:{type:'integer'},merge_method:{type:'string',enum:['squash','merge','rebase']}},required,additionalProperties:false}}))}});
       if(v.method==='tools/call'){
         const name=v.params?.name;
-        if(!TOOLS.some(x=>x[0]===name))
+        if(holdRole&&name!==HOLD_TOOL_NAME)
+          throw error('ROLE_TOOL_DENIED','COO and UI QA HOLD credentials are restricted to the read-only attestation tool');
+        if(!holdRole&&name===HOLD_TOOL_NAME)
+          throw error('HOLD_CALLER_ROLE_REQUIRED','A dedicated COO or UI QA role credential is required');
+        if(!holdRole&&!TOOLS.some(x=>x[0]===name))
           throw error('TOOL_UNKNOWN','Tool not registered; removed tools stay disabled. Re-initialize the client tool list to reconcile a stale tool cache');
-        const answer=await execute(name,v.params?.arguments??{});
+        const answer=await execute(name,v.params?.arguments??{},holdRole?{role:holdRole,token:bearer}:null);
         // MCP requires structuredContent to be an object. A bare array (an empty GitHub list) is invalid.
         const structured=answer&&typeof answer==='object'&&!Array.isArray(answer)?answer:{result:answer??null};
         return json(200,{jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(structured)}],structuredContent:structured}});
