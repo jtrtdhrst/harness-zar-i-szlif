@@ -244,7 +244,7 @@ export async function observeRuntime(
   const exactImageMatch =
     runtime.current_image_reference === target.image &&
     Boolean(expectedDigest && runtimeDigest === expectedDigest);
-  const gaps = [...runtime.observation_gaps];
+  const gaps: string[] = [...runtime.observation_gaps];
   if (!hasImmutableRuntimeImage && !gaps.includes("immutable_image_digest"))
     gaps.push("immutable_image_digest");
   if (!applicationHealthy && !gaps.includes("application_not_running_healthy"))
