@@ -228,6 +228,11 @@ def _check_grant(entry, request, grant, source_sha, now):
         raise Denied("grant_service_mismatch")
     if grant.get("source_sha") != source_sha:
         raise Denied("grant_source_sha_mismatch")
+    if entry.get("source_root") and entry.get("release_ticket"):
+        if grant.get("issue_id") != entry.get("release_ticket"):
+            raise Denied("grant_issue_mismatch")
+        if grant.get("granted_by_role") != "COO":
+            raise Denied("grant_issuer_role_mismatch")
     if not (_text(grant.get("grant_id")) and _text(grant.get("granted_by"))):
         raise Denied("grant_identity_missing")
     if now > parse_time(grant.get("expires_at")):

@@ -540,15 +540,69 @@
       "observed_at": "2026-11-04",
       "release_contract": "CHO-reviewed immutable digest, source provenance, canary/smoke, rollback identity, explicit per-UUID Coolify deploy, live runtime digest readback",
       "reviewer_role": "CHO"
+    },
+    {
+      "id": "github-ops-mcp",
+      "platform": "coolify",
+      "coolify_kind": "application",
+      "coolify_uuid": "t09dqe2eppn2eiqmhzlf8xzp",
+      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
+      "git_branch": "main",
+      "source_root": "mcp/github-mcp",
+      "build_dockerfile": "mcp/github-mcp/Dockerfile",
+      "watch_paths": [
+        "mcp/github-mcp/**"
+      ],
+      "observed_status": "running:healthy",
+      "observed_image_ref": "t09dqe2eppn2eiqmhzlf8xzp:0fea6c3665f150c481bbb0e74826958bbd4abe58",
+      "rollback_image_id": "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5",
+      "release_route": "coolify_auto_main_digest",
+      "promotion_state": "auto_main",
+      "auto_deploy_expected": true,
+      "review_required": true,
+      "exact_image_digest_required": true,
+      "source_commit_required_when_source_built": true,
+      "evidence_state": "open",
+      "observed_at": "2026-11-30",
+      "release_ticket": "ZARI-382",
+      "release_contract": "Native GitHub protected reviewed main squash merge (trusted exact-head CI + independent CHO security review + COO issue-scoped release) -> Coolify built-in watched-path application build; source SHA/image digest/running revision, live authenticated and denied MCP checks, rollback source mandatory before PRODUCTION_VERIFIED. No direct source-branch deploy, no custom controller, no blanket inventory grant.",
+      "reviewer_role": "CHO"
+    },
+    {
+      "id": "multica-mcp",
+      "platform": "coolify",
+      "coolify_kind": "application",
+      "coolify_uuid": "5o4edyfjo0wftfg08mtkknir",
+      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
+      "git_branch": "main",
+      "source_root": "mcp/multica-mcp",
+      "build_dockerfile": "mcp/multica-mcp/Dockerfile",
+      "watch_paths": [
+        "mcp/multica-mcp/**"
+      ],
+      "observed_status": "running:healthy",
+      "observed_image_ref": "5o4edyfjo0wftfg08mtkknir:ba1b57607dd32f11e7c69edfbae4bd9da670a94c",
+      "rollback_image_id": "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865",
+      "release_route": "coolify_auto_main_digest",
+      "promotion_state": "auto_main",
+      "auto_deploy_expected": true,
+      "review_required": true,
+      "exact_image_digest_required": true,
+      "source_commit_required_when_source_built": true,
+      "evidence_state": "open",
+      "observed_at": "2026-11-30",
+      "release_ticket": "ZARI-382",
+      "release_contract": "Native GitHub protected reviewed main squash merge (trusted exact-head CI + independent CHO security review + COO issue-scoped release) -> Coolify built-in watched-path application build; source SHA/image digest/running revision, live authenticated and denied MCP checks, rollback source mandatory before PRODUCTION_VERIFIED. No direct source-branch deploy, no custom controller, no blanket inventory grant.",
+      "reviewer_role": "CHO"
     }
   ],
   "scope_snapshot": {
-    "observed_at": "2026-11-27",
-    "coolify_applications": 5,
+    "observed_at": "2026-11-30",
+    "coolify_applications": 7,
     "coolify_services": 25,
-    "coolify_total": 30,
+    "coolify_total": 32,
     "cloudflare_workers": 3,
-    "source": "Declared GitHub source-manifest scope reconciled on 2026-11-27 after Qdrant MCP retirement: retained Qdrant database, no new live Coolify readback. Prior 2026-11-04 provider snapshot is historical; these counts are source-only, not release admission."
+    "source": "Previously declared source-manifest scope (2026-11-27) plus independently confirmed live Git-backed github-ops-mcp and multica-mcp applications (2026-11-30); not a complete global Coolify inventory and not production E2E evidence."
   },
   "cloudflare_workers": [
     {
