@@ -100,16 +100,16 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_good_0700_real_directory_and_0600_lock(self):
         self.run_refresh()
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 1)
-        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 2)
+        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 2)
         lock = self.target / ".refresh.lock"
         self.assertTrue(lock.is_file())
         self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o600)
 
     def test_writer_mint_requires_explicit_root_service_opt_in(self):
         self.run_refresh(writer_enabled='true')
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS))
-        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS))
+        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 1)
 
     def test_invalid_writer_gate_denied_before_any_token_issuance(self):
         with self.assertRaisesRegex(RuntimeError, "Invalid writer mint gate"):
@@ -119,8 +119,8 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_refused_optional_writer_grant_does_not_break_reader_rotation(self):
         self.run_refresh(writer_enabled='true', writer_denied=True)
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS))
-        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 2)
 
     def test_disabled_writer_revokes_stale_role_file(self):
         self.target.mkdir(mode=0o700)
@@ -129,7 +129,7 @@ class SafeRefreshPathTests(unittest.TestCase):
         stale.chmod(0o600)
         self.run_refresh(writer_enabled='false')
         self.assertFalse(stale.exists(), "opt-out must revoke the stale role file")
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 2)
 
     def test_disabled_writer_refuses_symlink_without_touching_target(self):
         self.target.mkdir(mode=0o700)

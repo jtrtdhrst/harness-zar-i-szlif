@@ -31,6 +31,7 @@ ROLE_PERMISSIONS = {
     "github-ops-reader-harness": {"contents": "read", "metadata": "read"},
     "github-ops-reader-image": {"actions": "read", "administration": "read", "contents": "read", "deployments": "read", "pull_requests": "read", "metadata": "read"},
     "github-ops-writer": {"actions": "write", "contents": "write", "pull_requests": "write", "metadata": "read"},
+    "coo-check-publisher": {"checks": "write", "pull_requests": "read", "contents": "read", "metadata": "read"},
 }
 ROLE_REPO_NAMES = {"harness-reader": ("harness-zar-i-szlif",), "github-ops-reader-harness": ("harness-zar-i-szlif",)}
 ROLE_REPOS = {"harness-reader": (REPOS[0],), "github-ops-reader-harness": (REPOS[0],)}
@@ -50,6 +51,8 @@ for _base in ("implementer", "reviewer", "release"):
 # add reviewer credentials.
 ROLE_REPOS["release"] = REPOS
 ROLE_REPO_NAMES["release"] = REPO_NAMES
+ROLE_REPOS["coo-check-publisher"] = REPOS
+ROLE_REPO_NAMES["coo-check-publisher"] = REPO_NAMES
 # Distinct Product writer credential for MCP Engineer. The same app permissions
 # and repo boundary as Engineer, but an independently minted/revocable token.
 ROLE_PERMISSIONS["implementer-mcp-product"] = {
@@ -65,6 +68,8 @@ RUNTIME_GID = 981
 # continue refreshing without requesting new GitHub App write scopes.
 WRITER_ROLE = "github-ops-writer"
 WRITER_OPT_IN = "GITHUB_OPS_WRITER_MINT_ENABLED"
+CHECK_PUBLISHER_ROLE = "coo-check-publisher"
+CHECK_PUBLISHER_OPT_IN = "COO_CHECK_PUBLISHER_MINT_ENABLED"
 IMAGE_READER_APP_UUID = "sf67p2qio3qf31dwvkp5gcfw"
 IMAGE_READER_VOLUME = (
     "sf67p2qio3qf31dwvkp5gcfw-"
@@ -77,7 +82,12 @@ def selected_roles():
     enabled = os.environ.get(WRITER_OPT_IN, "false")
     if enabled not in ("true", "false"):
         raise RuntimeError("Invalid writer mint gate")
-    return [role for role in ROLE_PERMISSIONS if role != WRITER_ROLE or enabled == "true"]
+    publisher_enabled = os.environ.get(CHECK_PUBLISHER_OPT_IN, "false")
+    if publisher_enabled not in ("true", "false"):
+        raise RuntimeError("Invalid COO check publisher mint gate")
+    return [role for role in ROLE_PERMISSIONS
+            if (role != WRITER_ROLE or enabled == "true")
+            and (role != CHECK_PUBLISHER_ROLE or publisher_enabled == "true")]
 
 
 PHP_TEMPLATE = r'''
@@ -148,12 +158,12 @@ def mint(role):
             capture_output=True, text=True, timeout=70, check=False,
         )
     except Exception as error:
-        if role == WRITER_ROLE:
+        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
             raise WriterGrantPostIssueError(
                 "Writer grant command outcome unknown; provider issuance cannot be excluded") from error
         raise
     if result.returncode != 0:
-        if role == WRITER_ROLE:
+        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
             # A command may fail AFTER GitHub created an installation grant.
             # Revoke any token included in the failed command's captured JSON;
             # otherwise report an unverified issuance, never an optional deny.
@@ -177,12 +187,12 @@ def mint(role):
     try:
         grant = json.loads(result.stdout.strip())
     except (json.JSONDecodeError, ValueError) as error:
-        if role == WRITER_ROLE:
+        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
             raise WriterGrantPostIssueError(
                 "Writer grant response unreadable; issuance status unknown") from error
         raise RuntimeError(f"{role}: grant returned no valid JSON") from error
     if not isinstance(grant, dict):
-        if role == WRITER_ROLE:
+        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
             raise WriterGrantPostIssueError(
                 "Writer grant response not a mapping; issuance status unknown")
         raise RuntimeError(f"{role}: grant returned no valid mapping")
@@ -207,7 +217,7 @@ def mint(role):
         if expiry <= datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10):
             raise RuntimeError(f"{role}: token expiry too short")
     except Exception as error:
-        if role == WRITER_ROLE and issuance_possible:
+        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE) and issuance_possible:
             try:
                 revoke_new_writer_token(issued_token)
             except Exception as revoke_error:
@@ -262,6 +272,32 @@ def retire_writer_grant():
             raise RuntimeError("Untrusted writer grant file")
     finally:
         os.close(fd)
+    os.unlink(target)
+    return True
+
+
+def retire_check_publisher_grant():
+    """Revoke and remove only the dedicated check-publisher grant."""
+    import stat
+    target = DEST / f"{CHECK_PUBLISHER_ROLE}.json"
+    try:
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
+                info.st_gid != 0 or info.st_nlink != 1 or
+                stat.S_IMODE(info.st_mode) != 0o600):
+            raise RuntimeError("Untrusted COO check publisher grant file")
+        grant = json.load(stream)
+    if (grant.get("role") != CHECK_PUBLISHER_ROLE or
+            grant.get("app_id") != APP_ID or
+            grant.get("installation_id") != INSTALLATION_ID or
+            set(grant.get("repositories", [])) != set(REPOS) or
+            grant.get("permissions") != ROLE_PERMISSIONS[CHECK_PUBLISHER_ROLE]):
+        raise RuntimeError("COO check publisher grant scope mismatch")
+    revoke_new_writer_token(grant.get("token"))
     os.unlink(target)
     return True
 
@@ -521,6 +557,9 @@ def _refresh_core(*, reader_only=False):
             roles = selected_roles()
             summary = {}
             writer_blocked = False
+            publisher_blocked = False
+            if CHECK_PUBLISHER_ROLE not in roles:
+                retire_check_publisher_grant()
             if WRITER_ROLE not in roles:
                 # A failed revocation blocks all subsequent mints even if
                 # the local copies were removed. Do not silently continue.
@@ -529,6 +568,14 @@ def _refresh_core(*, reader_only=False):
                 try:
                     payload = mint(role)
                 except Exception as error:
+                    if role == CHECK_PUBLISHER_ROLE:
+                        if isinstance(error, WriterGrantPostIssueError):
+                            raise
+                        # A missing App maximum permission is optional for
+                        # ordinary rotation; retire only this publisher grant.
+                        retire_check_publisher_grant()
+                        publisher_blocked = True
+                        continue
                     # A provider-issued token whose identity or response could
                     # not be verified is NEVER an optional grant refusal.
                     if role != WRITER_ROLE or isinstance(error, WriterGrantPostIssueError):
@@ -539,7 +586,15 @@ def _refresh_core(*, reader_only=False):
                 try:
                     write_token(role, payload)
                 except Exception as write_error:
-                    if role == WRITER_ROLE:
+                    if role == CHECK_PUBLISHER_ROLE:
+                        try:
+                            revoke_new_writer_token(payload["token"])
+                        except Exception as revoke_error:
+                            raise RuntimeError(
+                                "Check publisher persistence failed; token revocation unconfirmed") from revoke_error
+                        raise RuntimeError(
+                            "Check publisher persistence failed; new token revoked") from write_error
+                    if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
                         # The new token may exist only in memory; revoking
                         # the prior on-disk role is not sufficient.
                         try:
@@ -566,6 +621,9 @@ def _refresh_core(*, reader_only=False):
                               "writer_mint_enabled": WRITER_ROLE in roles,
                               "writer_ready": WRITER_ROLE in summary,
                               "writer_grant_blocked": writer_blocked,
+                              "check_publisher_enabled": CHECK_PUBLISHER_ROLE in roles,
+                              "check_publisher_ready": CHECK_PUBLISHER_ROLE in summary,
+                              "check_publisher_grant_blocked": publisher_blocked,
                               "expiry": min(summary.values())}))
             return 0
         except Exception:
