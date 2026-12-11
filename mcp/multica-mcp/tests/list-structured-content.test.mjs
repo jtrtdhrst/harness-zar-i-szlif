@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Regression coverage for the MCP output-schema boundary: `structuredContent` must
@@ -13,7 +12,7 @@ const NL = String.fromCharCode(10);
 const WS = '28378cc8-2c3a-4f8e-af1c-63e308407b17';
 const TOKEN = 'mat_listcontent0123456789ab';
 
-const dir = mkdtempSync(join(tmpdir(), 'multica-mcp-list-'));
+const dir = mkdtempSync(join(process.cwd(), '.multica-mcp-list-'));
 const fakeCli = join(dir, 'fake-multica.mjs');
 
 const helpText = {
@@ -28,7 +27,7 @@ const helpText = {
 const source = [
   '#!/usr/bin/env node',
   'const args = process.argv.slice(2);',
-  "if (args[0] === '--version') { console.log('multica 0.8.1 (commit b1ea927de, built test)'); process.exit(0); }",
+  "if (args[0] === '--version') { console.log('multica 0.13.0 (commit: 35b54a374, built test)'); process.exit(0); }",
   "const wantHelp = args.at(-1) === '--help';",
   "const path = args.filter((x) => x !== '--server-url' && x !== '--workspace-id' && x !== 'https://multica.zariszlif.pl' && !/^[0-9a-f-]{36}$/i.test(x) && !x.startsWith('--'));",
   `const HELP = ${JSON.stringify(helpText)};`,

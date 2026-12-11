@@ -4,7 +4,7 @@
 > Kod jest w tym folderze; bieżąca produkcyjna wersja musi być potwierdzona digestem i pozytywnym E2E.
 
 
-Independent, stateless MCP adapter for the installed Multica **v0.8.1** CLI at commit `b1ea927def6490c43bedff537b6f4ed9a47fa828`. It does not patch or deploy Multica Core. The Dockerfile copies the pinned CLI from the public `ghcr.io/multica-ai/multica-backend:v0.8.1` image; each tool invocation delegates to it with the caller’s token, so Multica remains the authorization authority.
+Independent, stateless MCP adapter for the installed Multica **v0.13.0** CLI at commit `35b54a3742bb51bdf5ffa688655367ec98044862`. It does not patch or deploy Multica Core. The Dockerfile copies the pinned CLI from `ghcr.io/multica-ai/multica-backend:v0.13.0`, pinned by OCI digest; each tool invocation delegates to it with the caller’s token, so Multica remains the authorization authority.
 
 ## Transports and identity
 
@@ -21,9 +21,9 @@ Independent, stateless MCP adapter for the installed Multica **v0.8.1** CLI at c
 
 ## Catalog and compatibility
 
-At startup, the adapter discovers leaf commands and argument types from the pinned CLI’s own `--help` output. `tools/list` exposes every native, non-host-local operation as an individual fixed tool. It never accepts a command string, shell fragment, arbitrary URL, or arbitrary HTTP path. Unknown flags/arguments are rejected, subprocesses run with `shell:false`, and credentials are excluded from logs and redacted from returned output.
+At startup, the adapter discovers leaf commands and argument types from the pinned CLI’s own `--help` output. The catalog is startup-only and advertises `tools.listChanged=false`; after upgrading/restarting this server, reconnect the MCP client and call `tools/list` again to refresh cached tool descriptions and schemas. Clients must not assume an already-connected session receives a catalog-change notification. `tools/list` exposes every native, non-host-local operation as an individual fixed tool, with intent-oriented guidance for issue batches/blockers, active and sibling runs, incremental run messages, wakeup events/conditions/readback, PR links, squad handoffs, and autopilot filters. The capability-selection tests run identical natural-language fixtures against the hash-pinned pre-change catalog snapshot and current advertised cards, then report measured tool/argument accuracy, context size, selector-call deltas, and safe no-mutation behavior. The selector ranks tool names, descriptions, and schema fields; fixture oracle paths are used only for scoring, never to choose a tool. It never accepts a command string, shell fragment, arbitrary URL, or arbitrary HTTP path. Unknown flags/arguments are rejected, subprocesses run with `shell:false`, and credentials are excluded from logs and redacted from returned output.
 
-The complete machine-readable catalog is available as the MCP resource `multica://capabilities/v0.8.1.json` and can be regenerated with `npm run catalog` (requires the pinned CLI at `MULTICA_CLI`). It includes every discovered CLI leaf, typed flag schema, filtered host-local flags, and one status:
+The complete machine-readable catalog is available as the MCP resource `multica://capabilities/v0.13.0.json` and can be regenerated with `npm run catalog` (requires the pinned CLI at `MULTICA_CLI`). It includes every discovered CLI leaf, typed flag schema, semantic guidance, filtered host-local flags, and one status:
 
 - `PASS_NATIVE`: fixed operation delegated to the pinned CLI with caller identity.
 - `BLOCKED`: depends on a file/path in the CLI container that is not the caller’s filesystem.
@@ -34,7 +34,7 @@ The complete machine-readable catalog is available as the MCP resource `multica:
 
 The read-only Paperclip snapshot in `docs/paperclip-tool-baseline.json` contains all 200 observed Paperclip tool names. Its parity matrix labels every direct Paperclip operation `ARCHITECTURALLY_INCOMPATIBLE`: this service is for Multica and never calls or modifies Paperclip. Conceptual similarities are not represented as semantic parity.
 
-Destructive native commands require `confirm: true` in the MCP call in addition to Multica’s own permission checks. Host-local file/path flags are not exposed. The process is bounded to 120 seconds and 2 MiB of output.
+Destructive, mutating, and run-creating native commands require `confirm: true` in the MCP call in addition to Multica’s own permission checks. This includes dispatch-sensitive operations such as `issue.update`, `issue.assign`, `issue.status`, `issue.comment.add`, `issue.wakeup.create`, and `issue.wakeup.update`; no confirmation is forwarded to the CLI. Host-local file/path flags are not exposed. The process is bounded to 120 seconds and 2 MiB of output.
 
 ## Build and test
 
@@ -47,7 +47,7 @@ docker build -t local/multica-mcp-control-plane:0.2.0 .
 
 `MULTICA_MCP_HOME` overrides the CLI runtime working directory (default `/tmp/multica-mcp-home`), which lets the suite run where that path is not writable by the current user.
 
-The Docker image fails closed unless the copied CLI reports v0.8.1 and commit prefix `b1ea927de`. No npm packages or database are required. `npm run catalog` additionally requires `MULTICA_CLI` to point at that binary.
+The Docker image fails closed unless the copied CLI reports v0.13.0 and commit prefix `35b54a374`. PR CI downloads the official Linux CLI release asset, verifies its SHA-256 before use, and runs the adapter suite on Node 24. No npm packages or database are required. `npm run catalog` additionally requires `MULTICA_CLI` to point at that binary.
 
 ## Coolify deployment
 
@@ -63,7 +63,7 @@ Keep the adapter in this repository and commit every release. To upgrade, pin th
 
 ## Known limits
 
-- No generic OAuth server, OAuth discovery, or token broker exists in Multica v0.8.1; OAuth clients requiring that contract are blocked until Multica provides an authorization-server integration.
+- This adapter does not implement generic OAuth discovery or token exchange; OAuth clients requiring that contract are blocked until an authorization-server integration is provided.
 - Local daemon/config/login commands and CLI-host file transfers are not exposed as remote capabilities.
 - The Paperclip 200-tool inventory is a read-only differential baseline, not a promise to implement Paperclip behavior in Multica.
 - This adapter does not implement Core scheduling, queueing, workflow, permissions, PR completion, or task cancellation; these remain native Multica behavior.

@@ -44,3 +44,9 @@ test('keeps optional positional alternatives and blocks the shared-profile switc
   assert.equal(isLocalOnly('workspace.switch'), true);
   assert.equal(isLocalOnly('workspace.get'), false);
 });
+
+test('parses required repeated positionals in Cobra form', () => {
+  assert.deepEqual(parsePositionals('USAGE\n  multica issue batch update <id>... [flags]\n', 'issue.batch.update'), [
+    { name: 'id', required: true, repeated: true },
+  ]);
+});
