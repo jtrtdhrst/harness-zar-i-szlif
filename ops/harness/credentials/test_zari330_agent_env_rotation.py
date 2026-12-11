@@ -116,6 +116,27 @@ class ScopedRotationTests(unittest.TestCase):
             item.start()
         self.addCleanup(lambda: [item.stop() for item in reversed(self.patches)])
 
+    def test_multica014_audited_show_values_required(self):
+        agent_id = next(iter(m.AGENT_BINDINGS))
+        def native_masked_default(*parts, stdin_json=None):
+            answer = self.native(*parts, stdin_json=stdin_json)
+            if parts[1:3] == ("env", "get") and "--show-values" not in parts:
+                answer["custom_env"]["GH_TOKEN"] = "****"
+            return answer
+        with patch.object(m, "_native_agent_cli", side_effect=native_masked_default):
+            actual = m._checked_agent_environment(agent_id)
+        self.assertEqual(actual["GH_TOKEN"], self.native.state[agent_id]["GH_TOKEN"])
+
+    def test_multica014_show_values_denied_is_fail_closed(self):
+        agent_id = next(iter(m.AGENT_BINDINGS))
+        def native_denied(*parts, stdin_json=None):
+            if parts[1:3] == ("env", "get") and "--show-values" in parts:
+                raise RuntimeError("Native agent CLI request denied")
+            return self.native(*parts, stdin_json=stdin_json)
+        with patch.object(m, "_native_agent_cli", side_effect=native_denied):
+            with self.assertRaises(RuntimeError):
+                m._checked_agent_environment(agent_id)
+
     def test_roles_have_exact_scopes_without_generic_writer(self):
         self.assertEqual(len(m.AGENT_BINDINGS), 4)
         self.assertFalse(hasattr(m, "PRIVILEGED_AGENT_BINDINGS"))
