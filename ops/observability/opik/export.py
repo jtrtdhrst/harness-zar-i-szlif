@@ -81,6 +81,11 @@ def timer_batch_indices(total,limit,when):
   start=timer_rotation_offset(total,limit,when)
   return [(start+i)%total for i in range(min(total,limit))] if total else []
 
+def fresh_write_limit(limit):
+  """Reserve half of each timer batch for existing-trace work and backfill."""
+  if type(limit)!=int or limit<1:raise ValueError('invalid_fresh_write_limit')
+  return min(limit,max(1,limit//2))
+
 def select_fresh_indices(items,limit,when,lookup,project_id,probe_limit=FRESH_PROBE_LIMIT,max_workers=FRESH_PROBE_MAX_WORKERS):
   """Probe newest completed traces and choose only not-yet-exported runs.
 
@@ -108,7 +113,7 @@ def select_fresh_indices(items,limit,when,lookup,project_id,probe_limit=FRESH_PR
           existing.append(item['id'])
         cached[item['id']]=result
         if status==404:chosen.append(item['id'])
-      if len(chosen)>=limit:break
+      if len(chosen)>=limit and existing:break
   return chosen[:limit],cached,existing
 
 def timer_backfill_indices(total,limit,when,probe_window):
@@ -587,7 +592,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     # unused write capacity for a separate fair historical backfill batch.
     now=datetime.datetime.now(datetime.timezone.utc)
     fresh_ids,prechecked,existing_ids=select_fresh_indices(
-      collected,limit,now,
+      collected,fresh_write_limit(limit),now,
       lambda trace_id: api('GET','/traces/'+urllib.parse.quote(trace_id,safe='')),
       proj)
     batch_indices=timer_cycle_indices(

@@ -15,13 +15,19 @@ from export import rotation_offset
 WORKSPACE_ID=export.WORKSPACES['zar']['workspace_id']
 ISSUE_ID='01a23c9b-4449-7706-a6ca-cdb5e9aca85d'
 AGENT_IDS=[str(uuid.UUID(int=100+i)) for i in range(12)]
+FIXTURE_NOW=datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
 
 def inventory_issue(issue_id=ISSUE_ID):
     return dict(id=issue_id,identifier='ZARI-440',workspace_id=WORKSPACE_ID,
                 status='in_progress',project_id='d48d10af-68ec-4d93-9c1e-11a087df16a1')
 
-def inventory_run(run_id,agent_id,issue_id=ISSUE_ID,started='2026-12-03T19:00:00Z',
-                  completed='2026-12-03T19:01:00Z',status='completed'):
+def inventory_run(run_id,agent_id,issue_id=ISSUE_ID,started=None,
+                  completed=None,status='completed'):
+    if completed is None:
+        completed=FIXTURE_NOW.isoformat().replace('+00:00','Z')
+    if started is None:
+        completed_dt=datetime.datetime.fromisoformat(completed.replace('Z','+00:00'))
+        started=(completed_dt-datetime.timedelta(minutes=1)).isoformat().replace('+00:00','Z')
     return dict(id=run_id,agent_id=agent_id,issue_id=issue_id,status=status,
                 created_at=started,dispatched_at=started,started_at=started,
                 completed_at=completed,attempt=1)
@@ -113,7 +119,9 @@ def test_timer_batch_prioritizes_fresh_prefix_and_rotates_backfill():
 
 def test_fresh_completion_bursts_fit_two_cycles_with_bounded_probes():
     now = datetime.datetime(2026, 12, 3, 16, 5, tzinfo=datetime.timezone.utc)
-    for burst in (5, 8, 10, 16):
+    fresh_limit=export.fresh_write_limit(8)
+    assert fresh_limit==4
+    for burst in (1, 4, 8):
         items = [dict(id=f'run-{i:04d}',end_time=f'2026-12-03T16:{59-i//60:02d}:{59-i%60:02d}Z',
                       start_time='2026-12-03T00:00:00Z') for i in range(1200)]
         items.sort(key=lambda item:item['end_time'],reverse=True)
@@ -126,9 +134,9 @@ def test_fresh_completion_bursts_fit_two_cycles_with_bounded_probes():
                 if trace_id in fresh_ids and trace_id not in exported:return 404,{}
                 return 200,{'project_id':'project','metadata':{'source_run_id':trace_id}}
             fresh,cached,existing=export.select_fresh_indices(
-                items,8,now+datetime.timedelta(minutes=5*cycle),lookup,'project')
+                items,fresh_limit,now+datetime.timedelta(minutes=5*cycle),lookup,'project')
             assert len(probes)<=32
-            assert len(fresh)<=8
+            assert len(fresh)<=fresh_limit
             assert all(cached[trace_id][0]==404 for trace_id in fresh)
             assert not exported.intersection(fresh)
             exported.update(fresh);writes.append(fresh)
@@ -188,13 +196,13 @@ def test_existing_recent_enrichment_is_fair_and_wrong_identity_fails_closed():
     now=datetime.datetime(2026,12,3,16,5,tzinfo=datetime.timezone.utc)
     items=[dict(id=f'run-{i:04d}',end_time='2026-12-03T16:00:00Z') for i in range(1200)]
     recent=[items[i]['id'] for i in (1,5,9)]
-    fresh=[items[i]['id'] for i in range(16,21)]
+    fresh=[items[i]['id'] for i in range(16,20)]
     visited=set()
     for cycle in range(3):
         selected=export.timer_cycle_indices(items,fresh,recent,8,now+datetime.timedelta(minutes=5*cycle),32)
         assert len(selected)==len(set(selected))==8
-        assert selected[:5]==[16,17,18,19,20]
-        enriched=items[selected[5]]['id']
+        assert selected[:4]==[16,17,18,19]
+        enriched=items[selected[4]]['id']
         assert enriched in recent
         visited.add(enriched)
     assert visited==set(recent)
@@ -303,11 +311,13 @@ def test_interrupted_fresh_batch_resumes_without_duplicate_ids():
 
 def test_agent_tasks_sort_recent_completion_and_dedupe_across_agents():
     a1,a2=AGENT_IDS[:2]
-    old_start=inventory_run(str(uuid.UUID(int=20001)),a1,started='2026-11-01T00:00:00Z',completed='2026-12-03T19:59:00Z')
-    recent_start=inventory_run(str(uuid.UUID(int=20002)),a1,started='2026-12-03T19:57:00Z',completed='2026-12-03T19:58:00Z')
+    now=datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    stamp=lambda value:value.isoformat().replace('+00:00','Z')
+    old_start=inventory_run(str(uuid.UUID(int=20001)),a1,started=stamp(now-datetime.timedelta(minutes=10)),completed=stamp(now-datetime.timedelta(minutes=1)))
+    recent_start=inventory_run(str(uuid.UUID(int=20002)),a1,started=stamp(now-datetime.timedelta(minutes=4)),completed=stamp(now-datetime.timedelta(minutes=3)))
     duplicate=dict(old_start)
-    same_issue_other_agent=inventory_run(str(uuid.UUID(int=20003)),a2,completed='2026-12-03T19:58:30Z')
-    cursor='2026-12-03T19:56:00Z|'+str(uuid.UUID(int=20004))
+    same_issue_other_agent=inventory_run(str(uuid.UUID(int=20003)),a2,started=stamp(now-datetime.timedelta(minutes=5)),completed=stamp(now-datetime.timedelta(minutes=2)))
+    cursor=stamp(now-datetime.timedelta(minutes=6))+'|'+str(uuid.UUID(int=20004))
     pages={
         (a1,None):([old_start,recent_start],f'More runs available; use --before "{cursor}" to fetch the next page.'),
         (a1,cursor):([duplicate],''),
@@ -326,30 +336,46 @@ def test_agent_inventory_1200_backlog_preserves_two_cycle_freshness():
     now=datetime.datetime.now(datetime.timezone.utc)
     base=now-datetime.timedelta(minutes=20)
     tasks={agent_id:[] for agent_id in AGENT_IDS}
-    fresh_ids=set()
     for i in range(1200):
         agent_id=AGENT_IDS[i%len(AGENT_IDS)]
         completed=(base+datetime.timedelta(seconds=i)).isoformat().replace('+00:00','Z')
         started=(base+datetime.timedelta(seconds=i-1)).isoformat().replace('+00:00','Z')
         run_id=str(uuid.UUID(int=30000+i))
         tasks[agent_id].append(inventory_run(run_id,agent_id,started=started,completed=completed))
-        if i>=1184:fresh_ids.add(run_id)
+
     for rows in tasks.values():rows.sort(key=lambda r:r['completed_at'],reverse=True)
     pages={(agent_id,None):(rows,'') for agent_id,rows in tasks.items()}
     fake=inventory_cli(AGENT_IDS,[inventory_issue()],pages)
     with patch.object(export,'cli',side_effect=fake):
         items,incomplete,pending=export.collect_terminal_runs(export.WORKSPACES['zar'],3)
     assert len(items)==1200 and not incomplete and pending==0
-    assert [item['id'] for item in items[:16]]==[
-        str(uuid.UUID(int=30000+i)) for i in range(1199,1183,-1)]
-    exported=set()
-    def lookup(trace_id):
-        if trace_id in fresh_ids and trace_id not in exported:return 404,{}
-        return 200,{'project_id':'project','metadata':{'source_run_id':trace_id}}
+    exported=set();fresh_ids=set();fresh_limit=export.fresh_write_limit(8)
+    assert fresh_limit==4
     now=datetime.datetime.now(datetime.timezone.utc)
     for tick in range(2):
-        fresh,_,_=export.select_fresh_indices(items,8,now+datetime.timedelta(minutes=5*tick),lookup,'project')
-        assert len(fresh)<=8 and not exported.intersection(fresh)
+        tick_now=now+datetime.timedelta(minutes=5*tick)
+        new_ids=[]
+        for n in range(4):
+            completed=(tick_now+datetime.timedelta(seconds=n)).isoformat().replace('+00:00','Z')
+            run_id=str(uuid.UUID(int=50000+tick*4+n))
+            items.append(dict(id=run_id,end_time=completed,start_time=completed))
+            new_ids.append(run_id);fresh_ids.add(run_id)
+        items.sort(key=lambda item:item['end_time'],reverse=True)
+        def lookup(trace_id):
+            if trace_id in fresh_ids and trace_id not in exported:return 404,{}
+            return 200,{'project_id':'project','metadata':{'source_run_id':trace_id}}
+        fresh,cached,existing=export.select_fresh_indices(items,fresh_limit,tick_now,lookup,'project')
+        assert set(fresh)==set(new_ids) and len(fresh)==4
+        assert len(cached)<=32 and existing
+        assert not exported.intersection(fresh)
+        selected=export.timer_cycle_indices(items,fresh,existing,8,tick_now,32)
+        selected_ids=[items[index]['id'] for index in selected]
+        assert len(selected_ids)==len(set(selected_ids))==8
+        assert selected_ids[:4]==fresh
+        enriched=[trace_id for trace_id in selected_ids if trace_id in existing]
+        assert len(enriched)==1
+        backfill=[index for index in selected if items[index]['id'] not in set(fresh+enriched)]
+        assert len(backfill)==3 and all(index>=32 for index in backfill)
         exported.update(fresh)
     assert exported==fresh_ids
 
