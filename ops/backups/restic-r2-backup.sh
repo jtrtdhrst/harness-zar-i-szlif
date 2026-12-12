@@ -24,9 +24,22 @@ rootless=()
 if [[ -d /home/opencode/.local/share/docker/volumes ]]; then
   mapfile -d "" -t rootless < <(find /home/opencode/.local/share/docker/volumes -mindepth 2 -maxdepth 2 -type d -name _data -print0 | sort -z)
 fi
-extra_candidates=(/data/coolify /data/caddy /etc /usr/local/sbin /root/coolify-secrets /root/.hermes /root/opencode-go-proxy /etc/repowise-publisher /home/opencode/server/config /home/opencode/server/data /home/opencode/server/recovery-secrets /home/opencode/projects /opt/hermes-gateway-ops /opt/repowise-knowledge /opt/comfy-mcp-access-bridge)
+# Preserve the owned Alpha Moves runtime sources and durable intake/delivery
+# receipts without archiving the whole n8n-dl home or render workspace.
+extra_candidates=(/data/coolify /data/caddy /etc /usr/local/sbin /root/coolify-secrets /root/.hermes /root/opencode-go-proxy /etc/repowise-publisher /home/opencode/server/config /home/opencode/server/data /home/opencode/server/recovery-secrets /home/opencode/projects /opt/hermes-gateway-ops /opt/repowise-knowledge /opt/comfy-mcp-access-bridge
+  /home/n8n-dl/bin/owner_video_job.py
+  /home/n8n-dl/bin/youtube_r2_ingest.py
+  /home/n8n-dl/bin/r2_to_openshorts.py
+  /home/n8n-dl/.alpha-moves-r2/media-receipts
+  /home/n8n-dl/state/shorts_delivery_v61.sqlite
+  /home/n8n-dl/state/shorts_delivery_v61.sqlite-wal
+  /srv/alpha-moves-render/v1/releases/20261210-source-intake-v73/source_preflight_v73.py)
 extras=()
-for candidate in "${extra_candidates[@]}"; do [[ -e "$candidate" ]] && extras+=("$candidate"); done
+collect_existing_candidates() {
+  local candidate
+  for candidate in "$@"; do [[ -e "$candidate" ]] && extras+=("$candidate"); done
+}
+collect_existing_candidates "${extra_candidates[@]}"
 
 # Explicit durable-state contract, not a full task-workdir/log/cache archive.
 # Role homes may be writable by agents: reject symlink escapes before Restic

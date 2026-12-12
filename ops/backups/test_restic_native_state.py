@@ -23,6 +23,39 @@ class FleetBackupScope(unittest.TestCase):
         ):
             self.assertIn(needle, SCRIPT)
 
+    def test_alpha_moves_durable_paths_are_explicit_and_narrow(self):
+        expected = (
+            "/home/n8n-dl/bin/owner_video_job.py",
+            "/home/n8n-dl/bin/youtube_r2_ingest.py",
+            "/home/n8n-dl/bin/r2_to_openshorts.py",
+            "/home/n8n-dl/.alpha-moves-r2/media-receipts",
+            "/home/n8n-dl/state/shorts_delivery_v61.sqlite",
+            "/home/n8n-dl/state/shorts_delivery_v61.sqlite-wal",
+            "/srv/alpha-moves-render/v1/releases/20261210-source-intake-v73/source_preflight_v73.py",
+        )
+        for path in expected:
+            self.assertIn(path, SCRIPT)
+        self.assertNotIn("/home/n8n-dl)", SCRIPT)
+        self.assertNotIn("/srv/alpha-moves-render)", SCRIPT)
+
+    def test_extra_candidate_selector_keeps_existing_only_positive_and_negative(self):
+        start = SCRIPT.index("collect_existing_candidates() {")
+        end = SCRIPT.index("\n}\n", start) + 3
+        selector = SCRIPT[start:end]
+        with tempfile.TemporaryDirectory() as temp:
+            existing = Path(temp) / "durable-receipt"
+            existing.write_text("receipt")
+            absent = Path(temp) / "not-created"
+            command = ("extras=(); " + selector + "\n" +
+                       'collect_existing_candidates "$1" "$2"; '
+                       'printf "%s\\n" "${extras[@]}"')
+            result = subprocess.run(
+                ["bash", "-c", command, "bash", str(existing), str(absent)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [str(existing)])
+
     def test_durable_scope_is_explicit_and_bounded(self):
         for name in ("config.json", "hermes-state", "hermes-session"):
             self.assertIn('"$multica_root/' + name + '"', SCRIPT)
