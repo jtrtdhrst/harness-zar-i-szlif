@@ -11,7 +11,8 @@ const invalidToken = `mul_${'0'.repeat(32)}`;
 const scopedToken = `mul_${'f'.repeat(32)}`;
 const allowedWorkspace = '28378cc8-2c3a-4f8e-af1c-63e308407b17';
 const deniedWorkspace = 'f8765432-1234-4abc-9def-1234567890ab';
-const otherOwnersPrivateDoc = 'private-doc-owned-by-someone-else';
+const ownPrivateDoc = 'c1234567-89ab-4cde-8fab-1234567890ab';
+const otherOwnersPrivateDoc = 'd1234567-89ab-4cde-8fab-1234567890ab';
 const deniedRepository = 'https://github.com/example/private-repo.git';
 const principalScopes = new Map([[`Bearer ${scopedToken}`, new Set([allowedWorkspace])]]);
 const managedTaskContext = existsSync('/workspace/.multica/daemon_task_context.json');
@@ -29,6 +30,10 @@ const api = createServer(async (req, res) => {
     body,
   };
   const requestText = JSON.stringify(request);
+  const requestPath = new URL(req.url || '/', 'http://localhost').pathname;
+  const docId = requestPath.startsWith('/api/docs/')
+    ? decodeURIComponent(requestPath.slice('/api/docs/'.length).split('/')[0])
+    : null;
   const requestedWorkspace = [allowedWorkspace, deniedWorkspace].find((id) => requestText.includes(id));
   const requestsDeniedRepository = requestText.includes(deniedRepository);
   const requestsOtherOwnersPrivateDoc = requestText.includes(otherOwnersPrivateDoc);
@@ -40,9 +45,29 @@ const api = createServer(async (req, res) => {
       : 401;
   requests.push({ ...request, responseStatus: status });
   res.writeHead(status, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(status === 200
-    ? { id: 'fixture-issue', identifier: 'FIX-1', title: 'Allowed workspace test issue', status: 'todo', workspace_id: allowedWorkspace }
-    : { error: { status, message: status === 401 ? 'Unauthorized' : 'Forbidden' } }));
+  const responseBody = status !== 200
+    ? { error: { status, message: status === 401 ? 'Unauthorized' : 'Forbidden' } }
+    : docId
+      ? {
+        id: docId,
+        workspace_id: allowedWorkspace,
+        folder_id: null,
+        title: 'Caller-owned private document',
+        position: null,
+        revision: 1,
+        version_count: 1,
+        visibility: 'private',
+        owner_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
+        created_by_type: 'member',
+        created_by_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
+        updated_by_type: 'member',
+        updated_by_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
+        created_at: '2026-12-12T00:00:00Z',
+        updated_at: '2026-12-12T00:00:00Z',
+        content: 'Private document fixture content',
+      }
+      : { id: 'fixture-issue', identifier: 'FIX-1', title: 'Allowed workspace test issue', status: 'todo', workspace_id: allowedWorkspace };
+  res.end(JSON.stringify(responseBody));
 });
 api.listen(0, '127.0.0.1');
 await once(api, 'listening');
@@ -115,10 +140,12 @@ test('pinned native CLI forwards caller bearer identity and fails closed on 401/
     } }),
   }).then((response) => response.json());
 
-  const ownDocument = await callDoc('private-doc-owned-by-caller');
+  const ownDocument = await callDoc(ownPrivateDoc);
   assert.notEqual(ownDocument.result.isError, true, 'the caller may read its own private document');
+  assert.equal(ownDocument.result.structuredContent?.id, ownPrivateDoc);
+  assert.equal(ownDocument.result.structuredContent?.content, 'Private document fixture content');
   assert(requests.some((request) => request.headers.authorization === `Bearer ${scopedToken}`
-    && request.responseStatus === 200 && JSON.stringify(request).includes('private-doc-owned-by-caller')),
+    && request.responseStatus === 200 && JSON.stringify(request).includes(ownPrivateDoc)),
   'the native CLI must receive the caller bearer for an owned private document');
 
   const otherOwnersDocument = await callDoc(otherOwnersPrivateDoc);
