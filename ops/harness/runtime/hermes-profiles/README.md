@@ -23,3 +23,23 @@ Source-of-truth for the four **supported** Hermes role profile configurations. T
 
 ## Temporary token validity
 GitHub App installation tokens expire. Native agent `GH_TOKEN` must be refreshed through an approved scoped integration with the **existing** rotation service before this may be called a reliable autonomous delivery pipeline. Do not create a second cron/controller or persist an App private key in the agent environment.
+
+## One-shot source installer
+
+`install_role_profile.py` is a small root-operator utility, not a controller, scheduler, or agent-sandbox privilege. The native Multica workflow remains responsible for review, required CI, COO authorization and HOLD. Invoke only after that workflow has accepted the exact protected-main change. The utility checks the supplied commit and profile blob against the clean local checkout and remote `main`, checks the README-owned source→destination mapping, and reads native Multica agent-task state for the selected role. It refuses active/queued/waiting runs, unknown role mappings, symlinked paths, changed installed baselines, and unexpected owner/mode. It rechecks role tasks immediately before mutation and holds a nonblocking exclusive lock on the destination directory to serialize installer invocations. All supported profile writes must use this utility; do not edit a profile concurrently by another path. After replacement it re-reads the original open inode; if it detects a late same-inode edit, it updates the private backup to those exact bytes and restores them instead of accepting the install.
+
+Dry-run is the default. Only the authorized root operator can pass `--apply`; no agent sandbox can write the installed profile. The operation creates a private 0600 exact-byte backup, atomically replaces just the mapped `config.yaml`, fsyncs and verifies bytes/owner/group/mode, and restores the old bytes if post-write verification fails. Retain the backup for later operator-authorized rollback and verify rollback readback independently. Do not replace `auth.json`, `.env`, profile roots, skills, or memories, and do not restart Hermes while tasks are active.
+
+Example preflight (use exact reviewed commit/blob IDs and installed baseline):
+
+```sh
+python3 ops/harness/runtime/hermes-profiles/install_role_profile.py \
+  --role harness-engineer \
+  --source-sha <merged-main-sha> \
+  --source-blob-sha <git-blob-sha> \
+  --expected-before-sha256 <installed-profile-sha256>
+```
+
+Add `--apply` only in the owner-authorized host root release operation, after native review/CI/COO/HOLD admission and role task drain are confirmed. Source merge alone does not install or prove the effective profile; a fresh task and independent QA remain required.
+
+For a later operator-authorized rollback, rerun the same reviewed `main`/blob and drain preflight, pass the recorded private backup with `--rollback-backup <backup-file>`, set `--expected-before-sha256` to the profile currently installed, and use `--apply`. The utility verifies the backup is a root-owned, private regular file under the fixed backup directory, then atomically restores it and retains a backup of the replaced bytes.
