@@ -28,13 +28,16 @@ GitHub App installation tokens expire. Native agent `GH_TOKEN` must be refreshed
 
 `install_role_profile.py` is a small root-operator utility, not a controller, scheduler, or agent-sandbox privilege. The native Multica workflow remains responsible for review, required CI, COO authorization and HOLD. Invoke only after that workflow has accepted the exact protected-main change. The utility checks the supplied commit and profile blob against the clean local checkout and remote `main`, checks the README-owned source→destination mapping, and reads native Multica agent-task state for the selected role. It refuses active/queued/waiting runs, unknown role mappings, symlinked paths, changed installed baselines, and unexpected owner/mode. It rechecks role tasks immediately before mutation and holds a nonblocking exclusive lock on the destination directory to serialize installer invocations. All supported profile writes must use this utility; do not edit a profile concurrently by another path. After replacement it re-reads the original open inode; if it detects a late same-inode edit, it updates the private backup to those exact bytes and restores them instead of accepting the install.
 
+The drain read requires the existing operator context `HOME=/srv/multica-zar`, `--multica-profile zar-prod`, and an absolute `MULTICA_CLI_PATH` containing the executable only (currently `/opt/multica/v0.15.0/multica` on the host). The utility calls `[MULTICA_CLI_PATH, --profile, zar-prod, ...]` as an argument vector, preserving the invoking operator's authentication environment without copying credentials or shell-splitting arguments. It refuses mixed workspace inventories and task records whose agent/workspace identity does not match the selected allowlisted role.
+
 Dry-run is the default. Only the authorized root operator can pass `--apply`; no agent sandbox can write the installed profile. The operation creates a private 0600 exact-byte backup, atomically replaces just the mapped `config.yaml`, fsyncs and verifies bytes/owner/group/mode, and restores the old bytes if post-write verification fails. Retain the backup for later operator-authorized rollback and verify rollback readback independently. Do not replace `auth.json`, `.env`, profile roots, skills, or memories, and do not restart Hermes while tasks are active.
 
 Example preflight (use exact reviewed commit/blob IDs and installed baseline):
 
 ```sh
-python3 ops/harness/runtime/hermes-profiles/install_role_profile.py \
+HOME=/srv/multica-zar MULTICA_CLI_PATH=/opt/multica/v0.15.0/multica python3 ops/harness/runtime/hermes-profiles/install_role_profile.py \
   --role harness-engineer \
+  --multica-profile zar-prod \
   --source-sha <merged-main-sha> \
   --source-blob-sha <git-blob-sha> \
   --expected-before-sha256 <installed-profile-sha256>

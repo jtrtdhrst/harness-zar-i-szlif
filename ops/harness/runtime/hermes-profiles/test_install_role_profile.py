@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 MODULE = Path(__file__).with_name("install_role_profile.py")
 SPEC = importlib.util.spec_from_file_location("install_role_profile", MODULE)
@@ -13,10 +13,23 @@ SPEC.loader.exec_module(installer)
 
 
 class ProfileInstallTests(unittest.TestCase):
+    NATIVE_CLI = "/opt/multica/v0.15.0/multica"
+    NATIVE_ENV = {"HOME": "/srv/multica-zar", "MULTICA_CLI_PATH": NATIVE_CLI}
+
     def setUp(self):
         owners = patch.multiple(installer, PROFILE_UID=os.getuid(), ROOT_UID=os.getuid())
         owners.start()
         self.addCleanup(owners.stop)
+
+    @staticmethod
+    def native_agent(agent_id="agent-1", name="Harness Engineer", workspace_id="workspace-1"):
+        return {"id": agent_id, "name": name, "workspace_id": workspace_id, "owner_id": "operator-1"}
+
+    @staticmethod
+    def native_run(run_id="run-1", agent_id="agent-1", workspace_id="workspace-1", status="completed",
+                   created_at="2026-12-12T00:00:00Z"):
+        return {"id": run_id, "agent_id": agent_id, "workspace_id": workspace_id,
+                "status": status, "created_at": created_at}
 
     def test_allowlist_contains_only_four_documented_roles(self):
         self.assertEqual(set(installer.ROLE_MAP), {"harness-engineer", "engineer", "mcp-engineer", "ui-qa"})
@@ -24,19 +37,94 @@ class ProfileInstallTests(unittest.TestCase):
                          "harness-engineer/profiles/harness-engineer/config.yaml")
 
     def test_active_native_role_task_blocks_preflight(self):
-        with patch.object(installer, "json_command", side_effect=[
-            [{"id": "agent-1", "name": "Harness Engineer"}],
-            [{"id": "task-1", "status": "running", "created_at": "2026-12-12T00:00:00Z"}],
-        ]):
-            with self.assertRaisesRegex(installer.InstallDenied, "role_tasks_not_drained"):
-                installer.ensure_drained("harness-engineer")
+        for status in ("queued", "dispatched", "running", "waiting_local_directory"):
+            with self.subTest(status=status), patch.dict(os.environ, self.NATIVE_ENV), patch.object(
+                installer, "json_command", side_effect=[
+                    [self.native_agent()],
+                    [self.native_run(status=status)],
+                ]
+            ):
+                with self.assertRaisesRegex(installer.InstallDenied, "role_tasks_not_drained"):
+                    installer.ensure_drained("harness-engineer", "zar-prod")
 
     def test_drained_role_passes_native_run_check(self):
-        with patch.object(installer, "json_command", side_effect=[
-            [{"id": "agent-1", "name": "Harness Engineer"}],
-            [{"id": "task-1", "status": "completed"}],
-        ]):
-            installer.ensure_drained("harness-engineer")
+        cli = self.NATIVE_CLI
+        with patch.dict(os.environ, self.NATIVE_ENV), patch.object(
+            installer, "json_command", side_effect=[
+                [self.native_agent()],
+                [self.native_run()],
+            ]
+        ) as json_call:
+            installer.ensure_drained("harness-engineer", "zar-prod")
+        self.assertEqual(json_call.call_args_list, [
+            call([cli, "--profile", "zar-prod", "agent", "list", "--output", "json"]),
+            call([cli, "--profile", "zar-prod", "agent", "tasks", "agent-1", "--limit", "200", "--output", "json"]),
+        ])
+
+    def test_unsupported_or_ambiguous_profile_fails_before_native_read(self):
+        with patch.object(installer, "json_command") as json_call:
+            with self.assertRaisesRegex(installer.InstallDenied, "native_profile_invalid"):
+                installer.ensure_drained("harness-engineer", "default")
+        json_call.assert_not_called()
+
+    def test_foreign_role_and_missing_or_relative_cli_path_are_denied(self):
+        with patch.object(installer, "json_command") as json_call:
+            with self.assertRaisesRegex(installer.InstallDenied, "role_not_allowlisted"):
+                installer.ensure_drained("foreign-role", "zar-prod")
+        json_call.assert_not_called()
+        for cli_path in ("", "multica"):
+            env = {**self.NATIVE_ENV, "MULTICA_CLI_PATH": cli_path}
+            with self.subTest(cli_path=cli_path), patch.dict(os.environ, env), patch.object(
+                installer, "json_command"
+            ) as json_call:
+                with self.assertRaisesRegex(installer.InstallDenied, "native_cli_path_invalid"):
+                    installer.ensure_drained("harness-engineer", "zar-prod")
+                json_call.assert_not_called()
+
+    def test_native_drain_requires_existing_operator_home(self):
+        env = {**self.NATIVE_ENV, "HOME": "/root"}
+        with patch.dict(os.environ, env), patch.object(installer, "json_command") as json_call:
+            with self.assertRaisesRegex(installer.InstallDenied, "native_operator_home_invalid"):
+                installer.ensure_drained("harness-engineer", "zar-prod")
+        json_call.assert_not_called()
+
+    def test_mixed_workspace_agent_inventory_is_denied(self):
+        agents = [self.native_agent(), self.native_agent("agent-2", "Engineer", "workspace-2")]
+        with patch.dict(os.environ, self.NATIVE_ENV), patch.object(
+            installer, "json_command", return_value=agents
+        ) as json_call:
+            with self.assertRaisesRegex(installer.InstallDenied, "agent_workspace_ambiguous"):
+                installer.ensure_drained("harness-engineer", "zar-prod")
+        json_call.assert_called_once()
+
+    def test_foreign_agent_task_is_denied(self):
+        for agent_id, workspace_id in (("agent-2", "workspace-1"), ("agent-1", "workspace-2")):
+            with self.subTest(agent_id=agent_id, workspace_id=workspace_id), patch.dict(
+                os.environ, self.NATIVE_ENV
+            ), patch.object(installer, "json_command", side_effect=[
+                [self.native_agent()],
+                [self.native_run(agent_id=agent_id, workspace_id=workspace_id)],
+            ]):
+                with self.assertRaisesRegex(installer.InstallDenied, "role_task_identity_mismatch"):
+                    installer.ensure_drained("harness-engineer", "zar-prod")
+
+    def test_native_task_list_paginates_using_returned_cursor_fields(self):
+        cli = self.NATIVE_CLI
+        first_page = [
+            self.native_run(run_id=f"run-{index}", created_at=f"2026-12-12T00:{index // 60:02d}:{index % 60:02d}Z")
+            for index in range(200)
+        ]
+        second_page = [self.native_run(run_id="run-older", created_at="2026-12-11T23:59:00Z")]
+        with patch.dict(os.environ, self.NATIVE_ENV), patch.object(
+            installer, "json_command", side_effect=[[self.native_agent()], first_page, second_page]
+        ) as json_call:
+            installer.ensure_drained("harness-engineer", "zar-prod")
+        expected_cursor = f"{first_page[-1]['created_at']}|{first_page[-1]['id']}"
+        self.assertEqual(json_call.call_args_list, [
+            call([cli, "--profile", "zar-prod", "agent", "list", "--output", "json"]),
+            call([cli, "--profile", "zar-prod", "agent", "tasks", "agent-1", "--limit", "200", "--output", "json"]),
+            call([cli, "--profile", "zar-prod", "agent", "tasks", "agent-1", "--limit", "200", "--output", "json", "--before", expected_cursor]),
+        ])
 
     def test_installer_refuses_when_profile_directory_lock_is_held(self):
         with tempfile.TemporaryDirectory() as td:

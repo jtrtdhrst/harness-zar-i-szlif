@@ -24,8 +24,10 @@ REPO_URL = f"https://github.com/{REPO}.git"
 SOURCE_DIR = "ops/harness/runtime/hermes-profiles"
 PROFILE_HOME = Path("/srv/multica-zar/hermes-native-agent-homes")
 BACKUP_HOME = Path("/var/backups/multica/hermes-profiles")
+OPERATOR_HOME = Path("/srv/multica-zar")
 PROFILE_UID = 997
 ROOT_UID = 0
+NATIVE_CLI_PROFILE = "zar-prod"
 ROLE_MAP = {
     "harness-engineer": ("harness-engineer.config.yaml", "harness-engineer/profiles/harness-engineer/config.yaml", "Harness Engineer"),
     "engineer": ("engineer.config.yaml", "engineer/profiles/engineer/config.yaml", "Engineer"),
@@ -112,25 +114,48 @@ def load_reviewed_source(repo: Path, role: str, source_sha: str, source_blob: st
     return source
 
 
-def ensure_drained(role: str) -> None:
-    cli = os.environ.get("MULTICA_CLI_PATH", "/usr/local/bin/multica")
-    agents = json_command([cli, "agent", "list", "--output", "json"])
-    if not isinstance(agents, list):
+def ensure_drained(role: str, profile: str) -> None:
+    if role not in ROLE_MAP:
+        raise InstallDenied("role_not_allowlisted")
+    if profile != NATIVE_CLI_PROFILE:
+        raise InstallDenied("native_profile_invalid")
+    if Path(os.environ.get("HOME", "")) != OPERATOR_HOME:
+        raise InstallDenied("native_operator_home_invalid")
+    cli = os.environ.get("MULTICA_CLI_PATH")
+    if not cli or not Path(cli).is_absolute():
+        raise InstallDenied("native_cli_path_invalid")
+    # Keep the caller's operator environment; pass profile selection as separate argv items.
+    cli_prefix = [cli, "--profile", profile]
+    agents = json_command([*cli_prefix, "agent", "list", "--output", "json"])
+    if not isinstance(agents, list) or any(not isinstance(agent, dict) for agent in agents):
         raise InstallDenied("agent_inventory_invalid")
-    selected = [agent for agent in agents if isinstance(agent, dict)
-                and agent.get("name") == ROLE_MAP[role][2]]
-    if len(selected) != 1 or not isinstance(selected[0].get("id"), str):
+    workspace_values = [agent.get("workspace_id") for agent in agents]
+    if (not workspace_values or not all(isinstance(workspace_id, str) and workspace_id
+                                        for workspace_id in workspace_values)
+            or len(set(workspace_values)) != 1):
+        raise InstallDenied("agent_workspace_ambiguous")
+    if any(not isinstance(agent.get("id"), str) or not agent.get("id") for agent in agents):
+        raise InstallDenied("agent_inventory_invalid")
+    if len({agent["id"] for agent in agents}) != len(agents):
+        raise InstallDenied("agent_inventory_invalid")
+    workspace_id = workspace_values[0]
+    selected = [agent for agent in agents if agent.get("name") == ROLE_MAP[role][2]]
+    if len(selected) != 1:
         raise InstallDenied("role_agent_ambiguous")
     cursor = None
     for _ in range(100):
-        args = [cli, "agent", "tasks", selected[0]["id"], "--limit", "200", "--output", "json"]
+        args = [*cli_prefix, "agent", "tasks", selected[0]["id"], "--limit", "200", "--output", "json"]
         if cursor:
             args.extend(["--before", cursor])
         runs = json_command(args)
         if not isinstance(runs, list):
             raise InstallDenied("role_task_inventory_invalid")
-        if any(isinstance(run, dict) and run.get("status") in ACTIVE_TASKS for run in runs):
-            raise InstallDenied("role_tasks_not_drained")
+        for run in runs:
+            if (not isinstance(run, dict) or run.get("agent_id") != selected[0]["id"]
+                    or run.get("workspace_id") != workspace_id or not isinstance(run.get("status"), str)):
+                raise InstallDenied("role_task_identity_mismatch")
+            if run["status"] in ACTIVE_TASKS:
+                raise InstallDenied("role_tasks_not_drained")
         if len(runs) < 200:
             return
         last = runs[-1]
@@ -334,6 +359,8 @@ def read_rollback_backup(backup: Path) -> bytes:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--role", choices=sorted(ROLE_MAP), required=True)
+    parser.add_argument("--multica-profile", choices=[NATIVE_CLI_PROFILE], required=True,
+                        help="explicit native operator CLI profile used for the drain check")
     parser.add_argument("--source-sha", required=True, help="approved protected-main commit SHA")
     parser.add_argument("--source-blob-sha", required=True, help="git blob SHA for this role's config file")
     parser.add_argument("--expected-before-sha256", required=True)
@@ -350,13 +377,13 @@ def main(argv: list[str] | None = None) -> int:
         source = load_reviewed_source(args.repo, args.role, args.source_sha, args.source_blob_sha)
         _, relative_target, _ = ROLE_MAP[args.role]
         destination = PROFILE_HOME / relative_target
-        ensure_drained(args.role)
+        ensure_drained(args.role, args.multica_profile)
         content = source
         if args.rollback_backup is not None:
             content = read_rollback_backup(args.rollback_backup)
         if args.apply:
             # Native task inventory is checked again at the mutation boundary.
-            ensure_drained(args.role)
+            ensure_drained(args.role, args.multica_profile)
             backup = install(destination, content, args.expected_before_sha256)
             print(json.dumps({"installed": True, "role": args.role, "source_sha": args.source_sha,
                               "source_blob_sha": args.source_blob_sha, "installed_sha256": sha256(content),
