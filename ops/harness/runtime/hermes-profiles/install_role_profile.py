@@ -7,6 +7,7 @@ Multica/GitHub workflow; this helper does not duplicate those control planes.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -168,6 +169,18 @@ def _read_open_file(fd: int) -> bytes:
         chunks.append(block)
 
 
+def _replace_open_file(fd: int, content: bytes) -> None:
+    os.ftruncate(fd, 0)
+    os.lseek(fd, 0, os.SEEK_SET)
+    remaining = memoryview(content)
+    while remaining:
+        written = os.write(fd, remaining)
+        if written <= 0:
+            raise OSError("short rollback snapshot write")
+        remaining = remaining[written:]
+    os.fsync(fd)
+
+
 def _write_atomic(directory_fd: int, name: str, content: bytes, uid: int, gid: int, mode: int,
                   *, before_replace=None, replaced=None) -> None:
     temp_name = f".profile-{os.getpid()}-{time.time_ns()}"
@@ -207,6 +220,12 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
     backup_path = None
     replaced = [False]
     try:
+        try:
+            fcntl.flock(parent_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise InstallDenied("profile_install_in_progress") from None
+        except OSError:
+            raise InstallDenied("profile_directory_lock_unavailable") from None
         old_fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
         old_info = os.fstat(old_fd)
         if (not stat.S_ISREG(old_info.st_mode) or old_info.st_nlink != 1
@@ -226,10 +245,9 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
         backup_dir = os.open(BACKUP_HOME, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
         try:
             backup_name = f"{destination.parent.parent.parent.name}-{time.time_ns()}-{os.getpid()}.rollback"
-            backup_fd = os.open(backup_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=backup_dir)
+            backup_fd = os.open(backup_name, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=backup_dir)
             backup_path = BACKUP_HOME / backup_name
-            with os.fdopen(backup_fd, "wb") as stream:
-                backup_fd = -1
+            with os.fdopen(backup_fd, "wb", closefd=False) as stream:
                 stream.write(old_bytes)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -248,6 +266,10 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
             _write_atomic(parent_fd, destination.name, content, old_info.st_uid,
                           old_info.st_gid, stat.S_IMODE(old_info.st_mode),
                           before_replace=verify_baseline, replaced=replaced)
+            # Re-read the detached inode after rename to catch edits after the pre-replace check.
+            overwritten_bytes = _read_open_file(old_fd)
+            if overwritten_bytes != old_bytes or sha256(overwritten_bytes) != expected_old_sha:
+                raise InstallDenied("installed_profile_drift")
             verify_fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
             try:
                 installed = os.read(verify_fd, len(content) + 1)
@@ -260,6 +282,11 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
                 raise InstallDenied("installed_profile_readback_mismatch")
         except Exception:
             if replaced[0]:
+                rollback_bytes = _read_open_file(old_fd)
+                if rollback_bytes != old_bytes:
+                    # Preserve the exact bytes observed at the replacement boundary for rollback.
+                    _replace_open_file(backup_fd, rollback_bytes)
+                    old_bytes = rollback_bytes
                 _write_atomic(parent_fd, destination.name, old_bytes, old_info.st_uid,
                               old_info.st_gid, stat.S_IMODE(old_info.st_mode))
                 check_fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
