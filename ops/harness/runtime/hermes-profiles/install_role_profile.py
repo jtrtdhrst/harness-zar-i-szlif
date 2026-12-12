@@ -155,7 +155,21 @@ def _check_no_symlink(path: Path, *, allow_missing: bool = False) -> None:
             raise InstallDenied("symlink_refused")
 
 
-def _write_atomic(directory_fd: int, name: str, content: bytes, uid: int, gid: int, mode: int) -> None:
+def _read_open_file(fd: int) -> bytes:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > 128 * 1024:
+        raise InstallDenied("profile_file_owner_or_mode_invalid")
+    os.lseek(fd, 0, os.SEEK_SET)
+    chunks = []
+    while True:
+        block = os.read(fd, 65536)
+        if not block:
+            return b"".join(chunks)
+        chunks.append(block)
+
+
+def _write_atomic(directory_fd: int, name: str, content: bytes, uid: int, gid: int, mode: int,
+                  *, before_replace=None, replaced=None) -> None:
     temp_name = f".profile-{os.getpid()}-{time.time_ns()}"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(temp_name, flags, mode, dir_fd=directory_fd)
@@ -167,7 +181,11 @@ def _write_atomic(directory_fd: int, name: str, content: bytes, uid: int, gid: i
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_replace is not None:
+            before_replace()
         os.replace(temp_name, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        if replaced is not None:
+            replaced[0] = True
         os.fsync(directory_fd)
     finally:
         if fd >= 0:
@@ -185,23 +203,17 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
         raise InstallDenied("profile_directory_owner_or_mode_invalid")
     parent_fd = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
     backup_fd = -1
+    old_fd = -1
+    backup_path = None
+    replaced = [False]
     try:
         old_fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-        try:
-            old_info = os.fstat(old_fd)
-            if (not stat.S_ISREG(old_info.st_mode) or old_info.st_nlink != 1
-                    or old_info.st_uid != PROFILE_UID or old_info.st_mode & 0o077
-                    or old_info.st_size <= 0 or old_info.st_size > 128 * 1024):
-                raise InstallDenied("profile_file_owner_or_mode_invalid")
-            chunks = []
-            while True:
-                block = os.read(old_fd, 65536)
-                if not block:
-                    break
-                chunks.append(block)
-            old_bytes = b"".join(chunks)
-        finally:
-            os.close(old_fd)
+        old_info = os.fstat(old_fd)
+        if (not stat.S_ISREG(old_info.st_mode) or old_info.st_nlink != 1
+                or old_info.st_uid != PROFILE_UID or old_info.st_mode & 0o077
+                or old_info.st_size <= 0 or old_info.st_size > 128 * 1024):
+            raise InstallDenied("profile_file_owner_or_mode_invalid")
+        old_bytes = _read_open_file(old_fd)
         if sha256(old_bytes) != expected_old_sha:
             raise InstallDenied("installed_profile_drift")
         _check_no_symlink(BACKUP_HOME, allow_missing=True)
@@ -215,6 +227,7 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
         try:
             backup_name = f"{destination.parent.parent.parent.name}-{time.time_ns()}-{os.getpid()}.rollback"
             backup_fd = os.open(backup_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=backup_dir)
+            backup_path = BACKUP_HOME / backup_name
             with os.fdopen(backup_fd, "wb") as stream:
                 backup_fd = -1
                 stream.write(old_bytes)
@@ -224,13 +237,17 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
         finally:
             os.close(backup_dir)
         try:
-            # Recheck the exact file identity and baseline immediately before
-            # replacing it; replace never follows a final-component symlink.
-            current = os.stat(destination.name, dir_fd=parent_fd, follow_symlinks=False)
-            if (current.st_dev, current.st_ino) != (old_info.st_dev, old_info.st_ino):
-                raise InstallDenied("profile_changed_during_preflight")
+            def verify_baseline() -> None:
+                current = os.stat(destination.name, dir_fd=parent_fd, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) != (old_info.st_dev, old_info.st_ino):
+                    raise InstallDenied("profile_changed_during_preflight")
+                current_bytes = _read_open_file(old_fd)
+                if current_bytes != old_bytes or sha256(current_bytes) != expected_old_sha:
+                    raise InstallDenied("installed_profile_drift")
+
             _write_atomic(parent_fd, destination.name, content, old_info.st_uid,
-                          old_info.st_gid, stat.S_IMODE(old_info.st_mode))
+                          old_info.st_gid, stat.S_IMODE(old_info.st_mode),
+                          before_replace=verify_baseline, replaced=replaced)
             verify_fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
             try:
                 installed = os.read(verify_fd, len(content) + 1)
@@ -242,19 +259,24 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
                     or stat.S_IMODE(installed_info.st_mode) != stat.S_IMODE(old_info.st_mode)):
                 raise InstallDenied("installed_profile_readback_mismatch")
         except Exception:
-            _write_atomic(parent_fd, destination.name, old_bytes, old_info.st_uid,
-                          old_info.st_gid, stat.S_IMODE(old_info.st_mode))
-            check_fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-            try:
-                if os.read(check_fd, len(old_bytes) + 1) != old_bytes:
-                    raise InstallDenied("profile_rollback_readback_failed")
-            finally:
-                os.close(check_fd)
+            if replaced[0]:
+                _write_atomic(parent_fd, destination.name, old_bytes, old_info.st_uid,
+                              old_info.st_gid, stat.S_IMODE(old_info.st_mode))
+                check_fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+                try:
+                    if _read_open_file(check_fd) != old_bytes:
+                        raise InstallDenied("profile_rollback_readback_failed")
+                finally:
+                    os.close(check_fd)
+            elif backup_path is not None:
+                backup_path.unlink(missing_ok=True)
             raise
         return str(BACKUP_HOME / backup_name)
     finally:
         if backup_fd >= 0:
             os.close(backup_fd)
+        if old_fd >= 0:
+            os.close(old_fd)
         os.close(parent_fd)
 
 

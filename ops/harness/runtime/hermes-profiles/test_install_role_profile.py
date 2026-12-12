@@ -71,6 +71,37 @@ class ProfileInstallTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), b"drift")
             self.assertFalse((base / "backups").exists())
 
+    def test_same_inode_concurrent_change_before_replace_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            destination = base / "profile" / "config.yaml"
+            destination.parent.mkdir()
+            os.chmod(destination.parent, 0o700)
+            destination.write_bytes(b"old-profile")
+            os.chmod(destination, 0o600)
+            original_inode = destination.stat().st_ino
+            backups = base / "backups"
+            real_write = installer._write_atomic
+
+            def concurrent_edit_then_write(*args, **kwargs):
+                fd = os.open(destination, os.O_WRONLY)
+                try:
+                    os.ftruncate(fd, 0)
+                    os.write(fd, b"concurrent-change")
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                return real_write(*args, **kwargs)
+
+            with patch.object(installer, "BACKUP_HOME", backups), patch.object(
+                installer, "_write_atomic", side_effect=concurrent_edit_then_write
+            ):
+                with self.assertRaisesRegex(installer.InstallDenied, "installed_profile_drift"):
+                    installer.install(destination, b"new-profile", installer.sha256(b"old-profile"))
+            self.assertEqual(destination.read_bytes(), b"concurrent-change")
+            self.assertEqual(destination.stat().st_ino, original_inode)
+            self.assertEqual(list(backups.iterdir()), [])
+
     def test_symlink_destination_is_refused(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
