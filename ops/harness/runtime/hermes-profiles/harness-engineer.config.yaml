@@ -32,7 +32,7 @@ terminal:
   docker_persist_across_processes: false
   docker_orphan_reaper: true
   container_cpu: 1
-  container_memory: 1024
+  container_memory: 2048
   container_disk: 0
   lifetime_seconds: 300
 memory:
