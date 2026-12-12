@@ -68,7 +68,8 @@ class FullRefreshFailClosed(unittest.TestCase):
              patch.object(runpy,"run_path",side_effect=loader), \
              patch.dict(os.environ,{refresh.WRITER_OPT_IN:"true"}):
             with self.assertRaisesRegex(RuntimeError,
-                  "Writer cleanup incomplete" if fail_projection else "synthetic role failure"):
+                  "Credential cleanup incomplete after failed refresh: writer"
+                  if fail_projection else "synthetic role failure"):
                 refresh.main()
 
     def test_early_nonwriter_failure_revokes_existing_grants(self):
