@@ -127,6 +127,8 @@ def manifest_entry(manifest, service):
         raise Denied("manifest_review_gate_missing")
     if entry.get("exact_image_digest_required") is False:
         raise Denied("manifest_review_gate_missing")
+    if entry.get("release_route") == "inactive_no_promotion":
+        raise Denied("release_lane_inactive")
     return entry
 
 

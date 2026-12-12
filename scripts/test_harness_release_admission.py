@@ -115,73 +115,40 @@ class AdmissionTests(unittest.TestCase):
     def test_denies_unknown_service(self):
         self.deny("unknown_service", request=request(service="not-a-service"))
 
-    def test_native_git_apps_are_in_manifest_but_hold_without_issue_grant(self):
+    def test_native_git_apps_remain_inventory_only_and_never_admit(self):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         expected = {
-            "github-ops-mcp": "t09dqe2eppn2eiqmhzlf8xzp",
-            "multica-mcp": "5o4edyfjo0wftfg08mtkknir",
+            "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
+                                "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5"),
+            "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
+                            "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865"),
         }
-        for service, uuid in expected.items():
+        for service, (uuid, source_root, rollback_id) in expected.items():
             with self.subTest(service=service):
-                gate.manifest_entry(data, service)
+                entry = next(e for e in data["other_resources"] if e["id"] == service)
+                self.assertEqual(entry["release_route"], "inactive_no_promotion")
+                self.assertEqual(entry["promotion_state"], "hold")
+                self.assertIs(entry["auto_deploy_expected"], False)
+                self.assertEqual(entry["source_repository"], "jtrtdhrst/harness-zar-i-szlif")
+                self.assertEqual(entry["git_branch"], "main")
+                self.assertEqual(entry["coolify_uuid"], uuid)
+                self.assertEqual(entry["source_root"], source_root)
+                self.assertEqual(entry["build_dockerfile"], source_root + "/Dockerfile")
+                self.assertEqual(entry["watch_paths"], [source_root + "/**"])
+                self.assertEqual(entry["rollback_image_id"], rollback_id)
+                self.assertEqual(entry["release_ticket"], "ZARI-382")
                 req = request(service=service, coolify_uuid=uuid,
                               coolify_kind="application")
-                with self.assertRaises(gate.Denied) as caught:
-                    gate.evaluate_build(data, req, grant=None, now=NOW,
-                                        expected_source_sha=SOURCE)
-                self.assertEqual(str(caught.exception), "per_uuid_grant_missing")
-
-    def test_native_git_apps_require_exact_issue_uuid_sha_review_and_coo_grant(self):
-        data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
-        expected = {
-            "github-ops-mcp": "t09dqe2eppn2eiqmhzlf8xzp",
-            "multica-mcp": "5o4edyfjo0wftfg08mtkknir",
-        }
-        entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
-        for service, uuid in expected.items():
-            entry = gate.manifest_entry(data, service)
-            req = request(service=service, coolify_uuid=uuid,
-                          coolify_kind="application")
-            app_grant = grant(
-                service=service, coolify_uuid=uuid,
-                issue_id=entry["release_ticket"], granted_by_role="COO",
-                grant_id="grant-ZARI-382-" + service,
-            )
-            with self.subTest(service=service, result="positive"):
-                record = gate.evaluate_build(
-                    data, req, grant=app_grant, now=NOW,
-                    expected_source_sha=SOURCE,
+                valid_grant = grant(
+                    service=service, coolify_uuid=uuid, issue_id="ZARI-382",
+                    granted_by_role="COO", grant_id="grant-ZARI-382-" + service,
                 )
-                self.assertIs(record["admit_build"], True)
-                self.assertEqual(record["source_sha"], SOURCE)
-                self.assertEqual(record["coolify_uuid"], uuid)
-                self.assertEqual(record["coolify_kind"], "application")
-
-            denied = (
-                ("grant_uuid_mismatch", app_grant | {"coolify_uuid": "1" * 24}),
-                ("grant_service_mismatch", app_grant | {"service": "foreign-mcp"}),
-                ("grant_source_sha_mismatch", app_grant | {"source_sha": "f" * 40}),
-                ("grant_issue_mismatch", app_grant | {"issue_id": "ZARI-999"}),
-                ("grant_issuer_role_mismatch", app_grant | {"granted_by_role": "CHO"}),
-                ("grant_expired", app_grant | {"expires_at": (NOW - timedelta(seconds=1)).isoformat()}),
-            )
-            for reason, bad_grant in denied:
-                with self.subTest(service=service, denial=reason):
-                    with self.assertRaises(gate.Denied) as caught:
-                        gate.evaluate_build(
-                            data, req, grant=bad_grant, now=NOW,
-                            expected_source_sha=SOURCE,
-                        )
-                    self.assertEqual(str(caught.exception), reason)
-
-            stale_review = req["approval"] | {"approved_sha": "f" * 40}
-            with self.subTest(service=service, denial="stale_review"):
-                with self.assertRaises(gate.Denied) as caught:
-                    gate.evaluate_build(
-                        data, req | {"approval": stale_review}, grant=app_grant,
-                        now=NOW, expected_source_sha=SOURCE,
-                    )
-                self.assertEqual(str(caught.exception), "pr_head_changed_after_review")
+                for candidate in (None, valid_grant):
+                    with self.subTest(service=service, grant=candidate is not None):
+                        with self.assertRaises(gate.Denied) as caught:
+                            gate.evaluate_build(data, req, grant=candidate, now=NOW,
+                                                expected_source_sha=SOURCE)
+                        self.assertEqual(str(caught.exception), "release_lane_inactive")
 
     def test_denies_non_allowlisted_coolify_uuid(self):
         self.deny("coolify_uuid_mismatch", request=request(coolify_uuid="0" * 24))
@@ -310,9 +277,8 @@ class AdmissionTests(unittest.TestCase):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
         auto = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
-                "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
-                "github-ops-mcp", "multica-mcp"}
-        mcp = auto | {"paperclip-mcp"}
+                "playwright-mcp", "supabase-mcp", "ubuntu-mcp"}
+        mcp = auto | {"paperclip-mcp", "github-ops-mcp", "multica-mcp"}
         self.assertTrue(mcp.issubset(entries), "MCP services must stay in the release manifest")
         for service in sorted(mcp):
             entry = entries[service]
@@ -322,11 +288,13 @@ class AdmissionTests(unittest.TestCase):
                 continue
             self.assertEqual(entry.get("promotion_state", "hold"), "hold",
                              service + " must stay on hold in ops/release-lanes.json")
+            self.assertIs(entry.get("auto_deploy_expected"), False, service)
             with self.assertRaises(gate.Denied) as caught:
                 gate.evaluate(data, request(service=service, coolify_uuid=entry["coolify_uuid"],
                                             coolify_kind=entry["coolify_kind"]),
                               attestation=attestation(service=service), now=NOW, expected_source_sha=SOURCE)
-            self.assertEqual(str(caught.exception), "release_lane_on_hold")
+            reason = "release_lane_inactive" if entry.get("release_route") == "inactive_no_promotion" else "release_lane_on_hold"
+            self.assertEqual(str(caught.exception), reason)
 
     def test_denial_returns_no_admission_record(self):
         with self.assertRaises(gate.Denied):

@@ -49,11 +49,10 @@ def check(data):
     auto_main_services = {
         "emailens-mcp", "mantic-mcp", "plasmic-mcp",
         "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
-        "github-ops-mcp", "multica-mcp",
     }
-    # Explicit live-verified Git-backed applications, not inventory-wide permission.
-    # The source-build inventory remains release_eligible=false by design.
-    native_git_apps = {
+    # Live Git-backed applications remain inventory-only until trusted per-UUID
+    # admission is enforced. Source-build inventory stays release_eligible=false.
+    inactive_native_git_apps = {
         "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
             "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5"),
         "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
@@ -66,6 +65,16 @@ def check(data):
         route = r.get("release_route")
         must(route in ("coolify_reviewed_digest_manual", "inactive_no_promotion",
                        "coolify_auto_main_digest"), f"{name}: unsafe release route")
+        if name in inactive_native_git_apps:
+            expected_uuid, source_root, rollback_id = inactive_native_git_apps[name]
+            must(route == "inactive_no_promotion" and r.get("promotion_state") == "hold"
+                 and r.get("auto_deploy_expected") is False,
+                 f"{name}: native Git app must remain inactive and held")
+            must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
+            must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
+            must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
+            must(r.get("rollback_image_id") == rollback_id and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback_id)) is not None, f"{name}: unproven prior rollback image")
+            must(r.get("release_ticket") == "ZARI-382" and "inventory-only" in r.get("release_contract", "").lower(), f"{name}: missing dormant release boundary")
         if route == "coolify_auto_main_digest":
             # Explicit, reviewed automatic lane: merge to trusted main is the
             # release authorization; exact source/digest/health/rollback remain.
@@ -75,14 +84,6 @@ def check(data):
             must(r.get("review_required") is True, f"{name}: auto lane lost review policy")
             must(r.get("reviewer_role") == "CHO" and "CHO + CTO" not in str(r.get("release_contract", "")), f"{name}: duplicate/wrong Harness review")
             must(r.get("exact_image_digest_required") is True and r.get("source_commit_required_when_source_built") is True, f"{name}: source/digest mismatch unguarded")
-            if name in native_git_apps:
-                expected_uuid, source_root, rollback_id = native_git_apps[name]
-                must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
-                must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
-                must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
-                must(r.get("rollback_image_id") == rollback_id and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback_id)) is not None, f"{name}: unproven prior rollback image")
-                must(r.get("release_ticket") == "ZARI-382" and "native github" in r.get("release_contract", "").lower(), f"{name}: unscoped native release admission")
-
         elif name == "coolify-mcp" and route == "coolify_reviewed_digest_manual" and r.get("promotion_state") == "approved":
             # One owner-authorized, single-digest release. Never turn this
             # source-owned service into an automatic or blanket release lane.
@@ -165,6 +166,8 @@ def negative_cases(manifest):
     reject("github-ops-rollback-forged", lambda x: native_git_app(x, "github-ops-mcp").update(rollback_image_id="sha256:" + "0" * 64))
     reject("multica-native-review-dropped", lambda x: native_git_app(x, "multica-mcp").update(review_required=False))
     reject("github-ops-native-authorization-missing", lambda x: native_git_app(x, "github-ops-mcp").pop("release_ticket"))
+    reject("github-ops-native-auto-main-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
+    reject("multica-native-auto-main-enabled", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
 
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
