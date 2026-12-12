@@ -24,22 +24,22 @@ Source-of-truth for the four **supported** Hermes role profile configurations. T
 ## Temporary token validity
 GitHub App installation tokens expire. Native agent `GH_TOKEN` must be refreshed through an approved scoped integration with the **existing** rotation service before this may be called a reliable autonomous delivery pipeline. Do not create a second cron/controller or persist an App private key in the agent environment.
 
-## Reviewed one-shot installer
+## One-shot source installer
 
-`install_role_profile.py` is the source-managed, operator-invoked application path. It is not a daemon, timer, controller, or agent-sandbox privilege. It defaults to a no-write dry run and only accepts the four role/source/destination pairs above; it never accepts a caller-selected destination. Run it from a clean checkout of the exact current protected `main` SHA on the authorized host, as root only for `--apply`.
+`install_role_profile.py` is a small root-operator utility, not a controller, scheduler, or agent-sandbox privilege. The native Multica workflow remains responsible for review, required CI, COO authorization and HOLD. Invoke only after that workflow has accepted the exact protected-main change. The utility checks the supplied commit and profile blob against the clean local checkout and remote `main`, checks the README-owned source→destination mapping, and reads native Multica agent-task state for the selected role. It refuses active/queued/waiting runs, unknown role mappings, symlinked paths, changed installed baselines, and unexpected owner/mode. It rechecks role tasks immediately before mutation.
 
-Before either dry-run admission or apply, it re-reads remote `main`, finds the unique merged PR for that exact merge SHA, validates the PR's exact-head CHO review and current strict required-check contexts (including their integration IDs), requires the target issue to be `awaiting_deployment` and assigned to COO, then invokes the existing `multica_native_release_gate.py` for issue↔PR linkage, completed independent reviewer/COO task evidence, exact-SHA release approval, and persistent plus live HOLD checks. It also enumerates all runs for the selected role through the native Multica CLI and refuses if any run is queued, dispatched, running, or waiting for a local directory. Missing or ambiguous evidence is a denial.
+Dry-run is the default. Only the authorized root operator can pass `--apply`; no agent sandbox can write the installed profile. The operation creates a private 0600 exact-byte backup, atomically replaces just the mapped `config.yaml`, fsyncs and verifies bytes/owner/group/mode, and restores the old bytes if post-write verification fails. Retain the backup for later operator-authorized rollback and verify rollback readback independently. Do not replace `auth.json`, `.env`, profile roots, skills, or memories, and do not restart Hermes while tasks are active.
 
-Supply the exact current main merge SHA, target issue UUID, and pre-install SHA256 recorded for that installed role. `--apply` creates a root-private mode-0600 backup, atomically replaces only the mapped `config.yaml`, fsyncs the file and directory, and verifies the installed bytes. If the destination already equals the reviewed source, retry is a no-op. A changed baseline, symlink, unexpected owner/mode, hard link, missing CLI/API, active task, failed check, stale approval, or HOLD stops without writing. Keep the backup for operator-authorized rollback and independently verify the restored bytes and a fresh role task; never restart the daemon while tasks are active.
-
-Example (dry run; use the real reviewed SHA, issue UUID, and baseline):
+Example preflight (use exact reviewed commit/blob IDs and installed baseline):
 
 ```sh
 python3 ops/harness/runtime/hermes-profiles/install_role_profile.py \
   --role harness-engineer \
   --source-sha <merged-main-sha> \
-  --expected-before-sha <installed-profile-sha256> \
-  --issue-id <awaiting-deployment-issue-uuid>
+  --source-blob-sha <git-blob-sha> \
+  --expected-before-sha256 <installed-profile-sha256>
 ```
 
-Add `--apply` only in the authorized root operator's release task after all gates are freshly verified. The installer has not been activated by source merge alone; live install and role E2E remain independent release/QA steps.
+Add `--apply` only in the owner-authorized host root release operation, after native review/CI/COO/HOLD admission and role task drain are confirmed. Source merge alone does not install or prove the effective profile; a fresh task and independent QA remain required.
+
+For a later operator-authorized rollback, rerun the same reviewed `main`/blob and drain preflight, pass the recorded private backup with `--rollback-backup <backup-file>`, set `--expected-before-sha256` to the profile currently installed, and use `--apply`. The utility verifies the backup is a root-owned, private regular file under the fixed backup directory, then atomically restores it and retains a backup of the replaced bytes.

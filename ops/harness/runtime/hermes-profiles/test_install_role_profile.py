@@ -1,4 +1,4 @@
-"""Adversarial tests for the on-demand native Hermes profile installer."""
+"""Focused safety tests for the one-shot Hermes profile installer."""
 import importlib.util
 import os
 from pathlib import Path
@@ -6,140 +6,158 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-MODULE_PATH = Path(__file__).with_name("install_role_profile.py")
-SPEC = importlib.util.spec_from_file_location("install_role_profile", MODULE_PATH)
+MODULE = Path(__file__).with_name("install_role_profile.py")
+SPEC = importlib.util.spec_from_file_location("install_role_profile", MODULE)
 installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
 
 
-class InstallerTests(unittest.TestCase):
-    def test_role_mapping_is_fixed_and_one_profile_per_invocation(self):
-        self.assertEqual(len(installer.ROLE_MAP), 4)
-        self.assertEqual(
-            installer.ROLE_MAP["harness-engineer"],
-            ("harness-engineer.config.yaml", "harness-engineer/profiles/harness-engineer/config.yaml"),
-        )
-        self.assertNotIn("root", installer.ROLE_MAP)
+class ProfileInstallTests(unittest.TestCase):
+    def test_allowlist_contains_only_four_documented_roles(self):
+        self.assertEqual(set(installer.ROLE_MAP), {"harness-engineer", "engineer", "mcp-engineer", "ui-qa"})
+        self.assertEqual(installer.ROLE_MAP["harness-engineer"][1],
+                         "harness-engineer/profiles/harness-engineer/config.yaml")
 
-    def test_current_active_task_blocks_installation(self):
+    def test_active_native_role_task_blocks_preflight(self):
         with patch.object(installer, "json_command", side_effect=[
             [{"id": "agent-1", "name": "Harness Engineer"}],
             [{"id": "task-1", "status": "running", "created_at": "2026-12-12T00:00:00Z"}],
         ]):
-            with self.assertRaisesRegex(installer.Denied, "role_tasks_not_drained"):
-                installer.verify_tasks_drained("harness-engineer")
+            with self.assertRaisesRegex(installer.InstallDenied, "role_tasks_not_drained"):
+                installer.ensure_drained("harness-engineer")
 
-    def test_non_active_role_task_allows_drain_check(self):
+    def test_drained_role_passes_native_run_check(self):
         with patch.object(installer, "json_command", side_effect=[
             [{"id": "agent-1", "name": "Harness Engineer"}],
             [{"id": "task-1", "status": "completed"}],
         ]):
-            installer.verify_tasks_drained("harness-engineer")
+            installer.ensure_drained("harness-engineer")
 
-    def test_atomic_install_keeps_private_backup_and_original_metadata(self):
+    def test_exact_byte_install_backup_atomic_replace_and_metadata(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            dest = base / "role" / "profiles" / "harness-engineer" / "config.yaml"
-            dest.parent.mkdir(parents=True)
-            dest.write_bytes(b"old-config")
-            os.chmod(dest, 0o600)
-            os.chown(dest, 997, 997)
-            backup_root = base / "backups"
-            backup = Path(installer.atomic_replace(
-                dest, b"new-config", installer.sha256(b"old-config"), backup_root
-            ))
-            self.assertEqual(dest.read_bytes(), b"new-config")
-            self.assertEqual(dest.stat().st_uid, 997)
-            self.assertEqual(dest.stat().st_gid, 997)
-            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(backup.read_bytes(), b"old-config")
+            destination = base / "profile" / "config.yaml"
+            destination.parent.mkdir()
+            os.chown(destination.parent, 997, 997)
+            os.chmod(destination.parent, 0o700)
+            destination.write_bytes(b"old-profile")
+            os.chown(destination, 997, 997)
+            os.chmod(destination, 0o600)
+            backups = base / "backups"
+            with patch.object(installer, "BACKUP_HOME", backups):
+                backup = Path(installer.install(destination, b"reviewed-profile", installer.sha256(b"old-profile")))
+            self.assertEqual(destination.read_bytes(), b"reviewed-profile")
+            self.assertEqual(destination.stat().st_uid, 997)
+            self.assertEqual(destination.stat().st_gid, 997)
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(backup.read_bytes(), b"old-profile")
             self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(backup_root.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(backups.stat().st_mode & 0o777, 0o700)
 
-    def test_drift_is_refused_before_backup_or_mutation(self):
+    def test_changed_installed_baseline_is_refused_without_backup(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            dest = base / "role" / "profiles" / "harness-engineer" / "config.yaml"
-            dest.parent.mkdir(parents=True)
-            dest.write_bytes(b"unexpected")
-            os.chmod(dest, 0o600)
-            os.chown(dest, 997, 997)
-            with self.assertRaisesRegex(installer.Denied, "installed_profile_drift"):
-                installer.atomic_replace(dest, b"new", installer.sha256(b"expected"), base / "backups")
-            self.assertEqual(dest.read_bytes(), b"unexpected")
+            destination = base / "profile" / "config.yaml"
+            destination.parent.mkdir()
+            os.chown(destination.parent, 997, 997)
+            os.chmod(destination.parent, 0o700)
+            destination.write_bytes(b"drift")
+            os.chown(destination, 997, 997)
+            os.chmod(destination, 0o600)
+            with patch.object(installer, "BACKUP_HOME", base / "backups"):
+                with self.assertRaisesRegex(installer.InstallDenied, "installed_profile_drift"):
+                    installer.install(destination, b"new", installer.sha256(b"expected"))
+            self.assertEqual(destination.read_bytes(), b"drift")
             self.assertFalse((base / "backups").exists())
 
     def test_symlink_destination_is_refused(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            actual = base / "real.yaml"
-            actual.write_bytes(b"old")
-            dest = base / "config.yaml"
-            dest.symlink_to(actual)
-            with self.assertRaisesRegex(installer.Denied, "profile_destination_symlink_refused"):
-                installer.atomic_replace(dest, b"new", installer.sha256(b"old"), base / "backups")
-            self.assertEqual(actual.read_bytes(), b"old")
+            target = base / "real.yaml"
+            target.write_bytes(b"old")
+            (base / "config.yaml").symlink_to(target)
+            with self.assertRaisesRegex(installer.InstallDenied, "symlink_refused"):
+                installer._check_no_symlink(base / "config.yaml")
+            self.assertEqual(target.read_bytes(), b"old")
 
-    def test_unknown_role_cannot_be_mapped(self):
-        with self.assertRaises(KeyError):
-            installer.ROLE_MAP["administrator"]
-
-    def test_protected_main_pr_requires_independent_exact_head_review_and_required_checks(self):
-        source = "a" * 40
-        head = "b" * 40
-        evidence = [
-            [{"number": 12, "merged_at": "2026-12-12T10:00:00Z", "merge_commit_sha": source,
-              "base": {"ref": "main"}, "head": {"sha": head}}],
-            [{"state": "APPROVED", "commit_id": head, "user": {"login": "multica-zar-i-szlif[bot]"}}],
-            [{"type": "required_status_checks", "parameters": {
-                "strict_required_status_checks_policy": True,
-                "required_status_checks": [{"context": "required-check", "integration_id": 15368}],
-            }}],
-            {"check_runs": [{"name": "required-check", "conclusion": "success", "app": {"id": 15368}}]},
-        ]
-        with patch.object(installer, "json_command", side_effect=evidence):
-            self.assertEqual(installer.verify_pr_review_and_checks(source), (12, head))
-
-    def test_release_gate_requires_coo_stage_before_native_gate(self):
-        with patch.object(installer, "json_command", return_value={"status": "in_progress", "assignee_id": "wrong"}):
-            with patch.object(installer, "run") as native_gate:
-                with self.assertRaisesRegex(installer.Denied, "coo_release_stage_not_admitted"):
-                    installer.verify_issue_and_release("01a2672e-4f68-7434-b230-af07ae42546b", "a" * 40, 12, "b" * 40)
-                native_gate.assert_not_called()
-
-    def test_required_check_from_wrong_integration_is_denied(self):
-        source = "a" * 40
-        head = "b" * 40
-        evidence = [
-            [{"number": 12, "merged_at": "2026-12-12T10:00:00Z", "merge_commit_sha": source,
-              "base": {"ref": "main"}, "head": {"sha": head}}],
-            [{"state": "APPROVED", "commit_id": head, "user": {"login": "multica-zar-i-szlif[bot]"}}],
-            [{"type": "required_status_checks", "parameters": {
-                "strict_required_status_checks_policy": True,
-                "required_status_checks": [{"context": "required-check", "integration_id": 15368}],
-            }}],
-            {"check_runs": [{"name": "required-check", "conclusion": "success", "app": {"id": 1}}]},
-        ]
-        with patch.object(installer, "json_command", side_effect=evidence):
-            with self.assertRaisesRegex(installer.Denied, "required_exact_head_checks_not_green"):
-                installer.verify_pr_review_and_checks(source)
-
-    def test_readback_failure_restores_exact_prior_bytes(self):
+    def test_post_replace_failure_restores_exact_original_bytes(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            dest = base / "role" / "profiles" / "harness-engineer" / "config.yaml"
-            dest.parent.mkdir(parents=True)
-            original = b"old-config"
-            dest.write_bytes(original)
-            os.chmod(dest, 0o600)
-            os.chown(dest, 997, 997)
-            old_hash = installer.sha256(original)
-            with patch.object(installer, "sha256", side_effect=[old_hash, "wrong", "expected"]):
-                with self.assertRaisesRegex(installer.Denied, "installed_profile_readback_mismatch"):
-                    installer.atomic_replace(dest, b"new-config", old_hash, base / "backups")
-            self.assertEqual(dest.read_bytes(), original)
-            self.assertEqual(dest.stat().st_uid, 997)
-            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+            destination = base / "profile" / "config.yaml"
+            destination.parent.mkdir()
+            os.chown(destination.parent, 997, 997)
+            os.chmod(destination.parent, 0o700)
+            original = b"old-profile"
+            destination.write_bytes(original)
+            os.chown(destination, 997, 997)
+            os.chmod(destination, 0o600)
+            backups = base / "backups"
+            real_write = installer._write_atomic
+            calls = []
+
+            def corrupt_after_first_write(*args, **kwargs):
+                calls.append(1)
+                real_write(*args, **kwargs)
+                if len(calls) == 1:
+                    fd = os.open(args[1], os.O_WRONLY, dir_fd=args[0])
+                    os.write(fd, b"bad")
+                    os.close(fd)
+
+            with patch.object(installer, "BACKUP_HOME", backups), patch.object(
+                installer, "_write_atomic", side_effect=corrupt_after_first_write
+            ):
+                with self.assertRaisesRegex(installer.InstallDenied, "installed_profile_readback_mismatch"):
+                    installer.install(destination, b"new-profile", installer.sha256(original))
+            self.assertEqual(destination.read_bytes(), original)
+            self.assertEqual(destination.stat().st_uid, 997)
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
+
+    def test_wrong_blob_provenance_is_denied(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            with patch.object(installer, "git", side_effect=[
+                str(repo), installer.REPO_URL, "", "a" * 40 + " refs/heads/main",
+                "a" * 40, "c" * 40,
+            ]):
+                with self.assertRaisesRegex(installer.InstallDenied, "source_blob_sha_mismatch"):
+                    installer.load_reviewed_source(repo, "harness-engineer", "a" * 40, "b" * 40)
+
+    def test_source_provenance_passes_only_for_current_main_blob_and_readme_mapping(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            source_sha = "a" * 40
+            blob_sha = "b" * 40
+            source_path = "ops/harness/runtime/hermes-profiles/harness-engineer.config.yaml"
+            target = str(installer.PROFILE_HOME / installer.ROLE_MAP["harness-engineer"][1])
+            mapping = f"`{source_path}` -> `{target}`".encode()
+            with patch.object(installer, "git", side_effect=[
+                str(repo), installer.REPO_URL, "", source_sha + " refs/heads/main",
+                source_sha, blob_sha, b"reviewed-yaml", mapping,
+            ]):
+                self.assertEqual(installer.load_reviewed_source(repo, "harness-engineer", source_sha, blob_sha),
+                                 b"reviewed-yaml")
+
+    def test_agent_container_is_not_host_root_even_when_uid_zero(self):
+        with patch.object(installer.os, "geteuid", return_value=0), patch.object(
+            Path, "exists", return_value=True
+        ):
+            self.assertFalse(installer.is_host_root())
+
+    def test_unmapped_rootless_user_namespace_is_not_host_root(self):
+        with patch.object(installer.os, "geteuid", return_value=0), patch.object(
+            Path, "exists", return_value=False
+        ), patch.object(Path, "read_text", return_value="0 997 1\n"):
+            self.assertFalse(installer.is_host_root())
+
+    def test_private_backup_can_be_read_for_operator_rollback(self):
+        with tempfile.TemporaryDirectory() as td:
+            backup_root = Path(td) / "backups"
+            backup_root.mkdir(mode=0o700)
+            backup = backup_root / "before.rollback"
+            backup.write_bytes(b"previous-profile")
+            os.chmod(backup, 0o600)
+            with patch.object(installer, "BACKUP_HOME", backup_root):
+                self.assertEqual(installer.read_rollback_backup(backup), b"previous-profile")
 
 
 if __name__ == "__main__":
