@@ -36,7 +36,7 @@ async function freePort() {
   return port;
 }
 
-async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false } = {}) {
+async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, rejectClosedToolList = false } = {}) {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), "pw-proxy-"));
   const startsFile = join(dir, "backend-starts.log");
@@ -49,6 +49,7 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
       STUB_STARTS_FILE: startsFile,
       ...(requestTimeoutMs ? { REQUEST_TIMEOUT_MS: String(requestTimeoutMs) } : {}),
       ...(stubSilent ? { STUB_SILENT: "1" } : {}),
+      ...(rejectClosedToolList ? { STUB_REJECT_CLOSED_TOOL_LIST: "1" } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -308,6 +309,24 @@ test("negative control: a genuinely idle backend is still stopped", async () => 
     // Diagnostics are additive; assert them only when the proxy exposes them.
     if ("inFlight" in h.json) assert.equal(h.json.inFlight, 0);
     if ("openStreams" in h.json) assert.equal(h.json.openStreams, 0);
+  } finally {
+    await p.stop();
+  }
+});
+
+test("sessionful tools/list calls reject closed upstream transport across client connections", async () => {
+  const p = await startProxy({ rejectClosedToolList: true });
+  try {
+    const sid = await initialize(p.port);
+    const before = payload(await toolCall(p.port, sid, "state"), "state");
+    for (let id = 1; id <= 8; id++) {
+      const r = await mcp(p.port, { sid, method: "tools/list", id });
+      assert.equal(r.status, 200, "tools/list failed after client connection " + id + ": " + r.raw);
+      assert.ok(Array.isArray(r.json?.result?.tools), "tools/list returned no tool list");
+    }
+    const after = payload(await toolCall(p.port, sid, "state"), "state");
+    assert.equal(after.pid, before.pid, "backend process changed between sessionful tools/list calls");
+    assert.equal(p.starts().length, 1, "the backend was unnecessarily restarted");
   } finally {
     await p.stop();
   }
