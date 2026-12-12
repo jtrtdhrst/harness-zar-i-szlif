@@ -43,6 +43,8 @@ function validationError(entry, args) {
     if (schema.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) return `${key} must be a number`;
     if (schema.type === 'array' && (!Array.isArray(value) || value.some((item) => typeof item !== schema.items.type))) return `${key} must be an array of ${schema.items.type}`;
     if (schema.type === 'object' && (!value || typeof value !== 'object' || Array.isArray(value))) return `${key} must be an object`;
+    if (schema.maxLength !== undefined && typeof value === 'string' && value.length > schema.maxLength) return `${key} exceeds the ${schema.maxLength} character limit`;
+    if (entry.path.startsWith('doc.') && ['content', 'old', 'new'].includes(key) && Buffer.byteLength(value, 'utf8') > 65_536) return `${key} exceeds the 65536-byte limit`;
   }
   return null;
 }
@@ -192,7 +194,7 @@ function capabilities() {
 
 function resourceList() {
   return [
-    { uri: 'multica://capabilities/v0.13.0.json', name: 'Multica v0.13.0 capability catalog', mimeType: 'application/json', description: 'All discovered CLI commands, typed flag schemas, semantic guidance, and compatibility classifications.' },
+    { uri: 'multica://capabilities/v0.15.0.json', name: 'Multica v0.15.0 capability catalog', mimeType: 'application/json', description: 'All discovered CLI commands, typed flag schemas, semantic guidance, and compatibility classifications.' },
     { uri: 'multica://capabilities/paperclip-baseline.json', name: 'Paperclip read-only baseline', mimeType: 'application/json', description: 'The 200-name read-only Paperclip catalog snapshot and explicit target-compatibility findings.' },
   ];
 }
@@ -217,7 +219,7 @@ async function handleRpc(message, token, transportKey) {
         protocolVersion: ['2025-06-18', '2025-03-26', '2024-11-05'].includes(message.params?.protocolVersion) ? message.params.protocolVersion : '2025-06-18',
         capabilities: capabilities(),
         serverInfo: { name: 'multica-control-plane', version: VERSION },
-        instructions: 'Choose the fixed native Multica operation whose description matches the requested action. Check active/sibling runs before dispatching or retrying; use dry-run and no-start options for bulk edits; scope wakeups and read their runs for verification. The capability catalog is generated at server startup and tools.listChanged is false: after a server/catalog upgrade, reconnect the MCP client and call tools/list again to refresh its tool schemas. Operations execute through the pinned native v0.13.0 CLI using the caller token from the Authorization header or ?key=. No admin token or credential fallback is used.',
+        instructions: 'Choose the fixed native Multica operation whose description matches the requested action. Check active/sibling runs before dispatching or retrying; use dry-run and no-start options for bulk edits; native issue blockers release only when predecessors are done/closed or the relation is removed, not when an agent run alone fails. For docs, search/list first, use doc.get revision with doc.update/restore base-revision, prefer doc.edit for quoted changes, and move to Archive for reversible archival; permanent delete is unsupported. Multica alone enforces caller/workspace ACLs. The capability catalog is generated at server startup and tools.listChanged is false: after a server/catalog upgrade, reconnect the MCP client and call tools/list again to refresh its tool schemas. Operations execute through the pinned native v0.15.0 CLI using the caller token from the Authorization header or ?key=. No admin token or credential fallback is used.',
       } };
     case 'ping':
       return { jsonrpc: '2.0', id, result: {} };
@@ -241,7 +243,7 @@ async function handleRpc(message, token, transportKey) {
     case 'resources/read': {
       const uri = message.params?.uri;
       let value;
-      if (uri === 'multica://capabilities/v0.13.0.json') value = catalog;
+      if (uri === 'multica://capabilities/v0.15.0.json') value = catalog;
       else if (uri === 'multica://capabilities/paperclip-baseline.json') value = paperclip;
       else return jsonRpcError(id, -32602, 'Unknown resource URI.');
       return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(value) }] } };

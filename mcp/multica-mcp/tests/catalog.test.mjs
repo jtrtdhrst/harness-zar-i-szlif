@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isHostLocalFlag, isLocalOnly, parseFlags, parsePositionals, parseSubcommands } from '../catalog.mjs';
+import { buildCatalog, isHostLocalFlag, isLocalOnly, parseFlags, parsePositionals, parseSubcommands } from '../catalog.mjs';
 
 test('reads Cobra command and flag metadata without losing repeated values', () => {
   assert.deepEqual(parseSubcommands('COMMANDS\n  create: Create one\n  get: Read one\n\nFLAGS\n'), ['create', 'get']);
@@ -49,4 +49,46 @@ test('parses required repeated positionals in Cobra form', () => {
   assert.deepEqual(parsePositionals('USAGE\n  multica issue batch update <id>... [flags]\n', 'issue.batch.update'), [
     { name: 'id', required: true, repeated: true },
   ]);
+});
+
+test('official catalog exposes native queue/dependency controls and safe docs lifecycle', () => {
+  const { operations, multica } = buildCatalog();
+  assert.equal(multica.version, '0.15.0');
+  const byPath = new Map(operations.map((operation) => [operation.path, operation]));
+  const create = byPath.get('issue.create');
+  const update = byPath.get('issue.update');
+  const list = byPath.get('issue.list');
+  const runs = byPath.get('issue.runs');
+  const batch = byPath.get('issue.batch.update');
+  assert(create.inputSchema.properties['blocked-by']);
+  assert(update.inputSchema.properties['blocked-by']);
+  assert(update.inputSchema.properties['remove-blocked-by']);
+  assert.match(update.description, /done or closed\/cancelled/);
+  assert.match(update.description, /failed runs alone do not release blockers/i);
+  assert.match(update.description, /backlog still suppresses auto-start/i);
+  assert.equal(list.inputSchema.properties.blocked.type, 'boolean');
+  assert.equal(runs.inputSchema.properties.active.type, 'boolean');
+  assert.equal(runs.inputSchema.properties.siblings.type, 'boolean');
+  assert.equal(batch.inputSchema.properties['dry-run'].type, 'boolean');
+  assert.equal(batch.inputSchema.properties['no-start'].type, 'boolean');
+
+  const docCreate = byPath.get('doc.create');
+  const docUpdate = byPath.get('doc.update');
+  const docGet = byPath.get('doc.get');
+  const docRestore = byPath.get('doc.restore');
+  const docList = byPath.get('doc.list');
+  const docSearch = byPath.get('doc.search');
+  const docMove = byPath.get('doc.move');
+  assert(docCreate && docUpdate && docGet && docRestore);
+  assert(docUpdate.inputSchema.required.includes('base-revision'));
+  assert(docRestore.inputSchema.required.includes('base-revision'));
+  assert(docRestore.inputSchema.required.includes('version'));
+  assert.equal(docGet.positionals[0].name, 'doc-id');
+  assert.equal(docList.inputSchema.properties.scope.type, 'string');
+  assert.equal(docSearch.inputSchema.properties.scope.type, 'string');
+  assert.equal(docCreate.inputSchema.properties.visibility.type, 'string');
+  assert.match(docMove.description, /cross-scope visibility changes are human-only/i);
+  assert.equal(docCreate.inputSchema.properties['content-file'], undefined);
+  assert.equal(docCreate.inputSchema.properties['content-stdin'], undefined);
+  assert.equal(byPath.has('doc.delete'), false, 'the official CLI has no permanent doc delete operation');
 });

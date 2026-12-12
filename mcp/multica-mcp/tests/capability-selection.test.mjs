@@ -24,7 +24,7 @@ const aliases = new Map([
 ]);
 
 function terms(text) {
-  const normalized = String(text).toLowerCase().replace(/\b(?:before|without|instead of|rather than|do not|don't|not)\s+(trigger|start|create|update|assign|rerun|dispatch)\w*/g, '');
+  const normalized = String(text).toLowerCase().replace(/\b(?:before|without|instead of|rather than|do not|don't|not)\s+(trigger|start|create|update|assign|rerun|dispatch|move|archive|edit|restore|delete)\w*/g, '');
   const result = new Set(normalized.split(/[^a-z0-9]+/)
     .map((word) => word.endsWith('ing') ? word.slice(0, -3) : word.endsWith('s') ? word.slice(0, -1) : word)
     .filter((word) => word.length > 1 && !stopWords.has(word)));
@@ -57,8 +57,8 @@ function selectArguments(intent, card, available) {
     for (const word of terms(key.replaceAll('-', ''))) fieldTerms.add(word);
     if ([...query].some((word) => fieldTerms.has(word))) selected[key] = value;
   }
-  const actionableIntent = String(intent).toLowerCase().replace(/\b(?:before|without|instead of|rather than|do not|don't|not)\s+(trigger|start|create|update|assign|rerun|dispatch)\w*/g, '');
-  if (card.destructive && /\b(create|update|assign|add|remove|link|unlink|trigger|start|schedule|cancel|delete|rerun|change|set|switch|configure|wait)\b/i.test(actionableIntent)) {
+  const actionableIntent = String(intent).toLowerCase().replace(/\b(?:before|without|instead of|rather than|do not|don't|not)\s+(trigger|start|create|update|assign|rerun|dispatch|move|archive|edit|restore|delete)\w*/g, '');
+  if (card.destructive && /\b(create|update|assign|add|remove|link|unlink|trigger|start|schedule|cancel|delete|rerun|change|set|switch|configure|wait|move|archive|edit|restore)\b/i.test(actionableIntent)) {
     selected.confirm = true;
   }
   return selected;
@@ -78,18 +78,24 @@ const fixtures = [
   { intent: 'Unlink a pull request association but do not close the GitHub PR', expected: 'multica__issue__pull-requests__unlink', available: { issue, pr: 'https://github.com/example/repo/pull/1' }, args: ['issue', 'pr'], readOnly: false },
   { intent: 'Update this squad handoff mode to direct member routing', expected: 'multica__squad__update', available: { 'squad-id': 'squad-id', 'handoff-mode': 'direct' }, args: ['squad-id', 'handoff-mode'], readOnly: false },
   { intent: 'List paused autopilots and do not trigger anything yet', expected: 'multica__autopilot__list', available: { status: 'paused' }, args: ['status'], readOnly: true },
+  { intent: 'List issues still blocked on unfinished prerequisites', expected: 'multica__issue__list', available: { blocked: true }, args: ['blocked'], readOnly: true },
+  { intent: 'Remove one manual blocker from this issue without starting an agent', expected: 'multica__issue__update', available: { id: issue, 'remove-blocked-by': 'blocker-id', 'no-start': true }, args: ['id', 'remove-blocked-by', 'no-start'], readOnly: false, requiresConfirmation: true },
+  { intent: 'Read a shared doc and inspect its current revision', expected: 'multica__doc__get', available: { 'doc-id': 'doc-id' }, args: ['doc-id'], readOnly: true },
+  { intent: 'Edit a document by replacing this exact quoted text', expected: 'multica__doc__edit', available: { 'doc-id': 'doc-id', old: 'quoted old', new: 'new text' }, args: ['doc-id', 'old', 'new'], readOnly: false, requiresConfirmation: true },
+  { intent: 'Update a document using revision 7 and this content', expected: 'multica__doc__update', available: { 'doc-id': 'doc-id', 'base-revision': 7, content: 'new content' }, args: ['doc-id', 'base-revision', 'content'], readOnly: false, requiresConfirmation: true },
+  { intent: 'Move this document into Archive using its doc-id and destination, reversibly', expected: 'multica__doc__move', available: { 'doc-id': 'doc-id', folder: 'archive-id' }, args: ['doc-id', 'folder'], readOnly: false, requiresConfirmation: true },
 ];
 
 test('catalog is generated from the exact pinned Multica release', () => {
   assert.equal(catalog.multica.version, PINNED_MULTICA_VERSION);
   assert.equal(catalog.multica.commit, PINNED_MULTICA_COMMIT);
-  assert.match(catalog.multica.cliVersion, /0\.13\.0.*35b54a374/s);
+  assert.match(catalog.multica.cliVersion, /0\.15\.0.*2e230d5e4/s);
 });
 
 test('pre-change selector control loads the committed catalog snapshot', () => {
   const snapshot = loadPriorCatalogSnapshot();
-  assert.equal(snapshot.multica.version, PINNED_MULTICA_VERSION);
-  assert.equal(snapshot.multica.commit, PINNED_MULTICA_COMMIT);
+  assert.equal(snapshot.multica.version, '0.13.0');
+  assert.equal(snapshot.multica.commit, '35b54a3742bb51bdf5ffa688655367ec98044862');
   assert.equal(snapshot.operations.length, 208);
 });
 
@@ -146,7 +152,7 @@ function measureSelection(cards) {
   };
 }
 
-test('12 same-fixture intents measure prior and current catalog selection safely', (t) => {
+test('18 same-fixture intents measure prior and current catalog selection safely', (t) => {
   const priorSnapshot = loadPriorCatalogSnapshot();
   const priorCards = toolCards(priorSnapshot.operations);
   const prior = measureSelection(priorCards);

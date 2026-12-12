@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 export const ROOT_COMMANDS = [
-  'agent', 'autopilot', 'chat', 'issue', 'label', 'project', 'property',
+  'agent', 'autopilot', 'chat', 'doc', 'issue', 'label', 'project', 'property',
   'repo', 'skill', 'squad', 'view', 'workflow', 'workspace', 'daemon',
   'runtime', 'attachment', 'auth', 'config', 'login', 'setup', 'update',
   'user', 'version',
@@ -17,11 +17,13 @@ const CONFIRMATION_REQUIRED = new Set([
   'issue.assign', 'issue.batch.update', 'issue.comment.add', 'issue.create',
   'issue.rerun-task', 'issue.status', 'issue.update',
   'issue.wakeup.create', 'issue.wakeup.trigger', 'issue.wakeup.update',
+  'doc.comment.add', 'doc.create', 'doc.edit', 'doc.folder.create',
+  'doc.folder.move', 'doc.folder.update', 'doc.move', 'doc.restore', 'doc.update',
   'repo.add',
 ]);
 const DESTRUCTIVE_OPERATION = /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/;
-export const PINNED_MULTICA_VERSION = '0.13.0';
-export const PINNED_MULTICA_COMMIT = '35b54a3742bb51bdf5ffa688655367ec98044862';
+export const PINNED_MULTICA_VERSION = '0.15.0';
+export const PINNED_MULTICA_COMMIT = '2e230d5e40549caa4ccafa71fb444274dfaccfbd';
 
 const SEMANTIC_GUIDANCE = {
   'autopilot.list': 'Find configured automations and inspect status before changing or triggering one. This is a read-only listing; status accepts active or paused.',
@@ -33,12 +35,26 @@ const SEMANTIC_GUIDANCE = {
   'issue.rerun-task': 'Starts another execution using a prior run’s agent and trigger context. Inspect the prior run and current prerequisites first; confirmation is required.',
   'issue.run-messages': 'Read one execution’s message trace. --since is a sequence-number cursor for incremental reads, not a timestamp.',
   'issue.runs': 'Inspect execution history. Use --active for in-flight work and --siblings to include the parent and sibling issues before dispatching or retrying.',
-  'issue.update': 'Update one issue. --blocked-by adds prerequisites and --remove-blocked-by removes manual blockers; --pr-auto-complete opts into PR-merge-driven status changes. Use --no-start for non-dispatching edits.',
+  'issue.list': 'List and filter native issues, including --blocked. A failed agent run does not itself close an issue or release its dependents; dependency state is owned by Multica.',
+  'issue.update': 'Update one issue. --blocked-by adds prerequisites and --remove-blocked-by removes manual blockers; native dependents wait until every blocker is done or closed/cancelled, or removed. Failed runs alone do not release blockers, and backlog still suppresses auto-start. Use --no-start for non-dispatching edits.',
   'issue.wakeup.create': 'Create an event, time, or stored-condition wakeup. Prefer one --until-* condition when the platform can observe the predicate; event rules can start agent runs, so scope actor/task filters and expiry.',
   'issue.wakeup.events': 'Read supported event names and filters before creating a wakeup; this command does not register or trigger one.',
   'issue.wakeup.list': 'List configured wakeups for an issue without changing them.',
   'issue.wakeup.runs': 'Inspect executions started by a wakeup; use this to verify its effects rather than assuming registration succeeded.',
   'issue.wakeup.trigger': 'Immediately starts the wakeup target as though its rule fired. Use only when an immediate run is intended; confirmation is required.',
+  'doc.create': 'Create a durable shared-knowledge document only when explicitly requested. Search/list first, choose an existing folder, set workspace/private visibility deliberately, and send content inline; host-local files and stdin are not accepted.',
+  'doc.list': 'List documents and folders visible to this caller in the selected workspace. Native scope defaults and ACLs apply; do not widen scope or share private content.',
+  'doc.search': 'Search accessible document titles and content before creating a knowledge page; native workspace/private ACLs remain authoritative. Do not copy private results into shared issues or docs.',
+  'doc.get': 'Read a document and its current native revision. Supply that revision as --base-revision for doc.update or doc.restore; the native server rejects stale revisions and merge conflicts.',
+  'doc.edit': 'Prefer a surgical edit: quote unique current Markdown with --old and provide --new. The native server applies it to the live document or refuses if the quote is missing/ambiguous.',
+  'doc.update': 'Replace a document title/content only with --base-revision from a preceding doc.get. Native optimistic concurrency rejects stale revisions/conflicts; prefer doc.edit for targeted changes.',
+  'doc.history': 'Inspect saved document versions and select a version for native restore.',
+  'doc.restore': 'Restore a historical version as a new saved version. Requires --base-revision from current doc.get; stale revisions are refused by Multica.',
+  'doc.move': 'Move a document entity (identified by doc-id, not a folder) to a destination folder or root. Use an Archive folder for reversible archival; permanent deletion is not supported by the CLI and is not emulated. Cross-scope visibility changes are human-only; preserve native permission denials.',
+  'doc.comment.add': 'Add a discussion reply to a document; this changes the shared discussion and requires explicit confirmation.',
+  'doc.folder.create': 'Create a knowledge folder only when explicitly requested; check doc.folder.list first and choose workspace/private visibility deliberately.',
+  'doc.folder.move': 'Move a folder within the native knowledge hierarchy; Multica enforces workspace/private access. Cross-scope visibility changes are human-only; preserve native permission denials.',
+  'doc.folder.update': 'Rename/update a knowledge folder within the caller’s native workspace permissions.',
   'squad.update': 'Update squad fields. --handoff-mode=direct allows members to hand work to one another; leader mode routes replies to the leader. Changing this requires squad-management permission.',
 };
 
@@ -150,7 +166,7 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
     env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp/multica-catalog' },
   });
   const versionText = `${versionRun.stdout || ''}${versionRun.stderr || ''}`.trim();
-  if (versionRun.status !== 0 || !/^multica v?0\.13\.0 \(commit: 35b54a374\b/.test(versionText)) {
+  if (versionRun.status !== 0 || !/^multica v?0\.15\.0 \(commit: 2e230d5e4\b/.test(versionText)) {
     throw new Error(`Pinned Multica CLI mismatch; expected v${PINNED_MULTICA_VERSION} commit ${PINNED_MULTICA_COMMIT.slice(0, 9)}.`);
   }
 
@@ -179,6 +195,12 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
       ...flag.schema,
       description: flag.description,
     }]));
+    if (path.startsWith('doc.')) {
+      for (const field of ['content', 'old', 'new']) {
+        if (properties[field]?.type === 'string') properties[field].maxLength = 65_536;
+      }
+      if (properties.title?.type === 'string') properties.title.maxLength = 512;
+    }
     for (const positional of positionals) {
       properties[positional.name] = positional.repeated
         ? { type: 'array', items: { type: 'string' }, description: `Positional argument for ${path}.` }

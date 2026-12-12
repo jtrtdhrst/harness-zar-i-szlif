@@ -11,6 +11,7 @@ const invalidToken = `mul_${'0'.repeat(32)}`;
 const scopedToken = `mul_${'f'.repeat(32)}`;
 const allowedWorkspace = '28378cc8-2c3a-4f8e-af1c-63e308407b17';
 const deniedWorkspace = 'f8765432-1234-4abc-9def-1234567890ab';
+const otherOwnersPrivateDoc = 'private-doc-owned-by-someone-else';
 const deniedRepository = 'https://github.com/example/private-repo.git';
 const principalScopes = new Map([[`Bearer ${scopedToken}`, new Set([allowedWorkspace])]]);
 const managedTaskContext = existsSync('/workspace/.multica/daemon_task_context.json');
@@ -30,11 +31,12 @@ const api = createServer(async (req, res) => {
   const requestText = JSON.stringify(request);
   const requestedWorkspace = [allowedWorkspace, deniedWorkspace].find((id) => requestText.includes(id));
   const requestsDeniedRepository = requestText.includes(deniedRepository);
+  const requestsOtherOwnersPrivateDoc = requestText.includes(otherOwnersPrivateDoc);
   const token = req.headers.authorization;
   const status = token === `Bearer ${invalidToken}`
     ? 401
     : principalScopes.has(token)
-      ? (requestsDeniedRepository || (requestedWorkspace && !principalScopes.get(token).has(requestedWorkspace)) ? 403 : 200)
+      ? (requestsDeniedRepository || requestsOtherOwnersPrivateDoc || (requestedWorkspace && !principalScopes.get(token).has(requestedWorkspace)) ? 403 : 200)
       : 401;
   requests.push({ ...request, responseStatus: status });
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -104,6 +106,28 @@ test('pinned native CLI forwards caller bearer identity and fails closed on 401/
   const scopeRequests = requests.slice(beforeScopeCall);
   assert(scopeRequests.some((request) => request.headers.authorization === `Bearer ${scopedToken}` && request.responseStatus === 403), 'native CLI must receive the scoped caller bearer and get a 403 outside its scope');
   assert(scopeRequests.some((request) => request.responseStatus === 403 && JSON.stringify(request).includes(deniedWorkspace)), 'native CLI request must carry a workspace outside the principal’s allowlist');
+
+  const callDoc = (docId) => fetch(`http://127.0.0.1:${mcp.address().port}/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${scopedToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+      name: 'multica__doc__get', arguments: { 'doc-id': docId, workspace_id: allowedWorkspace },
+    } }),
+  }).then((response) => response.json());
+
+  const ownDocument = await callDoc('private-doc-owned-by-caller');
+  assert.notEqual(ownDocument.result.isError, true, 'the caller may read its own private document');
+  assert(requests.some((request) => request.headers.authorization === `Bearer ${scopedToken}`
+    && request.responseStatus === 200 && JSON.stringify(request).includes('private-doc-owned-by-caller')),
+  'the native CLI must receive the caller bearer for an owned private document');
+
+  const otherOwnersDocument = await callDoc(otherOwnersPrivateDoc);
+  assert.equal(otherOwnersDocument.result.isError, true, 'another principal’s private document must remain denied');
+  assert.equal(otherOwnersDocument.result.structuredContent, undefined);
+  assert(!JSON.stringify(otherOwnersDocument).includes(scopedToken), 'private-document denial must not expose the caller bearer');
+  assert(requests.some((request) => request.headers.authorization === `Bearer ${scopedToken}`
+    && request.responseStatus === 403 && JSON.stringify(request).includes(otherOwnersPrivateDoc)),
+  'the native CLI must enforce private-document ownership');
 });
 
 test('host-local and file-backed operations stay unavailable without invoking the CLI', { timeout: 30000 }, async () => {
