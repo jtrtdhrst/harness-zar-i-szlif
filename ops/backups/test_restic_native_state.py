@@ -35,8 +35,9 @@ class FleetBackupScope(unittest.TestCase):
         )
         for path in expected:
             self.assertIn(path, SCRIPT)
-        self.assertNotIn("/home/n8n-dl)", SCRIPT)
-        self.assertNotIn("/srv/alpha-moves-render)", SCRIPT)
+        candidates = SCRIPT.split("extra_candidates=(", 1)[1].split(")", 1)[0].split()
+        self.assertNotIn("/home/n8n-dl", candidates)
+        self.assertNotIn("/srv/alpha-moves-render", candidates)
 
     def test_extra_candidate_selector_keeps_existing_only_positive_and_negative(self):
         start = SCRIPT.index("collect_existing_candidates() {")
