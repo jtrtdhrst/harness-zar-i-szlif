@@ -23,6 +23,8 @@ REPO_URL = f"https://github.com/{REPO}.git"
 SOURCE_DIR = "ops/harness/runtime/hermes-profiles"
 PROFILE_HOME = Path("/srv/multica-zar/hermes-native-agent-homes")
 BACKUP_HOME = Path("/var/backups/multica/hermes-profiles")
+PROFILE_UID = 997
+ROOT_UID = 0
 ROLE_MAP = {
     "harness-engineer": ("harness-engineer.config.yaml", "harness-engineer/profiles/harness-engineer/config.yaml", "Harness Engineer"),
     "engineer": ("engineer.config.yaml", "engineer/profiles/engineer/config.yaml", "Engineer"),
@@ -179,7 +181,7 @@ def _write_atomic(directory_fd: int, name: str, content: bytes, uid: int, gid: i
 def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
     _check_no_symlink(destination)
     parent_info = destination.parent.stat()
-    if parent_info.st_uid != 997 or parent_info.st_mode & 0o022:
+    if parent_info.st_uid != PROFILE_UID or parent_info.st_mode & 0o022:
         raise InstallDenied("profile_directory_owner_or_mode_invalid")
     parent_fd = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
     backup_fd = -1
@@ -188,7 +190,7 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
         try:
             old_info = os.fstat(old_fd)
             if (not stat.S_ISREG(old_info.st_mode) or old_info.st_nlink != 1
-                    or old_info.st_uid != 997 or old_info.st_mode & 0o077
+                    or old_info.st_uid != PROFILE_UID or old_info.st_mode & 0o077
                     or old_info.st_size <= 0 or old_info.st_size > 128 * 1024):
                 raise InstallDenied("profile_file_owner_or_mode_invalid")
             chunks = []
@@ -206,7 +208,7 @@ def install(destination: Path, content: bytes, expected_old_sha: str) -> str:
         BACKUP_HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
         _check_no_symlink(BACKUP_HOME)
         backup_info = BACKUP_HOME.lstat()
-        if not stat.S_ISDIR(backup_info.st_mode) or backup_info.st_uid != 0:
+        if not stat.S_ISDIR(backup_info.st_mode) or backup_info.st_uid != ROOT_UID:
             raise InstallDenied("backup_directory_owner_or_type_invalid")
         os.chmod(BACKUP_HOME, 0o700)
         backup_dir = os.open(BACKUP_HOME, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
@@ -266,7 +268,7 @@ def read_rollback_backup(backup: Path) -> bytes:
         raise InstallDenied("rollback_backup_unavailable") from None
     try:
         info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o077
                 or info.st_nlink != 1 or info.st_size <= 0 or info.st_size > 128 * 1024):
             raise InstallDenied("rollback_backup_owner_or_mode_invalid")
         chunks = []

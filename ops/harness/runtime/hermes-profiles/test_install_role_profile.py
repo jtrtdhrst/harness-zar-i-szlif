@@ -13,6 +13,11 @@ SPEC.loader.exec_module(installer)
 
 
 class ProfileInstallTests(unittest.TestCase):
+    def setUp(self):
+        owners = patch.multiple(installer, PROFILE_UID=os.getuid(), ROOT_UID=os.getuid())
+        owners.start()
+        self.addCleanup(owners.stop)
+
     def test_allowlist_contains_only_four_documented_roles(self):
         self.assertEqual(set(installer.ROLE_MAP), {"harness-engineer", "engineer", "mcp-engineer", "ui-qa"})
         self.assertEqual(installer.ROLE_MAP["harness-engineer"][1],
@@ -38,17 +43,15 @@ class ProfileInstallTests(unittest.TestCase):
             base = Path(td)
             destination = base / "profile" / "config.yaml"
             destination.parent.mkdir()
-            os.chown(destination.parent, 997, 997)
             os.chmod(destination.parent, 0o700)
             destination.write_bytes(b"old-profile")
-            os.chown(destination, 997, 997)
             os.chmod(destination, 0o600)
             backups = base / "backups"
             with patch.object(installer, "BACKUP_HOME", backups):
                 backup = Path(installer.install(destination, b"reviewed-profile", installer.sha256(b"old-profile")))
             self.assertEqual(destination.read_bytes(), b"reviewed-profile")
-            self.assertEqual(destination.stat().st_uid, 997)
-            self.assertEqual(destination.stat().st_gid, 997)
+            self.assertEqual(destination.stat().st_uid, os.getuid())
+            self.assertEqual(destination.stat().st_gid, os.getgid())
             self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
             self.assertEqual(backup.read_bytes(), b"old-profile")
             self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
@@ -59,10 +62,8 @@ class ProfileInstallTests(unittest.TestCase):
             base = Path(td)
             destination = base / "profile" / "config.yaml"
             destination.parent.mkdir()
-            os.chown(destination.parent, 997, 997)
             os.chmod(destination.parent, 0o700)
             destination.write_bytes(b"drift")
-            os.chown(destination, 997, 997)
             os.chmod(destination, 0o600)
             with patch.object(installer, "BACKUP_HOME", base / "backups"):
                 with self.assertRaisesRegex(installer.InstallDenied, "installed_profile_drift"):
@@ -85,11 +86,9 @@ class ProfileInstallTests(unittest.TestCase):
             base = Path(td)
             destination = base / "profile" / "config.yaml"
             destination.parent.mkdir()
-            os.chown(destination.parent, 997, 997)
             os.chmod(destination.parent, 0o700)
             original = b"old-profile"
             destination.write_bytes(original)
-            os.chown(destination, 997, 997)
             os.chmod(destination, 0o600)
             backups = base / "backups"
             real_write = installer._write_atomic
@@ -109,7 +108,7 @@ class ProfileInstallTests(unittest.TestCase):
                 with self.assertRaisesRegex(installer.InstallDenied, "installed_profile_readback_mismatch"):
                     installer.install(destination, b"new-profile", installer.sha256(original))
             self.assertEqual(destination.read_bytes(), original)
-            self.assertEqual(destination.stat().st_uid, 997)
+            self.assertEqual(destination.stat().st_uid, os.getuid())
             self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
 
     def test_wrong_blob_provenance_is_denied(self):
