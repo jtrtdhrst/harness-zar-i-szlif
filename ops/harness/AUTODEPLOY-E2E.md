@@ -1,3 +1,7 @@
+> **LIVE STATE WARNING (2026-11-28):** This runbook describes a historical timer-based design, not the currently installed delivery mechanism. Production host verification found **no** `harness-image-delivery.timer`, `harness-image-delivery.service`, or `/usr/local/libexec/harness_native_delivery.py`. Do not claim that the timer performs production promotions or reactivate it as a second controller. The present native route for Git-backed Coolify applications is GitHub webhook -> Coolify build/deploy -> exact revision and functional E2E. The Harness OCI workflows **only build and attest**; they do **not** deploy image-only Compose services. On 2026-11-28 GitHub webhook delivery was observed, but candidate deployments for emailens/ubuntu/coolify/supabase rolled back after unhealthy container checks. For image-only services, no complete automatic promotion is yet proven. See `ops/audits/2026-11-28-delivery-reliability.md` for current evidence and release acceptance criteria.
+
+---
+
 # Autodeploy MCP — kontrakt wykonawczy i produkcyjne E2E
 
 Stan na 20.11.2026. Jedyna natywna ścieżka wdrażania obrazów Harness: istniejący **`harness-image-delivery.timer` → `harness-image-delivery.service` → `scripts/harness_native_delivery.py`**. Nie uruchamiać drugiego kontrolera ani timera.
@@ -26,7 +30,7 @@ Stan na 20.11.2026. Jedyna natywna ścieżka wdrażania obrazów Harness: istnie
 - Na VPS root-owned `/etc/paperclip-gitops/harness-ci-policy.json` zawiera aktualnie **tylko `ubuntu-mcp`**; testy innych usług trzeba niezależnie zdefiniować i sprawdzić przed aktywowaniem autoprepare.
 - Historyczny grant dla `ubuntu-mcp` jest wygasły. Zmiana kodu nie tworzy nowej zgody i nie usuwa obowiązku niezależnego przeglądu.
 - Część Compose (np. `cloudflared-mcp` i zewnętrzny `repowise-mcp-runtime`) korzysta z upstream obrazów, a nie z repozytoryjnego Dockerfile. Te obrazy wymagają osobnego zatwierdzonego, niezmiennego digestu.
-- `qdrant-mcp` ma aktywny obraz, ale nie ma obecnego katalogu źródłowego w Harness. Brak źródeł nie może być zgłoszony jako udany rebuild.
+- `qdrant-mcp` został wycofany, a jego usługa Coolify usunięta 2026-11-27; nie budować ani nie uruchamiać ponownie. Baza wektorowa `qdrant` i jej wolumen pozostają aktywne jako niezależny zasób.
 - Testy kodu nowej ścieżki to **80/80 PASS**, pełne regresje **288 PASS (2 skipy środowiskowe)** w izolowanym środowisku Ubuntu; nie zastępuje to testu następnego automatycznego wdrożenia na produkcji.
 - Ta poprawka wymaga niezależnego exact-head review, zielonego CI po merge, instalacji sprawdzonych bajtów przez operatora i nowej zmiany źródłowej z pełnym produkcyjnym E2E. Do tej chwili nie oznaczać Compose autodeploy jako DONE.
 

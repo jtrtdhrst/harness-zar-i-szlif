@@ -131,6 +131,7 @@ import {
   isRoutingCatchAllBody,
   REDIRECT_STATUSES,
 } from './api-shape.js';
+import { isPathExcluded, parseScope, scrubScope, type ScopeConfig } from './scope.js';
 
 // =============================================================================
 // List Options & Summary Types
@@ -865,6 +866,7 @@ export class CoolifyClient {
   private readonly tokens: TokenSource;
   private readonly customHeaders: Record<string, string>;
   private cachedVersion: string | null = null;
+  private readonly scope: ScopeConfig;
 
   /**
    * Endpoints observed to reject POST with a 405, meaning this instance
@@ -894,6 +896,7 @@ export class CoolifyClient {
       }
     }
     this.customHeaders = filtered;
+    this.scope = parseScope(process.env.COOLIFY_SCOPE_EXCLUDE);
   }
 
   // ===========================================================================
@@ -929,6 +932,9 @@ export class CoolifyClient {
     sanitize?: { reveal?: boolean },
   ): Promise<T> {
     assertPlainPath(path);
+    if (isPathExcluded(path, this.scope)) {
+      throw new CoolifyApiError('Resource not found', 404, {});
+    }
     const url = `${this.baseUrl}/api/v1${path}`;
 
     try {
@@ -991,8 +997,10 @@ export class CoolifyClient {
       }
 
       // Every response leaves through the sanitizer — see deepSanitize for
-      // the rules and the history of doing this per-endpoint instead.
-      return deepSanitize(data, sanitize?.reveal === true) as T;
+      // the rules and the history of doing this per-endpoint instead. The
+      // optional scope filter then removes resources this deployment must not
+      // expose (e.g. a shared Coolify instance with a separate lab project).
+      return scrubScope(deepSanitize(data, sanitize?.reveal === true), this.scope) as T;
     } catch (error) {
       throw this.connectionError(error);
     }

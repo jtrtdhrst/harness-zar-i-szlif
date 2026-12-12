@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,11 +35,35 @@ const TOKEN = "test-bearer-token-0123456789";
 const URL_KEY = "test-url-key-0123456789abcdef";
 for (const [name, value] of [["token", TOKEN], ["key", URL_KEY]]) writeFileSync(join(dir, name), value + "\n");
 writeFileSync(join(dir, "child.mjs"), `
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const dir = ${JSON.stringify(dir)};
+const metrics = join(dir, "ssh-metrics.json");
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let activeSSH = 0;
+let maxActiveSSH = 0;
+async function handle(msg) {
+  const tool = msg.params?.name;
+  if (tool === "ssh_execute") {
+    activeSSH++;
+    maxActiveSSH = Math.max(maxActiveSSH, activeSSH);
+    writeFileSync(metrics, JSON.stringify({ active: activeSSH, max: maxActiveSSH }));
+    if (msg.params.arguments?.hold) {
+      writeFileSync(join(dir, "ssh_execute_started"), "started");
+      while (!existsSync(join(dir, "ssh_execute_release"))) await delay(10);
+    } else {
+      await delay(80);
+    }
+    activeSSH--;
+    writeFileSync(metrics, JSON.stringify({ active: activeSSH, max: maxActiveSSH }));
+  }
+  if (msg.id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true, tool: tool || null } }) + "\\n");
+}
 process.stdin.on("data", (d) => {
   for (const line of d.toString().split("\\n")) {
     if (!line.trim()) continue;
     const msg = JSON.parse(line);
-    if (msg.id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true } }) + "\\n");
+    void handle(msg);
   }
 });
 `);
@@ -51,6 +75,7 @@ const server = spawn(process.execPath, [join(here, "server.mjs")], {
     BRIDGE_TOKEN_FILE: join(dir, "token"), BRIDGE_URL_KEY_FILE: join(dir, "key"),
     BRIDGE_ACCESS_JWKS_URL: `http://127.0.0.1:${jwksPort}/certs`,
     BRIDGE_AUDIT_FILE: join(dir, "audit.jsonl"),
+    BRIDGE_CALL_TIMEOUT_MS: "1500",
     BRIDGE_CHILD_CMD: process.execPath, BRIDGE_CHILD_ARGS: join(dir, "child.mjs"),
   },
   stdio: ["ignore", "pipe", "inherit"],
@@ -59,8 +84,18 @@ const server = spawn(process.execPath, [join(here, "server.mjs")], {
 const url = `http://127.0.0.1:${port}`;
 const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
 async function call(path, headers = {}) {
-  const response = await fetch(url + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
-  return response.status;
+  return (await post(JSON.parse(body), path, headers)).status;
+}
+async function post(payload, path = "/mcp", headers = {}) {
+  const response = await fetch(url + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(payload) });
+  return { status: response.status, body: await response.json() };
+}
+async function waitForFile(name) {
+  for (let i = 0; i < 100; i++) {
+    if (existsSync(join(dir, name))) return true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return false;
 }
 
 let failed = 0;
@@ -93,6 +128,32 @@ try {
   expect("POST /mcp?key=<bearer>", await call(`/mcp?key=${TOKEN}`), 200);
   expect("POST /mcp Bearer <bearer>", await call("/mcp", { authorization: `Bearer ${TOKEN}` }), 200);
   expect("POST /mcp Bearer <url-key>", await call("/mcp", { authorization: `Bearer ${URL_KEY}` }), 200);
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  const clientId = "same-client-id";
+  const executePromise = post({ jsonrpc: "2.0", id: clientId, method: "tools/call", params: { name: "ssh_execute", arguments: { hold: true } } }, "/mcp", auth).catch((error) => ({ status: 0, error: String(error) }));
+  expect("held ssh_execute reaches child", await waitForFile("ssh_execute_started"), true);
+  const listPromise = post({ jsonrpc: "2.0", id: clientId, method: "tools/call", params: { name: "ssh_list_servers", arguments: {} } }, "/mcp", auth);
+  const listRace = await Promise.race([
+    listPromise.then((response) => ({ kind: "returned", response })),
+    new Promise((resolve) => setTimeout(() => resolve({ kind: "blocked" }), 300)),
+  ]);
+  writeFileSync(join(dir, "ssh_execute_release"), "release");
+  const executeResponse = await executePromise;
+  const listResponse = listRace.response || await listPromise;
+  expect("ssh_list_servers bypasses a running SSH call", listRace.kind, "returned");
+  expect("held ssh_execute succeeds", executeResponse.status, 200);
+  expect("ssh_list_servers succeeds", listResponse.status, 200);
+  expect("ssh_execute restores client JSON-RPC id", executeResponse.body?.id, clientId);
+  expect("ssh_list_servers restores same client JSON-RPC id", listResponse.body?.id, clientId);
+  expect("ssh_execute result is matched correctly", executeResponse.body?.result?.tool, "ssh_execute");
+  expect("ssh_list_servers result is matched correctly", listResponse.body?.result?.tool, "ssh_list_servers");
+  const serialized = await Promise.all([
+    post({ jsonrpc: "2.0", id: "ssh-1", method: "tools/call", params: { name: "ssh_execute", arguments: {} } }, "/mcp", auth),
+    post({ jsonrpc: "2.0", id: "ssh-2", method: "tools/call", params: { name: "ssh_execute", arguments: {} } }, "/mcp", auth),
+  ]);
+  expect("concurrent SSH calls both succeed", serialized.every((response) => response.status === 200), true);
+  expect("SSH calls remain serialized", JSON.parse(readFileSync(join(dir, "ssh-metrics.json"), "utf8")).max, 1);
+  expect("notifications still return 202", (await post({ jsonrpc: "2.0", method: "notifications/initialized" }, "/mcp", auth)).status, 202);
   expect("POST /mcp?key=wrong", await call("/mcp?key=wrong"), 401);
   expect("GET /healthz", (await fetch(url + "/healthz")).status, 200);
   expect("GET /mcp?key=<url-key>", (await fetch(`${url}/mcp?key=${URL_KEY}`)).status, 405);

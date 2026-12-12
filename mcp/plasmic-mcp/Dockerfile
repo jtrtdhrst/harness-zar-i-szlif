@@ -22,3 +22,8 @@ COPY workflows ./workflows
 RUN adduser -D -u 10001 mcp && mkdir -p /state && chown -R mcp:mcp /app /state
 USER mcp
 EXPOSE 8091 8092
+
+# Git-backed Coolify applications run this image without the Compose command override.
+# Missing MCP_AUTH_TOKEN fails closed: /mcp responds 401 until scoped auth is configured.
+ENV MCP_HTTP_PORT=8091
+CMD ["node", "services/plasmic-mcp/server.ts"]

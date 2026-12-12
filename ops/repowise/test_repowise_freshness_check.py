@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import datetime
 import unittest
+from pathlib import Path
 
 from repowise_freshness_check import evaluate
 
@@ -28,6 +29,15 @@ class RepowiseFreshnessTests(unittest.TestCase):
 
     def test_rejects_missing_status(self):
         self.assertEqual(evaluate(None, {}, NOW, 1800), ["missing github-main.json"])
+
+    def test_timer_rearms_independently_after_failed_check(self):
+        timer = (Path(__file__).resolve().parents[1] / "systemd" /
+                 "repowise-freshness-check.timer").read_text(encoding="utf-8")
+        self.assertIn("OnCalendar=*-*-* *:0/10:00", timer)
+        self.assertIn("OnBootSec=6min", timer)
+        self.assertIn("OnUnitInactiveSec=10min", timer)
+        self.assertIn("Persistent=true", timer)
+        self.assertIn("Unit=repowise-freshness-check.service", timer)
 
 
 if __name__ == "__main__":

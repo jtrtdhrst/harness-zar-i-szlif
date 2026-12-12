@@ -33,9 +33,14 @@ def select(paths, *, event_name, service="all"):
             raise ValueError("invalid_owned_runtime_service")
     elif event_name == "push":
         paths = set(paths)
+        # Markdown updates are knowledge-only: the directory is also an OCI
+        # build context, but documentation bytes are not runtime inputs.
+        # A mixed source + docs push still selects the changed source root.
         selected = (set(SERVICE_ROOTS) if CONTROL_PATHS & paths else {
             name for name, (root, _) in SERVICE_ROOTS.items()
-            if any(p.startswith(root + "/") for p in paths)
+            if any(p.startswith(root + "/") and
+                   not p.lower().endswith((".md", ".markdown"))
+                   for p in paths)
         })
     else:
         raise ValueError("untrusted_event")

@@ -1,0 +1,39 @@
+name: ZARI-321 Hindsight backend egress regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/systemd/zari-agent-hindsight-egress.service'
+      - 'ops/harness/security/test_zari321_hindsight_egress.py'
+      - 'ops/harness/security/README-zari321-hindsight-egress.md'
+      - '.github/workflows/zari321-hindsight-egress-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/systemd/zari-agent-hindsight-egress.service'
+      - 'ops/harness/security/test_zari321_hindsight_egress.py'
+      - 'ops/harness/security/README-zari321-hindsight-egress.md'
+      - '.github/workflows/zari321-hindsight-egress-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  hindsight-egress:
+    if: github.repository == 'jtrtdhrst/harness-zar-i-szlif'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Checkout exact source revision without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify UID-scoped backend and control-plane denies
+        run: python3 -m unittest discover -s ops/harness/security -p 'test_zari321_hindsight_egress.py' -v
+      - name: Verify systemd unit syntax
+        run: systemd-analyze verify ops/systemd/zari-agent-hindsight-egress.service

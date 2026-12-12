@@ -153,7 +153,7 @@ class McpSourceBuildContract(unittest.TestCase):
             self.assertEqual(cells, expected, f"Incorrect UUID/root/Dockerfile/publisher: {name}")
             seen.add(name)
         self.assertEqual(seen, set(owned))
-        self.assertIn("Qdrant MCP was retired", doc)
+        self.assertNotIn("unregistered-fixture-mcp", doc)
 
     def test_repowise_documented_mcp_table_matches_owned_source_registry(self):
         """The indexed source-build knowledge must track all 5 registry fields."""
@@ -192,6 +192,12 @@ class McpSourceBuildContract(unittest.TestCase):
             self.assertIn('test "$SERVICE" = "repowise-mcp-runtime"', source)
         assert (ROOT / "apps/repowise/pyproject.toml").is_file()
 
+    def test_active_mcp_readme_cannot_list_retired_qdrant_mcp(self):
+        """Retired source must not reappear as a live MCP in the operator inventory."""
+        inventory = (ROOT / "mcp/README.md").read_text(encoding="utf-8")
+        self.assertNotIn("| [qdrant-mcp]", inventory)
+        self.assertIn("Qdrant DB", inventory)
+
     def test_retired_qdrant_mcp_is_excluded_from_every_build_lane(self):
         services = owned_services()
         self.assertNotIn("qdrant-mcp", services)
@@ -200,6 +206,15 @@ class McpSourceBuildContract(unittest.TestCase):
         self.assertNotIn("qdrant-mcp", build_roots())
         self.assertFalse((ROOT / "mcp/qdrant-mcp").exists())
         self.assertIn("qdrant", {r["name"] for r in json.loads(REGISTRY.read_text())["resources"]})
+
+    def test_unregistered_mcp_is_excluded_from_every_build_lane(self):
+        services = owned_services()
+        self.assertNotIn("unregistered-fixture-mcp", services)
+        self.assertNotIn("unregistered-fixture-mcp", GENERAL)
+        self.assertNotIn("unregistered-fixture-mcp", RUNTIME)
+        self.assertNotIn("unregistered-fixture-mcp", build_roots())
+        self.assertFalse((ROOT / "mcp/unregistered-fixture-mcp").exists())
+        self.assertNotIn("unregistered-fixture-mcp", {r["name"] for r in json.loads(REGISTRY.read_text())["resources"]})
 
     def test_publishers_gate_exact_source_sha_and_output_digest(self):
         for flow in (GENERAL_FLOW, RUNTIME_FLOW, COOLIFY_FLOW):

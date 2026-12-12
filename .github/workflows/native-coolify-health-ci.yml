@@ -1,0 +1,52 @@
+name: Native Coolify MCP HTTP health contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mcp/emailens-mcp/**'
+      - 'mcp/ubuntu-mcp/**'
+      - '.github/workflows/native-coolify-health-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image-health-tools:
+    name: Build HTTP-checkable owned MCP images
+    # PR-only disposable validation: no unattended main release or manual build.
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check original HTTP health routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'app.get("/healthz"' mcp/emailens-mcp/bridge.mjs
+          grep -Fq 'path === "/healthz"' mcp/ubuntu-mcp/server.mjs
+          node --check mcp/emailens-mcp/bridge.mjs
+          node --check mcp/ubuntu-mcp/server.mjs
+          node --check mcp/ubuntu-mcp/test-auth.mjs
+          node mcp/ubuntu-mcp/test-auth.mjs
+      - name: Build each owned source context
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull -f mcp/emailens-mcp/Dockerfile -t native-emailens-health:pr mcp/emailens-mcp
+          docker build --pull -f mcp/ubuntu-mcp/Dockerfile -t native-ubuntu-health:pr mcp/ubuntu-mcp
+      - name: Verify native Coolify-compatible HTTP client inside final images
+        shell: bash
+        run: |
+          set -euo pipefail
+          for image in native-emailens-health:pr native-ubuntu-health:pr; do
+            docker run --rm --network none --entrypoint curl "$image" --version
+            docker image inspect "$image" --format '{{json .Config.Healthcheck}}'
+          done
+          docker image inspect native-emailens-health:pr --format '{{json .Config.Healthcheck}}' | grep -Fq '/healthz'
+          docker image inspect native-ubuntu-health:pr --format '{{json .Config.Healthcheck}}' | grep -Fq '/healthz'
+          echo 'PASS: production stages contain curl and declared HTTP health endpoints'
