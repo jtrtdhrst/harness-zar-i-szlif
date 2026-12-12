@@ -200,7 +200,7 @@ startChild();
 function childCall(payload) {
   return new Promise((resolve, reject) => {
     if (!child || child.exitCode !== null) return reject(new Error("child unavailable"));
-    const id = payload.id ?? `b${++seq}`;
+    const id = `b${++seq}`;
     const msg = { ...payload, id };
     const timer = setTimeout(() => { pending.delete(String(id)); reject(new Error("child call timeout")); }, CALL_TIMEOUT_MS);
     pending.set(String(id), { resolve, reject, timer });
@@ -424,14 +424,15 @@ const server = createServer(async (req, res) => {
   }
   const t0 = Date.now();
   const isCall = payload.method === "tools/call" && payload.params?.name;
+  const isLocalRead = isCall && payload.params.name === "ssh_list_servers";
   try {
     if (payload.id === undefined) { childNotify(payload); res.writeHead(202, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true })); return; }
-    const out = await (isCall ? childCallQueued(payload) : childCall(payload));
+    const out = await (isCall && !isLocalRead ? childCallQueued(payload) : childCall(payload));
     if (isCall) {
       const err = out.error ? String(out.error.message || out.error).slice(0, 500) : null;
       audit({ event: "tool_call", tool: payload.params.name, args: payload.params.arguments || {}, error: err, ms: Date.now() - t0, pending: pending.size });
     }
-    res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(out));
+    res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ...out, id: payload.id }));
   } catch (e) {
     if (isCall) audit({ event: "tool_call", tool: payload.params.name, args: payload.params.arguments || {}, error: String(e.message).slice(0, 500), ms: Date.now() - t0 });
     res.writeHead(502, { "content-type": "application/json" });

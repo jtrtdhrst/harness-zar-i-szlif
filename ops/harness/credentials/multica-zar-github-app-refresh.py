@@ -50,6 +50,14 @@ for _base in ("implementer", "reviewer", "release"):
 # add reviewer credentials.
 ROLE_REPOS["release"] = REPOS
 ROLE_REPO_NAMES["release"] = REPO_NAMES
+# Distinct Product writer credential for MCP Engineer. The same app permissions
+# and repo boundary as Engineer, but an independently minted/revocable token.
+ROLE_PERMISSIONS["implementer-mcp-product"] = {
+    key: value for key, value in ROLE_PERMISSIONS["implementer-product"].items()
+    if key != "workflows"
+}
+ROLE_REPOS["implementer-mcp-product"] = (REPOS[1],)
+ROLE_REPO_NAMES["implementer-mcp-product"] = (REPO_NAMES[1],)
 RUNTIME_GID = 981
 # The writer role is not automatically activated by a source deployment.
 # Until independent release authorization is present, the root-owned systemd
@@ -315,7 +323,7 @@ def refresh_bgh_reader():
 
 
 # An opt-in phase of the EXISTING 15-minute native role rotator.
-# Only the two isolated implementers and the independently verified isolated
+# Only isolated implementer roles and the independently verified isolated
 # COO may receive their exact single-role task GH_TOKEN. CHO/CTO remain
 # read-only and receive no GitHub writer token.
 AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
@@ -325,6 +333,7 @@ AGENT_RUNTIME_ID = "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"
 AGENT_BINDINGS = {
     "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
     "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
+    "25699638-4a0f-4a0d-acdb-01aad0a27ba6": {"GH_TOKEN": "implementer-mcp-product"},
     "774ab8a9-4e60-42a1-af03-c1c09860c15f": {"GH_TOKEN": "release"},
 }
 def _selected_agent_bindings():
@@ -379,7 +388,7 @@ def _checked_agent_environment(agent_id):
             agent.get("runtime_id") != AGENT_RUNTIME_ID or
             agent.get("permission_mode") != "private"):
         raise RuntimeError("Agent identity/workspace/runtime mismatch")
-    answer = _native_agent_cli("agent", "env", "get", agent_id)
+    answer = _native_agent_cli("agent", "env", "get", agent_id, "--show-values")
     values = answer.get("custom_env")
     if not isinstance(values, dict) or any(
             not isinstance(k, str) or not isinstance(v, str) or v == "****"
