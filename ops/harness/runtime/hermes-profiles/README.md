@@ -23,3 +23,23 @@ Source-of-truth for the four **supported** Hermes role profile configurations. T
 
 ## Temporary token validity
 GitHub App installation tokens expire. Native agent `GH_TOKEN` must be refreshed through an approved scoped integration with the **existing** rotation service before this may be called a reliable autonomous delivery pipeline. Do not create a second cron/controller or persist an App private key in the agent environment.
+
+## Reviewed one-shot installer
+
+`install_role_profile.py` is the source-managed, operator-invoked application path. It is not a daemon, timer, controller, or agent-sandbox privilege. It defaults to a no-write dry run and only accepts the four role/source/destination pairs above; it never accepts a caller-selected destination. Run it from a clean checkout of the exact current protected `main` SHA on the authorized host, as root only for `--apply`.
+
+Before either dry-run admission or apply, it re-reads remote `main`, finds the unique merged PR for that exact merge SHA, validates the PR's exact-head CHO review and current strict required-check contexts (including their integration IDs), requires the target issue to be `awaiting_deployment` and assigned to COO, then invokes the existing `multica_native_release_gate.py` for issue↔PR linkage, completed independent reviewer/COO task evidence, exact-SHA release approval, and persistent plus live HOLD checks. It also enumerates all runs for the selected role through the native Multica CLI and refuses if any run is queued, dispatched, running, or waiting for a local directory. Missing or ambiguous evidence is a denial.
+
+Supply the exact current main merge SHA, target issue UUID, and pre-install SHA256 recorded for that installed role. `--apply` creates a root-private mode-0600 backup, atomically replaces only the mapped `config.yaml`, fsyncs the file and directory, and verifies the installed bytes. If the destination already equals the reviewed source, retry is a no-op. A changed baseline, symlink, unexpected owner/mode, hard link, missing CLI/API, active task, failed check, stale approval, or HOLD stops without writing. Keep the backup for operator-authorized rollback and independently verify the restored bytes and a fresh role task; never restart the daemon while tasks are active.
+
+Example (dry run; use the real reviewed SHA, issue UUID, and baseline):
+
+```sh
+python3 ops/harness/runtime/hermes-profiles/install_role_profile.py \
+  --role harness-engineer \
+  --source-sha <merged-main-sha> \
+  --expected-before-sha <installed-profile-sha256> \
+  --issue-id <awaiting-deployment-issue-uuid>
+```
+
+Add `--apply` only in the authorized root operator's release task after all gates are freshly verified. The installer has not been activated by source merge alone; live install and role E2E remain independent release/QA steps.
