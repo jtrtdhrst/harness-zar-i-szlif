@@ -190,6 +190,10 @@ class McpSourceBuildContract(unittest.TestCase):
             source = (WORKFLOWS / flow).read_text()
             self.assertIn('--build-context "repowise-source=', source)
             self.assertIn('test "$SERVICE" = "repowise-mcp-runtime"', source)
+        baseline = (WORKFLOWS / "pr-merge-gate.yml").read_text()
+        self.assertIn("if service=='repowise-mcp-runtime':", baseline)
+        self.assertIn("extra_context=['--build-context','repowise-source='+str(pathlib.Path('apps/repowise').resolve())]", baseline)
+        self.assertIn("'--pull',*extra_context,'--label'", baseline)
         assert (ROOT / "apps/repowise/pyproject.toml").is_file()
 
     def test_active_mcp_readme_cannot_list_retired_qdrant_mcp(self):

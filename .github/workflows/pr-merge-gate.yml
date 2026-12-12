@@ -90,8 +90,11 @@ jobs:
               source=pathlib.Path(df).resolve()
               assert folder.is_dir() and source.is_file() and source.is_relative_to(folder), 'invalid_build_root:'+service
               tag='harness-reviewed-'+service+':'+sha
+              extra_context=[]
+              if service=='repowise-mcp-runtime':
+                  extra_context=['--build-context','repowise-source='+str(pathlib.Path('apps/repowise').resolve())]
               print('BUILD_PR_ROOT',service,root,df,flush=True)
-              subprocess.run(['docker','build','--pull','--label','org.opencontainers.image.revision='+sha,
+              subprocess.run(['docker','build','--pull',*extra_context,'--label','org.opencontainers.image.revision='+sha,
                               '--file',df,'--tag',tag,root],check=True,timeout=3000)
               observed=subprocess.check_output(['docker','image','inspect',tag,'--format',
                   '{{index .Config.Labels "org.opencontainers.image.revision"}}'],text=True).strip()
