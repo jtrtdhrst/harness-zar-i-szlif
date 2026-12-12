@@ -27,6 +27,7 @@ const MACHINE_SAFE_TOOLS: readonly ToolName[] = [
   'get_mcp_version',
   'list_servers',
   'list_applications',
+  'observe_application_runtime',
   'list_services',
   'list_deployments',
 ];

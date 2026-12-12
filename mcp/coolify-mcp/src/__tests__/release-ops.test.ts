@@ -7,7 +7,7 @@ import { CoolifyMcpServer } from '../lib/mcp-server.js';
 import type { CoolifyClient } from '../lib/coolify-client.js';
 import {
   validateCatalog, validatePath, readReleaseCatalog, releaseStatus,
-  releasePreflight, releaseDrift, ReleaseRefusal,
+  releasePreflight, releaseDrift, observeRuntime, ReleaseRefusal,
 } from '../lib/release-ops.js';
 
 const UUID = 'f7smgdueq8frlex9lfhp9iji';
@@ -30,6 +30,35 @@ function fakeClient(image = IMAGE, status = 'running:healthy') {
     getService: async () => ({
       uuid: UUID, status,
       applications: [{ uuid: COMPONENT, image, status }],
+    }),
+  } as unknown as CoolifyClient;
+}
+function runtimeClient(options: {
+  configurationImage?: string;
+  applicationStatus?: string | null;
+  applicationCommitSha?: string | null;
+  imageReference?: string | null;
+  imageDigest?: string | null;
+} = {}) {
+  const {
+    configurationImage = IMAGE,
+    applicationStatus = 'running:healthy',
+    applicationCommitSha = SHA,
+    imageReference = IMAGE,
+    imageDigest = DIGEST,
+  } = options;
+  return {
+    ...fakeClient(configurationImage),
+    observeApplicationRuntime: async (uuid: string) => ({
+      application_uuid: uuid,
+      application: {
+        name: 'coolify-mcp', status: applicationStatus, git_commit_sha: applicationCommitSha,
+      },
+      current_image_reference: imageReference,
+      current_image_digest: imageDigest,
+      latest_deployments: [],
+      provenance_verified: false,
+      observation_gaps: imageReference ? [] : ['current_image'],
     }),
   } as unknown as CoolifyClient;
 }
@@ -85,6 +114,13 @@ describe('release catalog security: negative cases', () => {
     const noComponentCatalog = { schema_version: 1, targets: [{ ...target, component_uuid: undefined }] };
     writeFileSync(file, JSON.stringify(noComponentCatalog));
     await expect(releaseStatus(ambiguous, UUID, file)).rejects.toThrow('compose_component_ambiguous_or_missing');
+    const mismatched = {
+      getService: async () => ({
+        uuid: 'another-service-uuid',
+        applications: [{ uuid: COMPONENT, image: IMAGE }],
+      }),
+    } as unknown as CoolifyClient;
+    await expect(releaseStatus(mismatched, UUID, file)).rejects.toThrow('resource_mismatch');
   });
 });
 
@@ -129,15 +165,93 @@ describe('release evidence: never declare production verified without runtime SH
     expect(report.all_production_verified).toBe(false);
     expect(report.results[0].status).toBe('BLOCKED');
   });
+
+  it('compares the exact Coolify runtime image to the protected catalog entry', async () => {
+    const result = await observeRuntime(runtimeClient(), UUID, file);
+    expect(result.runtime_image_reference).toBe(IMAGE);
+    expect(result.runtime_image_digest).toBe(DIGEST);
+    expect(result.catalog_source_sha).toBe(SHA);
+    expect(result.provenance_status).toBe('MATCHED_APPROVED_CATALOG');
+    expect(result.provenance_verified).toBe(true);
+    expect(result.release_authorized).toBe(false);
+  });
+
+  it('does not verify the runtime image when configured service evidence mismatches the catalog', async () => {
+    const result = await observeRuntime(runtimeClient({
+      configurationImage: IMAGE.replace('aaaa', 'bbbb'),
+    }), UUID, file);
+    expect(result.configuration_matches_catalog).toBe(false);
+    expect(result.provenance_status).toBe('MISMATCH');
+    expect(result.provenance_verified).toBe(false);
+  });
+
+  it.each(['running:unhealthy', 'stopped'])(
+    'does not verify runtime provenance when the application is %s', async (status) => {
+      const result = await observeRuntime(runtimeClient({ applicationStatus: status }), UUID, file);
+      expect(result.provenance_status).toBe('UNKNOWN');
+      expect(result.provenance_verified).toBe(false);
+      expect(result.observation_gaps).toContain('application_not_running_healthy');
+    },
+  );
+
+  it('does not verify runtime provenance when the application source SHA mismatches the catalog', async () => {
+    const result = await observeRuntime(runtimeClient({
+      applicationCommitSha: '2'.repeat(40),
+    }), UUID, file);
+    expect(result.provenance_status).toBe('MISMATCH');
+    expect(result.provenance_verified).toBe(false);
+    expect(result.observation_gaps).toContain('runtime_source_sha_mismatch');
+  });
+
+  it('keeps provenance unknown when the application source SHA is unavailable', async () => {
+    const result = await observeRuntime(runtimeClient({ applicationCommitSha: null }), UUID, file);
+    expect(result.provenance_status).toBe('UNKNOWN');
+    expect(result.provenance_verified).toBe(false);
+    expect(result.observation_gaps).toContain('runtime_source_sha_unavailable');
+  });
+
+  it('fails closed for an unapproved runtime digest, a mutable tag, and an absent catalog', async () => {
+    const observe = (image: string | null) => ({
+      ...fakeClient(),
+      observeApplicationRuntime: async (uuid: string) => ({
+        application_uuid: uuid,
+        application: { name: 'coolify-mcp', status: 'running:healthy', git_commit_sha: SHA },
+        current_image_reference: image,
+        current_image_digest: image?.match(/sha256:[a-f0-9]{64}$/)?.[0] ?? null,
+        latest_deployments: [],
+        provenance_verified: false,
+        observation_gaps: image ? [] : ['current_image'],
+      }),
+    }) as unknown as CoolifyClient;
+    const mismatch = await observeRuntime(observe(IMAGE.replace('aaaa', 'bbbb')), UUID, file);
+    expect(mismatch.provenance_status).toBe('MISMATCH');
+    expect(mismatch.provenance_verified).toBe(false);
+    const mutable = await observeRuntime(observe('ghcr.io/jtrtdhrst/coolify-mcp:latest'), UUID, file);
+    expect(mutable.provenance_status).toBe('UNKNOWN');
+    expect(mutable.provenance_verified).toBe(false);
+    const absentCatalog = await observeRuntime(observe(IMAGE), UUID, join(dir, 'missing.json'));
+    expect(absentCatalog.provenance_status).toBe('UNKNOWN');
+    expect(absentCatalog.provenance_verified).toBe(false);
+  });
 });
 
 describe('MCP E2E in-memory (real tools/list and tools/call)', () => {
-  it('registers five usable release tools and denies deployment authorization', async () => {
+  it('registers release tools and the runtime observer without granting deployment authorization', async () => {
     const server = new CoolifyMcpServer({ baseUrl: 'http://localhost:3000', accessToken: 'fixture' });
     // Inject a deterministic Coolify API fixture while keeping the real MCP client transport.
     (server as unknown as { client: { getService: () => Promise<unknown> } }).client.getService =
       async () => ({ uuid: UUID, status: 'running:healthy',
         applications: [{ uuid: COMPONENT, image: IMAGE }] });
+    (server as unknown as { client: { observeApplicationRuntime: (uuid: string) => Promise<unknown> } }).client.observeApplicationRuntime =
+      async (uuid: string) => ({
+        application_uuid: uuid,
+        application: { name: 'coolify-mcp', status: 'running:healthy', git_commit_sha: SHA },
+        current_image_reference: IMAGE,
+        current_image_digest: DIGEST,
+        latest_deployments: [],
+        provenance_verified: false,
+        observation_gaps: [],
+      });
     const client = new Client({ name: 'coolify-release-e2e', version: '1.0.0' });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     try {
@@ -148,6 +262,9 @@ describe('MCP E2E in-memory (real tools/list and tools/call)', () => {
         'release_catalog', 'release_drift', 'release_inventory',
         'release_preflight', 'release_status',
       ]);
+      const runtimeObserver = tools.tools.find((tool) => tool.name === 'observe_application_runtime');
+      expect(runtimeObserver?.title).toBe('Observe application runtime');
+      expect(runtimeObserver?.annotations?.readOnlyHint).toBe(true);
       const result = await client.callTool({
         name: 'release_preflight',
         arguments: { uuid: UUID, source_sha: SHA, image_digest: DIGEST },
@@ -157,6 +274,15 @@ describe('MCP E2E in-memory (real tools/list and tools/call)', () => {
       };
       expect(value.authorized_to_deploy).toBe(false);
       expect(value.status).toBe('NOT_AUTHORIZED');
+      const observation = await client.callTool({
+        name: 'observe_application_runtime', arguments: { uuid: UUID },
+      });
+      const observed = JSON.parse((observation.content[0] as { text: string }).text) as {
+        provenance_status: string; provenance_verified: boolean; release_authorized: boolean;
+      };
+      expect(observed.provenance_status).toBe('MATCHED_APPROVED_CATALOG');
+      expect(observed.provenance_verified).toBe(true);
+      expect(observed.release_authorized).toBe(false);
     } finally {
       await Promise.all([client.close(), server.close()]);
     }
