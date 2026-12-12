@@ -13,7 +13,7 @@ LIVE_CHECK_NOT_ARMED = True
 
 def evaluate(*, payload, expected_repository, expected_pr, expected_head_sha,
              watched_uuids, reviewer_identity, approved_sha, signer_role,
-             signer_identity, now, trust_key=None, revoked_ids=(),
+             signer_identity, now, trusted_signers=None, revoked_ids=(),
              required_checks=None, security_hold=None, publisher_integration_id=None,
              expected_publisher_integration_id=None, publisher_source_sha=None,
              trusted_base_sha=None, pr_code_executed=None):
@@ -38,7 +38,7 @@ def evaluate(*, payload, expected_repository, expected_pr, expected_head_sha,
         expected_head_sha=expected_head_sha, watched_uuids=watched_uuids,
         reviewer_identity=reviewer_identity, approved_sha=approved_sha,
         signer_role=signer_role, signer_identity=signer_identity, now=now,
-        trust_key=trust_key, revoked_ids=revoked_ids,
+        trusted_signers=trusted_signers, revoked_ids=revoked_ids,
         required_checks=required_checks, security_hold=security_hold,
     )
     return {"decision": "ADMIT_FOR_TRUSTED_PUBLISHER",

@@ -1,10 +1,15 @@
 """Adversarial unit tests for the dormant COO pre-merge grant verifier."""
-import copy
+import base64
+import subprocess
 import unittest
 
 import coo_premerge_grant as gate
 
-KEY = b"fixture-only-secret-key-not-for-production"
+PRIVATE_KEY = subprocess.check_output(["openssl", "genpkey", "-algorithm", "ED25519"])
+PUBLIC_KEY = subprocess.check_output(
+    ["openssl", "pkey", "-in", "/dev/stdin", "-pubout"], input=PRIVATE_KEY)
+TRUSTED_SIGNERS = {"test-coo-key": {
+    "role": "COO", "identity": "coo-agent-identity", "public_key_pem": PUBLIC_KEY}}
 HEAD = "a" * 40
 UUIDS = ["service-alpha", "service-beta"]
 NOW = "2026-12-11T18:00:00Z"
@@ -13,22 +18,24 @@ CHECKS = {"PR baseline": True, "Verify GitHub PR and main checkout": True}
 
 def fixture(**changes):
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "grant_id": "grant-464-unique-001",
         "issuer_role": "COO",
         "issuer": "coo-agent-identity",
+        "key_id": "test-coo-key",
+        "signature_algorithm": "Ed25519",
         "repository": gate.REPOSITORY,
         "pr": 464,
         "head_sha": HEAD,
         "watched_uuids": UUIDS.copy(),
+        "reviewer_identity": "independent-cho",
         "approved_sha": HEAD,
         "required_checks": CHECKS.copy(),
-        "not_before": "2026-12-11T17:00:00Z",
-        "expires_at": "2026-12-11T19:00:00Z",
+        "not_before": "2026-12-11T17:59:00Z",
+        "expires_at": "2026-12-11T18:04:00Z",
     }
     payload.update(changes)
-    payload["signature"] = gate.sign_for_test(payload, KEY)
-    return payload
+    return gate.sign_grant(payload, PRIVATE_KEY)
 
 
 def verify(payload=None, **overrides):
@@ -37,7 +44,7 @@ def verify(payload=None, **overrides):
         expected_head_sha=HEAD, watched_uuids=UUIDS,
         reviewer_identity="independent-cho", approved_sha=HEAD,
         signer_role="COO", signer_identity="coo-agent-identity", now=NOW,
-        trust_key=KEY, revoked_ids=(), required_checks=CHECKS,
+        trusted_signers=TRUSTED_SIGNERS, revoked_ids=(), required_checks=CHECKS,
         security_hold=False,
     )
     args.update(overrides)
@@ -56,7 +63,7 @@ class GrantVerifierTests(unittest.TestCase):
         self.assertEqual(result["head_sha"], HEAD)
         self.assertEqual(result["watched_uuids"], UUIDS)
 
-    def test_signature_is_canonical_and_constant_time_checked(self):
+    def test_signature_binds_canonical_grant_fields(self):
         payload = fixture()
         payload["untrusted_comment"] = "unsigned user/agent comment cannot authorize"
         self.denied("signature_invalid", payload)
@@ -66,12 +73,12 @@ class GrantVerifierTests(unittest.TestCase):
         payload.pop("signature")
         self.denied("signature_missing_or_malformed", payload)
         payload = fixture()
-        payload["signature"] = "0" * 64
+        payload["signature"] = base64.b64encode(b"\0" * 64).decode("ascii")
         self.denied("signature_invalid", payload)
 
     def test_missing_key_denied_without_fallback(self):
-        self.denied("trust_key_unavailable", trust_key=None)
-        self.denied("trust_key_unavailable", trust_key=b"")
+        self.denied("trust_key_unavailable", trusted_signers=None)
+        self.denied("trust_key_unavailable", trusted_signers={})
 
     def test_modified_head_repository_pr_or_uuids_denied(self):
         self.denied("head_sha_mismatch", expected_head_sha="b" * 40)
@@ -100,6 +107,7 @@ class GrantVerifierTests(unittest.TestCase):
     def test_stale_or_self_review_denied(self):
         self.denied("independent_review_stale_or_missing", approved_sha="b" * 40)
         self.denied("independent_review_missing_or_self_authored", reviewer_identity="coo-agent-identity")
+        self.denied("independent_review_identity_mismatch", reviewer_identity="other-cho")
         payload = fixture(approved_sha="b" * 40)
         self.denied("independent_review_stale_or_missing", payload)
 
@@ -112,7 +120,7 @@ class GrantVerifierTests(unittest.TestCase):
     def test_security_hold_and_wrong_revision_deny(self):
         self.denied("security_hold_active_or_unknown", security_hold=True)
         self.denied("security_hold_active_or_unknown", security_hold=None)
-        self.denied("revision_mismatch", expected_revision=2)
+        self.denied("revision_mismatch", expected_revision=3)
 
     def test_signed_boolean_schema_version_is_not_integer_one(self):
         payload = fixture(schema_version=True)
