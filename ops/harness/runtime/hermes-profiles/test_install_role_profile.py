@@ -238,6 +238,77 @@ class ProfileInstallTests(unittest.TestCase):
         self.assertIn("  provider: opencode-go\n", merged)
         self.assertIn("  engine: compressor\n", merged)
 
+    def test_overlay_preserves_document_terminator_position(self):
+        # Regression (2026-12-13): the live COO profile ends with a '...'
+        # document terminator. Appending a missing section AFTER it
+        # produced invalid YAML (PyYAML ParserError). The merge must insert
+        # before the terminator and keep it trailing.
+        original = (
+            "model:\n  provider: opencode-go\n  default: muse-ember-1.1-free\n"
+            "context:\n  engine: llmslim\n"
+            "# trailing profile comment\n"
+            "...\n"
+        ).encode()
+        overlay = (
+            "context:\n  engine: compressor\n"
+            "compression:\n  enabled: true\n  threshold: 0.48\n"
+            "  proactive_prune_tokens: 24000\n"
+        ).encode()
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+        self.assertEqual(merged.count("compression:\n"), 1)
+        self.assertLess(merged.index("compression:\n"), merged.index("...\n"))
+        self.assertTrue(merged.rstrip().endswith("..."))
+        self.assertIn("  default: muse-ember-1.1-free\n", merged)
+        self.assertIn("  engine: compressor\n", merged)
+        # Idempotent: merging the result again changes nothing.
+        self.assertEqual(
+            installer.merge_compression_overlay(merged.encode(), overlay), merged.encode())
+
+    def test_overlay_keeps_trailing_comment_after_terminator(self):
+        original = (
+            b"model:\n  provider: opencode-go\n"
+            b"context:\n  engine: llmslim\n"
+            b"...\n# trailing note\n"
+        )
+        overlay = (
+            b"context:\n  engine: compressor\n"
+            b"compression:\n  enabled: true\n"
+        )
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+        self.assertLess(merged.index("compression:\n"), merged.index("...\n"))
+        self.assertLess(merged.index("...\n"), merged.index("# trailing note"))
+        self.assertTrue(merged.rstrip().endswith("# trailing note"))
+
+    def test_multi_document_and_post_terminator_content_are_denied(self):
+        overlay = (
+            b"context:\n  engine: compressor\n"
+            b"compression:\n  enabled: true\n"
+        )
+        invalid_profiles = (
+            # Second document separator.
+            b"model:\n  provider: opencode-go\n---\ncontext:\n  engine: llmslim\n...\n",
+            # Mapping content after the terminator.
+            b"model:\n  provider: opencode-go\n...\ncontext:\n  engine: llmslim\n",
+            # Two terminators.
+            b"model:\n  provider: opencode-go\n...\n...\n",
+            # Leading separator also starts a second implicit document.
+            b"---\nmodel:\n  provider: opencode-go\n...\n",
+        )
+        for original in invalid_profiles:
+            with self.subTest(original=original[:40]):
+                with self.assertRaises(installer.InstallDenied):
+                    installer.merge_compression_overlay(original, overlay)
+
+    def test_overlay_missing_section_without_terminator_appends_at_end(self):
+        original = b"model:\n  provider: opencode-go\ncontext:\n  engine: llmslim\n"
+        overlay = (
+            b"context:\n  engine: compressor\n"
+            b"compression:\n  enabled: true\n  threshold: 0.48\n"
+        )
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+        self.assertTrue(merged.rstrip().endswith("threshold: 0.48"))
+        self.assertEqual(merged.count("compression:\n"), 1)
+
     def test_active_native_role_task_blocks_preflight(self):
         for status in ("queued", "dispatched", "running", "waiting_local_directory"):
             with self.subTest(status=status), patch.dict(os.environ, self.NATIVE_ENV), patch.object(

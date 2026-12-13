@@ -168,6 +168,26 @@ def _parse_compression_overlay(overlay: bytes) -> dict[str, dict[str, str]]:
     return sections
 
 
+def _document_structure_ok(lines: list[str]) -> bool:
+    """True iff exactly one YAML document: no '---' separator anywhere and
+    at most one '...' terminator, which must be trailing (only blank lines
+    or comments may follow it)."""
+    terminators = 0
+    for index, line in enumerate(lines):
+        body = line.strip()
+        if body == "---" or body.startswith("--- "):
+            return False
+        if body == "..." or body.startswith("... "):
+            terminators += 1
+            if terminators > 1:
+                return False
+            for following in lines[index + 1:]:
+                stripped = following.strip()
+                if stripped and not stripped.startswith("#"):
+                    return False
+    return True
+
+
 def _top_level_sections(lines: list[str]) -> list[tuple[str, int]]:
     sections = []
     for index, line in enumerate(lines):
@@ -185,12 +205,24 @@ def _merge_overlay_section(lines: list[str], section: str, values: dict[str, str
     if len(positions) > 1:
         raise InstallDenied("profile_overlay_target_duplicate_section")
     if not positions:
-        if lines and not lines[-1].endswith(("\n", "\r")):
-            lines[-1] += newline
-        if lines and lines[-1].strip():
-            lines.append(newline)
-        lines.append(f"{section}:{newline}")
-        lines.extend(f"  {key}: {value}{newline}" for key, value in values.items())
+        # A trailing '...' document terminator (present in the live COO
+        # profile) must stay last: insert the new section BEFORE it, never
+        # after. Content after '...' would start a second document and
+        # fail YAML parsing of the merged profile.
+        terminator = next(
+            (i for i, line in enumerate(lines) if line.strip().startswith("...")), None)
+        insert_at = terminator if terminator is not None else len(lines)
+        if insert_at:
+            if not lines[insert_at - 1].endswith(("\n", "\r")):
+                lines[insert_at - 1] += newline
+            if lines[insert_at - 1].strip():
+                lines.insert(insert_at, newline)
+                insert_at += 1
+        lines.insert(insert_at, f"{section}:{newline}")
+        insert_at += 1
+        for offset, item in enumerate(
+                f"  {key}: {value}{newline}" for key, value in values.items()):
+            lines.insert(insert_at + offset, item)
         return
 
     start = positions[0]
@@ -252,6 +284,8 @@ def merge_compression_overlay(original: bytes, overlay: bytes) -> bytes:
     if len(endings) > 1 or any("\t" in line for line in lines):
         raise InstallDenied("installed_profile_indentation_invalid")
     newline = next(iter(endings), "\n")
+    if not _document_structure_ok(lines):
+        raise InstallDenied("installed_profile_multi_document")
     for section in ("context", "compression"):
         for name, index in _top_level_sections(lines):
             if name == section:
@@ -263,6 +297,13 @@ def merge_compression_overlay(original: bytes, overlay: bytes) -> bytes:
     merged = "".join(lines).encode("utf-8")
     if len(merged) > 128 * 1024:
         raise InstallDenied("profile_overlay_result_too_large")
+    # Fail closed on any structurally invalid merge (multi-document,
+    # duplicate top-level section, or a section left after '...').
+    if not _document_structure_ok(lines):
+        raise InstallDenied("profile_overlay_result_invalid")
+    seen = [name for name, _ in _top_level_sections(lines)]
+    if len(seen) != len(set(seen)):
+        raise InstallDenied("profile_overlay_result_invalid")
     return merged
 
 
