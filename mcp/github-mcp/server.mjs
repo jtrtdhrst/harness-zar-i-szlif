@@ -13,7 +13,7 @@ const WORKFLOW = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.ya?ml$/;
 const TOOLS = [
   ['github_repo_info', 'Read current GitHub repository metadata', ['repo']],
   ['github_get_rulesets', 'Read rulesets; report GitHub plan/permission denials', ['repo']],
-  ['github_get_effective_main_rules', 'Read effective GitHub rules for main; no policy changes', ['repo']],
+  ['github_get_effective_main_rules', 'Read effective main rules and required-check integration IDs; no policy changes', ['repo']],
   ['github_list_environments', 'Read deployment environment names and protection policies, never secrets', ['repo']],
   ['github_get_pr_reviews', 'Read formal review submissions for the exact PR head; not an approval decision', ['repo', 'pr_number', 'expected_sha']],
   ['github_get_actions_permissions', 'Read Actions permissions; report missing app permission', ['repo']],
@@ -28,7 +28,7 @@ const TOOLS = [
   ['github_list_pull_requests', 'List first 50 PRs including current source SHA', ['repo']],
   ['github_get_pull_request', 'Read PR head/base SHAs and merge state', ['repo', 'pr_number']],
   ['github_get_pr_files', 'Read PR changed files and bounded diff patches', ['repo', 'pr_number']],
-  ['github_get_check_runs', 'Read exact-SHA CI checks and conclusions', ['repo', 'sha']],
+  ['github_get_check_runs', 'Read exact-SHA check run IDs, head SHAs, App IDs, statuses and conclusions', ['repo', 'sha']],
   ['github_get_workflow_runs', 'Read exact-SHA GitHub Actions runs', ['repo', 'sha']],
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
@@ -116,6 +116,48 @@ function secureEqual(a,b) {
   return aa.length===bb.length && aa.length>0 && timingSafeEqual(aa,bb);
 }
 const error = (code,msg)=>Object.assign(new Error(msg),{code});
+
+function validateCheckRun(run,sha,requiredCheckPins){
+  if(!run || !Number.isSafeInteger(run.id) || run.id<1 ||
+     typeof run.name!=='string' || !run.name.trim() ||
+     typeof run.status!=='string' ||
+     (run.conclusion!==null && typeof run.conclusion!=='string') ||
+     !run.app || !Number.isSafeInteger(run.app.id) || run.app.id<1)
+    throw error('CHECKS_INVALID','GitHub check run is missing verifiable identity fields');
+  if(typeof run.head_sha!=='string' || run.head_sha.toLowerCase()!==sha)
+    throw error('CHECKS_SHA_MISMATCH','GitHub check run is not bound to the requested SHA');
+  const requiredIntegrationId=requiredCheckPins.get(run.name);
+  if(requiredIntegrationId!==undefined && run.app.id!==requiredIntegrationId)
+    throw error('CHECKS_APP_MISMATCH','Required check was published by an unpinned GitHub App');
+  if(run.external_id!=null && (typeof run.external_id!=='string' || run.external_id.length>1024))
+    throw error('CHECKS_INVALID','GitHub check run external ID is invalid');
+  const result={id:run.id,head_sha:run.head_sha,name:run.name,status:run.status,
+    conclusion:run.conclusion??null,external_id:run.external_id??null,
+    app_id:run.app.id,app:typeof run.app.slug==='string'?run.app.slug:null,
+    url:typeof run.details_url==='string'?run.details_url:null};
+  if(requiredIntegrationId!==undefined)result.required_integration_id=requiredIntegrationId;
+  return result;
+}
+
+function validateRequiredCheckPins(rules){
+  const pins=new Map();
+  for(const rule of rules){
+    if(rule?.type!=='required_status_checks')continue;
+    const checks=rule.parameters?.required_status_checks;
+    if(!Array.isArray(checks))
+      throw error('RULES_PROVENANCE_INVALID','Required status checks are missing pinned integration IDs');
+    for(const check of checks){
+      if(typeof check?.context!=='string' || !check.context.trim() ||
+         !Number.isSafeInteger(check.integration_id) || check.integration_id<1)
+        throw error('RULES_PROVENANCE_INVALID','Required status check has an invalid context or integration ID');
+      const existing=pins.get(check.context);
+      if(existing!==undefined && existing!==check.integration_id)
+        throw error('RULES_PROVENANCE_INVALID','Required status check has conflicting integration IDs');
+      pins.set(check.context,check.integration_id);
+    }
+  }
+  return pins;
+}
 
  // Cloudflare verifies user identity at the edge, but the origin MUST verify
  // Cf-Access-Jwt-Assertion too: Docker peers can bypass the edge.
@@ -446,6 +488,7 @@ export function makeServer(config={}) {
     if(name==='github_get_effective_main_rules'){
       const rules=await api('GET',`${root}/rules/branches/main`);
       if(!Array.isArray(rules))throw error('RULES_INVALID','GitHub effective rules response is invalid');
+      validateRequiredCheckPins(rules);
       return {repo,branch:'main',count:rules.length,rules};
     }
     if(name==='github_list_environments'){
@@ -542,11 +585,35 @@ export function makeServer(config={}) {
     }
     if(name==='github_get_check_runs'){
       const sha=assertSHA(p.sha).toLowerCase();
-      const response=await api('GET',`${root}/commits/${sha}/check-runs?per_page=100`);
-      if(!Array.isArray(response.check_runs))throw error('CHECKS_INVALID','GitHub checks invalid');
-      return {repo,sha,count:response.total_count,truncated:response.total_count>response.check_runs.length,
-        checks:response.check_runs.map(x=>({name:x.name,status:x.status,conclusion:x.conclusion,
-          app:x.app?.slug,url:x.details_url}))};
+      const rules=await api('GET',`${root}/rules/branches/main`);
+      if(!Array.isArray(rules))throw error('RULES_INVALID','GitHub effective rules response is invalid');
+      const requiredCheckPins=validateRequiredCheckPins(rules);
+      const checks=[];
+      const checkRunIds=new Set();
+      let expectedCount=null;
+      const pageSize=100,pageLimit=20;
+      for(let page=1;page<=pageLimit;page++){
+        const query=`?per_page=${pageSize}${page===1?'':`&page=${page}`}`;
+        const response=await api('GET',`${root}/commits/${sha}/check-runs${query}`);
+        if(!Array.isArray(response.check_runs) || !Number.isSafeInteger(response.total_count) || response.total_count<0)
+          throw error('CHECKS_INVALID','GitHub checks response is invalid');
+        if(expectedCount===null)expectedCount=response.total_count;
+        else if(response.total_count!==expectedCount)
+          throw error('CHECKS_INCOMPLETE','GitHub check count changed during pagination');
+        if(response.check_runs.length>pageSize || checks.length+response.check_runs.length>expectedCount)
+          throw error('CHECKS_INVALID','GitHub check page exceeds its declared count');
+        const pageChecks=response.check_runs.map(run=>validateCheckRun(run,sha,requiredCheckPins));
+        for(const check of pageChecks){
+          if(checkRunIds.has(check.id))throw error('CHECKS_INVALID','GitHub returned a duplicate check-run ID');
+          checkRunIds.add(check.id);
+        }
+        checks.push(...pageChecks);
+        if(checks.length===expectedCount)
+          return {repo,sha,count:expectedCount,truncated:false,checks};
+        if(response.check_runs.length===0 || response.check_runs.length<pageSize)
+          throw error('CHECKS_INCOMPLETE','GitHub check pages do not cover the declared result count');
+      }
+      throw error('CHECKS_PAGE_LIMIT','GitHub check result exceeds the safe pagination limit');
     }
     if(name==='github_get_workflow_runs'){
       const sha=assertSHA(p.sha).toLowerCase();

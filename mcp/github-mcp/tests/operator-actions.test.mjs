@@ -8,6 +8,8 @@ const TREE='d'.repeat(40),NEW_BLOB='e'.repeat(40),NEW_TREE='f'.repeat(40),RACED=
 async function harness(config={}){
   const requests=[];
   let branchHead=SHA,prHead=SHA,prState='open';
+  const checkRuns=config.checkRuns??[{id:73,head_sha:SHA,name:'PR baseline',status:'completed',conclusion:'success',
+    external_id:null,app:{id:15368,slug:'github-actions'},details_url:'https://github.com/example/checks/73'}];
   const fake=async(url,opts)=>{
     const u=new URL(url),method=opts.method,route=u.pathname;
     requests.push({method,route,search:u.search,auth:opts.headers.Authorization,body:opts.body?JSON.parse(opts.body):null});
@@ -16,7 +18,10 @@ async function harness(config={}){
       v={full_name:REPO,node_id:'R_kgDO12345678'};
     else if(method==='GET'&&route.endsWith('/contents/src/example.txt')){
       v={type:'file',encoding:'base64',sha:BLOB,size:6,content:Buffer.from('hello\n').toString('base64')};
-    }else if(method==='GET'&&route.endsWith('/branches/main'))
+    }else if(method==='GET'&&route.endsWith('/rules/branches/main'))
+      v=config.rulesList??[{type:'required_status_checks',parameters:{required_status_checks:[
+        {context:'PR baseline',integration_id:15368}]} }];
+    else if(method==='GET'&&route.endsWith('/branches/main'))
       v={name:'main',protected:true,commit:{sha:SHA}};
     else if(method==='GET'&&route.endsWith('/branches/feat/safe'))
       v={name:'feat/safe',protected:false,commit:{sha:branchHead}};
@@ -31,8 +36,11 @@ async function harness(config={}){
         base:{ref:'main',sha:SHA},merged:false,merge_commit_sha:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     else if(method==='GET'&&route.endsWith('/pulls/42/files'))
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
-    else if(method==='GET'&&route.endsWith('/check-runs'))
-      v={total_count:1,check_runs:[{name:'PR baseline',status:'completed',conclusion:'success'}]};
+    else if(method==='GET'&&route.endsWith('/check-runs')){
+      const page=Number(u.searchParams.get('page')??1);
+      const total=config.checkRunsTotal??checkRuns.length;
+      v={total_count:total,check_runs:checkRuns.slice((page-1)*100,page*100)};
+    }
     else if(method==='GET'&&route.endsWith('/actions/runs'))
       v={total_count:1,workflow_runs:[{id:73,head_sha:SHA,name:'CI',status:'completed',conclusion:'success'}]};
     else if(method==='POST'&&route.endsWith('/git/refs')){status=201;v={ref:'refs/heads/feat/safe',object:{sha:SHA}};}
@@ -81,6 +89,8 @@ test('twenty-three live MCP tools have expected schemas and no legacy workflow d
     const tools=(await r.json()).result.tools;
     assert.equal(tools.length,23);
     for(const name of ['github_get_effective_main_rules','github_list_environments','github_get_pr_reviews'])assert.ok(tools.some(t=>t.name===name),name);
+    assert.match(tools.find(t=>t.name==='github_get_effective_main_rules').description,/integration IDs/i);
+    assert.match(tools.find(t=>t.name==='github_get_check_runs').description,/check run IDs.*head SHAs.*App IDs/i);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false);
     const f=tools.find(t=>t.name==='github_commit_file');
     assert.deepEqual(f.inputSchema.required,['repo','branch','path','content','commit_message','expected_sha']);
@@ -97,7 +107,13 @@ test('eight new read-only actions return structured source, branch, PR and CI ev
       ['github_list_pull_requests',{},x=>assert.equal(x.count,0)],
       ['github_get_pull_request',{pr_number:42,expected_sha:SHA},x=>assert.equal(x.head_sha,SHA)],
       ['github_get_pr_files',{pr_number:42},x=>assert.equal(x.files[0].patch,'@@ -1 +1 @@')],
-      ['github_get_check_runs',{sha:SHA},x=>assert.equal(x.checks[0].conclusion,'success')],
+      ['github_get_check_runs',{sha:SHA},x=>{
+        assert.equal(x.checks[0].conclusion,'success');
+        assert.equal(x.checks[0].id,73);
+        assert.equal(x.checks[0].head_sha,SHA);
+        assert.equal(x.checks[0].app_id,15368);
+        assert.equal(x.checks[0].required_integration_id,15368);
+      }],
       ['github_get_workflow_runs',{sha:SHA},x=>assert.equal(x.runs[0].id,73)]
     ];
     for(const [name,args,verify] of calls){
@@ -110,6 +126,92 @@ test('eight new read-only actions return structured source, branch, PR and CI ev
     const denied=await h.call('github_get_file',{path:'../.env'});
     assert.match(denied.content[0].text,/PATH_DENIED/);
   }finally{await h.close()}
+});
+test('check-run provenance is complete and paginated for both scoped repositories',async()=>{
+  const runs=Array.from({length:101},(_,i)=>({id:i+1,head_sha:SHA,name:`check-${i+1}`,
+    status:'completed',conclusion:'success',external_id:`grant-${i+1}`,
+    app:{id:15368,slug:'github-actions'},details_url:`https://github.com/example/checks/${i+1}`}));
+  for(const repo of [REPO,'jtrtdhrst/zar-i-szlif']){
+    const h=await harness({checkRuns:runs});
+    try{
+      const result=await h.call('github_get_check_runs',{repo,sha:SHA});
+      assert.equal(result.isError,undefined);
+      const data=result.structuredContent;
+      assert.equal(data.repo,repo);
+      assert.equal(data.count,101);
+      assert.equal(data.truncated,false);
+      assert.equal(data.checks.length,101);
+      assert.deepEqual(data.checks[100],{id:101,head_sha:SHA,name:'check-101',status:'completed',
+        conclusion:'success',external_id:'grant-101',app_id:15368,app:'github-actions',
+        url:'https://github.com/example/checks/101'});
+      const pages=h.requests.filter(r=>r.route.endsWith('/check-runs')).map(r=>r.search);
+      assert.equal(pages.length,2);
+      assert.match(pages[0],/per_page=100/);
+      assert.match(pages[1],/page=2/);
+    }finally{await h.close()}
+  }
+});
+test('check-run provenance rejects missing IDs, untrusted app IDs and mismatched SHAs',async()=>{
+  const base={id:1,head_sha:SHA,name:'PR baseline',status:'completed',conclusion:'success',
+    app:{id:15368,slug:'github-actions'}};
+  const cases=[
+    [{...base,id:null},/CHECKS_INVALID/],
+    [{...base,head_sha:'b'.repeat(40)},/CHECKS_SHA_MISMATCH/],
+    [{...base,app:{slug:'github-actions'}},/CHECKS_INVALID/],
+    [{...base,app:{id:'15368',slug:'github-actions'}},/CHECKS_INVALID/],
+    [{...base,app:{id:999,slug:'untrusted-app'}},/CHECKS_APP_MISMATCH/]
+  ];
+  for(const repo of [REPO,'jtrtdhrst/zar-i-szlif']){
+    for(const [bad,expected] of cases){
+      const h=await harness({checkRuns:[bad]});
+      try{assert.match((await h.call('github_get_check_runs',{repo,sha:SHA})).content[0].text,expected);}
+      finally{await h.close()}
+    }
+  }
+});
+test('check-run pagination fails closed when the provider returns an incomplete count',async()=>{
+  const runs=Array.from({length:100},(_,i)=>({id:i+1,head_sha:SHA,name:`check-${i+1}`,
+    status:'completed',conclusion:'success',app:{id:15368,slug:'github-actions'}}));
+  for(const repo of [REPO,'jtrtdhrst/zar-i-szlif']){
+    const h=await harness({checkRuns:runs,checkRunsTotal:101});
+    try{
+      assert.match((await h.call('github_get_check_runs',{repo,sha:SHA})).content[0].text,/CHECKS_INCOMPLETE/);
+      assert.equal(h.requests.filter(r=>r.route.endsWith('/check-runs')).length,2);
+    }finally{await h.close()}
+  }
+});
+test('check-run pagination rejects duplicate provider IDs',async()=>{
+  const runs=Array.from({length:101},(_,i)=>({id:i+1,head_sha:SHA,name:`check-${i+1}`,
+    status:'completed',conclusion:'success',app:{id:15368,slug:'github-actions'}}));
+  runs[100].id=100;
+  for(const repo of [REPO,'jtrtdhrst/zar-i-szlif']){
+    const h=await harness({checkRuns:runs});
+    try{assert.match((await h.call('github_get_check_runs',{repo,sha:SHA})).content[0].text,/CHECKS_INVALID/);}
+    finally{await h.close()}
+  }
+});
+test('effective main rules preserve pinned integration IDs and reject missing provenance',async()=>{
+  const pinned=[{type:'required_status_checks',parameters:{strict_required_status_checks_policy:true,
+    required_status_checks:[{context:'PR baseline',integration_id:15368}]}}];
+  for(const repo of [REPO,'jtrtdhrst/zar-i-szlif']){
+    const h=await harness({rulesList:pinned});
+    try{
+      const result=await h.call('github_get_effective_main_rules',{repo});
+      assert.equal(result.isError,undefined);
+      assert.equal(result.structuredContent.rules[0].parameters.required_status_checks[0].integration_id,15368);
+    }finally{await h.close()}
+  }
+  for(const context of [
+    {context:'PR baseline'},
+    {context:'PR baseline',integration_id:'15368'},
+    {context:'',integration_id:15368}
+  ]){
+    for(const repo of [REPO,'jtrtdhrst/zar-i-szlif']){
+      const bad=await harness({rulesList:[{type:'required_status_checks',parameters:{required_status_checks:[context]}}]});
+      try{assert.match((await bad.call('github_get_effective_main_rules',{repo})).content[0].text,/RULES_PROVENANCE_INVALID/);}
+      finally{await bad.close()}
+    }
+  }
 });
 test('all new write actions are unavailable before flag and writer credential checks',async()=>{
   const h=await harness({writesEnabled:false});
