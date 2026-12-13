@@ -14,6 +14,22 @@ A 403 for a foreign repository is an authorization denial, not token expiry. Do 
 4. If no recovery run is active or queued, register exactly one issue-scoped native wakeup for the current stage owner, `kind=at`, `mode=once`, `after=16m`. Include the issue, branch, `HEAD`, repository, and task/run ID in the wakeup instruction. Read the created wakeup back and confirm it is enabled and targets the intended owner.
 5. End the current run without changing the issue's stage or claiming completion. Do not create a periodic retry or a second wakeup.
 
+Example command shape (set the issue and current stage owner's agent ID from live native metadata; the instruction file must contain only nonsecret recovery coordinates):
+
+```sh
+"$MULTICA_CLI_PATH" issue wakeup create "$ISSUE_ID" \
+  --kind at --mode once --after 16m \
+  --agent-id "$STAGE_OWNER_ID" \
+  --instruction-file "$RECOVERY_INSTRUCTION_FILE" \
+  --output json
+```
+
+Read back the returned wakeup ID before ending the task:
+
+```sh
+"$MULTICA_CLI_PATH" issue wakeup get "$ISSUE_ID" "$WAKEUP_ID" --output json
+```
+
 ## On native continuation
 
 1. Read the live issue and active/sibling runs first. Confirm this is the intended recovery task and no other writer owns the branch.
