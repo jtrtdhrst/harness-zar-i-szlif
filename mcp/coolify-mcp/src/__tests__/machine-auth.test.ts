@@ -65,6 +65,35 @@ describe('non-interactive machine principal isolation', () => {
     expect(verifyMachinePrincipal('Bearer ' + coo, [])).toBeNull();
   });
 
+  it('parses an explicit per-principal UUID read scope', () => {
+    const secret = token();
+    const tokenSha256 = fingerprint(secret);
+    const principals = parseMachinePrincipals(
+      JSON.stringify([
+        {
+          id: 'ui-qa',
+          token_sha256: tokenSha256,
+          allowed_uuids: ['app-own-12345678', 'service-own-12345678'],
+        },
+      ]),
+    );
+
+    expect(principals).toEqual([
+      {
+        id: 'ui-qa',
+        fingerprint: Buffer.from(tokenSha256, 'hex'),
+        allowedUuids: ['app-own-12345678', 'service-own-12345678'],
+      },
+    ]);
+    expect(() =>
+      parseMachinePrincipals(
+        JSON.stringify([
+          { id: 'ui-qa', token_sha256: tokenSha256, allowed_uuids: ['not a uuid'] },
+        ]),
+      ),
+    ).toThrow('allowed_uuids');
+  });
+
   it('routes an authenticated machine to read-only tools while rejecting writes and strangers', async () => {
     const uiQa = token();
     const serviceUuid = 'f7smgdueq8frlex9lfhp9iji';
@@ -95,7 +124,11 @@ describe('non-interactive machine principal isolation', () => {
       stateFile: '',
       readonly: false,
       machinePrincipals: parseMachinePrincipals(
-        JSON.stringify([{ id: 'ui-qa', token_sha256: fingerprint(uiQa) }]),
+        JSON.stringify([{
+          id: 'ui-qa',
+          token_sha256: fingerprint(uiQa),
+          allowed_uuids: [serviceUuid, componentUuid],
+        }]),
       ),
     });
     const originalFetch = global.fetch;
@@ -185,7 +218,7 @@ describe('non-interactive machine principal isolation', () => {
               deployment_uuid: 'deployment-1',
               application_uuid: componentUuid,
               status: 'finished',
-              commit: 'b'.repeat(40),
+              commit: 'a'.repeat(40),
               force_rebuild: false,
               is_webhook: true,
               is_api: false,
@@ -238,8 +271,8 @@ describe('non-interactive machine principal isolation', () => {
       expect(JSON.stringify(observationData)).not.toContain('must-not-leak');
       expect(JSON.stringify(observationData)).not.toContain('must-not-leak-either');
       expect(upstreamUrls).toEqual([
-        '/api/v1/applications',
-        '/api/v1/deployments',
+        '/api/v1/applications?page=1&per_page=10',
+        '/api/v1/deployments?page=1&per_page=10',
         '/api/v1/services/' + serviceUuid,
         '/api/v1/applications/' + componentUuid,
         '/api/v1/deployments/applications/' + componentUuid + '?skip=0&take=5',
@@ -251,11 +284,9 @@ describe('non-interactive machine principal isolation', () => {
         arguments: { uuid: 'z'.repeat(24) },
       });
       expect(foreign.status).toBe(200);
-      const foreignData = JSON.parse(foreign.json.result?.content?.[0]?.text ?? 'null') as {
-        provenance_status: string; provenance_verified: boolean;
-      };
-      expect(foreignData.provenance_status).toBe('UNKNOWN');
-      expect(foreignData.provenance_verified).toBe(false);
+      expect(foreign.json.result?.content?.[0]?.text).toContain(
+        'outside this machine principal UUID scope',
+      );
       expect(upstreamUrls).toHaveLength(6);
 
       const write = await call(uiQa, 'tools/call', {

@@ -119,9 +119,10 @@ interface RuntimeObservation {
   catalog_image_digest?: string | null;
   runtime_image_reference?: string | null;
   runtime_image_digest?: string | null;
+  runtime_source_sha: string | null;
   latest_deployments?: ApplicationRuntimeObservation["latest_deployments"];
-  provenance_status: "UNKNOWN" | "MISMATCH" | "MATCHED_APPROVED_CATALOG";
-  /** Full match against Coolify-reported config, healthy status, image digest, and source SHA; not signed attestation. */
+  provenance_status: "NOT_VERIFIED" | "MISMATCH" | "MATCHED_APPROVED_CATALOG";
+  /** Full match against Coolify-reported config, healthy status, immutable image digest, and latest successful deployment SHA; not signed attestation. */
   provenance_verified: boolean;
   observation_gaps: string[];
   release_authorized: false;
@@ -197,7 +198,8 @@ export async function observeRuntime(
 ): Promise<RuntimeObservation> {
   const unknown = (reason: string): RuntimeObservation => ({
     requested_uuid: uuid,
-    provenance_status: "UNKNOWN" as const,
+    runtime_source_sha: null,
+    provenance_status: "NOT_VERIFIED" as const,
     provenance_verified: false,
     observation_gaps: [reason],
     release_authorized: false as const,
@@ -234,7 +236,21 @@ export async function observeRuntime(
   const configuration = evaluateConfig(target, evidence);
   const expectedDigest = target.image.match(PINNED)?.[2] ?? null;
   const runtimeDigest = runtime.current_image_digest;
-  const runtimeSourceSha = runtime.application.git_commit_sha;
+  const deploymentTimes = runtime.latest_deployments.map((deployment) => ({
+    deployment,
+    createdAt: Date.parse(deployment.created_at),
+  }));
+  const timestampsValid = deploymentTimes.every(({ createdAt }) => Number.isFinite(createdAt));
+  const newestCreatedAt = timestampsValid
+    ? Math.max(...deploymentTimes.map(({ createdAt }) => createdAt))
+    : Number.NaN;
+  const newestDeployments = deploymentTimes
+    .filter(({ createdAt }) => createdAt === newestCreatedAt)
+    .map(({ deployment }) => deployment);
+  const latestDeployment = newestDeployments.length === 1 ? newestDeployments[0] : undefined;
+  const runtimeSourceSha = latestDeployment?.status === "finished"
+    ? latestDeployment.commit
+    : null;
   const sourceShaAvailable = typeof runtimeSourceSha === "string" && SHA.test(runtimeSourceSha);
   const sourceShaMatches = sourceShaAvailable && runtimeSourceSha === target.source_sha;
   const applicationHealthy = runtime.application.status === "running:healthy";
@@ -260,7 +276,7 @@ export async function observeRuntime(
   const provenanceStatus = observedMismatch
     ? ("MISMATCH" as const)
     : requiredEvidenceMissing
-      ? ("UNKNOWN" as const)
+      ? ("NOT_VERIFIED" as const)
       : ("MATCHED_APPROVED_CATALOG" as const);
 
   return {
@@ -276,6 +292,7 @@ export async function observeRuntime(
     catalog_image_digest: expectedDigest,
     runtime_image_reference: runtime.current_image_reference,
     runtime_image_digest: runtimeDigest,
+    runtime_source_sha: sourceShaAvailable ? runtimeSourceSha : null,
     latest_deployments: runtime.latest_deployments,
     provenance_status: provenanceStatus,
     provenance_verified: provenanceStatus === "MATCHED_APPROVED_CATALOG",

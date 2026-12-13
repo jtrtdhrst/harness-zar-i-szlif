@@ -730,6 +730,8 @@ export interface CoolifyMcpServerOptions {
   readonly?: boolean;
   /** Additional allowlist for unattended machine identities; never widens readonly. */
   allowedTools?: readonly ToolName[];
+  /** Exact resource scope and bounded page size for one machine principal. */
+  machineScope?: { allowedUuids: readonly string[]; maxPageSize: number };
   /**
    * Destructive operations refuse instead of falling back to parameter-only
    * confirmation when the client cannot be asked via elicitation (#303).
@@ -867,6 +869,53 @@ export class CoolifyMcpServer extends McpServer {
     const client = this.clients.get(instance.name);
     if (!client) throw new Error(`No client for instance "${instance.name}"`);
     return client;
+  }
+
+  private paginationInputShape(): {
+    page: z.ZodOptional<z.ZodNumber>;
+    per_page: z.ZodOptional<z.ZodNumber>;
+  } {
+    const scope = this.serverOptions.machineScope;
+    return scope
+      ? {
+          page: z.number().int().min(1).max(10_000).optional(),
+          per_page: z.number().int().min(1).max(scope.maxPageSize).optional(),
+        }
+      : { page: z.number().optional(), per_page: z.number().optional() };
+  }
+
+  private machineListOptions(page?: number, perPage?: number): {
+    page?: number;
+    per_page?: number;
+  } {
+    const scope = this.serverOptions.machineScope;
+    if (!scope) return { page, per_page: perPage };
+    return {
+      page: page ?? 1,
+      per_page: Math.min(perPage ?? scope.maxPageSize, scope.maxPageSize),
+    };
+  }
+
+  private filterMachineRows<T>(
+    rows: T[],
+    resourceUuid: (row: T) => string | undefined,
+    perPage?: number,
+  ): T[] {
+    const scope = this.serverOptions.machineScope;
+    if (!scope) return rows;
+    const allowed = new Set(scope.allowedUuids);
+    const limit = Math.min(perPage ?? scope.maxPageSize, scope.maxPageSize);
+    return rows.filter((row) => {
+      const uuid = resourceUuid(row);
+      return typeof uuid === 'string' && allowed.has(uuid);
+    }).slice(0, limit);
+  }
+
+  private assertMachineUuid(uuid: string): void {
+    const scope = this.serverOptions.machineScope;
+    if (scope && !scope.allowedUuids.includes(uuid)) {
+      throw new Error('Requested resource is outside this machine principal UUID scope');
+    }
   }
 
   /**
@@ -1185,7 +1234,7 @@ export class CoolifyMcpServer extends McpServer {
     // Order matters: prompts describe workflows in terms of the tools that
     // actually registered above, and `definePrompt` reads that set.
     this.registerPrompts();
-    this.registerResources();
+    if (!this.serverOptions.machineScope) this.registerResources();
   }
 
   async connect(transport: Transport): Promise<void> {
@@ -1756,7 +1805,10 @@ export class CoolifyMcpServer extends McpServer {
           inputSchema: z.object({ uuid: z.string().min(8).max(64) }),
           annotations: readonly,
         },
-        async ({ uuid }) => respond(() => observeRuntime(this.client, uuid)),
+        async ({ uuid }) => respond(async () => {
+          this.assertMachineUuid(uuid);
+          return observeRuntime(this.client, uuid);
+        }),
       ),
     );
     registerIfAllowed("release_drift", () =>
@@ -1905,9 +1957,15 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_servers',
       'List servers (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        wrap(() => this.client.listServers({ page, per_page, summary: true })),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return wrap(async () => this.filterMachineRows(
+          await this.client.listServers({ ...options, summary: true }),
+          (server) => server.uuid,
+          options.per_page,
+        ));
+      },
     );
 
     this.defineTool(
@@ -2125,14 +2183,22 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_applications',
       'List apps (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        this.wrapWithActions(
-          () => this.client.listApplications({ page, per_page, summary: true }),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return this.wrapWithActions(
+          async () => this.filterMachineRows(
+            await this.client.listApplications({ ...options, summary: true }),
+            (application) => application.uuid,
+            options.per_page,
+          ),
           undefined,
           (result) =>
-            getPagination('list_applications', page, per_page, (result as unknown[]).length),
-        ),
+            getPagination(
+              'list_applications', options.page, options.per_page, (result as unknown[]).length,
+            ),
+        );
+      },
     );
 
     this.defineTool(
@@ -2875,9 +2941,15 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_services',
       'List services (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        wrap(() => this.client.listServices({ page, per_page, summary: true })),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return wrap(async () => this.filterMachineRows(
+          await this.client.listServices({ ...options, summary: true }),
+          (service) => service.uuid,
+          options.per_page,
+        ));
+      },
     );
 
     this.defineTool(
@@ -3422,14 +3494,22 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_deployments',
       'List deployments (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        this.wrapWithActions(
-          () => this.client.listDeployments({ page, per_page, summary: true }),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return this.wrapWithActions(
+          async () => this.filterMachineRows(
+            await this.client.listDeployments({ ...options, summary: true }),
+            (deployment) => deployment.application_uuid,
+            options.per_page,
+          ),
           undefined,
           (result) =>
-            getPagination('list_deployments', page, per_page, (result as unknown[]).length),
-        ),
+            getPagination(
+              'list_deployments', options.page, options.per_page, (result as unknown[]).length,
+            ),
+        );
+      },
     );
 
     this.defineTool(

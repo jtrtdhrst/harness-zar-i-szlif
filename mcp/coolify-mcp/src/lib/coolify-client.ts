@@ -224,6 +224,7 @@ export interface ServiceSummary {
 export interface DeploymentSummary {
   uuid: string;
   deployment_uuid: string;
+  application_uuid?: string;
   application_name?: string;
   status: string;
   created_at: string;
@@ -610,6 +611,7 @@ function toDeploymentSummary(dep: Deployment): DeploymentSummary {
   return {
     uuid: dep.uuid,
     deployment_uuid: dep.deployment_uuid,
+    application_uuid: dep.application_uuid,
     application_name: dep.application_name,
     status: dep.status,
     created_at: dep.created_at,

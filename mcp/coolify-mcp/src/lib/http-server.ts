@@ -31,6 +31,8 @@ const MACHINE_SAFE_TOOLS: readonly ToolName[] = [
   'list_services',
   'list_deployments',
 ];
+const MACHINE_METADATA_TOOLS: readonly ToolName[] = ['get_version', 'get_mcp_version'];
+const MACHINE_MAX_PAGE_SIZE = 10;
 
 export interface HttpServerConfig {
   /** The default instance: what tier-2 proof of access validates against. */
@@ -322,18 +324,27 @@ export function createHttpApp(config: HttpServerConfig): {
   if (config.cfAccess && config.machinePrincipals?.length) {
     throw new Error('Machine principals cannot be enabled with Cloudflare Access managed OAuth');
   }
-  const machineHandler: McpHttpHandler | undefined = config.machinePrincipals?.length
-    ? createMcpHandler(
+  const machineHandlers = new Map<string, McpHttpHandler>();
+  for (const principal of config.machinePrincipals ?? []) {
+    const hasReadScope = principal.allowedUuids.length > 0;
+    machineHandlers.set(
+      principal.id,
+      createMcpHandler(
         () =>
           new CoolifyMcpServer(config.instances ?? config.coolify, {
             readonly: true,
-            allowedTools: MACHINE_SAFE_TOOLS,
+            allowedTools: hasReadScope ? MACHINE_SAFE_TOOLS : MACHINE_METADATA_TOOLS,
+            machineScope: {
+              allowedUuids: principal.allowedUuids,
+              maxPageSize: MACHINE_MAX_PAGE_SIZE,
+            },
             requireElicitation: true,
             auditByDefault: true,
           }),
         { onerror: (error) => console.error('machine MCP handler:', error.message) },
-      )
-    : undefined;
+      ),
+    );
+  }
 
   const mcpHandler: McpHttpHandler = createMcpHandler(
     () =>
@@ -520,7 +531,8 @@ export function createHttpApp(config: HttpServerConfig): {
         request.headers.get('authorization'),
         config.machinePrincipals ?? [],
       );
-      if (machineId !== null && machineHandler) {
+      const machineHandler = machineId === null ? undefined : machineHandlers.get(machineId);
+      if (machineHandler) {
         return machineHandler.fetch(request, {
           authInfo: {
             token: 'machine-principal',
