@@ -493,6 +493,8 @@ class NativeTaskCheckoutAdmissionTest(unittest.TestCase):
         self.git(cache.parent, "--git-dir", str(cache), "worktree", "add", "-b",
                  "task/zari-497", str(linked), "main")
         self.git(linked, "remote", "set-url", "origin", REPO_URL)
+        self.git(linked, "config", "user.name", "fixture")
+        self.git(linked, "config", "user.email", "fixture@example.invalid")
         return workspaces, cache, linked
 
     @staticmethod
