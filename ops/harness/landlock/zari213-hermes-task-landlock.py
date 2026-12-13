@@ -6,10 +6,12 @@ receives no access to .repos or another task's workspace. Landlock restrictions
 are inherited by exec and all descendants, including CLI subprocesses.
 """
 import ctypes
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 
 TARGET = "/opt/hermes/.venv/bin/hermes"
@@ -27,6 +29,339 @@ OPENCODE_ROLES = frozenset({"ceo", "cho", "cmo", "coo", "cpo", "cto",
     "lifecycle-ops", "mascot-designer", "mcp-engineer", "ui-qa"})
 
 UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+HARNESS_PROJECT_ID = "d48d10af-68ec-4d93-9c1e-11a087df16a1"
+HARNESS_AGENT_ID = "c1c8b457-e602-4eda-8ac7-67b994348878"
+HARNESS_REPO_URL = "https://github.com/jtrtdhrst/harness-zar-i-szlif.git"
+HARNESS_REPO_NAME = "harness-zar-i-szlif"
+GIT = "/usr/bin/git"
+GIT_ENV = {
+    "HOME": "/nonexistent",
+    "PATH": "/usr/bin:/bin",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "LC_ALL": "C",
+    "LANG": "C",
+}
+
+
+class TaskCheckoutDenied(ValueError):
+    """Task context or checkout materialization is not safely verifiable."""
+
+
+@dataclass(frozen=True)
+class TaskCheckoutAuthorization:
+    issue_id: str
+    identifier: str
+    project_id: str
+    repo_url: str
+    ref: str
+
+
+def _native_cli_json(cli_path, args, *, cwd, runner=None):
+    if not cli_path or not Path(cli_path).is_absolute():
+        raise TaskCheckoutDenied("native_cli_path_invalid")
+    argv = [cli_path, *args, "--output", "json"]
+    try:
+        if runner is None:
+            result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+                                    timeout=20, check=False)
+            if result.returncode:
+                raise TaskCheckoutDenied("native_task_read_failed")
+            raw = result.stdout
+        else:
+            raw = runner(argv, cwd=cwd)
+        if len(raw) > 1_000_000:
+            raise TaskCheckoutDenied("native_task_response_too_large")
+        import json
+        return json.loads(raw)
+    except TaskCheckoutDenied:
+        raise
+    except Exception:
+        raise TaskCheckoutDenied("native_task_response_invalid") from None
+
+
+def verify_harness_task_checkout(*, task_root, workdir, task_id, agent_id,
+                                 workspace_id, cli_path, runner=None):
+    """Bind checkout to this active task, assignee, project, and repo resource."""
+    root = Path(task_root).resolve(strict=True)
+    cwd = Path(workdir).resolve(strict=True)
+    if (not UUID.fullmatch(task_id or "") or not UUID.fullmatch(agent_id or "")
+            or not UUID.fullmatch(workspace_id or "") or cwd.parent != root
+            or agent_id != HARNESS_AGENT_ID):
+        raise TaskCheckoutDenied("task_scope_or_role_mismatch")
+    match = re.fullmatch(r"zari-(\d+)-([a-f0-9]{12})", root.name.lower())
+    if (not match or match.group(2) != task_id.replace("-", "").lower()[-12:]):
+        raise TaskCheckoutDenied("task_issue_binding_missing")
+    identifier = f"ZARI-{match.group(1)}"
+    issue = _native_cli_json(cli_path, ["issue", "get", identifier], cwd=cwd,
+                             runner=runner)
+    if (issue.get("identifier") != identifier or issue.get("assignee_id") != agent_id
+            or issue.get("assignee_type") != "agent"
+            or issue.get("project_id") != HARNESS_PROJECT_ID
+            or issue.get("workspace_id") != workspace_id
+            or issue.get("status") not in {"todo", "in_progress"}):
+        raise TaskCheckoutDenied("issue_scope_mismatch")
+    runs = _native_cli_json(cli_path, ["issue", "runs", issue["id"], "--active"],
+                            cwd=cwd, runner=runner)
+    current = [run for run in runs if run.get("id") == task_id
+               and run.get("issue_id") == issue["id"]
+               and run.get("agent_id") == agent_id
+               and run.get("status") == "running"]
+    if len(current) != 1 or len(runs) != 1:
+        raise TaskCheckoutDenied("active_task_run_mismatch")
+    resources = _native_cli_json(
+        cli_path, ["project", "resource", "list", HARNESS_PROJECT_ID], cwd=cwd,
+        runner=runner)
+    repos = [resource for resource in resources
+             if resource.get("resource_type") == "github_repo"
+             and resource.get("workspace_id") == workspace_id]
+    if len(repos) != 1:
+        raise TaskCheckoutDenied("project_repo_resource_ambiguous")
+    resource = repos[0]
+    ref = (resource.get("resource_ref") or {}).get("ref")
+    url = (resource.get("resource_ref") or {}).get("url")
+    if (resource.get("project_id") != HARNESS_PROJECT_ID
+            or url != HARNESS_REPO_URL or ref != "main"):
+        raise TaskCheckoutDenied("project_repo_resource_mismatch")
+    return TaskCheckoutAuthorization(issue["id"], identifier,
+                                     HARNESS_PROJECT_ID, url, ref)
+
+
+def _git_output(args, *, cwd):
+    try:
+        result = subprocess.run(
+            [GIT, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+             *args], cwd=cwd, env=GIT_ENV, capture_output=True, text=True,
+            timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise TaskCheckoutDenied("git_materialization_unavailable") from None
+    if result.returncode:
+        raise TaskCheckoutDenied("git_materialization_failed")
+    return result.stdout.strip()
+
+
+def _copy_checkout_entry(source_fd, name, destination_fd):
+    """Copy one worktree entry without following symlinks or copying metadata."""
+    if name == ".git":
+        raise TaskCheckoutDenied("nested_git_metadata_unsupported")
+    try:
+        info = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
+            os.symlink(os.readlink(name, dir_fd=source_fd), name,
+                       dir_fd=destination_fd)
+            return
+        if stat.S_ISDIR(info.st_mode):
+            os.mkdir(name, 0o700, dir_fd=destination_fd)
+            source_child = os.open(
+                name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=source_fd)
+            destination_child = os.open(
+                name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=destination_fd)
+            try:
+                opened = os.fstat(source_child)
+                if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                    raise TaskCheckoutDenied("native_checkout_changed_during_copy")
+                for child in os.listdir(source_child):
+                    _copy_checkout_entry(source_child, child, destination_child)
+                os.fchmod(destination_child, stat.S_IMODE(info.st_mode) & 0o777)
+            finally:
+                os.close(source_child)
+                os.close(destination_child)
+            return
+        if not stat.S_ISREG(info.st_mode):
+            raise TaskCheckoutDenied("native_checkout_special_file")
+        if info.st_nlink != 1:
+            raise TaskCheckoutDenied("native_checkout_hardlinked_file")
+        source_file = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=source_fd)
+        destination_file = -1
+        try:
+            opened = os.fstat(source_file)
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                    or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)):
+                raise TaskCheckoutDenied("native_checkout_changed_during_copy")
+            destination_file = os.open(
+                name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600, dir_fd=destination_fd)
+            while True:
+                block = os.read(source_file, 1024 * 1024)
+                if not block:
+                    break
+                view = memoryview(block)
+                while view:
+                    written = os.write(destination_file, view)
+                    if written <= 0:
+                        raise OSError("short worktree copy")
+                    view = view[written:]
+            os.fchmod(destination_file, stat.S_IMODE(info.st_mode) & 0o777)
+        finally:
+            os.close(source_file)
+            if destination_file >= 0:
+                os.close(destination_file)
+    except TaskCheckoutDenied:
+        raise
+    except (OSError, ValueError):
+        raise TaskCheckoutDenied("native_checkout_copy_failed") from None
+
+
+def _copy_native_worktree(linked, staging):
+    """Copy current task files into a private clone; never invoke checkout filters."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        source_fd = os.open(linked, flags)
+        destination_fd = os.open(staging, flags)
+    except OSError:
+        raise TaskCheckoutDenied("native_checkout_copy_failed") from None
+    try:
+        for name in os.listdir(source_fd):
+            if name != ".git":
+                _copy_checkout_entry(source_fd, name, destination_fd)
+    finally:
+        os.close(source_fd)
+        os.close(destination_fd)
+
+
+def _validate_standalone_checkout(repo, *, expected_url):
+    metadata = repo / ".git"
+    if metadata.is_symlink() or not metadata.is_dir():
+        raise TaskCheckoutDenied("standalone_git_metadata_invalid")
+    try:
+        metadata.resolve(strict=True).relative_to(repo.resolve(strict=True))
+    except ValueError:
+        raise TaskCheckoutDenied("standalone_git_metadata_escaped") from None
+    if ((metadata / "commondir").exists()
+            or (metadata / "objects" / "info" / "alternates").exists()):
+        raise TaskCheckoutDenied("standalone_git_metadata_shared")
+    if (Path(_git_output(["rev-parse", "--show-toplevel"], cwd=repo)).resolve(strict=True)
+            != repo.resolve(strict=True)
+            or _git_output(["remote", "get-url", "origin"], cwd=repo) != expected_url):
+        raise TaskCheckoutDenied("standalone_checkout_identity_mismatch")
+
+
+def _validate_private_task_root(path):
+    if path.is_symlink():
+        raise TaskCheckoutDenied("standalone_workspace_symlinked")
+    if not path.exists():
+        path.mkdir(mode=0o700)
+    st = path.stat()
+    if not path.is_dir() or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
+        raise TaskCheckoutDenied("standalone_workspace_not_private")
+
+
+def _validated_native_git_common(linked, authorization):
+    common = Path(_git_output(
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=linked
+    )).resolve(strict=True)
+    raw_shared_root = os.environ.get("MULTICA_TASK_WORKSPACES_ROOT", "")
+    if not raw_shared_root:
+        raise TaskCheckoutDenied("native_git_cache_scope_missing")
+    shared_root = Path(raw_shared_root).resolve(strict=True) / ".repos"
+    try:
+        common.relative_to(shared_root)
+    except ValueError:
+        raise TaskCheckoutDenied("native_git_cache_scope_invalid") from None
+    if not common.is_dir():
+        raise TaskCheckoutDenied("native_git_cache_scope_invalid")
+    cache_origin = _git_output(
+        ["--git-dir", str(common), "remote", "get-url", "origin"], cwd=linked
+    )
+    if cache_origin.rstrip("/") not in {
+        authorization.repo_url, authorization.repo_url[:-4]
+    }:
+        raise TaskCheckoutDenied("native_git_cache_repo_mismatch")
+def _standalone_clone(linked, workdir, authorization, task_id):
+    """Materialize a native linked checkout under private task-local Git metadata."""
+    gitfile = linked / ".git"
+    if not gitfile.is_file() or gitfile.is_symlink():
+        raise TaskCheckoutDenied("native_checkout_metadata_unexpected")
+    _validated_native_git_common(linked, authorization)
+    origin = _git_output(["remote", "get-url", "origin"], cwd=linked)
+    if origin.rstrip("/") not in {
+        authorization.repo_url, authorization.repo_url[:-4]
+    }:
+        raise TaskCheckoutDenied("native_checkout_origin_mismatch")
+    branch = _git_output(["branch", "--show-current"], cwd=linked)
+    head = _git_output(["rev-parse", "HEAD"], cwd=linked)
+    if not branch or not re.fullmatch(r"[A-Za-z0-9._/-]{1,160}", branch):
+        raise TaskCheckoutDenied("native_checkout_branch_invalid")
+    if _git_output(["check-ref-format", "--branch", branch], cwd=linked) != branch:
+        raise TaskCheckoutDenied("native_checkout_branch_invalid")
+    private_root = workdir / ".task-local"
+    _validate_private_task_root(private_root)
+    standalone = private_root / HARNESS_REPO_NAME
+    staging = private_root / ("." + HARNESS_REPO_NAME + "." + task_id + "."
+                              + os.urandom(8).hex() + ".standalone")
+    if standalone.exists() or standalone.is_symlink() or staging.exists() or staging.is_symlink():
+        raise TaskCheckoutDenied("standalone_staging_exists")
+    try:
+        result = subprocess.run(
+            [GIT, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+             "clone", "--no-local", "--no-hardlinks", "--no-checkout", "--branch", branch,
+             str(linked), str(staging)], cwd=workdir, capture_output=True,
+            env=GIT_ENV, text=True, timeout=180, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise TaskCheckoutDenied("standalone_clone_unavailable") from None
+    if result.returncode:
+        raise TaskCheckoutDenied("standalone_clone_failed")
+    try:
+        if (_git_output(["rev-parse", "HEAD"], cwd=staging) != head):
+            raise TaskCheckoutDenied("standalone_clone_validation_failed")
+        _copy_native_worktree(linked, staging)
+        _git_output(["reset", "--mixed", "HEAD"], cwd=staging)
+        _git_output(["remote", "set-url", "origin", authorization.repo_url], cwd=staging)
+        _validate_standalone_checkout(staging, expected_url=authorization.repo_url)
+        staging.rename(standalone)
+    except Exception:
+        if staging.exists():
+            # Retain a validated partial for forensic recovery; never erase it here.
+            pass
+        raise
+    return standalone
+
+
+def prepare_harness_task_checkout(*, task_root, workdir, task_id, agent_id,
+                                  workspace_id, cli_path):
+    """Use native task auth, then replace external linked metadata with a private clone."""
+    authorization = verify_harness_task_checkout(
+        task_root=task_root, workdir=workdir, task_id=task_id, agent_id=agent_id,
+        workspace_id=workspace_id, cli_path=cli_path)
+    cwd = Path(workdir).resolve(strict=True)
+    standalone = cwd / ".task-local" / HARNESS_REPO_NAME
+    linked = cwd / HARNESS_REPO_NAME
+    if (cwd / ".git").exists() or (cwd / ".git").is_symlink():
+        repo = cwd
+    elif standalone.exists() or standalone.is_symlink():
+        repo = standalone
+    else:
+        repo = linked
+    if repo.is_symlink():
+        raise TaskCheckoutDenied("native_checkout_path_invalid")
+    if not repo.exists():
+        try:
+            result = subprocess.run(
+                [cli_path, "repo", "checkout", authorization.repo_url,
+                 "--ref", authorization.ref], cwd=cwd, capture_output=True,
+                text=True, timeout=180, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise TaskCheckoutDenied("native_checkout_unavailable") from None
+        if result.returncode:
+            raise TaskCheckoutDenied("native_checkout_failed")
+    if repo.is_symlink() or not repo.is_dir():
+        raise TaskCheckoutDenied("native_checkout_path_invalid")
+    if (repo / ".git").is_file():
+        repo = _standalone_clone(repo, cwd, authorization, task_id)
+    else:
+        if repo.parent.name == ".task-local":
+            _validate_private_task_root(repo.parent)
+        _validate_standalone_checkout(repo, expected_url=authorization.repo_url)
+    try:
+        repo.resolve(strict=True).relative_to(cwd)
+    except ValueError:
+        raise TaskCheckoutDenied("checkout_escaped_task_workdir") from None
+    return repo
 
 EXECUTE = 1
 WRITE_FILE = 1 << 1
@@ -470,6 +805,20 @@ def main():
         os.execv(TARGET, [TARGET, *argv])
     task, tmpdir = task_scope()
     localize_sqlite_locks(task)
+    role = re.sub(r"[^a-z0-9]+", "-", os.environ.get("MULTICA_AGENT_NAME", "").lower()).strip("-")
+    if role == "harness-engineer":
+        workdir = task / "workdir"
+        if not workdir.is_dir() or workdir.is_symlink():
+            raise ValueError("task workdir missing or symlinked")
+        repo = prepare_harness_task_checkout(
+            task_root=task, workdir=workdir,
+            task_id=os.environ.get("MULTICA_TASK_ID", ""),
+            agent_id=os.environ.get("MULTICA_AGENT_ID", ""),
+            workspace_id=os.environ.get("MULTICA_WORKSPACE_ID", ""),
+            cli_path=os.environ.get("MULTICA_CLI_PATH", ""),
+        )
+        os.chdir(repo)
+        os.environ["PWD"] = str(repo)
     # Never direct ephemeral Python/runtime cache into a shared home.
     cache = tmpdir / "hermes-cache"
     cache.mkdir(mode=0o700, exist_ok=True)

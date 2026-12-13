@@ -17,6 +17,7 @@ on:
       - 'ops/harness/credentials/zari213-codex-role-broker.py'
       - 'ops/harness/credentials/test_zari213_codex_role_broker.py'
       - 'ops/harness/landlock/zari213-hermes-task-landlock.py'
+      - 'ops/harness/landlock/test_zari497_task_checkout.py'
       - 'ops/harness/landlock/test_zari213_vision_cache.py'
       - 'ops/harness/release/multica_native_release_gate.py'
       - 'ops/harness/release/test_zari213_release_gate.py'
@@ -50,6 +51,7 @@ on:
       - 'ops/harness/credentials/zari213-codex-role-broker.py'
       - 'ops/harness/credentials/test_zari213_codex_role_broker.py'
       - 'ops/harness/landlock/zari213-hermes-task-landlock.py'
+      - 'ops/harness/landlock/test_zari497_task_checkout.py'
       - 'ops/harness/landlock/test_zari213_vision_cache.py'
       - 'ops/harness/release/multica_native_release_gate.py'
       - 'ops/harness/release/test_zari213_release_gate.py'
@@ -106,6 +108,8 @@ jobs:
         run: python3 ops/harness/credentials/test_zari213_daemon_cache_reader.py -q
       - name: Verify task-role OAuth isolation and cache ACL regressions
         run: python3 -m unittest discover -s ops/harness/landlock -p 'test_zari213_*.py' -v
+      - name: Verify task-bound checkout authorization and private resume
+        run: python3 -m unittest ops.harness.landlock.test_zari497_task_checkout -v
       - name: Verify native release gate owner, HOLD and SHA review restrictions
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
       - name: Scoped repository grants and credential broker negatives
