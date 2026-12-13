@@ -36,6 +36,25 @@ def grant_for(role, **overrides):
     return grant
 
 
+_ORIGINAL_FSTAT = os.fstat
+
+
+def root_owned_fstat(fd):
+    info = _ORIGINAL_FSTAT(fd)
+    return type("Stat", (), {
+        "st_mode": info.st_mode, "st_uid": 0, "st_gid": 0,
+        "st_nlink": info.st_nlink,
+    })()
+
+
+def untrusted_owned_fstat(fd):
+    info = _ORIGINAL_FSTAT(fd)
+    return type("Stat", (), {
+        "st_mode": info.st_mode, "st_uid": 65534, "st_gid": 65534,
+        "st_nlink": info.st_nlink,
+    })()
+
+
 class NativeAgentFixture:
     def __init__(self):
         ids = [*m.AGENT_BINDINGS, *m.REVIEWER_AGENT_BINDINGS]
@@ -233,6 +252,7 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             path.write_text(json.dumps(grant))
             path.chmod(0o600)
             with patch.object(m, "DEST", roles), \
+                    patch.object(m.os, "fstat", side_effect=root_owned_fstat), \
                     patch.object(m, "revoke_new_writer_token", return_value=True) as revoke:
                 self.assertEqual(m.retire_independent_reviewer_grants(), 1)
             revoke.assert_called_once_with(grant["token"])
@@ -248,10 +268,27 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             path.write_text(json.dumps(grant))
             path.chmod(0o600)
             with patch.object(m, "DEST", roles), \
+                    patch.object(m.os, "fstat", side_effect=root_owned_fstat), \
                     patch.object(m, "revoke_new_writer_token") as revoke:
                 self.assertEqual(m.retire_independent_reviewer_grants(), 1)
             revoke.assert_not_called()
             self.assertFalse(path.exists())
+
+    def test_retirement_refuses_nonroot_owned_grant(self):
+        with tempfile.TemporaryDirectory() as temp:
+            roles = Path(temp) / "roles"
+            roles.mkdir(mode=0o700)
+            role = "github-ops-reviewer-harness"
+            path = roles / f"{role}.json"
+            path.write_text(json.dumps(grant_for(role)))
+            path.chmod(0o600)
+            with patch.object(m, "DEST", roles), \
+                    patch.object(m.os, "fstat", side_effect=untrusted_owned_fstat), \
+                    patch.object(m, "revoke_new_writer_token") as revoke:
+                with self.assertRaisesRegex(RuntimeError, "Untrusted independent reviewer grant"):
+                    m.retire_independent_reviewer_grants()
+            revoke.assert_not_called()
+            self.assertTrue(path.exists())
 
     def test_retirement_refuses_wrong_app_without_deleting_or_revoking(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -263,6 +300,7 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             path.write_text(json.dumps(grant))
             path.chmod(0o600)
             with patch.object(m, "DEST", roles), \
+                    patch.object(m.os, "fstat", side_effect=root_owned_fstat), \
                     patch.object(m, "revoke_new_writer_token") as revoke:
                 with self.assertRaisesRegex(RuntimeError, "scope mismatch"):
                     m.retire_independent_reviewer_grants()
@@ -280,15 +318,6 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             path = roles / f"{role}.json"
             path.write_text(json.dumps(grant))
             path.chmod(0o600)
-            original_fstat = os.fstat
-
-            def root_owned_fstat(fd):
-                info = original_fstat(fd)
-                return type("Stat", (), {
-                    "st_mode": info.st_mode, "st_uid": 0, "st_gid": 0,
-                    "st_nlink": info.st_nlink,
-                })()
-
             with patch.object(m, "DEST", roles), \
                     patch.object(m.os, "geteuid", return_value=0), \
                     patch.object(m.os, "fstat", side_effect=root_owned_fstat), \
