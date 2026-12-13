@@ -569,17 +569,15 @@ def project_scoped_agent_grants(grants):
         required_forwarded = set(targets)
         if agent_id in REVIEWER_AGENT_BINDINGS and _reviewer_rotation_enabled():
             _verify_reviewer_identity_mode()
-            required_forwarded.update({REVIEWER_IDENTITY_MODE, "GIT_CONFIG_GLOBAL",
-                                       "GH_CONFIG_DIR", "GIT_TERMINAL_PROMPT"})
-        forbidden_reviewer_forwarding = {
-            "GITHUB_TOKEN", "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
-            "GH_TOKEN_WRITER", "COO_GITHUB_TOKEN",
-        }
+            required_forwarded.update({
+                "MULTICA_TOKEN", "MULTICA_TASK_ID", REVIEWER_IDENTITY_MODE,
+                "GIT_CONFIG_GLOBAL", "GH_CONFIG_DIR", "GIT_TERMINAL_PROMPT",
+            })
         if (not isinstance(forwarded, list) or len(forwarded) != len(set(forwarded)) or
                 not all(isinstance(v, str) for v in forwarded) or
                 not required_forwarded.issubset(forwarded) or
                 (agent_id in REVIEWER_AGENT_BINDINGS and
-                 set(forwarded) & forbidden_reviewer_forwarding)):
+                 set(forwarded) != required_forwarded)):
             raise RuntimeError("Agent role token not forwarded exclusively to own task")
         patch = {key: "****" for key in original}
         for variable, role in targets.items():

@@ -385,7 +385,7 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
 
     def test_reviewer_forward_allowlist_rejects_broad_or_cross_role_tokens(self):
         for forbidden in ("GITHUB_TOKEN", "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
-                          "GH_TOKEN_WRITER", "COO_GITHUB_TOKEN"):
+                          "GH_TOKEN_WRITER", "GH_TOKEN_RELEASE", "COO_GITHUB_TOKEN"):
             native = NativeAgentFixture()
             forwarded = json.loads(native.state[CHO]["TERMINAL_DOCKER_FORWARD_ENV"])
             forwarded.append(forbidden)
