@@ -1,11 +1,15 @@
-FROM node:24.20.0-trixie-slim
+FROM node:24.20.0-trixie-slim@sha256:50c3b2f6988dfc307b86e5301d69611af31f4789bdf232863b07d3b02fe55ae0
 # mcp-ssh-manager ssh_key_manage shells out to ssh-keyscan; without it the
 # tool throws ENOENT and kills the stdio child. openssh-client provides it.
 # curl is required by Coolify's native HTTP health check even though the
 # image also declares a Node-based Docker HEALTHCHECK.
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client curl \
+RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
+RUN printf 'deb https://snapshot.debian.org/archive/debian/20261201T000000Z trixie main\n' > /etc/apt/sources.list.d/snapshot.list \
+ && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot \
+ && apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client curl \
  && rm -rf /var/lib/apt/lists/*
-RUN npm install --no-audit --no-fund --prefix /opt mcp-ssh-manager@3.8.6 \
+COPY package.json package-lock.json /opt/
+RUN npm ci --omit=dev --no-audit --no-fund --prefix /opt \
  && node -e "const v=require('/opt/node_modules/mcp-ssh-manager/package.json').version; if(v!=='3.8.6'){console.error('version mismatch '+v);process.exit(1)}; console.log('mcp-ssh-manager '+v)" \
  && rm -rf /root/.npm
 COPY server.mjs /bridge/server.mjs
