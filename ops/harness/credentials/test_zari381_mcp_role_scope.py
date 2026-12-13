@@ -56,41 +56,33 @@ class ScopedMcpWriter(unittest.TestCase):
     def test_source_profile_forwarding_matches_rotator_and_denies_foreign_repo(self):
         # Source-only contract: do not inspect native agent.env, install a token,
         # or imply that production forwarding is already enabled.
+        # ZARI-471 rework: mcp-engineer/ui-qa full profiles were replaced by
+        # model-preserving compression overlays (a whole-file install would
+        # revert the live Muse model to Luna). The forwarding contract now
+        # lives in the live profiles, which the overlay route preserves
+        # byte-for-byte; the source tree must carry no forwarding/model keys
+        # and no full-file profile for these roles.
         profiles = Path(__file__).resolve().parents[1] / "runtime" / "hermes-profiles"
-        mcp_text = (profiles / "mcp-engineer.config.yaml").read_text()
-        ui_text = (profiles / "ui-qa.config.yaml").read_text()
-
-        def forward_allowlist(text):
-            lines = text.splitlines()
-            try:
-                start = lines.index("  docker_forward_env:") + 1
-            except ValueError:
-                self.fail("missing source docker_forward_env list")
-            values = []
-            for line in lines[start:]:
-                if line.startswith("    - "):
-                    values.append(line[6:])
-                else:
-                    break
-            self.assertTrue(values, "empty source docker_forward_env list")
-            return values
-
-        task_identity = [
-            "MULTICA_AGENT_ID", "MULTICA_TASK_ID", "MULTICA_TOKEN",
-            "MULTICA_WORKSPACE_ID",
-        ]
-        self.assertEqual(forward_allowlist(mcp_text), task_identity + ["GH_TOKEN"])
-        self.assertEqual(forward_allowlist(ui_text), task_identity)
-        self.assertNotIn("GH_TOKEN", ui_text)
+        self.assertFalse((profiles / "mcp-engineer.config.yaml").exists())
+        self.assertFalse((profiles / "ui-qa.config.yaml").exists())
+        mcp_text = (profiles / "mcp-engineer-compression-overlay.yaml").read_text()
+        ui_text = (profiles / "ui-qa-compression-overlay.yaml").read_text()
+        for text in (mcp_text, ui_text):
+            self.assertNotIn("docker_forward_env", text)
+            self.assertNotIn("docker_env", text)
+            self.assertNotIn("GH_TOKEN", text)
+            self.assertNotIn("GIT_AUTHOR_", text)
+            self.assertNotIn("GIT_COMMITTER_", text)
+            self.assertNotIn("openai-codex", text)
+            self.assertNotIn("gpt-6-luna", text.split("container_memory")[0]
+                             if "container_memory" in text else text)
         self.assertEqual(
             self.mod["AGENT_BINDINGS"][MCP_AGENT],
             {"GH_TOKEN": "implementer-mcp-product"},
         )
-        self.assertIn(
-            '    GIT_CONFIG_VALUE_0: "!gh auth git-credential"', mcp_text
-        )
         for marker in ("ghs_", "ghp_", "gho_", "ghu_", "ghr_", "github_pat_"):
             self.assertNotIn(marker, mcp_text.lower())
+            self.assertNotIn(marker, ui_text.lower())
         self.assertNotIn("GH_TOKEN:", mcp_text)
         self.assertNotIn("GITHUB_TOKEN:", mcp_text)
 

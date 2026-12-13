@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 import coo_premerge_check as check
-from test_coo_premerge_grant import CHECKS, HEAD, KEY, NOW, UUIDS, fixture
+from test_coo_premerge_grant import CHECKS, HEAD, NOW, TRUSTED_SIGNERS, UUIDS, fixture
 from coo_premerge_grant import Denied
 
 
@@ -21,7 +21,7 @@ class CheckDecisionTests(unittest.TestCase):
             "signer_role": "COO",
             "signer_identity": "coo-agent-identity",
             "now": NOW,
-            "trust_key": KEY,
+            "trusted_signers": TRUSTED_SIGNERS,
             "revoked_ids": (),
             "required_checks": CHECKS,
             "security_hold": False,
@@ -57,7 +57,7 @@ class CheckDecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(Denied, "untrusted_pr_code"):
             check.evaluate(**self.evidence(pr_code_executed=True))
         with self.assertRaisesRegex(Denied, "trust_key_unavailable"):
-            check.evaluate(**self.evidence(trust_key=None))
+            check.evaluate(**self.evidence(trusted_signers=None))
 
     def test_stale_head_and_active_hold_denied(self):
         with self.assertRaisesRegex(Denied, "head_sha_mismatch"):
@@ -69,7 +69,10 @@ class CheckDecisionTests(unittest.TestCase):
         manifest_path = Path(__file__).with_name("coo_premerge_activation_manifest.json")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["status"], "NOT_ARMED")
-        self.assertIsNone(manifest["required_check"]["integration_id"])
+        # Pinned to the verified dedicated publisher App (checks:write);
+        # the context is not yet required in the ruleset.
+        self.assertEqual(manifest["required_check"]["integration_id"], 5398752)
+        self.assertEqual(manifest["trusted_publisher"]["integration_id"], 5398752)
         self.assertEqual(manifest["bypass_actors"], [])
         self.assertEqual(manifest["pull_request_policy"]["required_approving_review_count"], 1)
         self.assertEqual(len(manifest["preserve_required_checks"]), 2)

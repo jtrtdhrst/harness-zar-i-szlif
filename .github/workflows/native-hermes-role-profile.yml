@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - "ops/harness/runtime/hermes-profiles/**"
+      - "scripts/test_hermes_profile_compaction.py"
       - ".github/workflows/native-hermes-role-profile.yml"
   push:
     branches: [main]
     paths:
       - "ops/harness/runtime/hermes-profiles/**"
+      - "scripts/test_hermes_profile_compaction.py"
       - ".github/workflows/native-hermes-role-profile.yml"
 
 permissions:
@@ -21,3 +23,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify scoped Docker forwarding, no secret literals or host mounts
         run: python3 -m unittest discover -s ops/harness/runtime/hermes-profiles -p 'test_*.py' -v
+      - name: Verify native compression across supported profiles
+        run: python3 scripts/test_hermes_profile_compaction.py
