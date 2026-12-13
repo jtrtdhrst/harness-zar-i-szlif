@@ -1,0 +1,16 @@
+context:
+  engine: compressor
+compression:
+  enabled: true
+  threshold: 0.48
+  threshold_tokens: 180000
+  target_ratio: 0.2
+  tail_mode: lean
+  protect_first_n: 3
+  protect_last_n: 12
+  min_tail_user_messages: 1
+  max_attempts: 3
+  idle_compact_after_seconds: 1800
+  proactive_prune_tokens: 160000
+  proactive_prune_min_result_chars: 8000
+  proactive_prune_min_reclaim_tokens: 4096

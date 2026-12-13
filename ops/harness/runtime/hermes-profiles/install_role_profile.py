@@ -33,6 +33,18 @@ ROLE_MAP = {
     "engineer": ("engineer.config.yaml", "engineer/profiles/engineer/config.yaml", "Engineer"),
     "mcp-engineer": ("mcp-engineer.config.yaml", "mcp-engineer/profiles/mcp-engineer/config.yaml", "MCP Engineer"),
     "ui-qa": ("ui-qa.config.yaml", "ui-qa/profiles/ui-qa/config.yaml", "UI QA"),
+    "cho": ("cho-compression-overlay.yaml", "cho/profiles/cho/config.yaml", "CHO"),
+    "coo": ("coo-compression-overlay.yaml", "coo/profiles/coo/config.yaml", "COO"),
+}
+OVERLAY_ROLES = frozenset({"cho", "coo"})
+OVERLAY_KEYS = {
+    "context": frozenset({"engine"}),
+    "compression": frozenset({
+        "enabled", "threshold", "threshold_tokens", "target_ratio", "tail_mode",
+        "protect_first_n", "protect_last_n", "min_tail_user_messages", "max_attempts",
+        "idle_compact_after_seconds", "proactive_prune_tokens",
+        "proactive_prune_min_result_chars", "proactive_prune_min_reclaim_tokens",
+    }),
 }
 ACTIVE_TASKS = {"queued", "dispatched", "running", "waiting_local_directory"}
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
@@ -114,6 +126,145 @@ def load_reviewed_source(repo: Path, role: str, source_sha: str, source_blob: st
     return source
 
 
+def _parse_compression_overlay(overlay: bytes) -> dict[str, dict[str, str]]:
+    if not overlay or len(overlay) > 128 * 1024:
+        raise InstallDenied("profile_overlay_size_invalid")
+    try:
+        text = overlay.decode("utf-8")
+    except UnicodeDecodeError:
+        raise InstallDenied("profile_overlay_encoding_invalid") from None
+    sections: dict[str, dict[str, str]] = {}
+    current = None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if "\t" in line:
+            raise InstallDenied("profile_overlay_indentation_invalid")
+        if not line.startswith(" "):
+            match = re.fullmatch(r"([A-Za-z0-9_-]+):", line)
+            if not match:
+                raise InstallDenied("profile_overlay_syntax_invalid")
+            current = match.group(1)
+            if current not in OVERLAY_KEYS:
+                raise InstallDenied("profile_overlay_key_not_allowlisted")
+            if current in sections:
+                raise InstallDenied("profile_overlay_duplicate_section")
+            sections[current] = {}
+            continue
+        if current is None or not line.startswith("  ") or line.startswith("   "):
+            raise InstallDenied("profile_overlay_indentation_invalid")
+        match = re.fullmatch(r"  ([A-Za-z0-9_-]+):\s*([A-Za-z0-9_.-]+)(?:\s+#.*)?", line)
+        if not match:
+            raise InstallDenied("profile_overlay_scalar_invalid")
+        key, value = match.groups()
+        if key not in OVERLAY_KEYS[current]:
+            raise InstallDenied("profile_overlay_key_not_allowlisted")
+        if key in sections[current]:
+            raise InstallDenied("profile_overlay_duplicate_key")
+        sections[current][key] = value
+    if set(sections) != set(OVERLAY_KEYS) or sections["context"].get("engine") != "compressor":
+        raise InstallDenied("profile_overlay_contract_invalid")
+    return sections
+
+
+def _top_level_sections(lines: list[str]) -> list[tuple[str, int]]:
+    sections = []
+    for index, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        if not body or body.lstrip().startswith("#") or body[0].isspace():
+            continue
+        match = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", body)
+        if match:
+            sections.append((match.group(1), index))
+    return sections
+
+
+def _merge_overlay_section(lines: list[str], section: str, values: dict[str, str], newline: str) -> None:
+    positions = [index for name, index in _top_level_sections(lines) if name == section]
+    if len(positions) > 1:
+        raise InstallDenied("profile_overlay_target_duplicate_section")
+    if not positions:
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] += newline
+        if lines and lines[-1].strip():
+            lines.append(newline)
+        lines.append(f"{section}:{newline}")
+        lines.extend(f"  {key}: {value}{newline}" for key, value in values.items())
+        return
+
+    start = positions[0]
+    following = [index for _, index in _top_level_sections(lines) if index > start]
+    end = min(following) if following else len(lines)
+    matches: dict[str, list[int]] = {key: [] for key in values}
+    for index in range(start + 1, end):
+        body = lines[index].rstrip("\r\n")
+        if not body.strip() or body.lstrip().startswith("#"):
+            continue
+        if "\t" in body:
+            raise InstallDenied("profile_overlay_target_indentation_invalid")
+        indent = len(body) - len(body.lstrip(" "))
+        key_match = re.match(r"^\s+([A-Za-z0-9_-]+)\s*:", body)
+        if key_match and key_match.group(1) in values and indent != 2:
+            raise InstallDenied("profile_overlay_target_ambiguous")
+        if indent == 2:
+            direct = re.match(r"^  ([A-Za-z0-9_-]+)\s*:", body)
+            if direct and direct.group(1) in values:
+                matches[direct.group(1)].append(index)
+    if any(len(indices) > 1 for indices in matches.values()):
+        raise InstallDenied("profile_overlay_target_duplicate_key")
+
+    missing = []
+    for key, value in values.items():
+        indices = matches[key]
+        if not indices:
+            missing.append(f"  {key}: {value}{newline}")
+            continue
+        index = indices[0]
+        body = lines[index].rstrip("\r\n")
+        key_match = re.fullmatch(r"(  " + re.escape(key) + r"\s*:\s*)(.*)", body)
+        if not key_match:
+            raise InstallDenied("profile_overlay_target_scalar_invalid")
+        prefix, old_value = key_match.groups()
+        value_part, separator, comment = old_value.partition(" #")
+        if not value_part.strip() or value_part.strip().startswith(("&", "*", "[", "{", "|", ">")):
+            raise InstallDenied("profile_overlay_target_scalar_invalid")
+        ending = "\r\n" if lines[index].endswith("\r\n") else "\n" if lines[index].endswith("\n") else ""
+        suffix = separator + comment if separator else ""
+        lines[index] = f"{prefix}{value}{suffix}{ending}"
+    if missing:
+        if end == len(lines) and not lines[end - 1].endswith(("\n", "\r")):
+            lines[end - 1] += newline
+        lines[end:end] = missing
+
+
+def merge_compression_overlay(original: bytes, overlay: bytes) -> bytes:
+    """Merge only reviewed compressor keys; preserve every other profile byte."""
+    sections = _parse_compression_overlay(overlay)
+    if not original or len(original) > 128 * 1024:
+        raise InstallDenied("profile_file_owner_or_mode_invalid")
+    try:
+        text = original.decode("utf-8")
+    except UnicodeDecodeError:
+        raise InstallDenied("installed_profile_encoding_invalid") from None
+    lines = text.splitlines(keepends=True)
+    endings = {"\r\n" if line.endswith("\r\n") else "\n" for line in lines if line.endswith("\n")}
+    if len(endings) > 1 or any("\t" in line for line in lines):
+        raise InstallDenied("installed_profile_indentation_invalid")
+    newline = next(iter(endings), "\n")
+    for section in ("context", "compression"):
+        for name, index in _top_level_sections(lines):
+            if name == section:
+                body = lines[index].rstrip("\r\n")
+                rest = body.split(":", 1)[1].strip()
+                if rest and not rest.startswith("#"):
+                    raise InstallDenied("profile_overlay_target_section_invalid")
+        _merge_overlay_section(lines, section, sections[section], newline)
+    merged = "".join(lines).encode("utf-8")
+    if len(merged) > 128 * 1024:
+        raise InstallDenied("profile_overlay_result_too_large")
+    return merged
+
+
 def ensure_drained(role: str, profile: str) -> None:
     if role not in ROLE_MAP:
         raise InstallDenied("role_not_allowlisted")
@@ -192,6 +343,38 @@ def _read_open_file(fd: int) -> bytes:
         if not block:
             return b"".join(chunks)
         chunks.append(block)
+
+
+def read_installed_profile(destination: Path, expected_old_sha: str) -> bytes:
+    """Read and validate the exact baseline without exposing its contents."""
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_old_sha):
+        raise InstallDenied("baseline_sha256_invalid")
+    _check_no_symlink(destination)
+    parent_info = destination.parent.stat()
+    if parent_info.st_uid != PROFILE_UID or parent_info.st_mode & 0o022:
+        raise InstallDenied("profile_directory_owner_or_mode_invalid")
+    parent_fd = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                        | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        try:
+            fd = os.open(destination.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                         dir_fd=parent_fd)
+        except OSError:
+            raise InstallDenied("installed_profile_unavailable") from None
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != PROFILE_UID or info.st_mode & 0o077
+                    or info.st_size <= 0 or info.st_size > 128 * 1024):
+                raise InstallDenied("profile_file_owner_or_mode_invalid")
+            content = _read_open_file(fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent_fd)
+    if sha256(content) != expected_old_sha:
+        raise InstallDenied("installed_profile_drift")
+    return content
 
 
 def _replace_open_file(fd: int, content: bytes) -> None:
@@ -378,9 +561,20 @@ def main(argv: list[str] | None = None) -> int:
         _, relative_target, _ = ROLE_MAP[args.role]
         destination = PROFILE_HOME / relative_target
         ensure_drained(args.role, args.multica_profile)
+        baseline = read_installed_profile(destination, args.expected_before_sha256)
         content = source
         if args.rollback_backup is not None:
             content = read_rollback_backup(args.rollback_backup)
+        elif args.role in OVERLAY_ROLES:
+            content = merge_compression_overlay(baseline, source)
+        if content == baseline:
+            result = {"role": args.role, "source_sha": args.source_sha,
+                      "source_blob_sha": args.source_blob_sha, "destination": str(destination),
+                      "current_sha256": sha256(baseline), "no_change": True}
+            if not args.apply:
+                result["preflight"] = "no_change"
+            print(json.dumps(result, sort_keys=True))
+            return 0
         if args.apply:
             # Native task inventory is checked again at the mutation boundary.
             ensure_drained(args.role, args.multica_profile)
@@ -392,7 +586,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(json.dumps({"preflight": "pass", "role": args.role, "source_sha": args.source_sha,
                               "source_blob_sha": args.source_blob_sha, "destination": str(destination),
-                              "expected_before_sha256": args.expected_before_sha256}, sort_keys=True))
+                              "expected_before_sha256": args.expected_before_sha256,
+                              "changed": True}, sort_keys=True))
         return 0
     except (InstallDenied, OSError) as exc:
         reason = str(exc) if isinstance(exc, InstallDenied) else "profile_install_failed"

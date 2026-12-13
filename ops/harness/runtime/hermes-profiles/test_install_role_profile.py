@@ -1,9 +1,12 @@
 """Focused safety tests for the one-shot Hermes profile installer."""
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import call, patch
 
 MODULE = Path(__file__).with_name("install_role_profile.py")
@@ -31,10 +34,144 @@ class ProfileInstallTests(unittest.TestCase):
         return {"id": run_id, "agent_id": agent_id, "workspace_id": workspace_id,
                 "status": status, "created_at": created_at}
 
-    def test_allowlist_contains_only_four_documented_roles(self):
-        self.assertEqual(set(installer.ROLE_MAP), {"harness-engineer", "engineer", "mcp-engineer", "ui-qa"})
+    def test_allowlist_contains_four_full_profiles_and_two_authorized_overlays(self):
+        self.assertEqual(set(installer.ROLE_MAP), {
+            "harness-engineer", "engineer", "mcp-engineer", "ui-qa", "cho", "coo",
+        })
         self.assertEqual(installer.ROLE_MAP["harness-engineer"][1],
                          "harness-engineer/profiles/harness-engineer/config.yaml")
+        for role in ("cho", "coo"):
+            with self.subTest(role=role):
+                self.assertEqual(installer.ROLE_MAP[role], (
+                    f"{role}-compression-overlay.yaml", f"{role}/profiles/{role}/config.yaml",
+                    role.upper(),
+                ))
+
+    def test_compression_overlay_preserves_unowned_profile_values(self):
+        self.assertTrue(hasattr(installer, "merge_compression_overlay"),
+                        "missing safe source-owned overlay merge")
+        original = (
+            "model:\n  provider: openai-codex\n  default: gpt-6-luna\n"
+            "auth:\n  credential_ref: PRIVATE_MARKER\n"
+            "mcp_servers:\n  local:\n    command: role-tool\n"
+            "plugins:\n  enabled:\n    - llmslim\n"
+            "context:\n  engine: llmslim\n  preserve_rules: true\n"
+            "terminal:\n  docker_volumes: []\n"
+        ).encode()
+        overlay = (
+            "context:\n  engine: compressor\n"
+            "compression:\n  enabled: true\n  threshold_tokens: 180000\n"
+            "  protect_last_n: 12\n"
+        ).encode()
+
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+
+        self.assertIn("  provider: openai-codex\n", merged)
+        self.assertIn("  credential_ref: PRIVATE_MARKER\n", merged)
+        self.assertIn("    command: role-tool\n", merged)
+        self.assertIn("    - llmslim\n", merged)
+        self.assertIn("  preserve_rules: true\n", merged)
+        self.assertIn("  docker_volumes: []\n", merged)
+        self.assertIn("  engine: compressor\n", merged)
+        self.assertIn("  threshold_tokens: 180000\n", merged)
+        self.assertEqual(merged.count("context:\n"), 1)
+        self.assertEqual(merged.count("compression:\n"), 1)
+
+    def test_compression_overlay_rejects_provider_credential_and_duplicate_keys(self):
+        self.assertTrue(hasattr(installer, "merge_compression_overlay"),
+                        "missing safe source-owned overlay merge")
+        original = b"model:\n  provider: openai-codex\ncontext:\n  engine: llmslim\n"
+        unsafe_overlays = (
+            b"model:\n  provider: other\ncontext:\n  engine: compressor\n",
+            b"credentials:\n  codex: borrowed\ncontext:\n  engine: compressor\n",
+            b"context:\n  engine: compressor\n  engine: compressor\n",
+            b"context:\n  engine: compressor\ncompression:\n  provider_fallback: true\n",
+            b"context:\n  engine: compressor\ncompression:\n  provider_retry: true\n",
+            b"context:\n  engine: compressor\ncompression:\n  retry_after_seconds: 10\n",
+        )
+        for overlay in unsafe_overlays:
+            with self.subTest(overlay=overlay):
+                with self.assertRaises(installer.InstallDenied):
+                    installer.merge_compression_overlay(original, overlay)
+
+    def test_compression_overlay_updates_existing_values_without_duplicate_keys(self):
+        self.assertTrue(hasattr(installer, "merge_compression_overlay"),
+                        "missing safe source-owned overlay merge")
+        original = (
+            "context:\n  engine: llmslim\n"
+            "compression:\n  threshold_tokens: 220000\n  custom_flag: keep\n"
+        ).encode()
+        overlay = (
+            "context:\n  engine: compressor\n"
+            "compression:\n  enabled: true\n  threshold_tokens: 180000\n"
+        ).encode()
+
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+
+        self.assertEqual(merged.count("  engine:"), 1)
+        self.assertEqual(merged.count("  threshold_tokens:"), 1)
+        self.assertIn("  threshold_tokens: 180000\n", merged)
+        self.assertIn("  custom_flag: keep\n", merged)
+
+    def test_compression_overlay_appends_missing_key_after_unterminated_final_line(self):
+        original = b"model:\n  default: keep\ncontext:\n  preserve_rules: true"
+        overlay = (
+            b"context:\n  engine: compressor\n"
+            b"compression:\n  enabled: true\n  threshold_tokens: 180000\n"
+        )
+
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+
+        self.assertIn("  preserve_rules: true\n  engine: compressor\n", merged)
+        self.assertIn("compression:\n  enabled: true\n", merged)
+
+    def test_compression_overlay_refuses_ambiguous_existing_sections(self):
+        self.assertTrue(hasattr(installer, "merge_compression_overlay"),
+                        "missing safe source-owned overlay merge")
+        overlay = b"context:\n  engine: compressor\ncompression:\n  threshold_tokens: 180000\n"
+        ambiguous_profiles = (
+            b"context:\n  engine: llmslim\ncontext:\n  engine: llmslim\n",
+            b"compression:\n  threshold_tokens: 220000\n  threshold_tokens: 210000\n",
+        )
+        for original in ambiguous_profiles:
+            with self.subTest(original=original):
+                with self.assertRaises(installer.InstallDenied):
+                    installer.merge_compression_overlay(original, overlay)
+
+    def test_apply_is_noop_when_reviewed_profile_matches_installed_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile_home = Path(directory)
+            target = profile_home / "harness-engineer/profiles/harness-engineer/config.yaml"
+            target.parent.mkdir(parents=True)
+            target.parent.chmod(0o700)
+            baseline = b"model:\n  provider: openai-codex\n"
+            target.write_bytes(baseline)
+            target.chmod(0o600)
+            stdout = io.StringIO()
+            arguments = [
+                "--role", "harness-engineer",
+                "--multica-profile", "zar-prod",
+                "--source-sha", "a" * 40,
+                "--source-blob-sha", "b" * 40,
+                "--expected-before-sha256", installer.sha256(baseline),
+                "--apply",
+            ]
+            with patch.object(installer, "PROFILE_HOME", profile_home), \
+                 patch.object(installer, "load_reviewed_source", return_value=baseline), \
+                 patch.object(installer, "ensure_drained") as drained, \
+                 patch.object(installer, "is_host_root", return_value=True), \
+                 patch.object(installer, "install") as install, \
+                 redirect_stdout(stdout):
+                result = installer.main(arguments)
+            file_after = target.read_bytes()
+
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(result, 0)
+        self.assertTrue(payload["no_change"])
+        self.assertNotIn("installed", payload)
+        install.assert_not_called()
+        drained.assert_called_once_with("harness-engineer", "zar-prod")
+        self.assertEqual(file_after, baseline)
 
     def test_active_native_role_task_blocks_preflight(self):
         for status in ("queued", "dispatched", "running", "waiting_local_directory"):

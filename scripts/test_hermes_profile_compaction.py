@@ -51,6 +51,14 @@ ROLE_PROFILES = {
     },
 }
 
+ROLE_OVERLAYS = {
+    role: {
+        "file": f"{role}-compression-overlay.yaml",
+        "protect_last_n": "12",
+    }
+    for role in ("cho", "coo")
+}
+
 
 def scalar(document, section, key):
     in_section = False
@@ -166,6 +174,36 @@ class HermesProfileCompressionGate(unittest.TestCase):
         expected = {spec["file"] for spec in ROLE_PROFILES.values()}
         actual = {path.name for path in PROFILE_ROOT.glob("*.config.yaml")}
         self.assertEqual(expected, actual)
+
+    def test_cho_and_coo_use_narrow_native_overlays(self):
+        expected = {spec["file"] for spec in ROLE_OVERLAYS.values()}
+        actual = {path.name for path in PROFILE_ROOT.glob("*-compression-overlay.yaml")}
+        self.assertEqual(expected, actual)
+        for role, spec in ROLE_OVERLAYS.items():
+            with self.subTest(role=role):
+                document = (PROFILE_ROOT / spec["file"]).read_text(encoding="utf-8")
+                top_level = [line[:-1] for line in document.splitlines()
+                             if line and not line[0].isspace() and not line.startswith("#")]
+                self.assertEqual(top_level.count("context"), 1)
+                self.assertEqual(top_level.count("compression"), 1)
+                self.assertEqual(set(top_level), {"context", "compression"})
+                self.assertEqual(scalar(document, "context", "engine"), "compressor")
+                expected = {
+                    "enabled": "true", "threshold": "0.48", "threshold_tokens": "180000",
+                    "target_ratio": "0.2", "tail_mode": "lean", "protect_first_n": "3",
+                    "protect_last_n": spec["protect_last_n"], "min_tail_user_messages": "1",
+                    "max_attempts": "3", "idle_compact_after_seconds": "1800",
+                    "proactive_prune_tokens": "160000", "proactive_prune_min_result_chars": "8000",
+                    "proactive_prune_min_reclaim_tokens": "4096",
+                }
+                for key, value in expected.items():
+                    self.assertEqual(scalar(document, "compression", key), value)
+                for forbidden in ("model:", "mcp_servers:", "memory:", "plugins:", "terminal:",
+                                  "auth:", "secrets:", "credentials:", "fallback_providers:",
+                                  "fallback_chain:", "fallback_model:", "credential_pool:",
+                                  "credential_ref:", "api_key:", "provider_retry:", "retry_after:",
+                                  "GH_TOKEN", "openai-codex"):
+                    self.assertNotIn(forbidden, document)
 
     def test_every_supported_role_uses_native_pre_overflow_compression(self):
         for role, spec in ROLE_PROFILES.items():
