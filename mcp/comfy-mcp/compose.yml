@@ -1,11 +1,16 @@
 services:
   comfyui:
     build: { context: ., dockerfile: Dockerfile.comfyui }
-    image: local/comfyui-cpu:0.42.1
+    image: "local/comfyui-cpu:0.48.2"
     container_name: comfyui
     restart: unless-stopped
     networks: [coolify]
-    volumes: [comfy-models:/app/models, comfy-input:/app/input, comfy-output:/app/output, comfy-user:/app/user, comfy-custom:/app/custom_nodes]
+    volumes:
+      - comfy-models:/app/models
+      - comfy-input:/app/input
+      - comfy-output:/app/output
+      - comfy-user:/app/user
+      - comfy-custom:/app/custom_nodes
     environment:
       # Codex auth: persistent volume copy (identical tokens, verified by SHA).
       # Nodes resolve CODEX_HOME first, ~/.codex fallback. Pinning avoids depending
@@ -13,7 +18,7 @@ services:
       - CODEX_HOME=/app/user/.codex
   comfy-mcp:
     build: { context: ., dockerfile: Dockerfile }
-    image: local/comfyui-mcp:0.52.206-chatfiles7
+    image: "local/comfyui-mcp:0.52.206-chatfiles7"
     container_name: comfy-mcp
     restart: unless-stopped
     networks: [coolify]

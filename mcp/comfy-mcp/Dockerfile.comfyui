@@ -4,7 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libg
 RUN mkdir -p /etc/apt/keyrings && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg && echo 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main' > /etc/apt/sources.list.d/nodesource.list && apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
 RUN npm i -g @openai/codex
 RUN pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-RUN git clone --depth 1 --branch v0.42.1 https://github.com/Comfy-Org/ComfyUI.git /app || git clone --depth 1 https://github.com/Comfy-Org/ComfyUI.git /app
+# Pin the verified stable release commit. Never fall back to the moving default branch.
+RUN git init /app && git -C /app remote add origin https://github.com/Comfy-Org/ComfyUI.git && git -C /app fetch --depth 1 origin d17e3b67206f516a278a7b4b22bd312cdb0ec2ca && git -C /app checkout --detach FETCH_HEAD
 ENV CODEX_HOME=/app/user/.codex
 WORKDIR /app
 RUN pip install --no-cache-dir -r requirements.txt
