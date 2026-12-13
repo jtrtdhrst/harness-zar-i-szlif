@@ -64,13 +64,52 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
                     return types.SimpleNamespace(
                         returncode=0, stdout=json.dumps(payload), stderr="")
 
-                with patch.object(refresh.subprocess, "run", side_effect=fake_run):
-                    grant = refresh.mint(role)
+                if role in refresh.INDEPENDENT_REVIEWER_ROLES:
+                    requests = []
+                    response = {
+                        "token": payload["token"],
+                        "expires_at": payload["expires_at"],
+                        "repositories": [{"full_name": repo} for repo in repos],
+                        "permissions": permissions,
+                    }
+
+                    def fake_request(method, path, jwt, body=None):
+                        requests.append((method, path, jwt, body))
+                        if method == "GET" and path == "/app":
+                            return 200, {"id": app_id}
+                        if method == "GET" and path == f"/app/installations/{installation_id}":
+                            return 200, {
+                                "id": installation_id,
+                                "app_id": app_id,
+                                "account": {"login": refresh.REVIEWER_APP_OWNER},
+                                "permissions": {**permissions, "contents": "write"},
+                            }
+                        if method == "POST":
+                            return 201, response
+                        raise AssertionError((method, path))
+
+                    with patch.object(refresh, "_verify_reviewer_workspace_git_identity",
+                                      return_value=True), \
+                            patch.object(refresh, "_github_app_jwt", return_value="fixture.jwt"), \
+                            patch.object(refresh, "_github_app_request", side_effect=fake_request):
+                        grant = refresh.mint(role)
+                    self.assertEqual([call[:2] for call in requests], [
+                        ("GET", "/app"),
+                        ("GET", f"/app/installations/{installation_id}"),
+                        ("POST", f"/app/installations/{installation_id}/access_tokens"),
+                    ])
+                    self.assertEqual(requests[-1][2], "fixture.jwt")
+                    self.assertEqual(requests[-1][3], {
+                        "repositories": list(names), "permissions": permissions,
+                    })
+                else:
+                    with patch.object(refresh.subprocess, "run", side_effect=fake_run):
+                        grant = refresh.mint(role)
+                    self.assertIn('"repositories"=>'+refresh.php_list(names), calls[0])
+                    self.assertIn('"permissions"=>'+refresh.php_map(permissions), calls[0])
 
                 self.assertEqual(grant["repositories"], list(repos))
                 self.assertEqual(grant["permissions"], permissions)
-                self.assertIn('"repositories"=>'+refresh.php_list(names), calls[0])
-                self.assertIn('"permissions"=>'+refresh.php_map(permissions), calls[0])
 
 
 class SafeRefreshPathTests(unittest.TestCase):

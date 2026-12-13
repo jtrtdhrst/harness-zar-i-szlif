@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
-"""Mint role-scoped Multica GitHub App installation tokens via Coolify.
+"""Mint role-scoped GitHub App tokens and project them through native agents.
 
-The App private key never leaves the Coolify container. Tokens are written
-root-only under roles/ and are served to agents by the credential broker,
-never by a file the agent account can read.
+The writer App key stays in Coolify. The independent reviewer App uses a
+separate root-only key file, never forwarded to an agent. Tokens are written
+root-only under roles/ and served by the credential broker.
 """
+import base64
 import datetime
 import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 APP_ID = 5398752
 INSTALLATION_ID = 173456397
 REVIEWER_APP_ID = 5774969
 REVIEWER_INSTALLATION_ID = 182354529
+REVIEWER_APP_OWNER = "jtrtdhrst"
+# Provision separately through the approved secret path; never copy the backend key.
+REVIEWER_APP_PRIVATE_KEY = Path(
+    "/etc/multica-git-credential/reviewer-app-5774969.pem")
+OPENSSL = "/usr/bin/openssl"
 REPOS = ("jtrtdhrst/harness-zar-i-szlif", "jtrtdhrst/zar-i-szlif")
 REPO_NAMES = ("harness-zar-i-szlif", "zar-i-szlif")
 DEST = Path("/etc/multica-git-credential/roles")
@@ -110,6 +118,8 @@ def selected_roles():
         raise RuntimeError("Invalid COO check publisher mint gate")
     reviewer_enabled = _reviewer_rotation_enabled()
     _verify_reviewer_identity_mode()
+    if reviewer_enabled:
+        _verify_reviewer_workspace_git_identity()
     return [role for role in ROLE_PERMISSIONS
             if (role != WRITER_ROLE or enabled == "true")
             and (role != CHECK_PUBLISHER_ROLE or publisher_enabled == "true")
@@ -129,6 +139,17 @@ def _verify_reviewer_identity_mode():
             REVIEWER_INSTALLATION_ID == INSTALLATION_ID or
             os.environ.get(REVIEWER_IDENTITY_MODE) != "runtime"):
         raise RuntimeError("Independent reviewer issuer or isolated runtime identity not verified")
+    return True
+
+
+def _verify_reviewer_workspace_git_identity():
+    """Do not project a narrow GH_TOKEN while the workspace bot helper wins."""
+    workspace = _native_agent_cli("workspace", "get", AGENT_WORKSPACE_ID)
+    settings = workspace.get("settings") if isinstance(workspace, dict) else None
+    if (not isinstance(workspace, dict) or workspace.get("id") != AGENT_WORKSPACE_ID or
+            not isinstance(settings, dict) or
+            settings.get("agent_git_identity_mode") != "host"):
+        raise RuntimeError("Reviewer workspace Git identity is not isolated")
     return True
 
 
@@ -187,7 +208,7 @@ def revoke_new_writer_token(token):
                  "User-Agent": "zari-github-ops-fail-closed"},
         method="DELETE",
     )
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with _github_api_opener().open(request, timeout=10) as response:
         if response.status != 204:
             raise RuntimeError("Writer provider revocation unconfirmed")
     return True
@@ -199,61 +220,219 @@ def _issuer_for_role(role):
     return APP_ID, INSTALLATION_ID
 
 
+def _open_reviewer_app_private_key():
+    """Open only the separately provisioned root-owned reviewer App key."""
+    if os.geteuid() != 0:
+        raise RuntimeError("Independent reviewer App private key requires root")
+    path = REVIEWER_APP_PRIVATE_KEY
+    try:
+        parent = os.lstat(path.parent)
+        if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or
+                parent.st_gid != 0 or parent.st_mode & 0o022):
+            raise RuntimeError("Independent reviewer App private key directory is unsafe")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        raise RuntimeError("Independent reviewer App private key unavailable or unsafe") from None
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
+                info.st_gid != 0 or info.st_nlink != 1 or
+                stat.S_IMODE(info.st_mode) not in (0o400, 0o600)):
+            raise RuntimeError("Independent reviewer App private key is unsafe")
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _b64url(value):
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _github_app_jwt(now=None):
+    """Sign a short-lived App JWT without exposing key bytes in argv or logs."""
+    now = int(datetime.datetime.now(datetime.timezone.utc).timestamp()) if now is None else int(now)
+    header = _b64url(json.dumps(
+        {"alg": "RS256", "typ": "JWT"}, separators=(",", ":"), sort_keys=True
+    ).encode())
+    payload = _b64url(json.dumps(
+        {"exp": now + 480, "iat": now - 30, "iss": str(REVIEWER_APP_ID)},
+        separators=(",", ":"), sort_keys=True
+    ).encode())
+    signing_input = f"{header}.{payload}".encode("ascii")
+    fd = _open_reviewer_app_private_key()
+    try:
+        try:
+            result = subprocess.run(
+                [OPENSSL, "dgst", "-sha256", "-sign", f"/proc/self/fd/{fd}"],
+                input=signing_input, capture_output=True, timeout=10, check=False,
+                pass_fds=(fd,),
+            )
+        except Exception:
+            raise RuntimeError("Independent reviewer App JWT signing failed") from None
+    finally:
+        os.close(fd)
+    if result.returncode != 0 or not result.stdout:
+        raise RuntimeError("Independent reviewer App JWT signing failed")
+    return f"{header}.{payload}.{_b64url(result.stdout)}"
+
+
+class _RejectGitHubRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, new_url):
+        return None
+
+
+def _github_api_opener():
+    """Use direct TLS to GitHub and reject all credential-bearing redirects."""
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _RejectGitHubRedirect())
+
+
+def _github_app_request(method, path, jwt, body=None):
+    """Call the fixed GitHub API host without following credential redirects."""
+    from urllib import error as urlerror
+    from urllib import request as urlrequest
+
+    if not path.startswith("/app") or method not in ("GET", "POST"):
+        raise RuntimeError("Invalid independent reviewer provider request")
+    data = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+    request = urlrequest.Request(
+        "https://api.github.com" + path, data=data,
+        headers={"Authorization": "Bearer " + jwt,
+                 "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28",
+                 "User-Agent": "multica-independent-reviewer-issuer",
+                 **({"Content-Type": "application/json"} if data is not None else {})},
+        method=method,
+    )
+    opener = _github_api_opener()
+    try:
+        try:
+            with opener.open(request, timeout=15) as response:
+                status, raw = response.status, response.read(1_048_577)
+        except urlerror.HTTPError as error:
+            status, raw = error.code, error.read(1_048_577)
+    except Exception:
+        raise RuntimeError("Independent reviewer provider request failed") from None
+    if len(raw) > 1_048_576:
+        raise RuntimeError("Independent reviewer provider response too large")
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RuntimeError("Independent reviewer provider response invalid") from None
+    if not isinstance(payload, dict):
+        raise RuntimeError("Independent reviewer provider response invalid")
+    return status, payload
+
+
+def _mint_reviewer_grant(role):
+    """Mint the exact single-repository reviewer grant with the separate App."""
+    app_id, installation_id = _issuer_for_role(role)
+    jwt = _github_app_jwt()
+    status, app = _github_app_request("GET", "/app", jwt)
+    if status != 200 or app.get("id") != app_id:
+        raise RuntimeError("Independent reviewer App identity verification failed")
+    path = f"/app/installations/{installation_id}"
+    status, installation = _github_app_request("GET", path, jwt)
+    if (status != 200 or installation.get("id") != installation_id or
+            installation.get("app_id") != app_id or
+            not isinstance(installation.get("account"), dict) or
+            installation["account"].get("login") != REVIEWER_APP_OWNER):
+        raise RuntimeError("Independent reviewer installation identity verification failed")
+    installed_permissions = installation.get("permissions")
+    requested_permissions = ROLE_PERMISSIONS[role]
+    if not isinstance(installed_permissions, dict) or any(
+            (installed_permissions.get(name) != "write" if level == "write"
+             else installed_permissions.get(name) not in ("read", "write"))
+            for name, level in requested_permissions.items()):
+        raise RuntimeError("Independent reviewer installation permissions are insufficient")
+    repo_names = ROLE_REPO_NAMES[role]
+    body = {"repositories": list(repo_names), "permissions": requested_permissions}
+    try:
+        status, grant = _github_app_request(
+            "POST", path + "/access_tokens", jwt, body=body)
+    except Exception as error:
+        raise WriterGrantPostIssueError(
+            "Independent reviewer token issuance status unknown") from error
+    if status != 201:
+        raise WriterGrantPostIssueError(
+            "Independent reviewer token issuance not confirmed")
+    repositories = grant.get("repositories")
+    if isinstance(repositories, list):
+        repositories = [repo.get("full_name") if isinstance(repo, dict) else None
+                        for repo in repositories]
+    else:
+        repositories = None
+    return {
+        "status": status,
+        "app_id": app_id,
+        "installation_id": installation_id,
+        "token": grant.get("token"),
+        "expires_at": grant.get("expires_at"),
+        "permissions": grant.get("permissions"),
+        "repositories": repositories,
+    }
+
+
 def mint(role):
     if role in INDEPENDENT_REVIEWER_ROLES:
         if not _reviewer_rotation_enabled():
             raise RuntimeError("Independent reviewer mint gate is disabled")
         _verify_reviewer_identity_mode()
+        _verify_reviewer_workspace_git_identity()
     app_id, installation_id = _issuer_for_role(role)
     critical = role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE, *INDEPENDENT_REVIEWER_ROLES)
     permissions = ROLE_PERMISSIONS[role]
-    names = ROLE_REPO_NAMES.get(role, REPO_NAMES)
     expected_repos = ROLE_REPOS.get(role, REPOS)
-    php = (PHP_TEMPLATE.replace("{app_id}", str(app_id))
-           .replace("{installation_id}", str(installation_id))
-           .replace("{repos}", php_list(names))
-           .replace("{perms}", php_map(permissions)))
-    try:
-        result = subprocess.run(
-            ["docker", "exec", "coolify", "php", "artisan", "tinker", "--execute=" + php],
-            capture_output=True, text=True, timeout=70, check=False,
-        )
-    except Exception as error:
-        if critical:
-            raise WriterGrantPostIssueError(
-                "Scoped grant command outcome unknown; provider issuance cannot be excluded") from error
-        raise
-    if result.returncode != 0:
-        if critical:
-            try:
-                failed_response = json.loads(result.stdout.strip())
-            except (json.JSONDecodeError, ValueError):
-                failed_response = None
-            issued = (failed_response.get("token") if isinstance(failed_response, dict)
-                      else None)
-            if issued:
-                try:
-                    revoke_new_writer_token(issued)
-                except Exception as error:
-                    raise WriterGrantPostIssueError(
-                        "Scoped grant command failed; returned token revocation unconfirmed") from error
+    if role in INDEPENDENT_REVIEWER_ROLES:
+        grant = _mint_reviewer_grant(role)
+    else:
+        names = ROLE_REPO_NAMES.get(role, REPO_NAMES)
+        php = (PHP_TEMPLATE.replace("{app_id}", str(app_id))
+               .replace("{installation_id}", str(installation_id))
+               .replace("{repos}", php_list(names))
+               .replace("{perms}", php_map(permissions)))
+        try:
+            result = subprocess.run(
+                ["docker", "exec", "coolify", "php", "artisan", "tinker", "--execute=" + php],
+                capture_output=True, text=True, timeout=70, check=False,
+            )
+        except Exception as error:
+            if critical:
                 raise WriterGrantPostIssueError(
-                    "Scoped grant command failed; returned token revoked")
-            raise WriterGrantPostIssueError(
-                "Scoped grant command failed; provider issuance cannot be excluded")
-        raise RuntimeError(f"{role}: Coolify internal installation grant failed")
-    try:
-        grant = json.loads(result.stdout.strip())
-    except (json.JSONDecodeError, ValueError) as error:
-        if critical:
-            raise WriterGrantPostIssueError(
-                "Scoped grant response unreadable; issuance status unknown") from error
-        raise RuntimeError(f"{role}: grant returned no valid JSON") from error
-    if not isinstance(grant, dict):
-        if critical:
-            raise WriterGrantPostIssueError(
-                "Scoped grant response not a mapping; issuance status unknown")
-        raise RuntimeError(f"{role}: grant returned no valid mapping")
+                    "Scoped grant command outcome unknown; provider issuance cannot be excluded") from error
+            raise
+        if result.returncode != 0:
+            if critical:
+                try:
+                    failed_response = json.loads(result.stdout.strip())
+                except (json.JSONDecodeError, ValueError):
+                    failed_response = None
+                issued = (failed_response.get("token") if isinstance(failed_response, dict)
+                          else None)
+                if issued:
+                    try:
+                        revoke_new_writer_token(issued)
+                    except Exception as error:
+                        raise WriterGrantPostIssueError(
+                            "Scoped grant command failed; returned token revocation unconfirmed") from error
+                    raise WriterGrantPostIssueError(
+                        "Scoped grant command failed; returned token revoked")
+                raise WriterGrantPostIssueError(
+                    "Scoped grant command failed; provider issuance cannot be excluded")
+            raise RuntimeError(f"{role}: Coolify internal installation grant failed")
+        try:
+            grant = json.loads(result.stdout.strip())
+        except (json.JSONDecodeError, ValueError) as error:
+            if critical:
+                raise WriterGrantPostIssueError(
+                    "Scoped grant response unreadable; issuance status unknown") from error
+            raise RuntimeError(f"{role}: grant returned no valid JSON") from error
+        if not isinstance(grant, dict):
+            if critical:
+                raise WriterGrantPostIssueError(
+                    "Scoped grant response not a mapping; issuance status unknown")
+            raise RuntimeError(f"{role}: grant returned no valid mapping")
 
     issued_token = grant.get("token")
     issuance_possible = grant.get("status") == 201 or isinstance(issued_token, str) and bool(issued_token)
@@ -559,6 +738,8 @@ def project_scoped_agent_grants(grants):
     """Native secret-stdin rotation under existing root lock; rollback on failure."""
     if os.geteuid() != 0:
         raise RuntimeError("Agent projection requires root service")
+    if _reviewer_rotation_enabled():
+        _verify_reviewer_workspace_git_identity()
     prepared = {}
     for agent_id, targets in _selected_agent_bindings().items():
         original = _checked_agent_environment(agent_id)
