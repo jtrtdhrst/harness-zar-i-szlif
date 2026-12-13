@@ -54,4 +54,10 @@ compression:
   tail_mode: lean
   protect_first_n: 3
   protect_last_n: 8
+  min_tail_user_messages: 1
   max_attempts: 3
+  threshold_tokens: 180000
+  idle_compact_after_seconds: 1800
+  proactive_prune_tokens: 160000
+  proactive_prune_min_result_chars: 8000
+  proactive_prune_min_reclaim_tokens: 4096
