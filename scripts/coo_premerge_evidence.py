@@ -149,17 +149,18 @@ def _review_head_update(client, head_ref, head_sha):
     activity = activities[0]
     activity_type = activity.get("activity_type") if isinstance(activity, dict) else None
     push_type = activity.get("push_type") if isinstance(activity, dict) else None
-    valid_push_types = {
+    valid_head_update_types = {
         "push": {None, "normal"},
         "force_push": {None, "force"},
+        "branch_creation": {None},
     }
     normalized_type = activity_type
     if normalized_type is None:
         normalized_type = {"normal": "push", "force": "force_push"}.get(push_type)
     if (not isinstance(activity, dict)
             or activity.get("ref") != f"refs/heads/{head_ref}"
-            or normalized_type not in valid_push_types
-            or push_type not in valid_push_types.get(normalized_type, set())
+            or normalized_type not in valid_head_update_types
+            or push_type not in valid_head_update_types.get(normalized_type, set())
             or activity.get("after") != head_sha):
         _deny("review_head_update_provenance_unavailable")
     timestamp = activity.get("timestamp")

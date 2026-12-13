@@ -144,6 +144,26 @@ class EvidenceProviderTests(unittest.TestCase):
                 client, 365, "fix/zari-475-comfy-response-anchor",
                 head, "coolify-zar-i-szlif")
 
+    def test_branch_creation_watermark_accepts_later_exact_head_approval(self):
+        activity = {"activity_type": "branch_creation",
+                    "ref": f"refs/heads/{HEAD_REF}", "after": HEAD,
+                    "timestamp": "2026-12-11T17:59:00Z"}
+        review = {"state": "APPROVED", "commit_id": HEAD,
+                  "user": {"login": "independent-cho"},
+                  "submitted_at": "2026-12-11T18:00:00Z"}
+        client = SimpleNamespace(get_json=lambda path: [activity]
+                                 if "/activity?" in path else [review])
+        self.assertEqual(evidence._reviewer(
+            client, 462, HEAD_REF, HEAD, "contributor"), "independent-cho")
+        for invalid in ({**activity, "ref": "refs/heads/other"},
+                        {**activity, "after": "c" * 40}):
+            bad_client = SimpleNamespace(get_json=lambda path, row=invalid: [row]
+                                         if "/activity?" in path else [review])
+            with self.subTest(activity=invalid), self.assertRaisesRegex(
+                    Denied, "review_head_update_provenance_unavailable"):
+                evidence._reviewer(
+                    bad_client, 462, HEAD_REF, HEAD, "contributor")
+
     def test_review_must_follow_provider_push_watermark_strictly(self):
         review = {"state": "APPROVED", "commit_id": HEAD,
                   "user": {"login": "independent-cho"},
@@ -375,13 +395,13 @@ class RealReadClientRegressionTests(unittest.TestCase):
     """Drive the REAL GitHubReadClient allowlist (CHO regression)."""
 
     def _transport(self, *, files=None, reviews=None, runs=None, pull_head=None,
-                   author_login="contributor"):
+                   author_login="contributor", activity_type="push"):
         calls = []
 
         def request(method, path, body=None):
             calls.append(path)
             if "/activity?" in path:
-                return [{"activity_type": "push",
+                return [{"activity_type": activity_type,
                          "ref": f"refs/heads/{HEAD_REF}",
                          "after": pull_head or HEAD,
                          "timestamp": "2026-12-11T17:59:00Z"}]
@@ -442,6 +462,13 @@ class RealReadClientRegressionTests(unittest.TestCase):
         self.assertTrue(any(call.endswith(
             "/activity?ref=refs%2Fheads%2Ftopic%2Ftest&direction=desc&per_page=1")
             for call in calls))
+
+    def test_real_client_accepts_branch_creation_for_new_exact_head(self):
+        request, calls = self._transport(activity_type="branch_creation")
+        result = self._real_provider(request)(TARGET)
+        self.assertEqual(result["head_sha"], HEAD)
+        self.assertEqual(result["reviewer_identity"], "independent-cho")
+        self.assertTrue(any("/activity?" in call for call in calls))
 
     def test_real_client_denies_out_of_scope_before_transport(self):
         request, calls = self._transport()
