@@ -69,7 +69,10 @@ class CheckDecisionTests(unittest.TestCase):
         manifest_path = Path(__file__).with_name("coo_premerge_activation_manifest.json")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["status"], "NOT_ARMED")
-        self.assertIsNone(manifest["required_check"]["integration_id"])
+        # Pinned to the verified dedicated publisher App (checks:write);
+        # the context is not yet required in the ruleset.
+        self.assertEqual(manifest["required_check"]["integration_id"], 5398752)
+        self.assertEqual(manifest["trusted_publisher"]["integration_id"], 5398752)
         self.assertEqual(manifest["bypass_actors"], [])
         self.assertEqual(manifest["pull_request_policy"]["required_approving_review_count"], 1)
         self.assertEqual(len(manifest["preserve_required_checks"]), 2)
