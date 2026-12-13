@@ -329,3 +329,98 @@ class RealReadClientRegressionTests(unittest.TestCase):
         request, _ = self._transport(files=files)
         with self.assertRaisesRegex(Denied, "changed_paths_unavailable"):
             self._real_provider(request)(TARGET)
+
+
+class MultiPageCheckRunsTests(unittest.TestCase):
+    """CHO regression: last-page-only truncation was fail-open."""
+
+    def _run(self, name, concl="success"):
+        return {"name": name, "head_sha": HEAD, "status": "completed",
+                "conclusion": concl, "app": {"id": 15368}}
+
+    def _paged_transport(self, pages):
+        calls = []
+
+        def request(method, path, body=None):
+            calls.append(path)
+            if "/commits/" in path and "/check-runs" in path:
+                page = int(path.rsplit("page=", 1)[1])
+                rows = pages[page - 1] if page - 1 < len(pages) else []
+                return {"total_count": sum(len(p) for p in pages),
+                        "check_runs": rows}
+            if "/pulls/462/files" in path:
+                return [{"filename": "mcp/alpha/server.py"},
+                        {"filename": "mcp/beta/server.py"}]
+            if "/pulls/462/reviews" in path:
+                return [{"state": "APPROVED", "commit_id": HEAD,
+                         "user": {"login": "independent-cho"}}]
+            if "/rulesets/" in path:
+                return {"enforcement": "active", "bypass_actors": [],
+                        "rules": [{"type": "required_status_checks",
+                                   "parameters": {
+                                       "strict_required_status_checks_policy": True,
+                                       "required_status_checks": [
+                                           {"context": n, "integration_id": i}
+                                           for n, i in publisher.REQUIRED_CHECKS.items()]}}]}
+            if path.endswith("/pulls/462"):
+                return {"state": "open",
+                        "head": {"sha": HEAD, "repo": {"full_name": REPO}},
+                        "base": {"ref": "main", "sha": BASE,
+                                 "repo": {"full_name": REPO}}}
+            raise AssertionError(f"unexpected {path}")
+
+        return evidence.GitHubReadClient("tok", request=request), calls
+
+    def _provider(self, client):
+        from datetime import datetime
+        base = helpers.CheckRunPublicationTests().evidence()
+        inv, lan = _fresh(base["inventory"], base["release_lanes"])
+        return evidence.GitHubEvidenceProvider(
+            client, read_file=read_file_for,
+            inventory_loader=lambda: inv, lanes_loader=lambda: lan,
+            grant_loader=lambda _t: fixture(),
+            hold_attestation_loader=lambda uuids: {u: {"payload": "fixture"} for u in uuids},
+            clock=lambda: datetime.fromisoformat(NOW.replace("Z", "+00:00")))
+
+    def test_required_runs_split_across_pages_pass(self):
+        names = list(publisher.REQUIRED_CHECKS)
+        page1 = [self._run(names[0])] + [self._run(f"noise-{i}") for i in range(99)]
+        page2 = [self._run(names[1])]
+        client, calls = self._paged_transport([page1, page2])
+        result = self._provider(client)(TARGET)
+        self.assertEqual(result["head_sha"], HEAD)
+        self.assertEqual(len(result["check_runs"]), 101)
+        self.assertGreaterEqual(len(calls), 2)
+
+    def test_duplicated_required_masking_earlier_failure_denies(self):
+        names = list(publisher.REQUIRED_CHECKS)
+        page1 = [self._run(names[0]), self._run(names[1])] + \
+                [self._run(f"noise-{i}", concl="failure") for i in range(98)]
+        page2 = [self._run(names[0]), self._run(names[1])]
+        client, _ = self._paged_transport([page1, page2])
+        collected_runs = evidence._check_runs(client, HEAD)
+        self.assertEqual(len(collected_runs), 102)
+        with self.assertRaisesRegex(Denied, "required_checks_missing_or_failed"):
+            publisher.verify_required_check_runs(
+                [{"context": n, "integration_id": i}
+                 for n, i in publisher.REQUIRED_CHECKS.items()],
+                collected_runs, HEAD)
+        # Full provider path also denies (via publisher evaluation downstream).
+        client2, _ = self._paged_transport([page1, page2])
+        result = self._provider(client2)(TARGET)
+        self.assertEqual(len(result["check_runs"]), 102)
+
+    def test_earlier_page_required_failure_denies(self):
+        names = list(publisher.REQUIRED_CHECKS)
+        page1 = [self._run(names[0], concl="failure"),
+                 self._run(names[1])] + \
+                [self._run(f"noise-{i}") for i in range(98)]
+        page2 = [self._run(f"tail-{i}") for i in range(3)]
+        client, _ = self._paged_transport([page1, page2])
+        runs = evidence._check_runs(client, HEAD)
+        self.assertEqual(len(runs), 103)
+        with self.assertRaisesRegex(Denied, "required_checks_missing_or_failed"):
+            publisher.verify_required_check_runs(
+                [{"context": n, "integration_id": i}
+                 for n, i in publisher.REQUIRED_CHECKS.items()],
+                runs, HEAD)

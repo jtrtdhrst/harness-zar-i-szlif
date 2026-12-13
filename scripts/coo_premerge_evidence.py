@@ -180,7 +180,7 @@ def _check_runs(client, head_sha):
     if total is None or len(collected) != total:
         _deny("required_checks_unavailable")
     runs = []
-    for run in payload["check_runs"]:
+    for run in collected:
         if not isinstance(run, dict):
             _deny("required_checks_unavailable")
         app = run.get("app") if isinstance(run.get("app"), dict) else {}
