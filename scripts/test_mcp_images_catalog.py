@@ -14,10 +14,41 @@ class ImageCatalogTests(unittest.TestCase):
 
     def test_complete_unique_coolify_mcp_coverage(self):
         expected={x["uuid"] for x in self.registry["resources"]
-                  if ("mcp" in x["name"].lower() or x["name"]=="hermes-gateway") and x.get("source") not in ("owned-image","retired-runtime")}
+                  if ("mcp" in x["name"].lower() or x["name"]=="hermes-gateway")
+                  and x.get("source") not in ("owned-image","retired-runtime","unverified-candidate","unverified-external")}
         actual=[x["coolify_uuid"] for x in self.catalog["items"]]
         self.assertEqual(set(actual),expected)
         self.assertEqual(len(actual),len(set(actual)))
+
+    def test_unverified_candidates_are_not_mcp_image_catalog_entries(self):
+        unverified={x["uuid"] for x in self.registry["resources"]
+                    if x.get("source") in ("unverified-candidate","unverified-external")}
+        actual={x["coolify_uuid"] for x in self.catalog["items"]}
+        self.assertTrue(unverified)
+        self.assertTrue(unverified.isdisjoint(actual))
+
+    def test_unknown_proxy_is_recorded_without_claiming_source_or_release(self):
+        rows=[x for x in self.catalog["items"]
+              if x["coolify_uuid"]=="coptyslkstj2g2s9rttshkoi"]
+        self.assertEqual(len(rows),1)
+        proxy=rows[0]
+        self.assertEqual(proxy["service"],"hermes-openpost-mcp-proxy")
+        self.assertEqual(proxy["coolify_type"],"service")
+        self.assertEqual(proxy["source_kind"],"local-image-unknown-source")
+        self.assertIsNone(proxy["source_root"])
+        self.assertIsNone(proxy["dockerfile"])
+        self.assertEqual(proxy["observed_at"],"2026-12-13")
+        self.assertEqual(proxy["observed_status"],"running:healthy")
+        self.assertEqual(proxy["configured_images"],[{"name":"proxy","image":"node:24-alpine"}])
+        self.assertEqual(proxy["compose_build_keys"],[])
+        self.assertEqual(proxy["running_containers"],[])
+        self.assertFalse(proxy["source_build_ready"])
+        self.assertFalse(proxy["release_eligible"])
+        self.assertIsNone(proxy["last_published_ghcr_tag"])
+        self.assertIsNone(proxy["last_published_sha"])
+        self.assertIsNone(proxy["verified_remote_oci_digest"])
+        self.assertIsNone(proxy["verified_production_source_sha"])
+        self.assertFalse(proxy["verified_production_e2e"])
 
     def test_all_source_roots_exist_and_release_evidence_is_fail_closed(self):
         for x in self.catalog["items"]:
