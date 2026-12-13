@@ -45,30 +45,31 @@ collect_existing_candidates "${extra_candidates[@]}"
 alpha_moves_sqlite_database=/home/n8n-dl/state/shorts_delivery_v61.sqlite
 alpha_moves_sqlite_wal="${alpha_moves_sqlite_database}-wal"
 alpha_moves_sqlite_shm="${alpha_moves_sqlite_database}-shm"
-alpha_moves_sqlite_present=0
-if [[ -e "$alpha_moves_sqlite_database" || -L "$alpha_moves_sqlite_database" ||
-      -e "$alpha_moves_sqlite_wal" || -L "$alpha_moves_sqlite_wal" ]]; then
-  if [[ ! -d /home/n8n-dl/state || -L /home/n8n-dl/state ||
-        ! -f "$alpha_moves_sqlite_database" || -L "$alpha_moves_sqlite_database" ||
-        -L "$alpha_moves_sqlite_wal" || -L "$alpha_moves_sqlite_shm" ]]; then
-    echo "ALPHA_MOVES_SQLITE_PATH_UNSAFE" >&2; exit 1
-  fi
-  sqlite_bytes="$(stat -c '%s' -- "$alpha_moves_sqlite_database")"
-  sqlite_wal_bytes=0
-  if [[ -e "$alpha_moves_sqlite_wal" ]]; then
-    sqlite_wal_bytes="$(stat -c '%s' -- "$alpha_moves_sqlite_wal")"
-  fi
-  sqlite_free_kib="$(df -Pk -- /var/tmp | awk 'NR == 2 {print $4}')"
-  if [[ ! "$sqlite_bytes" =~ ^[0-9]+$ || ! "$sqlite_wal_bytes" =~ ^[0-9]+$ ||
-        ! "$sqlite_free_kib" =~ ^[0-9]+$ ]]; then
-    echo "ALPHA_MOVES_SQLITE_SPACE_CHECK_FAILED" >&2; exit 1
-  fi
-  sqlite_required_kib="$(( (sqlite_bytes + sqlite_wal_bytes) * 2 / 1024 + 65536 ))"
-  if (( sqlite_free_kib < sqlite_required_kib )); then
-    echo "ALPHA_MOVES_SQLITE_INSUFFICIENT_HEADROOM" >&2; exit 1
-  fi
-  alpha_moves_sqlite_present=1
+if [[ -L /home/n8n-dl/state || -L "$alpha_moves_sqlite_database" ||
+      -L "$alpha_moves_sqlite_wal" || -L "$alpha_moves_sqlite_shm" ]]; then
+  echo "ALPHA_MOVES_SQLITE_PATH_UNSAFE" >&2; exit 1
 fi
+if [[ ! -d /home/n8n-dl/state ]]; then
+  echo "ALPHA_MOVES_SQLITE_STATE_DIRECTORY_MISSING" >&2; exit 1
+fi
+if [[ ! -f "$alpha_moves_sqlite_database" ]]; then
+  echo "ALPHA_MOVES_SQLITE_DATABASE_MISSING" >&2; exit 1
+fi
+sqlite_bytes="$(stat -c '%s' -- "$alpha_moves_sqlite_database")"
+sqlite_wal_bytes=0
+if [[ -e "$alpha_moves_sqlite_wal" ]]; then
+  sqlite_wal_bytes="$(stat -c '%s' -- "$alpha_moves_sqlite_wal")"
+fi
+sqlite_free_kib="$(df -Pk -- /var/tmp | awk 'NR == 2 {print $4}')"
+if [[ ! "$sqlite_bytes" =~ ^[0-9]+$ || ! "$sqlite_wal_bytes" =~ ^[0-9]+$ ||
+      ! "$sqlite_free_kib" =~ ^[0-9]+$ ]]; then
+  echo "ALPHA_MOVES_SQLITE_SPACE_CHECK_FAILED" >&2; exit 1
+fi
+sqlite_required_kib="$(( (sqlite_bytes + sqlite_wal_bytes) * 2 / 1024 + 65536 ))"
+if (( sqlite_free_kib < sqlite_required_kib )); then
+  echo "ALPHA_MOVES_SQLITE_INSUFFICIENT_HEADROOM" >&2; exit 1
+fi
+alpha_moves_sqlite_present=1
 sqlite_backup_command="$(cat <<'SQLITE_COMMAND'
 set -euo pipefail
 tmpdir="$(mktemp -d /var/tmp/restic-r2-sqlite.XXXXXX)"

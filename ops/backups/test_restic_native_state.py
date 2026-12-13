@@ -111,6 +111,56 @@ class FleetBackupScope(unittest.TestCase):
             )
             self.assertNotEqual(missing.returncode, 0)
 
+    def test_main_sqlite_gate_fails_closed_for_missing_database_before_success(self):
+        start = SCRIPT.index(
+            "alpha_moves_sqlite_database=/home/n8n-dl/state/shorts_delivery_v61.sqlite"
+        )
+        end = SCRIPT.index("sqlite_backup_command=", start)
+        admission = SCRIPT[start:end].replace(
+            "alpha_moves_sqlite_database=/home/n8n-dl/state/shorts_delivery_v61.sqlite",
+            'alpha_moves_sqlite_database="$TEST_SQLITE_DATABASE"',
+            1,
+        ).replace(
+            "! -d /home/n8n-dl/state",
+            '! -d "$TEST_SQLITE_STATE_DIR"',
+            1,
+        )
+        command = (
+            "set -euo pipefail\n"
+            'TEST_SQLITE_DATABASE="$1"\n'
+            'TEST_SQLITE_STATE_DIR="${TEST_SQLITE_DATABASE%/*}"\n'
+            + admission
+            + 'echo "SQLITE_PRESENT=$alpha_moves_sqlite_present"\n'
+            + 'echo "FLEET_BACKUP_SUCCESS=YES"\n'
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "shorts_delivery_v61.sqlite"
+            wal = Path(str(database) + "-wal")
+            for fixture in ("both_missing", "wal_only"):
+                wal.unlink(missing_ok=True)
+                if fixture == "wal_only":
+                    wal.write_bytes(b"orphaned WAL")
+                result = subprocess.run(
+                    ["bash", "-c", command, "bash", str(database)],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertNotEqual(result.returncode, 0, fixture)
+                self.assertNotIn("FLEET_BACKUP_SUCCESS=YES", result.stdout, fixture)
+                self.assertIn("ALPHA_MOVES_SQLITE_DATABASE_MISSING", result.stderr)
+
+            wal.unlink(missing_ok=True)
+            connection = sqlite3.connect(database)
+            connection.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY)")
+            connection.commit()
+            connection.close()
+            accepted = subprocess.run(
+                ["bash", "-c", command, "bash", str(database)],
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertIn("SQLITE_PRESENT=1", accepted.stdout)
+            self.assertIn("FLEET_BACKUP_SUCCESS=YES", accepted.stdout)
+
     def test_sqlite_restic_failure_does_not_emit_fleet_success(self):
         start = SCRIPT.index("if (( alpha_moves_sqlite_present )); then\n  restic_version=")
         end = SCRIPT.index('\necho "FLEET_BACKUP_SUCCESS=YES"', start)
