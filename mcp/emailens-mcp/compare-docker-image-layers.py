@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report file-level differences between corresponding Docker image layers."""
+"""Report image config and file-level layer differences."""
 
 from __future__ import annotations
 
@@ -19,6 +19,51 @@ def image_manifest(archive: tarfile.TarFile) -> dict[str, object]:
     if len(manifests) != 1:
         raise ValueError(f"expected one image in archive, found {len(manifests)}")
     return manifests[0]
+
+
+def image_config(archive: tarfile.TarFile, manifest: dict[str, object]) -> dict[str, object]:
+    member = archive.extractfile(manifest["Config"])
+    if member is None:
+        raise ValueError("Docker image archive has no image config")
+    config = json.load(member)
+    if not isinstance(config, dict):
+        raise ValueError("Docker image config is not an object")
+    return config
+
+
+_MISSING = object()
+
+
+def config_field_differences(
+    first: object, second: object, path: str = "$"
+) -> list[tuple[str, object, object]]:
+    if isinstance(first, dict) and isinstance(second, dict):
+        differences = []
+        for key in sorted(first.keys() | second.keys()):
+            left = first.get(key, _MISSING)
+            right = second.get(key, _MISSING)
+            differences.extend(config_field_differences(left, right, f"{path}.{key}"))
+        return differences
+    if isinstance(first, list) and isinstance(second, list):
+        differences = []
+        for index in range(max(len(first), len(second))):
+            left = first[index] if index < len(first) else _MISSING
+            right = second[index] if index < len(second) else _MISSING
+            differences.extend(config_field_differences(left, right, f"{path}[{index}]"))
+        return differences
+    if first != second:
+        return [(path, first, second)]
+    return []
+
+
+def format_config_value(path: str, value: object) -> str:
+    if value is _MISSING:
+        return "<missing>"
+    if path in {"$.created", "$.architecture", "$.os", "$.variant", "$.author"} or (
+        path.startswith("$.history[") and path.endswith(".created")
+    ):
+        return repr(value)
+    return "<redacted>"
 
 
 def layer_members(data: bytes) -> tuple[list[str], dict[str, dict[str, object]]]:
@@ -52,8 +97,22 @@ def layer_members(data: bytes) -> tuple[list[str], dict[str, dict[str, object]]]
 def compare(first_path: Path, second_path: Path) -> int:
     differences = 0
     with tarfile.open(first_path, "r:*") as first, tarfile.open(second_path, "r:*") as second:
-        first_layers = image_manifest(first)["Layers"]
-        second_layers = image_manifest(second)["Layers"]
+        first_manifest = image_manifest(first)
+        second_manifest = image_manifest(second)
+        first_config = image_config(first, first_manifest)
+        second_config = image_config(second, second_manifest)
+        config_differences = config_field_differences(first_config, second_config)
+        if config_differences:
+            print(f"Image config differs in {len(config_differences)} field(s):")
+            for path, left, right in config_differences:
+                print(
+                    f"  {path}: {format_config_value(path, left)} -> "
+                    f"{format_config_value(path, right)}"
+                )
+            differences += len(config_differences)
+
+        first_layers = first_manifest["Layers"]
+        second_layers = second_manifest["Layers"]
         if len(first_layers) != len(second_layers):
             print(f"Layer count differs: {len(first_layers)} vs {len(second_layers)}")
         for index in range(max(len(first_layers), len(second_layers))):

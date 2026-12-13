@@ -1,4 +1,4 @@
-"""Regression tests for file-level Docker layer mismatch diagnostics."""
+"""Regression tests for Docker image config and layer diagnostics."""
 
 import io
 import json
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DIAGNOSTIC = ROOT / "mcp/emailens-mcp/compare-docker-image-layers.py"
 
 
-def write_image_archive(path: Path, content: bytes) -> None:
+def write_image_archive(path: Path, content: bytes, config=None) -> None:
     layer = io.BytesIO()
     with tarfile.open(fileobj=layer, mode="w") as archive:
         info = tarfile.TarInfo("var/lib/dpkg/status")
@@ -23,13 +23,28 @@ def write_image_archive(path: Path, content: bytes) -> None:
         archive.addfile(info, io.BytesIO(content))
 
     layer_bytes = layer.getvalue()
+    image_config = {
+        "architecture": "amd64",
+        "os": "linux",
+        "created": "1970-01-01T00:00:00Z",
+        "config": {"Env": ["PATH=/usr/bin"]},
+        "rootfs": {"type": "layers", "diff_ids": ["sha256:test"]},
+        "history": [],
+    }
+    if config is not None:
+        image_config.update(config)
     manifest = json.dumps([{
         "Config": "config.json",
         "RepoTags": ["test:local"],
         "Layers": ["layer/layer.tar"],
     }]).encode()
     with tarfile.open(path, mode="w") as archive:
-        for name, data in (("manifest.json", manifest), ("layer/layer.tar", layer_bytes)):
+        files = (
+            ("manifest.json", manifest),
+            ("config.json", json.dumps(image_config).encode()),
+            ("layer/layer.tar", layer_bytes),
+        )
+        for name, data in files:
             info = tarfile.TarInfo(name)
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
@@ -67,6 +82,36 @@ class DockerImageLayerDiagnosticTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_reports_image_config_delta_when_rootfs_layers_match(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            first, second = Path(temp_dir) / "first.tar", Path(temp_dir) / "second.tar"
+            write_image_archive(
+                first,
+                b"same layer\n",
+                {
+                    "created": "1970-01-01T00:00:00Z",
+                    "config": {"Env": ["PRIVATE_VALUE_FIRST"]},
+                },
+            )
+            write_image_archive(
+                second,
+                b"same layer\n",
+                {
+                    "created": "1970-01-01T00:00:01Z",
+                    "config": {"Env": ["PRIVATE_VALUE_SECOND"]},
+                },
+            )
+
+            result = self.compare_archives(first, second)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Image config differs in 2 field", result.stdout)
+        self.assertIn("$.created", result.stdout)
+        self.assertIn("1970-01-01T00:00:00Z", result.stdout)
+        self.assertIn("1970-01-01T00:00:01Z", result.stdout)
+        self.assertIn("$.config.Env[0]: <redacted> -> <redacted>", result.stdout)
+        self.assertNotIn("PRIVATE_VALUE", result.stdout)
 
     def test_owned_dockerfiles_remove_diagnostic_nondeterministic_caches(self):
         for service in ("emailens-mcp", "ubuntu-mcp"):
