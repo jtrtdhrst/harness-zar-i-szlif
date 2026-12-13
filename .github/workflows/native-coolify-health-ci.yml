@@ -39,7 +39,8 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          source_epoch=$(git show -s --format=%ct "$SOURCE_SHA")
+          # Normalize image timestamps so identical inputs can share an ID.
+          source_epoch=0
           for service in emailens-mcp ubuntu-mcp; do
             root="mcp/$service"
             expected_id=
