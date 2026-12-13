@@ -38,6 +38,8 @@ async function fixture({writesEnabled=false,allowDeletion=false, githubToken='x'
       }else if(branchDeleted)return new Response(null,{status:404});
       else v={commit:{sha:branchSHA},protected:protectedBranch};
     }
+    else if(/\/commits\/[a-f0-9]{40}$/.test(u.pathname))
+      v={sha:u.pathname.split('/').pop(),commit:{committer:{date:'2026-11-26T10:00:00Z'}}};
     else if(/\/commits\/[a-f0-9]{40}\/pulls$/.test(u.pathname)){
       v=merged&&!commitFeedMissing?[{number:987,merged_at:'2026-11-20T12:00:00Z',
         head:{ref:'fix/old',sha:branchSHA,repo:{full_name:REPO}},base:{ref:'main'},merge_commit_sha:associatedMergeShaNull?null:mergeSHA}]:[];
@@ -91,14 +93,14 @@ test('real HTTP MCP initialize/list + no token denied',async()=>{
   const f=await fixture();try{
     const x=await f.request('github_repo_info',{repo:REPO},false);assert.equal(x.http,401);
     const y=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
-    assert.equal((await y.json()).result.tools.length,23);
+    assert.equal((await y.json()).result.tools.length,24);
   }finally{await f.close()}
 });
-test('tool metadata requires OAuth for all twenty-three tools',async()=>{
+test('tool metadata requires OAuth for all twenty-four tools',async()=>{
  const f=await fixture();try{
   const response=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   const tools=(await response.json()).result.tools;
-  assert.equal(tools.length,23);
+  assert.equal(tools.length,24);
   for(const tool of tools){
     assert.deepEqual(tool.securitySchemes,[{type:'oauth2',scopes:[]}]);
     assert.deepEqual(tool._meta.securitySchemes,[{type:'oauth2',scopes:[]}]);
@@ -393,7 +395,7 @@ test('every advertised tool returns object structuredContent, never a bare array
     liveRef:b.bare,liveBranch:'fix/old',pushToken:'test-push-token',pushRemoteFor:()=>b.url});
   try{
     const tools=await toolsListed(f.root);
-    assert.equal(tools.length,23);
+    assert.equal(tools.length,24);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false,'removed dispatch must stay unadvertised');
     const args={github_repo_info:{repo:REPO},github_get_rulesets:{repo:REPO},
       github_get_actions_permissions:{repo:REPO},github_get_branch_protection:{repo:REPO},
@@ -651,7 +653,7 @@ test('GitHub Ops reader role requires deployments read and refuses legacy four-s
  }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
 });
 
-test('live MCP tools/list contains exact twenty-three names; removed dispatch is never advertised',async()=>{
+test('live MCP tools/list contains exact twenty-four names; removed dispatch is never advertised',async()=>{
  const f=await fixture();
  try {
    const tools=await toolsListed(f.root);
@@ -663,7 +665,8 @@ test('live MCP tools/list contains exact twenty-three names; removed dispatch is
     'github_preview_branch_delete','github_repo_info',
     'github_get_file','github_get_branch','github_list_branches','github_list_pull_requests',
     'github_get_pull_request','github_get_pr_files','github_get_check_runs','github_get_workflow_runs',
-    'github_create_branch','github_commit_file','github_create_pull_request','github_merge_pull_request'].sort());
+    'github_create_branch','github_commit_file','github_create_pull_request','github_merge_pull_request',
+    'github_submit_pr_review'].sort());
  }finally{await f.close()}
 });
 test('rotating GitHub App writer file governs only verified POST and fails closed',{skip:process.getuid?.()!==0?'root-owned file fixture only':false},async()=>{
@@ -829,7 +832,7 @@ test('parity image reader serves both legacy repositories, rejects third and all
    };
    const tools=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer parity-owner'},
      body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/list'})});
-   assert.equal((await tools.json()).result.tools.length,23);
+   assert.equal((await tools.json()).result.tools.length,24);
    assert.equal((await call('github_repo_info',REPO)).structuredContent.full_name,REPO);
    assert.equal((await call('github_repo_info','jtrtdhrst/zar-i-szlif')).structuredContent.full_name,'jtrtdhrst/zar-i-szlif');
    assert.match((await call('github_repo_info','another/repo')).content[0].text,/REPO_DENIED/);

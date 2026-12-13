@@ -7,15 +7,24 @@ const SHA='a'.repeat(40),MERGE_SHA='b'.repeat(40),BLOB='c'.repeat(40);
 const TREE='d'.repeat(40),NEW_BLOB='e'.repeat(40),NEW_TREE='f'.repeat(40),RACED='1'.repeat(40),ANCESTOR='9'.repeat(40);
 async function harness(config={}){
   const requests=[];
-  let branchHead=SHA,prHead=SHA,prState='open';
+  let branchHead=SHA,prHead=config.prHead??SHA,prState=config.prState??'open';
+  const reviewActor=config.reviewActor??'multica-zar-i-szlif[bot]';
+  const reviews=config.reviews??[];
   const checkRuns=config.checkRuns??[{id:73,head_sha:SHA,name:'PR baseline',status:'completed',conclusion:'success',
     external_id:null,app:{id:15368,slug:'github-actions'},details_url:'https://github.com/example/checks/73'}];
   const fake=async(url,opts)=>{
     const u=new URL(url),method=opts.method,route=u.pathname;
     requests.push({method,route,search:u.search,auth:opts.headers.Authorization,body:opts.body?JSON.parse(opts.body):null});
     let status=200,v={};
-    if(method==='GET'&&route==='/repos/'+REPO)
+    if(config.reviewGrantRevoked&&method==='POST'&&route.endsWith('/pulls/42/reviews')){
+      status=config.reviewGrantStatus??401;v={message:'Reviewer grant rejected'};
+    }
+    else if(method==='GET'&&route==='/repos/'+REPO)
       v={full_name:REPO,node_id:'R_kgDO12345678'};
+    else if(method==='GET'&&route==='/installation/repositories'){
+      const repositories=config.reviewerRepositories??[REPO];
+      v={total_count:repositories.length,repositories:repositories.map(full_name=>({full_name}))};
+    }
     else if(method==='GET'&&route.endsWith('/contents/src/example.txt')){
       v={type:'file',encoding:'base64',sha:BLOB,size:6,content:Buffer.from('hello\n').toString('base64')};
     }else if(method==='GET'&&route.endsWith('/rules/branches/main'))
@@ -31,9 +40,18 @@ async function harness(config={}){
       v={sha:SHA,tree:{sha:TREE}};
     else if(method==='GET'&&route.endsWith('/pulls'))
       v=[];
+    else if(method==='GET'&&route.endsWith('/pulls/42/reviews'))v=reviews;
+    else if(method==='POST'&&route.endsWith('/pulls/42/reviews')){
+      if(config.reviewPostDelayMs)await new Promise(resolve=>setTimeout(resolve,config.reviewPostDelayMs));
+      const body=JSON.parse(opts.body);
+      v={id:901,user:{login:reviewActor},state:'APPROVED',commit_id:body.commit_id,submitted_at:new Date().toISOString()};
+      reviews.push(v);
+      if(config.reviewPostAmbiguous){status=502;}
+    }
+    else if(method==='GET'&&route.endsWith('/commits/'+SHA))v={sha:SHA,commit:{committer:{date:new Date(Date.now()-60000).toISOString()}}};
     else if(method==='GET'&&route.endsWith('/pulls/42'))
       v={number:42,title:'safe PR',state:prState,head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
-        base:{ref:'main',sha:SHA},merged:false,merge_commit_sha:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
+        base:{ref:'main',sha:SHA},user:{login:config.prAuthor??'contributor'},merged:false,merge_commit_sha:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     else if(method==='GET'&&route.endsWith('/pulls/42/files'))
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
     else if(method==='GET'&&route.endsWith('/check-runs')){
@@ -68,7 +86,8 @@ async function harness(config={}){
     else throw Error('Unexpected provider route '+method+' '+route+u.search);
     return new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
   };
-  const server=makeServer({callerToken:'test-auth',githubToken:'reader-grant',
+  const server=makeServer({callerToken:'test-auth',githubToken:'reader-grant',reviewerToken:config.reviewerToken??'',reviewerActor:reviewActor,
+    reviewHold:config.reviewHold??false,
     writerToken:'separate-writer-grant',mergeAllowlist:[REPO+':42@'+SHA],
     fetchImpl:fake,...config});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -82,19 +101,158 @@ async function harness(config={}){
   const close=()=>new Promise(r=>server.close(r));
   return {call,requests,close,uri};
 }
-test('twenty-three live MCP tools have expected schemas and no legacy workflow dispatch',async()=>{
+test('twenty-four live MCP tools have expected schemas and no legacy workflow dispatch',async()=>{
   const h=await harness();
   try{
     const r=await fetch(h.uri,{method:'POST',headers:{authorization:'Bearer test-auth','content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
     const tools=(await r.json()).result.tools;
-    assert.equal(tools.length,23);
-    for(const name of ['github_get_effective_main_rules','github_list_environments','github_get_pr_reviews'])assert.ok(tools.some(t=>t.name===name),name);
+    assert.equal(tools.length,24);
+    for(const name of ['github_get_effective_main_rules','github_list_environments','github_get_pr_reviews','github_submit_pr_review'])assert.ok(tools.some(t=>t.name===name),name);
     assert.match(tools.find(t=>t.name==='github_get_effective_main_rules').description,/integration IDs/i);
     assert.match(tools.find(t=>t.name==='github_get_check_runs').description,/check run IDs.*head SHAs.*App IDs/i);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false);
+    const review=tools.find(t=>t.name==='github_submit_pr_review');
+    assert.deepEqual(review.inputSchema.required,['repo','pr_number','expected_sha','body']);
     const f=tools.find(t=>t.name==='github_commit_file');
     assert.deepEqual(f.inputSchema.required,['repo','branch','path','content','commit_message','expected_sha']);
     assert.equal(f.inputSchema.properties.blob_sha.pattern,'^[a-f0-9]{40}$');
+  }finally{await h.close()}
+});
+test('formal PR approval uses the separate reviewer grant and exact current head',async()=>{
+  const h=await harness({reviewerToken:'reviewer-only-test-grant',reviewEnabled:true});
+  try{
+    const result=await h.call('github_submit_pr_review',{pr_number:42,expected_sha:SHA,body:'Independent review passed.'});
+    assert.equal(result.isError,undefined,JSON.stringify(result));
+    assert.equal(result.structuredContent.review_id,901);
+    assert.equal(result.structuredContent.reviewer,'multica-zar-i-szlif[bot]');
+    assert.equal(result.structuredContent.commit_id,SHA);
+    assert.equal(h.requests.filter(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).length,1);
+    assert.equal(h.requests.filter(x=>x.method==='POST').length,1);
+    assert.equal(h.requests.find(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).auth,'Bearer reviewer-only-test-grant');
+  }finally{await h.close()}
+});
+test('formal PR approval denies HOLD, disabled, missing, foreign, stale, self and duplicate requests before POST',async()=>{
+  const cases=[
+    [{reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,reviewHold:true},/HOLD_ACTIVE/],
+    [{reviewerToken:'reviewer-only-test-grant'},/WRITE_DISABLED/],
+    [{reviewEnabled:true},/REVIEW_CREDENTIAL_MISSING/],
+    [{reviewerToken:'reviewer-only-test-grant',reviewEnabled:true},/REPO_DENIED/,'jtrtdhrst/zar-i-szlif'],
+    [{reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,prHead:'b'.repeat(40)},/STALE_SHA/],
+    [{reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,prAuthor:'multica-zar-i-szlif[bot]'},/SELF_REVIEW_DENIED/],
+    [{reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,reviews:[{user:{login:'multica-zar-i-szlif[bot]'},state:'APPROVED',commit_id:SHA,submitted_at:new Date().toISOString()}]},/REVIEW_DUPLICATE/],
+  ];
+  for(const [config,expected,repo] of cases){
+    const h=await harness(config);
+    try{
+      const result=await h.call('github_submit_pr_review',{repo:repo??REPO,pr_number:42,expected_sha:SHA,body:'Review'});
+      assert.match(result.content[0].text,expected);
+      assert.equal(h.requests.filter(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).length,0);
+      if(expected.test('HOLD_ACTIVE'))assert.equal(h.requests.length,0);
+    }finally{await h.close()}
+  }
+});
+test('formal PR approval serializes concurrent submissions for the same PR',async()=>{
+  const h=await harness({reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,reviewPostDelayMs:50});
+  try{
+    const args={pr_number:42,expected_sha:SHA,body:'Review'};
+    const [first,second]=await Promise.all([h.call('github_submit_pr_review',args),h.call('github_submit_pr_review',args)]);
+    assert.equal([first,second].filter(x=>x.structuredContent?.submitted).length,1);
+    assert.equal([first,second].filter(x=>/REVIEW_IN_PROGRESS/.test(x.content?.[0]?.text??'')).length,1);
+    assert.equal(h.requests.filter(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).length,1);
+  }finally{await h.close()}
+});
+test('formal PR approval reconciles an ambiguous provider response without retrying the write',async()=>{
+  const h=await harness({reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,reviewPostAmbiguous:true});
+  try{
+    const result=await h.call('github_submit_pr_review',{pr_number:42,expected_sha:SHA,body:'Review'});
+    assert.equal(result.structuredContent?.submitted,true,result.content?.[0]?.text);
+    assert.equal(result.structuredContent.recovered_from_ambiguous_response,true);
+    assert.equal(h.requests.filter(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).length,1);
+  }finally{await h.close()}
+});
+test('formal PR approval may refresh a same-SHA approval predating the commit creation time',async()=>{
+  const h=await harness({reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,
+    reviews:[{user:{login:'multica-zar-i-szlif[bot]'},state:'APPROVED',commit_id:SHA,
+      submitted_at:new Date(Date.now()-120000).toISOString()}]});
+  try{
+    const result=await h.call('github_submit_pr_review',{pr_number:42,expected_sha:SHA,body:'Fresh review'});
+    assert.equal(result.structuredContent?.submitted,true,result.content?.[0]?.text);
+    assert.equal(h.requests.filter(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).length,1);
+  }finally{await h.close()}
+});
+test('formal PR approval fails closed on a revoked or permission-denied reviewer grant without retry',async()=>{
+  for(const reviewGrantStatus of [401,403]){
+    const h=await harness({reviewerToken:'revoked-reviewer-only-grant',reviewEnabled:true,reviewGrantRevoked:true,reviewGrantStatus});
+    try{
+      const result=await h.call('github_submit_pr_review',{pr_number:42,expected_sha:SHA,body:'Review'});
+      assert.match(result.content[0].text,/REVIEW_CREDENTIAL_REJECTED/);
+      assert.equal(h.requests.filter(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).length,1);
+      assert.equal(h.requests.some(x=>x.method==='GET'&&x.route.endsWith('/pulls/42/reviews')),true);
+    }finally{await h.close()}
+  }
+});
+test('formal PR approval verifies the live reviewer installation repository ceiling before PR reads or writes',async()=>{
+  const h=await harness({reviewerToken:'reviewer-only-test-grant',reviewEnabled:true,
+    reviewerRepositories:[REPO,'jtrtdhrst/zar-i-szlif']});
+  try{
+    const result=await h.call('github_submit_pr_review',{pr_number:42,expected_sha:SHA,body:'Review'});
+    assert.match(result.content[0].text,/AUTH_SCOPE_INVALID/);
+    assert.equal(h.requests.some(x=>x.method==='GET'&&x.route.endsWith('/pulls/42')),false);
+    assert.equal(h.requests.some(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')),false);
+  }finally{await h.close()}
+});
+test('formal review role file enforces independent App, exact repository and read-only adjacent scopes',async()=>{
+  const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
+  const {tmpdir}=await import('node:os'),{join}=await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'github-ops-reviewer-')),file=join(dir,'reviewer.json');
+  const grant={role:'github-ops-reviewer-harness',app_id:5774969,installation_id:182354529,
+    actor:'multica-zar-i-szlif[bot]',token:'reviewer-file-test-grant'.padEnd(50,'x'),
+    expires_at:new Date(Date.now()+10*60*1000).toISOString(),repositories:[REPO],
+    permissions:{actions:'read',checks:'read',contents:'read',metadata:'read',pull_requests:'write',statuses:'read'}};
+  const save=value=>{writeFileSync(file,JSON.stringify(value),{mode:0o600});chmodSync(file,0o600)};
+  try{
+    save(grant);
+    const h=await harness({reviewerTokenFile:file,reviewEnabled:true});
+    try{
+      const result=await h.call('github_submit_pr_review',{pr_number:42,expected_sha:SHA,body:'Review'});
+      assert.equal(result.structuredContent?.submitted,true,result.content?.[0]?.text);
+      assert.equal(h.requests.find(x=>x.method==='POST'&&x.route.endsWith('/pulls/42/reviews')).auth,'Bearer '+grant.token);
+    }finally{await h.close()}
+    for(const invalid of [
+      {...grant,app_id:5398752},
+      {...grant,repositories:[REPO,'jtrtdhrst/zar-i-szlif']},
+      {...grant,permissions:{...grant.permissions,contents:'write'}},
+      {...grant,actor:'unexpected[bot]'},
+      {...grant,expires_at:new Date(Date.now()-60000).toISOString()},
+    ]){
+      save(invalid);
+      const h=await harness({reviewerTokenFile:file,reviewEnabled:true});
+      try{
+        const result=await h.call('github_submit_pr_review',{pr_number:42,expected_sha:SHA,body:'Review'});
+        assert.match(result.content[0].text,/AUTH_(SCOPE_INVALID|FILE_EXPIRED)/);
+        assert.equal(h.requests.length,0);
+      }finally{await h.close()}
+    }
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});
+test('formal review readback rejects a matching commit ID submitted before the commit existed',async()=>{
+  const h=await harness({reviews:[{id:902,user:{login:'reviewer[bot]'},state:'APPROVED',commit_id:SHA,
+    submitted_at:new Date(Date.now()-120000).toISOString()}]});
+  try{
+    const result=await h.call('github_get_pr_reviews',{pr_number:42,expected_sha:SHA});
+    assert.equal(result.structuredContent.reviews[0].matches_sha,true);
+    assert.equal(result.structuredContent.reviews[0].matches_head,false);
+    assert.equal(result.structuredContent.reviews[0].fresh_after_head_commit,false);
+  }finally{await h.close()}
+});
+test('formal review readback accepts a matching approval submitted after the commit existed',async()=>{
+  const h=await harness({reviews:[{id:903,user:{login:'multica-zar-i-szlif[bot]'},state:'APPROVED',commit_id:SHA,
+    submitted_at:new Date().toISOString()}]});
+  try{
+    const result=await h.call('github_get_pr_reviews',{pr_number:42,expected_sha:SHA});
+    assert.equal(result.structuredContent.reviews[0].matches_sha,true);
+    assert.equal(result.structuredContent.reviews[0].matches_head,true);
+    assert.equal(result.structuredContent.reviews[0].fresh_after_head_commit,true);
   }finally{await h.close()}
 });
 test('eight new read-only actions return structured source, branch, PR and CI evidence',async()=>{
