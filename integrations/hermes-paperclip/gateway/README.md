@@ -5,11 +5,14 @@
 H01 adapter/security source review was independently approved by CTO on
 2026-11-04 for source commit `792598741832c31d91d74c8de9e787639944d13e`.
 This is **not** approval for Hermes release or agent migration.
+The volume-preserving host/runtime upgrade gates are in
+[`ops/harness/runtime/hermes-1.0.3-upgrade.md`](../../../ops/harness/runtime/hermes-1.0.3-upgrade.md).
 
 
-Source of truth: miloszspyrka-code/harness-zar-i-szlif. Base image:
-nousresearch/hermes-agent:v0.22.5, upstream source commit
-bf0203a794a07aac3ff764972ab9087baa4e4f4e.
+Source of truth: jtrtdhrst/harness-zar-i-szlif. Base image is pinned to
+`nousresearch/hermes-agent@sha256:e9dd9c02a6545a48f0f3d2c8540dfd5f84d1b2666bb14072adafacbaeaf4149d`
+(linux/amd64; Hermes v1.0.3, upstream source commit
+`0d1146454c1f98757ec420f14ab480c29dc8367e`).
 
 Coolify candidate build contract: use the **per-service reviewed promotion policy**
 (PR #41 merged), not an assumed globally forced `main` branch. Build context
@@ -21,13 +24,17 @@ remain managed by Coolify. No secrets in the image or Git.
 ## Runtime patch (source pinned)
 
 install_run_mcp.py checks SHA-256
-a9c3b02e51407ca30fc948753149984c0ec75dcc047763cf75a356c1baaba466
-for the pinned Hermes gateway/platforms/api_server_runs.py and fails the
-build on drift. It then installs a private ephemeral bridge using Hermes'
+`2d354c3df231c5063ed234ec284861809df817046a72b67cd924aed480d0d940`
+for the pinned Hermes v1.0.3 `gateway/platforms/api_server_runs.py` and fails
+the build on drift. The installer was applied to the official v1.0.3 source
+file and all exact anchors matched; the pinned image build and runtime tests
+remain required before this change can be accepted. It installs a private
+ephemeral bridge using Hermes'
 existing session_local_mcp._borrowed registry; run_mcp.py validates the grant.
-The isolated image build and Python compilation passed; runtime rejects
-unauthenticated admission with 401 and malformed/empty run grants with 403.
-This is not yet proof of a positive Paperclip-issued run.
+Historical v0.22.5 image build, Python compilation, and synthetic 401/403
+admission checks passed. They do not certify the v1.0.3 candidate. Neither the
+official-source patch check nor an isolated health response is proof of a
+positive Paperclip-issued run or production compatibility.
 
 ## Wire contract — adapter and receiver
 
@@ -60,7 +67,7 @@ derives the profile from the named URL, uses only runtimeMcp.getServers()
 redacts the bearer in every error/log path. The local expires_at is an
 admission bound, not a substitution for the issuer's token expiry.
 
-## Validation and remaining release gates
+## Historical v0.22.5 validation and remaining release gates
 
 - Standalone Python grant-validation tests: 4/4 PASS.
 - Installer dry-run against exact running pinned source checksum: PASS.

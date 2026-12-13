@@ -1,5 +1,5 @@
-# Pinned Hermes production image; source drift fails the build.
-FROM nousresearch/hermes-agent:v0.22.5
+# Pinned Hermes candidate image; source drift fails the build.
+FROM --platform=linux/amd64 nousresearch/hermes-agent@sha256:e9dd9c02a6545a48f0f3d2c8540dfd5f84d1b2666bb14072adafacbaeaf4149d
 
 USER root
 RUN apt-get update \
