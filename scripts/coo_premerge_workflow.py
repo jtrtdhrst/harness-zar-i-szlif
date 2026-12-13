@@ -231,10 +231,26 @@ def _production_runtime_factory(_invocation):
                                limit=1_048_576,
                                reason="coolify_inventory_incomplete")
 
+    hold_attestation_loader = None
+    hold_attestations_env = os.environ.get("COO_HOLD_ATTESTATIONS_JSON", "")
+    if hold_attestations_env:
+        try:
+            stored_attestations = json.loads(hold_attestations_env)
+        except ValueError:
+            _deny("hold_attestation_source_unavailable")
+        if not isinstance(stored_attestations, dict):
+            _deny("hold_attestation_source_unavailable")
+
+        def hold_attestation_loader(watched_uuids):
+            return {uuid: stored_attestations[uuid]
+                    for uuid in watched_uuids
+                    if uuid in stored_attestations}
+
     evidence_provider = evidence_module.GitHubEvidenceProvider(
         evidence_module.GitHubReadClient(read_token),
         read_file=read_file, inventory_loader=inventory_loader,
-        lanes_loader=lanes_loader, grant_loader=grant_loader)
+        lanes_loader=lanes_loader, grant_loader=grant_loader,
+        hold_attestation_loader=hold_attestation_loader)
     service = publisher.TrustedCheckPublisher(
         publisher.GitHubChecksClient(check_token),
         trusted_signers=signers, trusted_hold_public_key=hold_key,

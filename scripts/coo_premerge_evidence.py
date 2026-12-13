@@ -9,6 +9,7 @@ the exact PR head; missing, stale, ambiguous or foreign evidence denies. It
 never executes PR-controlled code and never writes to GitHub.
 """
 import json
+import re
 import urllib.parse
 from datetime import datetime, timezone
 
@@ -39,15 +40,11 @@ class GitHubReadClient:
         parsed = urllib.parse.urlsplit(path)
         prefix = f"/repos/{REPOSITORY}"
         allowed = (
-            parsed.path in (
-                f"{prefix}/pulls/{{pr}}", f"{prefix}/pulls/{{pr}}/files",
-                f"{prefix}/pulls/{{pr}}/reviews",
-                f"{prefix}/rulesets/{RULESET_ID}",
-            )
-            or (parsed.path.startswith(prefix + "/commits/")
-                and parsed.path.endswith("/check-runs"))
-            or (parsed.path.startswith(prefix + "/contents/")
-                and parsed.path.endswith("/check-runs"))
+            re.fullmatch(prefix + r"/pulls/[1-9][0-9]*(/(files|reviews))?",
+                         parsed.path) is not None
+            or parsed.path == f"{prefix}/rulesets/{RULESET_ID}"
+            or re.fullmatch(prefix + r"/commits/[a-f0-9]{40}/check-runs",
+                            parsed.path) is not None
         )
         if not allowed or parsed.scheme or parsed.netloc:
             _deny("evidence_api_scope_denied")
@@ -97,9 +94,24 @@ def _required_contexts(ruleset):
     return contexts
 
 
+def _paginate_list(client, base_path, *, reason, max_pages=10):
+    """Fetch every page; a full page without a short successor denies."""
+    items = []
+    for page in range(1, max_pages + 1):
+        path = f"{base_path}?per_page=100&page={page}"
+        batch = client.get_json(path)
+        if not isinstance(batch, list):
+            _deny(reason)
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+    _deny(reason)
+
+
 def _changed_paths(client, pr):
-    path = f"/repos/{REPOSITORY}/pulls/{pr}/files?per_page=100"
-    files = client.get_json(path)
+    files = _paginate_list(
+        client, f"/repos/{REPOSITORY}/pulls/{pr}/files",
+        reason="changed_paths_unavailable")
     if not isinstance(files, list):
         _deny("changed_paths_unavailable")
     paths = []
@@ -113,8 +125,9 @@ def _changed_paths(client, pr):
 
 
 def _reviewer(client, pr, head_sha):
-    path = f"/repos/{REPOSITORY}/pulls/{pr}/reviews?per_page=100"
-    reviews = client.get_json(path)
+    reviews = _paginate_list(
+        client, f"/repos/{REPOSITORY}/pulls/{pr}/reviews",
+        reason="independent_review_missing_or_self_authored")
     if not isinstance(reviews, list):
         _deny("independent_review_missing_or_self_authored")
     approved = [
@@ -126,17 +139,45 @@ def _reviewer(client, pr, head_sha):
         and isinstance(review["user"].get("login"), str)
         and review["user"]["login"]
     ]
-    if len(approved) != 1:
+    # Ruleset semantics: one approving review is required and stale reviews
+    # are dismissed on push. Additional exact-head approvals are legitimate;
+    # dismissals for the same reviewer supersede their earlier approval.
+    dismissed = {
+        review["user"]["login"] for review in reviews
+        if isinstance(review, dict) and review.get("state") == "DISMISSED"
+        and isinstance(review.get("user"), dict)
+        and isinstance(review["user"].get("login"), str)}
+    eligible = [r for r in approved
+                if r["user"]["login"] not in dismissed]
+    if not eligible:
         _deny("independent_review_missing_or_self_authored")
-    return approved[0]["user"]["login"]
+    eligible.sort(key=lambda r: (r["user"]["login"], r.get("submitted_at") or ""))
+    return eligible[0]["user"]["login"]
 
 
 def _check_runs(client, head_sha):
-    quoted = urllib.parse.quote(publisher.CHECK_NAME, safe="")
-    path = (f"/repos/{REPOSITORY}/commits/{head_sha}/check-runs"
-            f"?per_page=100")
-    payload = client.get_json(path)
-    if not isinstance(payload, dict) or not isinstance(payload.get("check_runs"), list):
+    collected = []
+    total = None
+    for page in range(1, 11):
+        path = (f"/repos/{REPOSITORY}/commits/{head_sha}/check-runs"
+                f"?per_page=100&page={page}")
+        payload = client.get_json(path)
+        if (not isinstance(payload, dict)
+                or not isinstance(payload.get("check_runs"), list)
+                or type(payload.get("total_count")) is not int):
+            _deny("required_checks_unavailable")
+        if total is None:
+            total = payload["total_count"]
+        elif payload["total_count"] != total:
+            _deny("required_checks_unavailable")
+        collected.extend(payload["check_runs"])
+        if len(collected) >= total:
+            break
+        if not payload["check_runs"]:
+            _deny("required_checks_unavailable")
+    else:
+        _deny("required_checks_unavailable")
+    if total is None or len(collected) != total:
         _deny("required_checks_unavailable")
     runs = []
     for run in payload["check_runs"]:
@@ -186,12 +227,13 @@ class GitHubEvidenceProvider:
     """
 
     def __init__(self, client, *, read_file, inventory_loader, lanes_loader,
-                 grant_loader, clock=None):
+                 grant_loader, clock=None, hold_attestation_loader=None):
         self._client = client
         self._read_file = read_file
         self._inventory_loader = inventory_loader
         self._lanes_loader = lanes_loader
         self._grant_loader = grant_loader
+        self._hold_attestation_loader = hold_attestation_loader
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     def __call__(self, target):
@@ -227,6 +269,17 @@ class GitHubEvidenceProvider:
         release_lanes = self._lanes_loader()
         watched = publisher.compute_watched_uuids(
             changed_paths, inventory, release_lanes, now=self._clock())
+        if watched:
+            # Watched admission stays explicitly unarmed until a trusted
+            # per-UUID CLEAR attestation source is provisioned.
+            if not callable(self._hold_attestation_loader):
+                _deny("hold_attestation_source_unavailable")
+            hold_attestations = self._hold_attestation_loader(watched)
+            if not isinstance(hold_attestations, dict) \
+                    or set(hold_attestations) != set(watched):
+                _deny("hold_attestation_set_mismatch")
+        else:
+            hold_attestations = {}
         grant_payload = self._grant_loader(target)
         if not isinstance(grant_payload, dict):
             _deny("premerge_evidence_unavailable")
@@ -238,5 +291,6 @@ class GitHubEvidenceProvider:
             "reviewer_identity": reviewer_identity, "approved_sha": head_sha,
             "required_contexts": contexts, "check_runs": check_runs,
             "security_hold": security_hold, "revoked_ids": revoked_ids,
+            "hold_attestations": hold_attestations,
             "grant_payload": grant_payload,
         }

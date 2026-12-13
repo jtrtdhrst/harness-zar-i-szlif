@@ -33,9 +33,9 @@ class FakeReadClient:
 
     def get_json(self, path):
         self.requests.append(path)
-        if path.endswith("/pulls/462/files?per_page=100"):
+        if "/pulls/462/files?" in path:
             return [{"filename": name} for name in self._changed]
-        if path.endswith("/pulls/462/reviews?per_page=100"):
+        if "/pulls/462/reviews?" in path:
             state = "APPROVED" if self._approve else "COMMENTED"
             return [{"state": state, "commit_id": HEAD,
                      "user": {"login": "independent-cho"}}]
@@ -48,7 +48,7 @@ class FakeReadClient:
                                "parameters": {
                                    "strict_required_status_checks_policy": True,
                                    "required_status_checks": contexts}}]}
-        if "/commits/" in path and path.endswith("/check-runs?per_page=100"):
+        if "/commits/" in path and "/check-runs?" in path:
             runs = self._runs or [
                 {"name": name, "head_sha": HEAD, "status": "completed",
                  "conclusion": "success", "app": {"id": iid}}
@@ -91,6 +91,7 @@ def provider(client, *, grant=None, inventory=None, lanes=None):
         client, read_file=read_file_for,
         inventory_loader=lambda: inv, lanes_loader=lambda: lan,
         grant_loader=lambda _target: grant if grant is not None else fixture(),
+        hold_attestation_loader=lambda uuids: {u: {"payload": "fixture"} for u in uuids},
         clock=lambda: datetime.fromisoformat(NOW.replace("Z", "+00:00")))
 
 
@@ -125,7 +126,7 @@ class EvidenceProviderTests(unittest.TestCase):
             FakeReadClient(), read_file=read_file_for,
             inventory_loader=lambda: _fresh(helpers.CheckRunPublicationTests().evidence()["inventory"], helpers.CheckRunPublicationTests().evidence()["release_lanes"])[0],
             lanes_loader=lambda: _fresh(helpers.CheckRunPublicationTests().evidence()["inventory"], helpers.CheckRunPublicationTests().evidence()["release_lanes"])[1],
-            grant_loader=lambda _t: None, clock=lambda: __import__("datetime").datetime.fromisoformat(NOW.replace("Z", "+00:00")))
+            grant_loader=lambda _t: None, hold_attestation_loader=lambda uuids: {u: {} for u in uuids}, clock=lambda: __import__("datetime").datetime.fromisoformat(NOW.replace("Z", "+00:00")))
         with self.assertRaisesRegex(Denied, "premerge_evidence_unavailable"):
             prov(TARGET)
 
@@ -165,7 +166,7 @@ class EvidenceProviderTests(unittest.TestCase):
             FakeReadClient(), read_file=hold_reader,
             inventory_loader=lambda: _fresh(helpers.CheckRunPublicationTests().evidence()["inventory"], helpers.CheckRunPublicationTests().evidence()["release_lanes"])[0],
             lanes_loader=lambda: _fresh(helpers.CheckRunPublicationTests().evidence()["inventory"], helpers.CheckRunPublicationTests().evidence()["release_lanes"])[1],
-            grant_loader=lambda _t: fixture(), clock=lambda: __import__("datetime").datetime.fromisoformat(NOW.replace("Z", "+00:00")))
+            grant_loader=lambda _t: fixture(), hold_attestation_loader=lambda uuids: {u: {} for u in uuids}, clock=lambda: __import__("datetime").datetime.fromisoformat(NOW.replace("Z", "+00:00")))
         with self.assertRaisesRegex(Denied, "security_hold_active_or_unknown"):
             prov(TARGET)
 
@@ -178,7 +179,7 @@ class EvidenceProviderTests(unittest.TestCase):
             FakeReadClient(), read_file=revoked_reader,
             inventory_loader=lambda: _fresh(helpers.CheckRunPublicationTests().evidence()["inventory"], helpers.CheckRunPublicationTests().evidence()["release_lanes"])[0],
             lanes_loader=lambda: _fresh(helpers.CheckRunPublicationTests().evidence()["inventory"], helpers.CheckRunPublicationTests().evidence()["release_lanes"])[1],
-            grant_loader=lambda _t: fixture(), clock=lambda: __import__("datetime").datetime.fromisoformat(NOW.replace("Z", "+00:00")))
+            grant_loader=lambda _t: fixture(), hold_attestation_loader=lambda uuids: {u: {} for u in uuids}, clock=lambda: __import__("datetime").datetime.fromisoformat(NOW.replace("Z", "+00:00")))
         result = prov(TARGET)
         self.assertIn("grant-v2-unique-001", result["revoked_ids"])
 
@@ -224,3 +225,107 @@ class ProductionWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RealReadClientRegressionTests(unittest.TestCase):
+    """Drive the REAL GitHubReadClient allowlist (CHO regression)."""
+
+    def _transport(self, *, files=None, reviews=None, runs=None, pull_head=None):
+        calls = []
+
+        def request(method, path, body=None):
+            calls.append(path)
+            if "/pulls/462/files" in path:
+                return files if files is not None else [
+                    {"filename": "mcp/alpha/server.py"},
+                    {"filename": "mcp/beta/server.py"}]
+            if "/pulls/462/reviews" in path:
+                return reviews if reviews is not None else [
+                    {"state": "APPROVED", "commit_id": HEAD,
+                     "user": {"login": "independent-cho"},
+                     "submitted_at": "2026-12-11T18:00:00Z"}]
+            if "/rulesets/" in path:
+                return {"enforcement": "active", "bypass_actors": [],
+                        "rules": [{"type": "required_status_checks",
+                                   "parameters": {
+                                       "strict_required_status_checks_policy": True,
+                                       "required_status_checks": [
+                                           {"context": n, "integration_id": i}
+                                           for n, i in publisher.REQUIRED_CHECKS.items()]}}]}
+            if "/commits/" in path:
+                rows = runs if runs is not None else [
+                    {"name": n, "head_sha": HEAD, "status": "completed",
+                     "conclusion": "success", "app": {"id": i}}
+                    for n, i in publisher.REQUIRED_CHECKS.items()]
+                return {"total_count": len(rows), "check_runs": rows}
+            if path.endswith("/pulls/462"):
+                return {"state": "open",
+                        "head": {"sha": pull_head or HEAD,
+                                 "repo": {"full_name": REPO}},
+                        "base": {"ref": "main", "sha": BASE,
+                                 "repo": {"full_name": REPO}}}
+            raise AssertionError(f"unexpected {path}")
+
+        return request, calls
+
+    def _real_provider(self, request, **kw):
+        from datetime import datetime
+        base = helpers.CheckRunPublicationTests().evidence()
+        inv, lan = _fresh(base["inventory"], base["release_lanes"])
+        return evidence.GitHubEvidenceProvider(
+            evidence.GitHubReadClient("test-read-token", request=request),
+            read_file=read_file_for,
+            inventory_loader=lambda: inv, lanes_loader=lambda: lan,
+            grant_loader=lambda _t: fixture(),
+            hold_attestation_loader=lambda uuids: {u: {"payload": "fixture"} for u in uuids},
+            clock=lambda: datetime.fromisoformat(NOW.replace("Z", "+00:00")),
+            **kw)
+
+    def test_real_client_positive_path_assembles_exact_evidence(self):
+        request, calls = self._transport()
+        result = self._real_provider(request)(TARGET)
+        self.assertEqual(result["head_sha"], HEAD)
+        self.assertEqual(result["watched_uuids"], ["uuidalpha001", "uuidbeta0002"])
+        self.assertEqual(result["reviewer_identity"], "independent-cho")
+        self.assertTrue(any("/pulls/462/files" in c for c in calls))
+
+    def test_real_client_denies_out_of_scope_before_transport(self):
+        request, calls = self._transport()
+        client = evidence.GitHubReadClient("tok", request=request)
+        for path in ("/repos/jtrtdhrst/harness-zar-i-szlif/pulls/0",
+                     "/repos/jtrtdhrst/harness-zar-i-szlif/pulls/462/merge",
+                     "/repos/foreign/repo/pulls/1",
+                     "/repos/jtrtdhrst/harness-zar-i-szlif/pulls/462/files/extra"):
+            with self.subTest(path=path), self.assertRaisesRegex(
+                    Denied, "evidence_api_scope_denied"):
+                client.get_json(path)
+        self.assertEqual(calls, [])
+
+    def test_watched_set_without_attestation_source_denies_closed(self):
+        request, _ = self._transport()
+        from datetime import datetime
+        base = helpers.CheckRunPublicationTests().evidence()
+        inv, lan = _fresh(base["inventory"], base["release_lanes"])
+        prov = evidence.GitHubEvidenceProvider(
+            evidence.GitHubReadClient("tok", request=request),
+            read_file=read_file_for, inventory_loader=lambda: inv,
+            lanes_loader=lambda: lan, grant_loader=lambda _t: fixture(),
+            clock=lambda: datetime.fromisoformat(NOW.replace("Z", "+00:00")))
+        with self.assertRaisesRegex(Denied, "hold_attestation_source_unavailable"):
+            prov(TARGET)
+
+    def test_second_legitimate_approval_does_not_deny(self):
+        reviews = [
+            {"state": "APPROVED", "commit_id": HEAD,
+             "user": {"login": "zeta-reviewer"}, "submitted_at": "2026-12-11T18:01:00Z"},
+            {"state": "APPROVED", "commit_id": HEAD,
+             "user": {"login": "alpha-reviewer"}, "submitted_at": "2026-12-11T18:02:00Z"}]
+        request, _ = self._transport(reviews=reviews)
+        result = self._real_provider(request)(TARGET)
+        self.assertEqual(result["reviewer_identity"], "alpha-reviewer")
+
+    def test_full_first_page_without_short_successor_denies(self):
+        files = [{"filename": f"mcp/alpha/f{i}.py"} for i in range(100)]
+        request, _ = self._transport(files=files)
+        with self.assertRaisesRegex(Denied, "changed_paths_unavailable"):
+            self._real_provider(request)(TARGET)
