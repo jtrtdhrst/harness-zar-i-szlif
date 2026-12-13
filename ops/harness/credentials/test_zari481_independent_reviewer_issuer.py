@@ -21,6 +21,23 @@ VERIFY_REVIEWER_WORKSPACE_IDENTITY = m._verify_reviewer_workspace_git_identity
 
 CHO = "19eb944f-ff52-4fbd-ba67-56924764591b"
 CTO = "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4"
+REVIEWER_GIT_ISOLATION = {
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "credential.helper",
+    "GIT_CONFIG_VALUE_0": "",
+    "GIT_CONFIG_KEY_1": "core.askPass",
+    "GIT_CONFIG_VALUE_1": "/usr/bin/false",
+    "GIT_CONFIG_KEY_2": "credential.interactive",
+    "GIT_CONFIG_VALUE_2": "false",
+    "GIT_CONFIG_PARAMETERS": "",
+    "GIT_ASKPASS": "/usr/bin/false",
+    "SSH_ASKPASS": "/usr/bin/false",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_ALLOW_PROTOCOL": "https",
+}
 
 
 def grant_for(role, **overrides):
@@ -77,6 +94,9 @@ class NativeAgentFixture:
             env = {
                 "OTHER_SECRET": "fixture-private-" + agent_id[:8],
                 "GH_TOKEN": "old-custom-token-" + agent_id[:8],
+                "GITHUB_TOKEN": "",
+                "GH_ENTERPRISE_TOKEN": "",
+                "GITHUB_ENTERPRISE_TOKEN": "",
                 "TERMINAL_ENV": "docker",
                 "DOCKER_HOST": "unix:///run/user/997/docker.sock",
                 "TERMINAL_DOCKER_VOLUMES": "[]",
@@ -85,8 +105,8 @@ class NativeAgentFixture:
                 "TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE": "true",
                 "TERMINAL_DOCKER_FORWARD_ENV": json.dumps([
                     "MULTICA_TOKEN", "MULTICA_TASK_ID", "GH_TOKEN",
-                    "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL",
-                    "GIT_TERMINAL_PROMPT", m.REVIEWER_IDENTITY_MODE,
+                    "GH_CONFIG_DIR", m.REVIEWER_IDENTITY_MODE,
+                    *REVIEWER_GIT_ISOLATION,
                 ] if agent_id in m.REVIEWER_AGENT_BINDINGS else [
                     "MULTICA_TOKEN", "MULTICA_TASK_ID", "GH_TOKEN",
                     "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
@@ -95,9 +115,8 @@ class NativeAgentFixture:
             if agent_id in m.REVIEWER_AGENT_BINDINGS:
                 env.update({
                     m.REVIEWER_IDENTITY_MODE: "runtime",
-                    "GIT_CONFIG_GLOBAL": "/dev/null",
                     "GH_CONFIG_DIR": f"/tmp/multica-gh-{agent_id}",
-                    "GIT_TERMINAL_PROMPT": "0",
+                    **REVIEWER_GIT_ISOLATION,
                 })
             self.state[agent_id] = env
         self.initial = {agent: dict(env) for agent, env in self.state.items()}
@@ -105,6 +124,11 @@ class NativeAgentFixture:
         self.fail_after_set_once = None
 
     def __call__(self, *parts, stdin_json=None):
+        if parts[:2] == ("workspace", "get"):
+            return {
+                "id": m.AGENT_WORKSPACE_ID,
+                "settings": {"agent_git_identity_mode": "bot"},
+            }
         if parts[1] == "get":
             agent_id = parts[2]
             return {
@@ -139,10 +163,12 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
         })
         self.gate.start()
         self.addCleanup(self.gate.stop)
-        self.workspace_identity = patch.object(
-            m, "_verify_reviewer_workspace_git_identity", return_value=True)
-        self.workspace_identity.start()
-        self.addCleanup(self.workspace_identity.stop)
+        self.workspace_cli = patch.object(m, "_native_agent_cli", return_value={
+            "id": m.AGENT_WORKSPACE_ID,
+            "settings": {"agent_git_identity_mode": "bot"},
+        })
+        self.workspace_cli.start()
+        self.addCleanup(self.workspace_cli.stop)
 
     def test_default_is_dormant_and_does_not_bind_reviewer_agents(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -169,34 +195,62 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
         self.assertEqual(m._issuer_for_role("github-ops-reviewer-product"),
                          (5774969, 182354529))
 
-    def test_workspace_git_identity_must_be_host_mode(self):
+    def test_workspace_git_identity_accepts_actual_bot_mode_only(self):
         expected_call = ("workspace", "get", m.AGENT_WORKSPACE_ID)
         with patch.object(m, "_native_agent_cli", return_value={
                 "id": m.AGENT_WORKSPACE_ID,
-                "settings": {"agent_git_identity_mode": "host"},
+                "settings": {"agent_git_identity_mode": "bot"},
         }) as native:
             self.assertTrue(VERIFY_REVIEWER_WORKSPACE_IDENTITY())
         native.assert_called_once_with(*expected_call)
         for workspace in (
-                {"id": m.AGENT_WORKSPACE_ID, "settings": {"agent_git_identity_mode": "bot"}},
+                {"id": m.AGENT_WORKSPACE_ID, "settings": {"agent_git_identity_mode": "host"}},
                 {"id": m.AGENT_WORKSPACE_ID, "settings": {}},
-                {"id": "foreign-workspace", "settings": {"agent_git_identity_mode": "host"}},
+                {"id": "foreign-workspace", "settings": {"agent_git_identity_mode": "bot"}},
         ):
             with patch.object(m, "_native_agent_cli", return_value=workspace):
                 with self.assertRaisesRegex(RuntimeError, "workspace Git identity"):
                     VERIFY_REVIEWER_WORKSPACE_IDENTITY()
 
-    def test_bot_workspace_identity_blocks_reviewer_mint_before_sign_or_request(self):
-        with patch.object(m, "_verify_reviewer_workspace_git_identity",
-                          side_effect=RuntimeError("Reviewer workspace Git identity is not isolated")), \
-                patch.object(m, "_github_app_jwt") as sign, \
-                patch.object(m, "_github_app_request") as request:
-            with self.assertRaisesRegex(RuntimeError, "workspace Git identity"):
-                m.selected_roles()
-            with self.assertRaisesRegex(RuntimeError, "workspace Git identity"):
-                m.mint("github-ops-reviewer-harness")
-        sign.assert_not_called()
-        request.assert_not_called()
+    def test_actual_bot_workspace_selects_reviewer_roles(self):
+        with patch.object(m, "_native_agent_cli", return_value={
+                "id": m.AGENT_WORKSPACE_ID,
+                "settings": {"agent_git_identity_mode": "bot"},
+        }) as native:
+            roles = m.selected_roles()
+        self.assertTrue(set(m.INDEPENDENT_REVIEWER_ROLES).issubset(roles))
+        native.assert_called_once_with("workspace", "get", m.AGENT_WORKSPACE_ID)
+
+    def test_reviewer_agent_readback_rejects_managed_git_helper_override(self):
+        native = NativeAgentFixture()
+        native.state[CHO]["GIT_CONFIG_VALUE_0"] = "!printf broad-token"
+        with patch.object(m, "_native_agent_cli", side_effect=native):
+            with self.assertRaisesRegex(RuntimeError, "precedence/isolation"):
+                m._checked_agent_environment(CHO)
+
+    def test_reviewer_git_isolation_disables_local_managed_credential_helper(self):
+        self.assertEqual(m.REVIEWER_GIT_ISOLATION_ENV, REVIEWER_GIT_ISOLATION)
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "repo"
+            subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+            subprocess.run([
+                "git", "-C", str(repo), "config", "credential.helper",
+                "!printf 'username=managed-bot\\npassword=synthetic-broad-token\\n'",
+            ], check=True)
+            env = {
+                "PATH": os.defpath,
+                "HOME": temp,
+                "GH_TOKEN": "synthetic-reviewer-token",
+                "GH_CONFIG_DIR": str(Path(temp) / "gh-config"),
+                **REVIEWER_GIT_ISOLATION,
+            }
+            result = subprocess.run(
+                ["git", "-C", str(repo), "credential", "fill"],
+                input="protocol=https\nhost=github.com\n\n",
+                capture_output=True, text=True, check=False, env=env,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("synthetic-broad-token", result.stdout + result.stderr)
 
     def test_workspace_guard_prevents_projection_before_any_native_read_or_write(self):
         with patch.object(m, "_verify_reviewer_workspace_git_identity",
@@ -616,9 +670,17 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
     def test_no_broad_fallback_or_incomplete_isolation_before_any_write(self):
         invalid_states = [
             {"GIT_CONFIG_GLOBAL": ""},
+            {"GIT_CONFIG_COUNT": "0"},
+            {"GIT_CONFIG_KEY_0": "http.extraHeader"},
+            {"GIT_CONFIG_VALUE_0": "!printf broad-token"},
+            {"GIT_CONFIG_PARAMETERS": "credential.helper=!printf broad-token"},
+            {"GIT_ALLOW_PROTOCOL": "https ssh"},
             {"GH_CONFIG_DIR": "/tmp/shared-gh"},
             {"GITHUB_TOKEN": "broad-fallback-token"},
+            {"GH_ENTERPRISE_TOKEN": "broad-fallback-token"},
+            {"GITHUB_ENTERPRISE_TOKEN": "broad-fallback-token"},
             {"GIT_TERMINAL_PROMPT": "1"},
+            {"GIT_ASKPASS": "/tmp/untrusted-askpass"},
             {m.REVIEWER_IDENTITY_MODE: "bot"},
         ]
         for invalid in invalid_states:
@@ -637,7 +699,8 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
                 self.assertEqual(native.state, native.initial)
 
     def test_reviewer_forward_allowlist_rejects_broad_or_cross_role_tokens(self):
-        for forbidden in ("GITHUB_TOKEN", "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
+        for forbidden in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                          "GITHUB_ENTERPRISE_TOKEN", "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
                           "GH_TOKEN_WRITER", "GH_TOKEN_RELEASE", "COO_GITHUB_TOKEN"):
             native = NativeAgentFixture()
             forwarded = json.loads(native.state[CHO]["TERMINAL_DOCKER_FORWARD_ENV"])

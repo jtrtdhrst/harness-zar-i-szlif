@@ -107,6 +107,25 @@ REVIEWER_AGENT_BINDINGS = {
     "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {
         "GH_TOKEN": "github-ops-reviewer-product"},
 }
+# Prevent reviewer Docker terminals from consulting inherited Git helpers or SSH.
+# GH_TOKEN is the intended separately checked, role-scoped API credential.
+REVIEWER_GIT_ISOLATION_ENV = {
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "credential.helper",
+    "GIT_CONFIG_VALUE_0": "",
+    "GIT_CONFIG_KEY_1": "core.askPass",
+    "GIT_CONFIG_VALUE_1": "/usr/bin/false",
+    "GIT_CONFIG_KEY_2": "credential.interactive",
+    "GIT_CONFIG_VALUE_2": "false",
+    "GIT_CONFIG_PARAMETERS": "",
+    "GIT_ASKPASS": "/usr/bin/false",
+    "SSH_ASKPASS": "/usr/bin/false",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_ALLOW_PROTOCOL": "https",
+}
 
 
 def selected_roles():
@@ -143,13 +162,13 @@ def _verify_reviewer_identity_mode():
 
 
 def _verify_reviewer_workspace_git_identity():
-    """Do not project a narrow GH_TOKEN while the workspace bot helper wins."""
+    """Require the configured Managed Bot mode; validate task isolation below."""
     workspace = _native_agent_cli("workspace", "get", AGENT_WORKSPACE_ID)
     settings = workspace.get("settings") if isinstance(workspace, dict) else None
     if (not isinstance(workspace, dict) or workspace.get("id") != AGENT_WORKSPACE_ID or
             not isinstance(settings, dict) or
-            settings.get("agent_git_identity_mode") != "host"):
-        raise RuntimeError("Reviewer workspace Git identity is not isolated")
+            settings.get("agent_git_identity_mode") != "bot"):
+        raise RuntimeError("Reviewer workspace Git identity mode is not Managed Bot")
     return True
 
 
@@ -711,11 +730,18 @@ def _checked_agent_environment(agent_id):
         raise RuntimeError("Agent env readback invalid/redacted")
     if agent_id in REVIEWER_AGENT_BINDINGS and _reviewer_rotation_enabled():
         _verify_reviewer_identity_mode()
-        if (values.get(REVIEWER_IDENTITY_MODE) != "runtime" or
-                values.get("GIT_CONFIG_GLOBAL") != "/dev/null" or
-                values.get("GH_CONFIG_DIR") != f"/tmp/multica-gh-{agent_id}" or
-                values.get("GIT_TERMINAL_PROMPT") != "0" or
-                values.get("GITHUB_TOKEN") not in (None, "")):
+        expected_isolation = {
+            **REVIEWER_GIT_ISOLATION_ENV,
+            REVIEWER_IDENTITY_MODE: "runtime",
+            "GH_CONFIG_DIR": f"/tmp/multica-gh-{agent_id}",
+        }
+        forbidden_credentials = (
+            "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+        )
+        if (any(values.get(key) != value
+                for key, value in expected_isolation.items()) or
+                any(values.get(key) not in (None, "")
+                    for key in forbidden_credentials)):
             raise RuntimeError("Reviewer token precedence/isolation not proven")
     # Secret material is permitted only in the user's isolated per-task Docker
     # terminal. Default/local terminal profiles may not receive write grants.
@@ -752,7 +778,7 @@ def project_scoped_agent_grants(grants):
             _verify_reviewer_identity_mode()
             required_forwarded.update({
                 "MULTICA_TOKEN", "MULTICA_TASK_ID", REVIEWER_IDENTITY_MODE,
-                "GIT_CONFIG_GLOBAL", "GH_CONFIG_DIR", "GIT_TERMINAL_PROMPT",
+                "GH_CONFIG_DIR", *REVIEWER_GIT_ISOLATION_ENV,
             })
         if (not isinstance(forwarded, list) or len(forwarded) != len(set(forwarded)) or
                 not all(isinstance(v, str) for v in forwarded) or
