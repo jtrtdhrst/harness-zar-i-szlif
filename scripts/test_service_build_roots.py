@@ -134,6 +134,17 @@ MANAGED_COOLIFY_UUIDS = {
     "9e4fzsodixl4qzzap4zg0ntp", "6ihjnudsifbcvklz5hqxdldc",
     "vwe5lv4bniosxug34uhyf0ag", "lecwi3emh9hjxir7gphmalie",
     "eciprwgeyol4znmdd0dpu3xc",
+    "5mumw6f62yi5dc9sfap52bvc", "gmhjl0et6iq9jqcwyatpmbbb",
+    "b9kopl6rohgzvt4xe2n1nb2g", "dnyp0dbldofwwrqpmabkkm2i",
+    "oolcak2xzdboybjcm6fv2egk", "3kevwusafarwlt1iezkrqrej",
+    "hpezz8jvsjqfwm6u4s3swohu", "mpmmvldtd18vko7ipxyapb6g",
+    "tsuax1haqlunwut2nsw8oou5", "1rv74bqb5vsttoaa47yvp2v7",
+    "j2cgtpvno54pjdchn9jvmte0", "mq7dlbs5kdrytj81tmqth984",
+    "06rcwr3t8tmhhmelsoif5vxa", "dbavqyzvq0gdphef6lxkln5b",
+    "ggddhuhsy4t4jvpapp11fsxa", "9tdz15eqmvskyv1fechj1ijy",
+    "vd8p9vvwbmlbf2drqtfmwczt", "o7l8u5avvcqqjcxpspcojkww",
+    "ajnzjiuxhbkdhxv5vxjwof3l", "uogo6putwxkzzudg3nexcqtn",
+    "igmdjielzry2w57yzobfskle", "coptyslkstj2g2s9rttshkoi",
 }
 PIN_RE = re.compile(r"^[^@\s]+@sha256:[a-f0-9]{64}$")
 COMMIT_RE = re.compile(r"^[a-f0-9]{40}$")
@@ -146,7 +157,7 @@ def inventory_errors(data, registry, root):
     ids = [row.get("uuid") for row in entries]
     expected = {row["uuid"]: row for row in registry["resources"]}
     source_roots = {row["uuid"]: row for row in data.get("resources", [])}
-    if len(entries) != 37 or len(set(ids)) != 37 or set(ids) != MANAGED_COOLIFY_UUIDS:
+    if len(entries) != 59 or len(set(ids)) != 59 or set(ids) != MANAGED_COOLIFY_UUIDS:
         errors.append("live_uuid_coverage_mismatch")
     if set(ids) != set(expected):
         errors.append("registry_uuid_coverage_mismatch")
@@ -212,6 +223,18 @@ def inventory_errors(data, registry, root):
                     row.get("release_eligible") is not False or
                     row.get("source_root") or row.get("build_dockerfile")):
                 errors.append("unknown_local_image_must_not_build_or_release:" + row["uuid"])
+        elif kind == "unverified-candidate":
+            if (reference["source"] != "unverified-candidate" or
+                    row.get("source_build_ready") is not False or
+                    row.get("release_eligible") is not False or
+                    row.get("source_root") or row.get("build_dockerfile")):
+                errors.append("unverified_candidate_must_not_build_or_release:" + row["uuid"])
+        elif kind == "unverified-external":
+            if (reference["source"] != "unverified-external" or
+                    row.get("source_build_ready") is not False or
+                    row.get("release_eligible") is not False or
+                    row.get("source_root") or row.get("build_dockerfile")):
+                errors.append("unverified_external_must_not_build_or_release:" + row["uuid"])
         elif kind == "owned-image-pin":
             pins = row.get("pinned_images", [])
             origin = row.get("origin_root")
@@ -234,13 +257,13 @@ class FullCoolifyInventoryTests(unittest.TestCase):
         cls.data = json.loads(MANIFEST.read_text(encoding="utf-8"))
         cls.registry = json.loads((ROOT / "ops" / "coolify-service-registry.json").read_text(encoding="utf-8"))
 
-    def test_all_37_managed_application_and_service_uuids_are_classified(self):
+    def test_all_59_managed_application_and_service_uuids_are_classified(self):
         rows = self.data["coolify_inventory"]["resources"]
-        self.assertEqual(len(rows), 37)
-        self.assertEqual(len({row["uuid"] for row in rows}), 37)
+        self.assertEqual(len(rows), 59)
+        self.assertEqual(len({row["uuid"] for row in rows}), 59)
         self.assertEqual({row["uuid"] for row in rows}, MANAGED_COOLIFY_UUIDS)
-        self.assertEqual(sum(row["type"] == "application" for row in rows), 13)
-        self.assertEqual(sum(row["type"] == "service" for row in rows), 24)
+        self.assertEqual(sum(row["type"] == "application" for row in rows), 29)
+        self.assertEqual(sum(row["type"] == "service" for row in rows), 30)
         self.assertEqual(inventory_errors(self.data, self.registry, ROOT), [])
 
     def test_qdrant_database_is_inventory_only_and_retired_mcp_is_absent(self):
@@ -287,6 +310,19 @@ class FullCoolifyInventoryTests(unittest.TestCase):
         unknown["release_eligible"] = True
         self.assertTrue(any(error.startswith("unknown_local_image_must_not_build_or_release:")
                             for error in inventory_errors(broken, self.registry, ROOT)))
+
+    def test_unverified_candidates_and_external_apps_are_not_promotable(self):
+        for kind in ("unverified-candidate", "unverified-external"):
+            with self.subTest(kind=kind):
+                broken = json.loads(json.dumps(self.data))
+                row = next(r for r in broken["coolify_inventory"]["resources"]
+                           if r["provenance_kind"] == kind)
+                row["source_build_ready"] = True
+                row["release_eligible"] = True
+                errors = inventory_errors(broken, self.registry, ROOT)
+                prefix = ("unverified_candidate_must_not_build_or_release:" if kind == "unverified-candidate"
+                          else "unverified_external_must_not_build_or_release:")
+                self.assertTrue(any(error.startswith(prefix) for error in errors))
 
 
 if __name__ == "__main__":
