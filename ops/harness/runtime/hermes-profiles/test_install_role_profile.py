@@ -34,17 +34,32 @@ class ProfileInstallTests(unittest.TestCase):
         return {"id": run_id, "agent_id": agent_id, "workspace_id": workspace_id,
                 "status": status, "created_at": created_at}
 
-    def test_allowlist_contains_four_full_profiles_and_two_authorized_overlays(self):
+    def test_allowlist_contains_seven_model_preserving_overlays(self):
+        # Every applicable role installs via the narrow overlay route so a
+        # whole-file replace can never revert the live model. CTO (proven
+        # live role) is mapped like CHO/COO.
         self.assertEqual(set(installer.ROLE_MAP), {
-            "harness-engineer", "engineer", "mcp-engineer", "ui-qa", "cho", "coo",
+            "harness-engineer", "engineer", "mcp-engineer", "ui-qa",
+            "cho", "coo", "cto",
         })
+        self.assertEqual(set(installer.ROLE_MAP), set(installer.OVERLAY_ROLES))
         self.assertEqual(installer.ROLE_MAP["harness-engineer"][1],
                          "harness-engineer/profiles/harness-engineer/config.yaml")
-        for role in ("cho", "coo"):
+        expected_names = {
+            "harness-engineer": "Harness Engineer",
+            "engineer": "Engineer",
+            "mcp-engineer": "MCP Engineer",
+            "ui-qa": "UI QA",
+            "cho": "CHO",
+            "coo": "COO",
+            "cto": "CTO",
+        }
+        for role, agent_name in expected_names.items():
             with self.subTest(role=role):
                 self.assertEqual(installer.ROLE_MAP[role], (
-                    f"{role}-compression-overlay.yaml", f"{role}/profiles/{role}/config.yaml",
-                    role.upper(),
+                    f"{role}-compression-overlay.yaml",
+                    f"{role}/profiles/{role}/config.yaml",
+                    agent_name,
                 ))
 
     def test_compression_overlay_preserves_unowned_profile_values(self):
@@ -144,7 +159,12 @@ class ProfileInstallTests(unittest.TestCase):
             target = profile_home / "harness-engineer/profiles/harness-engineer/config.yaml"
             target.parent.mkdir(parents=True)
             target.parent.chmod(0o700)
-            baseline = b"model:\n  provider: openai-codex\n"
+            baseline = (
+                b"model:\n  provider: opencode-go\n  default: muse-ember-1.1-free\n"
+                b"context:\n  engine: compressor\n"
+                b"compression:\n  enabled: true\n  threshold: 0.48\n"
+                b"  proactive_prune_tokens: 24000\n"
+            )
             target.write_bytes(baseline)
             target.chmod(0o600)
             stdout = io.StringIO()
@@ -156,8 +176,13 @@ class ProfileInstallTests(unittest.TestCase):
                 "--expected-before-sha256", installer.sha256(baseline),
                 "--apply",
             ]
+            source = (
+                b"context:\n  engine: compressor\n"
+                b"compression:\n  enabled: true\n  threshold: 0.48\n"
+                b"  proactive_prune_tokens: 24000\n"
+            )
             with patch.object(installer, "PROFILE_HOME", profile_home), \
-                 patch.object(installer, "load_reviewed_source", return_value=baseline), \
+                 patch.object(installer, "load_reviewed_source", return_value=source), \
                  patch.object(installer, "ensure_drained") as drained, \
                  patch.object(installer, "is_host_root", return_value=True), \
                  patch.object(installer, "install") as install, \
@@ -172,6 +197,46 @@ class ProfileInstallTests(unittest.TestCase):
         install.assert_not_called()
         drained.assert_called_once_with("harness-engineer", "zar-prod")
         self.assertEqual(file_after, baseline)
+
+    def test_overlay_merge_preserves_live_model_and_unowned_bytes(self):
+        # Regression: a whole-file install of the former full profiles would
+        # revert the live opencode-go/muse-ember-1.1-free model to
+        # openai-codex/gpt-6-luna on Engineer/Harness Engineer/MCP Engineer/
+        # UI QA. The overlay route must preserve every unowned byte.
+        original = (
+            "model:\n  provider: opencode-go\n  default: muse-ember-1.1-free\n"
+            "auth:\n  credential_ref: PRIVATE_MARKER\n"
+            "mcp_servers:\n  local:\n    command: role-tool\n"
+            "plugins:\n  enabled:\n    - llmslim\n"
+            "context:\n  engine: llmslim\n"
+            "terminal:\n  docker_volumes: []\n"
+        ).encode()
+        overlay = (
+            "context:\n  engine: compressor\n"
+            "compression:\n  enabled: true\n  threshold: 0.48\n"
+            "  proactive_prune_tokens: 24000\n"
+        ).encode()
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+        self.assertIn("  provider: opencode-go\n", merged)
+        self.assertIn("  default: muse-ember-1.1-free\n", merged)
+        self.assertNotIn("gpt-6-luna", merged)
+        self.assertNotIn("openai-codex", merged)
+        self.assertIn("  credential_ref: PRIVATE_MARKER\n", merged)
+        self.assertIn("    command: role-tool\n", merged)
+        self.assertIn("  engine: compressor\n", merged)
+        self.assertIn("  proactive_prune_tokens: 24000\n", merged)
+        self.assertNotIn("threshold_tokens", merged)
+
+    def test_cto_overlay_merges_like_cho_and_coo(self):
+        self.assertIn("cto", installer.OVERLAY_ROLES)
+        original = b"model:\n  provider: opencode-go\ncontext:\n  engine: llmslim\n"
+        overlay = (
+            b"context:\n  engine: compressor\n"
+            b"compression:\n  enabled: true\n  threshold: 0.48\n"
+        )
+        merged = installer.merge_compression_overlay(original, overlay).decode()
+        self.assertIn("  provider: opencode-go\n", merged)
+        self.assertIn("  engine: compressor\n", merged)
 
     def test_active_native_role_task_blocks_preflight(self):
         for status in ("queued", "dispatched", "running", "waiting_local_directory"):
@@ -436,7 +501,7 @@ class ProfileInstallTests(unittest.TestCase):
             repo = Path(td)
             source_sha = "a" * 40
             blob_sha = "b" * 40
-            source_path = "ops/harness/runtime/hermes-profiles/harness-engineer.config.yaml"
+            source_path = "ops/harness/runtime/hermes-profiles/harness-engineer-compression-overlay.yaml"
             target = str(installer.PROFILE_HOME / installer.ROLE_MAP["harness-engineer"][1])
             mapping = f"`{source_path}` -> `{target}`".encode()
             with patch.object(installer, "git", side_effect=[

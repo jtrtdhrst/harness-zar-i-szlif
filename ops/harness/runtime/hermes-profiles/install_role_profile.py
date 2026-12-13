@@ -29,14 +29,15 @@ PROFILE_UID = 997
 ROOT_UID = 0
 NATIVE_CLI_PROFILE = "zar-prod"
 ROLE_MAP = {
-    "harness-engineer": ("harness-engineer.config.yaml", "harness-engineer/profiles/harness-engineer/config.yaml", "Harness Engineer"),
-    "engineer": ("engineer.config.yaml", "engineer/profiles/engineer/config.yaml", "Engineer"),
-    "mcp-engineer": ("mcp-engineer.config.yaml", "mcp-engineer/profiles/mcp-engineer/config.yaml", "MCP Engineer"),
-    "ui-qa": ("ui-qa.config.yaml", "ui-qa/profiles/ui-qa/config.yaml", "UI QA"),
+    "harness-engineer": ("harness-engineer-compression-overlay.yaml", "harness-engineer/profiles/harness-engineer/config.yaml", "Harness Engineer"),
+    "engineer": ("engineer-compression-overlay.yaml", "engineer/profiles/engineer/config.yaml", "Engineer"),
+    "mcp-engineer": ("mcp-engineer-compression-overlay.yaml", "mcp-engineer/profiles/mcp-engineer/config.yaml", "MCP Engineer"),
+    "ui-qa": ("ui-qa-compression-overlay.yaml", "ui-qa/profiles/ui-qa/config.yaml", "UI QA"),
     "cho": ("cho-compression-overlay.yaml", "cho/profiles/cho/config.yaml", "CHO"),
     "coo": ("coo-compression-overlay.yaml", "coo/profiles/coo/config.yaml", "COO"),
+    "cto": ("cto-compression-overlay.yaml", "cto/profiles/cto/config.yaml", "CTO"),
 }
-OVERLAY_ROLES = frozenset({"cho", "coo"})
+OVERLAY_ROLES = frozenset(ROLE_MAP)
 OVERLAY_KEYS = {
     "context": frozenset({"engine"}),
     "compression": frozenset({
