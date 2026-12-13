@@ -16,7 +16,7 @@ for service in emailens-mcp ubuntu-mcp; do
     docker buildx build --pull --no-cache --build-arg "SOURCE_DATE_EPOCH=$source_epoch" \
       --label "org.opencontainers.image.revision=$SOURCE_SHA" \
       --file "$root/Dockerfile" \
-      --output "type=image,name=$image,push=false,rewrite-timestamp=true" "$root"
+      --output "type=image,name=$image,push=false,rewrite-timestamp=true,unpack=false" "$root"
     actual_id=$(docker image inspect --format '{{.Id}}' "$image")
     actual_layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "$image")
     if [[ "$iteration" == 1 ]]; then
