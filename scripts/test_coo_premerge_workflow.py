@@ -10,6 +10,7 @@ from types import MappingProxyType, SimpleNamespace
 import coo_premerge_publisher as publisher
 import coo_premerge_workflow as workflow
 from coo_premerge_grant import Denied
+import test_coo_premerge_evidence as evidence_tests
 from test_coo_premerge_grant_v2 import fixture
 import test_coo_premerge_publisher as publisher_test_helpers
 
@@ -58,6 +59,13 @@ def publish_through_entrypoint(environ, *, overrides=None, prior_runs=None):
 
 
 class ProtectedWorkflowEntrypointTests(unittest.TestCase):
+    def test_review_freshness_adversarial_suite_is_in_required_ci(self):
+        suite = unittest.defaultTestLoader.loadTestsFromModule(evidence_tests)
+        result = unittest.TestResult()
+        suite.run(result)
+        self.assertGreater(result.testsRun, 0)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+
     def test_valid_base_event_runs_signed_publisher_using_only_trusted_provider(self):
         event = workflow_event()
         event["grant_payload"] = {"admit": True, "signature": "forged"}

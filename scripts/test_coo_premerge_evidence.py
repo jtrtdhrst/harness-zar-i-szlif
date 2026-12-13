@@ -12,6 +12,7 @@ from test_coo_premerge_grant_v2 import NOW, fixture
 import test_coo_premerge_publisher as helpers
 
 HEAD = helpers.HEAD
+HEAD_REF = "topic/test"
 REPO = helpers.REPO
 BASE = "b" * 40
 TARGET = {"pr": 462, "head_sha": HEAD, "run_id": 48883708305}
@@ -33,12 +34,17 @@ class FakeReadClient:
 
     def get_json(self, path):
         self.requests.append(path)
+        if "/activity?" in path:
+            return [{"activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                     "after": self._head_sha,
+                     "timestamp": "2026-12-11T17:59:00Z"}]
         if "/pulls/462/files?" in path:
             return [{"filename": name} for name in self._changed]
         if "/pulls/462/reviews?" in path:
             state = "APPROVED" if self._approve else "COMMENTED"
             return [{"state": state, "commit_id": HEAD,
-                     "user": {"login": "independent-cho"}}]
+                     "user": {"login": "independent-cho"},
+                     "submitted_at": "2026-12-11T18:00:00Z"}]
         if "/rulesets/" in path:
             contexts = self._contexts or [
                 {"context": name, "integration_id": iid}
@@ -56,8 +62,9 @@ class FakeReadClient:
             return {"total_count": len(runs), "check_runs": runs}
         if path.endswith("/pulls/462"):
             return {"state": "open",
-                    "head": {"sha": self._head_sha,
+                    "head": {"sha": self._head_sha, "ref": HEAD_REF,
                              "repo": {"full_name": REPO}},
+                    "user": {"login": "contributor"},
                     "base": {"ref": "main", "sha": BASE,
                              "repo": {"full_name": REPO}}}
         raise AssertionError(f"unexpected path {path}")
@@ -120,6 +127,143 @@ class EvidenceProviderTests(unittest.TestCase):
                 Denied, "independent_review_missing_or_self_authored"):
             provider(FakeReadClient(approve=False))(TARGET)
         self._deny_no_grant()
+
+    def test_provider_push_watermark_rejects_the_real_pr_365_time_paradox(self):
+        head = "261d29d0ba806c6359c4513cc2a72a9bea9b40e5"
+        review = {"state": "APPROVED", "commit_id": head,
+                  "user": {"login": "independent-cho"},
+                  "submitted_at": "2026-12-13T11:50:14Z"}
+        push = {"activity_type": "push",
+                "ref": "refs/heads/fix/zari-475-comfy-response-anchor",
+                "after": head, "timestamp": "2026-12-13T15:32:28Z"}
+        client = SimpleNamespace(get_json=lambda path: [
+            push] if "/activity?" in path else [review])
+        with self.assertRaisesRegex(
+                Denied, "independent_review_missing_or_self_authored"):
+            evidence._reviewer(
+                client, 365, "fix/zari-475-comfy-response-anchor",
+                head, "coolify-zar-i-szlif")
+
+    def test_review_must_follow_provider_push_watermark_strictly(self):
+        review = {"state": "APPROVED", "commit_id": HEAD,
+                  "user": {"login": "independent-cho"},
+                  "submitted_at": "2026-12-11T18:00:00Z"}
+        for pushed_at in ("2026-12-11T18:00:00Z", "2026-12-11T18:00:01Z"):
+            client = SimpleNamespace(get_json=lambda path: [{
+                "activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                "after": HEAD, "timestamp": pushed_at
+            }] if "/activity?" in path else [review])
+            with self.subTest(pushed_at=pushed_at), self.assertRaisesRegex(
+                    Denied, "independent_review_missing_or_self_authored"):
+                evidence._reviewer(
+                    client, 462, HEAD_REF, HEAD, "contributor")
+
+    def test_commit_author_dates_cannot_override_provider_push_watermark(self):
+        review = {"state": "APPROVED", "commit_id": HEAD,
+                  "user": {"login": "independent-cho"},
+                  "submitted_at": "2026-12-11T18:00:00Z",
+                  "commit": {"author": {"date": "2026-12-11T17:00:00Z"}}}
+        client = SimpleNamespace(get_json=lambda path: [{
+            "activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+            "after": HEAD, "timestamp": "2026-12-11T18:01:00Z"
+        }] if "/activity?" in path else [review])
+        with self.assertRaisesRegex(
+                Denied, "independent_review_missing_or_self_authored"):
+            evidence._reviewer(
+                client, 462, HEAD_REF, HEAD, "contributor")
+
+    def test_author_review_missing_or_ambiguous_push_provenance_denies(self):
+        review = {"state": "APPROVED", "commit_id": HEAD,
+                  "user": {"login": "CONTRIBUTOR"},
+                  "submitted_at": "2026-12-11T18:01:00Z"}
+        client = SimpleNamespace(get_json=lambda path: [{
+            "activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+            "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"
+        }] if "/activity?" in path else [review])
+        with self.assertRaisesRegex(
+                Denied, "independent_review_missing_or_self_authored"):
+            evidence._reviewer(
+                client, 462, HEAD_REF, HEAD, "contributor")
+        for activity in ([], [{"ref": f"refs/heads/{HEAD_REF}",
+                               "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"}],
+                         [{"activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                           "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"},
+                          {"activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                           "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"}],
+                         [{"activity_type": "push", "ref": "refs/heads/other",
+                           "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"}],
+                         [{"activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                           "after": "c" * 40, "timestamp": "2026-12-11T18:00:00Z"}],
+                         [{"activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                           "after": HEAD, "timestamp": "not-a-timestamp"}],
+                         [{"activity_type": "push", "push_type": "force",
+                           "ref": f"refs/heads/{HEAD_REF}", "after": HEAD,
+                           "timestamp": "2026-12-11T18:00:00Z",
+                           "pushed_at": "2026-12-11T18:00:01Z"}]):
+            with self.subTest(activity=activity), self.assertRaisesRegex(
+                    Denied, "review_head_update_provenance_unavailable"):
+                evidence._reviewer(
+                    SimpleNamespace(get_json=lambda path: activity
+                                    if "/activity?" in path else [review]),
+                    462, HEAD_REF, HEAD, "another-author")
+        missing_review_time = {"state": "APPROVED", "commit_id": HEAD,
+                               "user": {"login": "independent-cho"}}
+        with self.assertRaisesRegex(
+                Denied, "independent_review_missing_or_self_authored"):
+            evidence._reviewer(
+                SimpleNamespace(get_json=lambda path: [{
+                    "activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                    "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"
+                }] if "/activity?" in path else [missing_review_time]),
+                462, HEAD_REF, HEAD, "another-author")
+
+    def test_fresh_review_passes_and_stale_sha_or_dismissal_does_not(self):
+        fresh = {"state": "APPROVED", "commit_id": HEAD,
+                 "user": {"login": "independent-cho"},
+                 "submitted_at": "2026-12-11T18:01:00Z"}
+        def client_for(reviews):
+            return SimpleNamespace(get_json=lambda path: [{
+                "activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"
+            }] if "/activity?" in path else reviews)
+        self.assertEqual(evidence._reviewer(
+            client_for([fresh]), 462, HEAD_REF, HEAD, "contributor"),
+            "independent-cho")
+        documented_push = [{"push_type": "normal",
+                            "ref": f"refs/heads/{HEAD_REF}",
+                            "after": HEAD, "pushed_at": "2026-12-11T18:00:00Z"}]
+        self.assertEqual(evidence._reviewer(
+            SimpleNamespace(get_json=lambda path: documented_push
+                            if "/activity?" in path else [fresh]),
+            462, HEAD_REF, HEAD, "contributor"), "independent-cho")
+        for reviews in (
+                [{**fresh, "commit_id": "c" * 40}],
+                [fresh, {"state": "DISMISSED",
+                         "user": {"login": "independent-cho"}}]):
+            with self.subTest(reviews=reviews), self.assertRaisesRegex(
+                    Denied, "independent_review_missing_or_self_authored"):
+                evidence._reviewer(
+                    client_for(reviews), 462, HEAD_REF, HEAD, "contributor")
+
+    def test_review_pagination_keeps_a_later_page_fresh_approval(self):
+        stale_rows = [{"state": "COMMENTED", "commit_id": HEAD,
+                       "user": {"login": f"reviewer-{i}"},
+                       "submitted_at": "2026-12-11T17:59:00Z"}
+                      for i in range(100)]
+        pages = {1: stale_rows, 2: [{
+            "state": "APPROVED", "commit_id": HEAD,
+            "user": {"login": "independent-cho"},
+            "submitted_at": "2026-12-11T18:01:00Z"}]}
+
+        def get_json(path):
+            if "/activity?" in path:
+                return [{"activity_type": "push", "ref": f"refs/heads/{HEAD_REF}",
+                         "after": HEAD, "timestamp": "2026-12-11T18:00:00Z"}]
+            return pages[int(path.rsplit("page=", 1)[1])]
+
+        self.assertEqual(evidence._reviewer(
+            SimpleNamespace(get_json=get_json), 462, HEAD_REF, HEAD,
+            "contributor"), "independent-cho")
 
     def _deny_no_grant(self):
         prov = evidence.GitHubEvidenceProvider(
@@ -230,11 +374,17 @@ if __name__ == "__main__":
 class RealReadClientRegressionTests(unittest.TestCase):
     """Drive the REAL GitHubReadClient allowlist (CHO regression)."""
 
-    def _transport(self, *, files=None, reviews=None, runs=None, pull_head=None):
+    def _transport(self, *, files=None, reviews=None, runs=None, pull_head=None,
+                   author_login="contributor"):
         calls = []
 
         def request(method, path, body=None):
             calls.append(path)
+            if "/activity?" in path:
+                return [{"activity_type": "push",
+                         "ref": f"refs/heads/{HEAD_REF}",
+                         "after": pull_head or HEAD,
+                         "timestamp": "2026-12-11T17:59:00Z"}]
             if "/pulls/462/files" in path:
                 return files if files is not None else [
                     {"filename": "mcp/alpha/server.py"},
@@ -260,8 +410,9 @@ class RealReadClientRegressionTests(unittest.TestCase):
                 return {"total_count": len(rows), "check_runs": rows}
             if path.endswith("/pulls/462"):
                 return {"state": "open",
-                        "head": {"sha": pull_head or HEAD,
+                        "head": {"sha": pull_head or HEAD, "ref": HEAD_REF,
                                  "repo": {"full_name": REPO}},
+                        "user": {"login": author_login},
                         "base": {"ref": "main", "sha": BASE,
                                  "repo": {"full_name": REPO}}}
             raise AssertionError(f"unexpected {path}")
@@ -288,6 +439,9 @@ class RealReadClientRegressionTests(unittest.TestCase):
         self.assertEqual(result["watched_uuids"], ["uuidalpha001", "uuidbeta0002"])
         self.assertEqual(result["reviewer_identity"], "independent-cho")
         self.assertTrue(any("/pulls/462/files" in c for c in calls))
+        self.assertTrue(any(call.endswith(
+            "/activity?ref=refs%2Fheads%2Ftopic%2Ftest&direction=desc&per_page=1")
+            for call in calls))
 
     def test_real_client_denies_out_of_scope_before_transport(self):
         request, calls = self._transport()
@@ -295,7 +449,8 @@ class RealReadClientRegressionTests(unittest.TestCase):
         for path in ("/repos/jtrtdhrst/harness-zar-i-szlif/pulls/0",
                      "/repos/jtrtdhrst/harness-zar-i-szlif/pulls/462/merge",
                      "/repos/foreign/repo/pulls/1",
-                     "/repos/jtrtdhrst/harness-zar-i-szlif/pulls/462/files/extra"):
+                     "/repos/jtrtdhrst/harness-zar-i-szlif/pulls/462/files/extra",
+                     "/repos/jtrtdhrst/harness-zar-i-szlif/activity/extra"):
             with self.subTest(path=path), self.assertRaisesRegex(
                     Denied, "evidence_api_scope_denied"):
                 client.get_json(path)
@@ -353,7 +508,12 @@ class MultiPageCheckRunsTests(unittest.TestCase):
                         {"filename": "mcp/beta/server.py"}]
             if "/pulls/462/reviews" in path:
                 return [{"state": "APPROVED", "commit_id": HEAD,
-                         "user": {"login": "independent-cho"}}]
+                         "user": {"login": "independent-cho"},
+                         "submitted_at": "2026-12-11T18:00:00Z"}]
+            if "/activity?" in path:
+                return [{"activity_type": "push",
+                         "ref": f"refs/heads/{HEAD_REF}", "after": HEAD,
+                         "timestamp": "2026-12-11T17:59:00Z"}]
             if "/rulesets/" in path:
                 return {"enforcement": "active", "bypass_actors": [],
                         "rules": [{"type": "required_status_checks",
@@ -364,7 +524,9 @@ class MultiPageCheckRunsTests(unittest.TestCase):
                                            for n, i in publisher.REQUIRED_CHECKS.items()]}}]}
             if path.endswith("/pulls/462"):
                 return {"state": "open",
-                        "head": {"sha": HEAD, "repo": {"full_name": REPO}},
+                        "head": {"sha": HEAD, "ref": HEAD_REF,
+                                 "repo": {"full_name": REPO}},
+                        "user": {"login": "contributor"},
                         "base": {"ref": "main", "sha": BASE,
                                  "repo": {"full_name": REPO}}}
             raise AssertionError(f"unexpected {path}")

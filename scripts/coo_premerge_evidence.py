@@ -42,6 +42,7 @@ class GitHubReadClient:
         allowed = (
             re.fullmatch(prefix + r"/pulls/[1-9][0-9]*(/(files|reviews))?",
                          parsed.path) is not None
+            or parsed.path == f"{prefix}/activity"
             or parsed.path == f"{prefix}/rulesets/{RULESET_ID}"
             or re.fullmatch(prefix + r"/commits/[a-f0-9]{40}/check-runs",
                             parsed.path) is not None
@@ -124,21 +125,77 @@ def _changed_paths(client, pr):
     return paths
 
 
-def _reviewer(client, pr, head_sha):
+def _provider_timestamp(value, reason):
+    if not isinstance(value, str):
+        _deny(reason)
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        _deny(reason)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        _deny(reason)
+    return parsed.astimezone(timezone.utc)
+
+
+def _review_head_update(client, head_ref, head_sha):
+    """Read the provider's latest update for the PR's exact branch ref."""
+    if not isinstance(head_ref, str) or not head_ref:
+        _deny("review_head_update_provenance_unavailable")
+    query = urllib.parse.urlencode({
+        "ref": f"refs/heads/{head_ref}", "direction": "desc", "per_page": 1})
+    activities = client.get_json(f"/repos/{REPOSITORY}/activity?{query}")
+    if not isinstance(activities, list) or len(activities) != 1:
+        _deny("review_head_update_provenance_unavailable")
+    activity = activities[0]
+    activity_type = activity.get("activity_type") if isinstance(activity, dict) else None
+    push_type = activity.get("push_type") if isinstance(activity, dict) else None
+    valid_push_types = {
+        "push": {None, "normal"},
+        "force_push": {None, "force"},
+    }
+    normalized_type = activity_type
+    if normalized_type is None:
+        normalized_type = {"normal": "push", "force": "force_push"}.get(push_type)
+    if (not isinstance(activity, dict)
+            or activity.get("ref") != f"refs/heads/{head_ref}"
+            or normalized_type not in valid_push_types
+            or push_type not in valid_push_types.get(normalized_type, set())
+            or activity.get("after") != head_sha):
+        _deny("review_head_update_provenance_unavailable")
+    timestamp = activity.get("timestamp")
+    documented_timestamp = activity.get("pushed_at")
+    if (timestamp is not None and documented_timestamp is not None
+            and timestamp != documented_timestamp):
+        _deny("review_head_update_provenance_unavailable")
+    return _provider_timestamp(
+        timestamp if timestamp is not None else documented_timestamp,
+        "review_head_update_provenance_unavailable")
+
+
+def _reviewer(client, pr, head_ref, head_sha, author_login):
+    pushed_at = _review_head_update(client, head_ref, head_sha)
     reviews = _paginate_list(
         client, f"/repos/{REPOSITORY}/pulls/{pr}/reviews",
         reason="independent_review_missing_or_self_authored")
     if not isinstance(reviews, list):
         _deny("independent_review_missing_or_self_authored")
-    approved = [
-        review for review in reviews
-        if isinstance(review, dict) and review.get("state") == "APPROVED"
-        and isinstance(review.get("commit_id"), str)
-        and review["commit_id"] == head_sha
-        and isinstance(review.get("user"), dict)
-        and isinstance(review["user"].get("login"), str)
-        and review["user"]["login"]
-    ]
+    approved = []
+    for review in reviews:
+        if not isinstance(review, dict) or review.get("state") != "APPROVED":
+            continue
+        if review.get("commit_id") != head_sha:
+            continue
+        user = review.get("user")
+        login = user.get("login") if isinstance(user, dict) else None
+        submitted_at = review.get("submitted_at")
+        if not isinstance(login, str) or not login or not isinstance(submitted_at, str):
+            _deny("independent_review_missing_or_self_authored")
+        reviewed_at = _provider_timestamp(
+            submitted_at, "independent_review_missing_or_self_authored")
+        if (login.casefold() == author_login.casefold()
+                or reviewed_at <= pushed_at):
+            continue
+        approved.append({"user": {"login": login}, "submitted_at": submitted_at})
     # Ruleset semantics: one approving review is required and stale reviews
     # are dismissed on push. Additional exact-head approvals are legitimate;
     # dismissals for the same reviewer supersede their earlier approval.
@@ -148,7 +205,8 @@ def _reviewer(client, pr, head_sha):
         and isinstance(review.get("user"), dict)
         and isinstance(review["user"].get("login"), str)}
     eligible = [r for r in approved
-                if r["user"]["login"] not in dismissed]
+                if r["user"]["login"].casefold()
+                not in {name.casefold() for name in dismissed}]
     if not eligible:
         _deny("independent_review_missing_or_self_authored")
     eligible.sort(key=lambda r: (r["user"]["login"], r.get("submitted_at") or ""))
@@ -252,14 +310,18 @@ class GitHubEvidenceProvider:
         head = pull.get("head") if isinstance(pull.get("head"), dict) else {}
         base = pull.get("base") if isinstance(pull.get("base"), dict) else {}
         head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+        author = pull.get("user") if isinstance(pull.get("user"), dict) else {}
+        author_login = author.get("login")
         if (head.get("sha") != head_sha or base.get("ref") != "main"
                 or head_repo.get("full_name") != REPOSITORY
+                or not isinstance(author_login, str) or not author_login
                 or not isinstance(base.get("sha"), str)
                 or not SHA.fullmatch(base["sha"])):
             _deny("premerge_evidence_target_or_completeness_mismatch")
 
         changed_paths = _changed_paths(self._client, pr)
-        reviewer_identity = _reviewer(self._client, pr, head_sha)
+        reviewer_identity = _reviewer(
+            self._client, pr, head.get("ref"), head_sha, author_login)
         check_runs = _check_runs(self._client, head_sha)
         contexts = _required_contexts(self._client.get_json(
             f"/repos/{REPOSITORY}/rulesets/{RULESET_ID}"))
