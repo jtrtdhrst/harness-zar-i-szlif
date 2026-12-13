@@ -1,0 +1,20 @@
+--- a/Caddyfile
++++ b/Caddyfile
+@@ -12,8 +12,17 @@
+     encode zstd gzip
+     # Native Hermes on the VPS reaches the rootful Docker gateway 172.19.0.1;
+     # serve the MCP's own OAuth 2.1 metadata and bearer challenge internally.
+     # Other peers retain their existing Cloudflare Access origin bridge.
++    # Signed Access JWT must reach the enforcing origin bridge even for
++    # connections whose source IP is Docker's local gateway.
++    @access_jwt header Cf-Access-Jwt-Assertion *
++    handle @access_jwt {
++        uri query -access_token
++        reverse_proxy coolify-mcp-access-bridge:9102 {
++            flush_interval -1
++        }
++    }
+     @local_hermes remote_ip 172.19.0.1/32
+     handle @local_hermes {
+         reverse_proxy coolify-mcp:8080 {
+             flush_interval -1

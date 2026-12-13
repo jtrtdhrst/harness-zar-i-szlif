@@ -1,5 +1,14 @@
 # RepoWise GitHub sync
 
+## Canonical MCP source build contract (2026-11-23)
+
+See [MCP_SOURCE_BUILDS.md](MCP_SOURCE_BUILDS.md) for the authoritative
+13 source-owned MCP-to-Coolify UUID, Dockerfile, GitHub `main`, GHCR image
+publisher and release-evidence mapping. This is indexed source knowledge,
+not an assertion that a new image is deployed. The contract is checked by
+`scripts/test_mcp_build_contract.py` on PRs and trusted `main`.
+
+
 Host-side sync between the protected GitHub `main` branches and the RepoWise
 workspace volume. RepoWise's `index_behind` compares the index with its mounted
 checkout, so a stale checkout makes a stale index look healthy; the sync and the
@@ -15,6 +24,7 @@ freshness check below use the SHA fetched from GitHub instead.
 | `ops/repowise/repowise_mcp_stage_smoke.py` | `/opt/repowise-knowledge/mcp-stage-smoke.py` |
 | `ops/repowise/repowise_freshness_check.py` | `/opt/repowise-knowledge/repowise_freshness_check.py` |
 | `ops/repowise/repowise_unwritten.py` | `/opt/repowise-knowledge/unwritten.py` |
+| `ops/repowise/repowise_retire_orphan_flows.py` | `/opt/repowise-knowledge/repowise_retire_orphan_flows.py` |
 | `ops/repowise/repowise_refill_pages.sh` | `/opt/repowise-knowledge/refill-pages.sh` |
 | `ops/repowise/repowise_refill_all.sh` | `/opt/repowise-knowledge/refill-all.sh` |
 | `ops/systemd/repowise-github-sync.{service,timer}` | `/etc/systemd/system/` |
@@ -56,6 +66,32 @@ experience, not repository facts. The current Harness release admission is
 `scripts/harness_delivery_controller.py`, not the legacy
 `paperclip-mcp/gitops/paperclip-mcp-auto-release.py`. See
 `docs/architecture/HARNESS-RELEASE-MECHANICS-2026-11-17.md`.
+
+## Rollback storage: existing Cloudflare R2 only
+
+The sync retains a transaction-local SQLite rollback snapshot until all
+live verification gates pass. It then marks that transaction verified,
+backs it up using the existing encrypted Restic repository in the
+`bacupcoolify` R2 bucket (tag `repowise-rollback`), and streams every
+file back by snapshot ID to compare SHA-256 digests before removing the
+local directory. No separate daemon, timer, bucket, or retained local
+archive is introduced. The existing sync lock also serializes retries.
+
+The host must provide the existing root-only
+`/root/coolify-secrets/restic-r2.env` configuration and Restic CLI. Failed
+upload, failed readback, mismatched data, or interruption before verified
+archive completion preserves the local recovery copy; the next normal
+sync retries marked transactions before any new promotion. Stage-only
+runs do not archive. Unmarked historical/failed transactions are
+intentionally excluded from automated deletion. R2 retention and
+recovery are managed under the existing backup policy; this sync does
+not delete remote snapshots.
+
+For disaster recovery, use the exact logged snapshot ID and restore the
+snapshot's original rollback directory to a controlled recovery location.
+Validate its manifest, database integrity and source identity, then use
+the existing rollback procedure with consumers stopped. Never restore
+over a running live database or use an unverified snapshot.
 
 ## Verification
 

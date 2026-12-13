@@ -1,7 +1,7 @@
 [Unit]
-Description=Synchronize private GitHub Product and Harness main into Repowise indexes
-Wants=docker.service opencode-github-token-sync.timer
-After=docker.service opencode-github-token-sync.service
+Description=Synchronize canonical public GitHub Product and Harness main into RepoWise
+Wants=docker.service
+After=docker.service
 ConditionPathExists=/opt/repowise-knowledge/sync-from-github.sh
 ConditionPathExists=/opt/repowise-knowledge/repowise_sync_gate.py
 
