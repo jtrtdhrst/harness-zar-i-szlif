@@ -131,6 +131,10 @@ class DockerImageLayerDiagnosticTests(unittest.TestCase):
         self.assertIn("parsed fields are identical", result.stdout)
         self.assertIn("first differing byte", result.stdout)
 
+    def test_repeat_build_script_disables_run_specific_provenance_attestations(self):
+        script = (ROOT / "mcp/emailens-mcp/test-reproducible-build.sh").read_text()
+        self.assertIn("--provenance=false", script)
+
     def test_owned_dockerfiles_remove_diagnostic_nondeterministic_caches(self):
         for service in ("emailens-mcp", "ubuntu-mcp"):
             with self.subTest(service=service):

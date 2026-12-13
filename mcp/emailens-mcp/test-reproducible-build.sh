@@ -21,7 +21,8 @@ for service in emailens-mcp ubuntu-mcp; do
   expected_image=
   for iteration in 1 2; do
     image="repro-$service:$iteration"
-    docker buildx build --pull --no-cache --build-arg "SOURCE_DATE_EPOCH=$source_epoch" \
+    # Per-run provenance timestamps change the image index, not the image content.
+    docker buildx build --pull --no-cache --provenance=false --build-arg "SOURCE_DATE_EPOCH=$source_epoch" \
       --label "org.opencontainers.image.revision=$SOURCE_SHA" \
       --file "$root/Dockerfile" \
       --output "type=image,name=$image,push=false,rewrite-timestamp=true,unpack=false" "$root"
