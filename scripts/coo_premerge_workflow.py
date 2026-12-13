@@ -8,6 +8,7 @@ supplied through command-line arguments or the workflow event payload.
 """
 from dataclasses import dataclass
 from collections.abc import Mapping
+from types import SimpleNamespace
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import stat
 import subprocess
 import sys
 
+import coo_premerge_evidence as evidence_module
 import coo_premerge_publisher as publisher
 from coo_premerge_grant import Denied
 
@@ -121,28 +123,123 @@ def run_from_environment(environ=None, *, checkout_sha, runtime_factory):
         evidence_provider=evidence_provider)
 
 
-def _production_runtime_factory(_invocation):
-    """Refuse live execution until independently provisioned sources are ready."""
-    manifest_path = Path(__file__).with_name("coo_premerge_activation_manifest.json")
-    raw = _read_regular_file(str(manifest_path), limit=MAX_MANIFEST_BYTES,
-                             reason="premerge_activation_manifest_unavailable")
+def _load_json_file(path, *, limit, reason):
+    raw = _read_regular_file(path, limit=limit, reason=reason)
     try:
-        manifest = json.loads(raw.decode("utf-8"))
+        return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        _deny("premerge_activation_manifest_invalid")
+        _deny(reason)
+
+
+def _repo_file_reader(*, checkout_sha):
+    """Read protected-base repository files pinned to the trusted checkout."""
+    root = Path(__file__).resolve().parent.parent
+
+    def read_file(relative):
+        return _read_regular_file(
+            str(root / relative), limit=MAX_MANIFEST_BYTES,
+            reason="premerge_evidence_unavailable")
+
+    return read_file
+
+
+def _production_runtime_factory(_invocation):
+    """Build the publisher runtime from protected-base code only.
+
+    Credentials and trust material are resolved only through the protected
+    environment: ``COO_PUBLISHER_CHECK_TOKEN`` (coo-check-publisher token),
+    ``COO_PUBLISHER_READ_TOKEN`` (read-only evidence token),
+    ``COO_PREMERGE_SIGNERS_JSON`` (key_id -> {role, identity,
+    public_key_pem}), ``COO_PREMERGE_GRANTS_JSON`` (keyed by
+    "repo#pr#head_sha"), ``COO_HOLD_PUBLIC_KEY_PEM_B64`` and
+    ``COO_HOLD_VERIFIER`` (module:callable resolving to a trusted verifier).
+    Missing material denies closed; nothing is taken from the event payload.
+    """
+    manifest = _load_json_file(
+        str(Path(__file__).with_name("coo_premerge_activation_manifest.json")),
+        limit=MAX_MANIFEST_BYTES,
+        reason="premerge_activation_manifest_invalid")
     publisher_config = manifest.get("trusted_publisher") if isinstance(manifest, dict) else None
     signer_config = manifest.get("coo_signer") if isinstance(manifest, dict) else None
-    if (not isinstance(manifest, dict) or manifest.get("status") != "ARMED"
+    if (not isinstance(manifest, dict)
             or not isinstance(publisher_config, dict)
-            or not isinstance(publisher_config.get("integration_id"), int)
+            or publisher_config.get("integration_id") != publisher.PUBLISHER_APP_ID
             or isinstance(publisher_config.get("integration_id"), bool)
             or not isinstance(signer_config, dict)
             or not isinstance(signer_config.get("principal"), str)
             or not signer_config["principal"]):
         _deny("premerge_publisher_not_armed")
-    # The manifest intentionally has no evidence-source URI or signer key today.
-    # Activation requires a separately reviewed protected authority adapter.
-    _deny("premerge_evidence_authority_unavailable")
+
+    check_token = os.environ.get("COO_PUBLISHER_CHECK_TOKEN", "")
+    read_token = os.environ.get("COO_PUBLISHER_READ_TOKEN", "")
+    if not check_token.strip():
+        _deny("publisher_token_unavailable")
+    if not read_token.strip():
+        _deny("evidence_reader_token_unavailable")
+
+    try:
+        signers = json.loads(os.environ.get("COO_PREMERGE_SIGNERS_JSON", ""))
+    except ValueError:
+        _deny("trust_key_unavailable")
+    if not isinstance(signers, dict) or not signers:
+        _deny("trust_key_unavailable")
+    principal = signer_config["principal"]
+    if not any(isinstance(v, dict) and v.get("identity") == principal
+               for v in signers.values()):
+        _deny("trust_key_unavailable")
+
+    try:
+        grants = json.loads(os.environ.get("COO_PREMERGE_GRANTS_JSON", "{}"))
+    except ValueError:
+        _deny("premerge_evidence_unavailable")
+    if not isinstance(grants, dict):
+        _deny("premerge_evidence_unavailable")
+
+    def grant_loader(target):
+        key = f"{REPOSITORY}#{target['pr']}#{target['head_sha']}"
+        payload = grants.get(key)
+        return payload if isinstance(payload, dict) else None
+
+    hold_b64 = os.environ.get("COO_HOLD_PUBLIC_KEY_PEM_B64", "")
+    try:
+        import base64 as _b64
+        hold_key = _b64.b64decode(hold_b64, validate=True) if hold_b64 else b""
+    except Exception:
+        _deny("hold_attestation_key_unavailable")
+    hold_ref = os.environ.get("COO_HOLD_VERIFIER", "")
+    hold_verifier = None
+    if ":" in hold_ref:
+        module_name, _, attr = hold_ref.partition(":")
+        try:
+            import importlib
+            hold_verifier = getattr(importlib.import_module(module_name), attr, None)
+        except Exception:
+            hold_verifier = None
+    if not callable(hold_verifier):
+        _deny("hold_attestation_key_unavailable")
+
+    root = Path(__file__).resolve().parent.parent
+    read_file = _repo_file_reader(checkout_sha=_invocation.sha)
+
+    def inventory_loader():
+        return _load_json_file(str(root / "ops/service-build-roots.json"),
+                               limit=1_048_576,
+                               reason="coolify_inventory_incomplete")
+
+    def lanes_loader():
+        return _load_json_file(str(root / "ops/release-lanes.json"),
+                               limit=1_048_576,
+                               reason="coolify_inventory_incomplete")
+
+    evidence_provider = evidence_module.GitHubEvidenceProvider(
+        evidence_module.GitHubReadClient(read_token),
+        read_file=read_file, inventory_loader=inventory_loader,
+        lanes_loader=lanes_loader, grant_loader=grant_loader)
+    service = publisher.TrustedCheckPublisher(
+        publisher.GitHubChecksClient(check_token),
+        trusted_signers=signers, trusted_hold_public_key=hold_key,
+        hold_verifier=hold_verifier)
+    return SimpleNamespace(publisher=service, evidence_provider=evidence_provider)
 
 
 def _checkout_sha():
