@@ -8,10 +8,11 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
 RUN printf 'deb http://snapshot.debian.org/archive/debian/20261201T000000Z trixie main\n' > /etc/apt/sources.list.d/snapshot.list \
  && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot \
  && apt-get update -qq && apt-get install -y -qq --no-install-recommends curl \
- && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log
+ && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log \
+ && rm -f /var/cache/ldconfig/aux-cache
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && rm -rf /root/.npm
+RUN npm ci --omit=dev --no-audit --no-fund && rm -rf /root/.npm /tmp/node-compile-cache
 COPY bridge.mjs ./
 ENV PORT=3100 \
     MCP_PATH=/mcp \

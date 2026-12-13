@@ -9,11 +9,12 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
 RUN printf 'deb http://snapshot.debian.org/archive/debian/20261201T000000Z trixie main\n' > /etc/apt/sources.list.d/snapshot.list \
  && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot \
  && apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client curl \
- && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log
+ && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log \
+ && rm -f /var/cache/ldconfig/aux-cache
 COPY package.json package-lock.json /opt/
 RUN npm ci --omit=dev --no-audit --no-fund --prefix /opt \
  && node -e "const v=require('/opt/node_modules/mcp-ssh-manager/package.json').version; if(v!=='3.8.6'){console.error('version mismatch '+v);process.exit(1)}; console.log('mcp-ssh-manager '+v)" \
- && rm -rf /root/.npm
+ && rm -rf /root/.npm /tmp/node-compile-cache
 COPY server.mjs /bridge/server.mjs
 ENV BRIDGE_PORT=8765 \
     BRIDGE_TOKEN_FILE=/bridge-config/bridge-bearer-token \

@@ -68,6 +68,21 @@ class DockerImageLayerDiagnosticTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_owned_dockerfiles_remove_diagnostic_nondeterministic_caches(self):
+        for service in ("emailens-mcp", "ubuntu-mcp"):
+            with self.subTest(service=service):
+                dockerfile = (ROOT / "mcp" / service / "Dockerfile").read_text()
+                self.assertIn("rm -f /var/cache/ldconfig/aux-cache", dockerfile)
+                self.assertGreater(
+                    dockerfile.index("rm -f /var/cache/ldconfig/aux-cache"),
+                    dockerfile.index("apt-get install"),
+                )
+                self.assertIn("rm -rf /root/.npm /tmp/node-compile-cache", dockerfile)
+                self.assertGreater(
+                    dockerfile.index("/tmp/node-compile-cache"),
+                    dockerfile.index("npm ci"),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
