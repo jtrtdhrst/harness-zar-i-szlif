@@ -33,31 +33,17 @@ jobs:
           node --check mcp/ubuntu-mcp/server.mjs
           node --check mcp/ubuntu-mcp/test-auth.mjs
           node mcp/ubuntu-mcp/test-auth.mjs
-      - name: Build each owned source context twice and compare immutable IDs
+      - name: Build each owned source context
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull -f mcp/emailens-mcp/Dockerfile -t native-emailens-health:pr mcp/emailens-mcp
+          docker build --pull -f mcp/ubuntu-mcp/Dockerfile -t native-ubuntu-health:pr mcp/ubuntu-mcp
+      - name: Verify repeat-build image IDs from fixed inputs
         shell: bash
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # Normalize image timestamps so identical inputs can share an ID.
-          source_epoch=0
-          for service in emailens-mcp ubuntu-mcp; do
-            root="mcp/$service"
-            expected_id=
-            for iteration in 1 2; do
-              image="native-$service:repro-$iteration"
-              docker build --pull --no-cache --build-arg "SOURCE_DATE_EPOCH=$source_epoch" \
-                --label "org.opencontainers.image.revision=$SOURCE_SHA" \
-                -f "$root/Dockerfile" -t "$image" "$root"
-              actual_id=$(docker image inspect --format '{{.Id}}' "$image")
-              if [[ "$iteration" == 1 ]]; then
-                expected_id=$actual_id
-              else
-                test "$actual_id" = "$expected_id"
-                echo "PASS: $service reproducible image ID $actual_id"
-              fi
-            done
-          done
+        run: bash mcp/emailens-mcp/test-reproducible-build.sh
       - name: Verify native Coolify-compatible HTTP client inside final images
         shell: bash
         run: |
