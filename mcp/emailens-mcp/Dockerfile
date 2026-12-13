@@ -3,7 +3,7 @@ FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577
 # Keep the health probe executable in the production runtime stage.
 # Resolve Debian packages from a fixed snapshot so apt inputs cannot drift.
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
-RUN printf 'deb https://snapshot.debian.org/archive/debian/20261201T000000Z trixie main\n' > /etc/apt/sources.list.d/snapshot.list \
+RUN printf 'deb http://snapshot.debian.org/archive/debian/20261201T000000Z trixie main\n' > /etc/apt/sources.list.d/snapshot.list \
  && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot \
  && apt-get update -qq && apt-get install -y -qq --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
