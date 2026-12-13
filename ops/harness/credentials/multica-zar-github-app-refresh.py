@@ -16,6 +16,8 @@ import tempfile
 
 APP_ID = 5398752
 INSTALLATION_ID = 173456397
+REVIEWER_APP_ID = 5774969
+REVIEWER_INSTALLATION_ID = 182354529
 REPOS = ("jtrtdhrst/harness-zar-i-szlif", "jtrtdhrst/zar-i-szlif")
 REPO_NAMES = ("harness-zar-i-szlif", "zar-i-szlif")
 DEST = Path("/etc/multica-git-credential/roles")
@@ -35,7 +37,20 @@ ROLE_PERMISSIONS = {
 }
 ROLE_REPO_NAMES = {"harness-reader": ("harness-zar-i-szlif",), "github-ops-reader-harness": ("harness-zar-i-szlif",)}
 ROLE_REPOS = {"harness-reader": (REPOS[0],), "github-ops-reader-harness": (REPOS[0],)}
+INDEPENDENT_REVIEWER_ROLES = {
+    "github-ops-reviewer-harness": (REPOS[0], "harness-zar-i-szlif"),
+    "github-ops-reviewer-product": (REPOS[1], "zar-i-szlif"),
+}
+for _role, (_repo, _name) in INDEPENDENT_REVIEWER_ROLES.items():
+    ROLE_PERMISSIONS[_role] = {
+        "contents": "read", "pull_requests": "write",
+        "checks": "read", "metadata": "read",
+    }
+    ROLE_REPOS[_role] = (_repo,)
+    ROLE_REPO_NAMES[_role] = (_name,)
 # Scoped agent grants are consumed by the broker; runner is a separate privileged role.
+# Independent reviewer grants use their own app and stay dormant until an
+# owner-authorized, isolated runtime identity is explicitly enabled.
 # Only project-specific implementer/release roles may update repository workflows.
 for _base in ("implementer", "reviewer", "release"):
     _scoped_permissions = dict(ROLE_PERMISSIONS[_base])
@@ -68,6 +83,8 @@ RUNTIME_GID = 981
 # continue refreshing without requesting new GitHub App write scopes.
 WRITER_ROLE = "github-ops-writer"
 WRITER_OPT_IN = "GITHUB_OPS_WRITER_MINT_ENABLED"
+REVIEWER_OPT_IN = "GITHUB_OPS_REVIEWER_MINT_ENABLED"
+REVIEWER_IDENTITY_MODE = "GITHUB_OPS_REVIEWER_IDENTITY_MODE"
 CHECK_PUBLISHER_ROLE = "coo-check-publisher"
 CHECK_PUBLISHER_OPT_IN = "COO_CHECK_PUBLISHER_MINT_ENABLED"
 IMAGE_READER_APP_UUID = "sf67p2qio3qf31dwvkp5gcfw"
@@ -76,6 +93,12 @@ IMAGE_READER_VOLUME = (
     "sf67p2qio3qf31dwvkp5gcfw-github-ops-image-reader"
 )
 IMAGE_READER_ROLE = "github-ops-reader-image"
+REVIEWER_AGENT_BINDINGS = {
+    "19eb944f-ff52-4fbd-ba67-56924764591b": {
+        "GH_TOKEN": "github-ops-reviewer-harness"},
+    "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {
+        "GH_TOKEN": "github-ops-reviewer-product"},
+}
 
 
 def selected_roles():
@@ -85,20 +108,39 @@ def selected_roles():
     publisher_enabled = os.environ.get(CHECK_PUBLISHER_OPT_IN, "false")
     if publisher_enabled not in ("true", "false"):
         raise RuntimeError("Invalid COO check publisher mint gate")
+    reviewer_enabled = _reviewer_rotation_enabled()
+    _verify_reviewer_identity_mode()
     return [role for role in ROLE_PERMISSIONS
             if (role != WRITER_ROLE or enabled == "true")
-            and (role != CHECK_PUBLISHER_ROLE or publisher_enabled == "true")]
+            and (role != CHECK_PUBLISHER_ROLE or publisher_enabled == "true")
+            and (role not in INDEPENDENT_REVIEWER_ROLES or reviewer_enabled)]
+
+
+def _reviewer_rotation_enabled():
+    enabled = os.environ.get(REVIEWER_OPT_IN, "false")
+    if enabled not in ("true", "false"):
+        raise RuntimeError("Invalid independent reviewer mint gate")
+    return enabled == "true"
+
+
+def _verify_reviewer_identity_mode():
+    if _reviewer_rotation_enabled() and (
+            REVIEWER_APP_ID == APP_ID or
+            REVIEWER_INSTALLATION_ID == INSTALLATION_ID or
+            os.environ.get(REVIEWER_IDENTITY_MODE) != "runtime"):
+        raise RuntimeError("Independent reviewer issuer or isolated runtime identity not verified")
+    return True
 
 
 PHP_TEMPLATE = r'''
-$a=App\Models\GithubApp::findOrFail(1);
-if((int)$a->app_id!==5398752||(int)$a->installation_id!==173456397||!$a->privateKey){throw new \RuntimeException("Wrong GitHub App or missing key");}
+$a=App\Models\GithubApp::query()->where("app_id",{app_id})->where("installation_id",{installation_id})->firstOrFail();
+if((int)$a->app_id!=={app_id}||(int)$a->installation_id!=={installation_id}||!$a->privateKey){throw new \RuntimeException("Wrong GitHub App or missing key");}
 $j=generateGithubJwt($a);
 $r=Illuminate\Support\Facades\Http::GitSource($a->api_url)->withHeaders([
  "Authorization"=>"Bearer ".$j,
  "Accept"=>"application/vnd.github+json",
  "X-GitHub-Api-Version"=>"2022-11-28"
-])->post($a->api_url."/app/installations/173456397/access_tokens",[
+])->post($a->api_url."/app/installations/{installation_id}/access_tokens",[
  "repositories"=>{repos},
  "permissions"=>{perms}
 ]);
@@ -151,26 +193,38 @@ def revoke_new_writer_token(token):
     return True
 
 
+def _issuer_for_role(role):
+    if role in INDEPENDENT_REVIEWER_ROLES:
+        return REVIEWER_APP_ID, REVIEWER_INSTALLATION_ID
+    return APP_ID, INSTALLATION_ID
+
+
 def mint(role):
+    if role in INDEPENDENT_REVIEWER_ROLES:
+        if not _reviewer_rotation_enabled():
+            raise RuntimeError("Independent reviewer mint gate is disabled")
+        _verify_reviewer_identity_mode()
+    app_id, installation_id = _issuer_for_role(role)
+    critical = role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE, *INDEPENDENT_REVIEWER_ROLES)
     permissions = ROLE_PERMISSIONS[role]
     names = ROLE_REPO_NAMES.get(role, REPO_NAMES)
     expected_repos = ROLE_REPOS.get(role, REPOS)
-    php = PHP_TEMPLATE.replace("{repos}", php_list(names)).replace("{perms}", php_map(permissions))
+    php = (PHP_TEMPLATE.replace("{app_id}", str(app_id))
+           .replace("{installation_id}", str(installation_id))
+           .replace("{repos}", php_list(names))
+           .replace("{perms}", php_map(permissions)))
     try:
         result = subprocess.run(
             ["docker", "exec", "coolify", "php", "artisan", "tinker", "--execute=" + php],
             capture_output=True, text=True, timeout=70, check=False,
         )
     except Exception as error:
-        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
+        if critical:
             raise WriterGrantPostIssueError(
-                "Writer grant command outcome unknown; provider issuance cannot be excluded") from error
+                "Scoped grant command outcome unknown; provider issuance cannot be excluded") from error
         raise
     if result.returncode != 0:
-        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
-            # A command may fail AFTER GitHub created an installation grant.
-            # Revoke any token included in the failed command's captured JSON;
-            # otherwise report an unverified issuance, never an optional deny.
+        if critical:
             try:
                 failed_response = json.loads(result.stdout.strip())
             except (json.JSONDecodeError, ValueError):
@@ -182,30 +236,30 @@ def mint(role):
                     revoke_new_writer_token(issued)
                 except Exception as error:
                     raise WriterGrantPostIssueError(
-                        "Writer grant command failed; returned token revocation unconfirmed") from error
+                        "Scoped grant command failed; returned token revocation unconfirmed") from error
                 raise WriterGrantPostIssueError(
-                    "Writer grant command failed; returned token revoked")
+                    "Scoped grant command failed; returned token revoked")
             raise WriterGrantPostIssueError(
-                "Writer grant command failed; provider issuance cannot be excluded")
+                "Scoped grant command failed; provider issuance cannot be excluded")
         raise RuntimeError(f"{role}: Coolify internal installation grant failed")
     try:
         grant = json.loads(result.stdout.strip())
     except (json.JSONDecodeError, ValueError) as error:
-        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
+        if critical:
             raise WriterGrantPostIssueError(
-                "Writer grant response unreadable; issuance status unknown") from error
+                "Scoped grant response unreadable; issuance status unknown") from error
         raise RuntimeError(f"{role}: grant returned no valid JSON") from error
     if not isinstance(grant, dict):
-        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
+        if critical:
             raise WriterGrantPostIssueError(
-                "Writer grant response not a mapping; issuance status unknown")
+                "Scoped grant response not a mapping; issuance status unknown")
         raise RuntimeError(f"{role}: grant returned no valid mapping")
 
     issued_token = grant.get("token")
     issuance_possible = grant.get("status") == 201 or isinstance(issued_token, str) and bool(issued_token)
     try:
-        if (grant.get("status") != 201 or grant.get("app_id") != APP_ID
-                or grant.get("installation_id") != INSTALLATION_ID):
+        if (grant.get("status") != 201 or grant.get("app_id") != app_id
+                or grant.get("installation_id") != installation_id):
             raise RuntimeError(f"{role}: installation identity / token grant mismatch")
         if set(grant.get("repositories", [])) != set(expected_repos):
             raise RuntimeError(f"{role}: unexpected repository scope")
@@ -221,20 +275,20 @@ def mint(role):
         if expiry <= datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10):
             raise RuntimeError(f"{role}: token expiry too short")
     except Exception as error:
-        if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE) and issuance_possible:
+        if critical and issuance_possible:
             try:
                 revoke_new_writer_token(issued_token)
             except Exception as revoke_error:
                 raise WriterGrantPostIssueError(
-                    "New writer grant rejected; provider revocation unconfirmed") from revoke_error
+                    "New scoped grant rejected; provider revocation unconfirmed") from revoke_error
             raise WriterGrantPostIssueError(
-                "New writer grant rejected and provider-revoked") from error
+                "New scoped grant rejected and provider-revoked") from error
         raise
     return {
         "token": token,
         "expires_at": expires_at,
-        "app_id": APP_ID,
-        "installation_id": INSTALLATION_ID,
+        "app_id": app_id,
+        "installation_id": installation_id,
         "repositories": sorted(expected_repos),
         "permissions": permissions,
         "role": role,
@@ -258,6 +312,44 @@ def write_token(role, payload):
     finally:
         if tempname is not None:
             os.unlink(tempname)
+
+
+def retire_independent_reviewer_grants():
+    """Revoke and remove only the two dedicated grants when their gate is off."""
+    import stat
+    retired = 0
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for role in INDEPENDENT_REVIEWER_ROLES:
+        target = DEST / f"{role}.json"
+        try:
+            fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
+                    info.st_gid != 0 or info.st_nlink != 1 or
+                    stat.S_IMODE(info.st_mode) != 0o600):
+                raise RuntimeError("Untrusted independent reviewer grant file")
+            try:
+                grant = json.load(stream)
+            except (TypeError, ValueError):
+                raise RuntimeError("Independent reviewer grant file invalid") from None
+        app_id, installation_id = _issuer_for_role(role)
+        if (grant.get("role") != role or grant.get("app_id") != app_id or
+                grant.get("installation_id") != installation_id or
+                grant.get("repositories") != sorted(ROLE_REPOS[role]) or
+                grant.get("permissions") != ROLE_PERMISSIONS[role]):
+            raise RuntimeError("Independent reviewer grant scope mismatch during retirement")
+        try:
+            expiry = datetime.datetime.fromisoformat(grant["expires_at"].replace("Z", "+00:00"))
+        except (KeyError, AttributeError, TypeError, ValueError):
+            raise RuntimeError("Independent reviewer grant expiry invalid during retirement") from None
+        if expiry > now:
+            revoke_new_writer_token(grant.get("token"))
+        os.unlink(target)
+        retired += 1
+    return retired
 
 
 def retire_writer_grant():
@@ -363,9 +455,8 @@ def refresh_bgh_reader():
 
 
 # An opt-in phase of the EXISTING 15-minute native role rotator.
-# Only isolated implementer roles and the independently verified isolated
-# COO may receive their exact single-role task GH_TOKEN. CHO/CTO remain
-# read-only and receive no GitHub writer token.
+# Implementer/COO grants retain their existing mappings. Reviewer GH_TOKENs
+# are separately gated and require per-task Git/gh configuration isolation.
 AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
 AGENT_WORKSPACE_ID = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
 AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
@@ -378,7 +469,11 @@ AGENT_BINDINGS = {
 }
 def _selected_agent_bindings():
     # No role escalation by environment variable or operator misconfiguration.
-    return dict(AGENT_BINDINGS)
+    bindings = dict(AGENT_BINDINGS)
+    _verify_reviewer_identity_mode()
+    if _reviewer_rotation_enabled():
+        bindings.update(REVIEWER_AGENT_BINDINGS)
+    return bindings
 
 
 def _native_agent_cli(*parts, stdin_json=None):
@@ -403,9 +498,10 @@ def _native_agent_cli(*parts, stdin_json=None):
 
 
 def _verified_agent_grant(role, grant):
+    app_id, installation_id = _issuer_for_role(role)
     if (role not in ROLE_REPOS or role not in ROLE_PERMISSIONS or
-            grant.get("role") != role or grant.get("app_id") != APP_ID or
-            grant.get("installation_id") != INSTALLATION_ID or
+            grant.get("role") != role or grant.get("app_id") != app_id or
+            grant.get("installation_id") != installation_id or
             grant.get("repositories") != sorted(ROLE_REPOS[role]) or
             grant.get("permissions") != ROLE_PERMISSIONS[role]):
         raise RuntimeError("Agent GitHub grant scope mismatch")
@@ -434,6 +530,14 @@ def _checked_agent_environment(agent_id):
             not isinstance(k, str) or not isinstance(v, str) or v == "****"
             for k, v in values.items()):
         raise RuntimeError("Agent env readback invalid/redacted")
+    if agent_id in REVIEWER_AGENT_BINDINGS and _reviewer_rotation_enabled():
+        _verify_reviewer_identity_mode()
+        if (values.get(REVIEWER_IDENTITY_MODE) != "runtime" or
+                values.get("GIT_CONFIG_GLOBAL") != "/dev/null" or
+                values.get("GH_CONFIG_DIR") != f"/tmp/multica-gh-{agent_id}" or
+                values.get("GIT_TERMINAL_PROMPT") != "0" or
+                values.get("GITHUB_TOKEN") not in (None, "")):
+            raise RuntimeError("Reviewer token precedence/isolation not proven")
     # Secret material is permitted only in the user's isolated per-task Docker
     # terminal. Default/local terminal profiles may not receive write grants.
     if (values.get("TERMINAL_ENV") != "docker" or
@@ -462,9 +566,20 @@ def project_scoped_agent_grants(grants):
             forwarded = json.loads(original.get("TERMINAL_DOCKER_FORWARD_ENV", "null"))
         except (TypeError, ValueError):
             raise RuntimeError("Agent task Docker environment allowlist invalid") from None
+        required_forwarded = set(targets)
+        if agent_id in REVIEWER_AGENT_BINDINGS and _reviewer_rotation_enabled():
+            _verify_reviewer_identity_mode()
+            required_forwarded.update({REVIEWER_IDENTITY_MODE, "GIT_CONFIG_GLOBAL",
+                                       "GH_CONFIG_DIR", "GIT_TERMINAL_PROMPT"})
+        forbidden_reviewer_forwarding = {
+            "GITHUB_TOKEN", "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
+            "GH_TOKEN_WRITER", "COO_GITHUB_TOKEN",
+        }
         if (not isinstance(forwarded, list) or len(forwarded) != len(set(forwarded)) or
                 not all(isinstance(v, str) for v in forwarded) or
-                not set(targets).issubset(forwarded)):
+                not required_forwarded.issubset(forwarded) or
+                (agent_id in REVIEWER_AGENT_BINDINGS and
+                 set(forwarded) & forbidden_reviewer_forwarding)):
             raise RuntimeError("Agent role token not forwarded exclusively to own task")
         patch = {key: "****" for key in original}
         for variable, role in targets.items():
@@ -559,7 +674,31 @@ def _refresh_core(*, reader_only=False):
         # The independent writer projector obtains this same lock.
         writer_cleanup_attempted = False
         publisher_cleanup_attempted = False
+        reviewer_cleanup_attempted = False
+        reviewer_failure = False
         try:
+            try:
+                reviewer_enabled = _reviewer_rotation_enabled()
+            except Exception:
+                reviewer_failure = True
+                reviewer_cleanup_attempted = True
+                retire_independent_reviewer_grants()
+                raise
+            if not reviewer_enabled:
+                reviewer_cleanup_attempted = True
+                try:
+                    retire_independent_reviewer_grants()
+                except Exception:
+                    reviewer_failure = True
+                    raise
+            else:
+                try:
+                    _verify_reviewer_identity_mode()
+                except Exception:
+                    reviewer_failure = True
+                    reviewer_cleanup_attempted = True
+                    retire_independent_reviewer_grants()
+                    raise
             roles = selected_roles()
             summary = {}
             writer_blocked = False
@@ -576,6 +715,9 @@ def _refresh_core(*, reader_only=False):
                 try:
                     payload = mint(role)
                 except Exception as error:
+                    if role in INDEPENDENT_REVIEWER_ROLES:
+                        reviewer_failure = True
+                        raise
                     if role == CHECK_PUBLISHER_ROLE:
                         if isinstance(error, WriterGrantPostIssueError):
                             raise
@@ -596,6 +738,8 @@ def _refresh_core(*, reader_only=False):
                 try:
                     write_token(role, payload)
                 except Exception as write_error:
+                    if role in INDEPENDENT_REVIEWER_ROLES:
+                        reviewer_failure = True
                     if role == CHECK_PUBLISHER_ROLE:
                         try:
                             revoke_new_writer_token(payload["token"])
@@ -604,16 +748,16 @@ def _refresh_core(*, reader_only=False):
                                 "Check publisher persistence failed; token revocation unconfirmed") from revoke_error
                         raise RuntimeError(
                             "Check publisher persistence failed; new token revoked") from write_error
-                    if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE):
+                    if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE, *INDEPENDENT_REVIEWER_ROLES):
                         # The new token may exist only in memory; revoking
                         # the prior on-disk role is not sufficient.
                         try:
                             revoke_new_writer_token(payload["token"])
                         except Exception as revoke_error:
                             raise WriterGrantPostIssueError(
-                                "Writer persistence failed; new token revocation unconfirmed") from revoke_error
+                                "Scoped grant persistence failed; new token revocation unconfirmed") from revoke_error
                         raise WriterGrantPostIssueError(
-                            "Writer persistence failed; new token revoked") from write_error
+                            "Scoped grant persistence failed; new token revoked") from write_error
                     raise
                 summary[role] = payload["expires_at"]
             # Optional image-only application rotation shares this root lock.
@@ -638,13 +782,19 @@ def _refresh_core(*, reader_only=False):
             return 0
         except Exception as refresh_error:
             cleanup_errors = []
-            if not writer_cleanup_attempted:
+            if not reviewer_cleanup_attempted:
+                reviewer_cleanup_attempted = True
+                try:
+                    retire_independent_reviewer_grants()
+                except Exception:
+                    cleanup_errors.append("independent reviewers")
+            if not reviewer_failure and not writer_cleanup_attempted:
                 writer_cleanup_attempted = True
                 try:
                     cleanup_failed_writer()
                 except Exception:
                     cleanup_errors.append("writer")
-            if not publisher_cleanup_attempted:
+            if not reviewer_failure and not publisher_cleanup_attempted:
                 publisher_cleanup_attempted = True
                 try:
                     retire_check_publisher_grant()
