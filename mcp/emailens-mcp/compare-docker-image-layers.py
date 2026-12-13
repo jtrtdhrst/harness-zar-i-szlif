@@ -21,14 +21,17 @@ def image_manifest(archive: tarfile.TarFile) -> dict[str, object]:
     return manifests[0]
 
 
-def image_config(archive: tarfile.TarFile, manifest: dict[str, object]) -> dict[str, object]:
+def image_config(
+    archive: tarfile.TarFile, manifest: dict[str, object]
+) -> tuple[bytes, dict[str, object]]:
     member = archive.extractfile(manifest["Config"])
     if member is None:
         raise ValueError("Docker image archive has no image config")
-    config = json.load(member)
+    data = member.read()
+    config = json.loads(data)
     if not isinstance(config, dict):
         raise ValueError("Docker image config is not an object")
-    return config
+    return data, config
 
 
 _MISSING = object()
@@ -99,9 +102,32 @@ def compare(first_path: Path, second_path: Path) -> int:
     with tarfile.open(first_path, "r:*") as first, tarfile.open(second_path, "r:*") as second:
         first_manifest = image_manifest(first)
         second_manifest = image_manifest(second)
-        first_config = image_config(first, first_manifest)
-        second_config = image_config(second, second_manifest)
+        first_config_bytes, first_config = image_config(first, first_manifest)
+        second_config_bytes, second_config = image_config(second, second_manifest)
         config_differences = config_field_differences(first_config, second_config)
+        if first_config_bytes != second_config_bytes:
+            first_offset = next(
+                (
+                    index
+                    for index, (left, right) in enumerate(
+                        zip(first_config_bytes, second_config_bytes)
+                    )
+                    if left != right
+                ),
+                min(len(first_config_bytes), len(second_config_bytes)),
+            )
+            print(
+                "Image config raw bytes differ: "
+                f"first={first_manifest['Config']} "
+                f"sha256:{hashlib.sha256(first_config_bytes).hexdigest()} "
+                f"({len(first_config_bytes)} bytes); "
+                f"second={second_manifest['Config']} "
+                f"sha256:{hashlib.sha256(second_config_bytes).hexdigest()} "
+                f"({len(second_config_bytes)} bytes)"
+            )
+            print(f"  first differing byte offset: {first_offset}")
+            if not config_differences:
+                print("  parsed fields are identical")
         if config_differences:
             print(f"Image config differs in {len(config_differences)} field(s):")
             for path, left, right in config_differences:

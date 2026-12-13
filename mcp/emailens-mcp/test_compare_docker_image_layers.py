@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DIAGNOSTIC = ROOT / "mcp/emailens-mcp/compare-docker-image-layers.py"
 
 
-def write_image_archive(path: Path, content: bytes, config=None) -> None:
+def write_image_archive(
+    path: Path, content: bytes, config=None, pretty_config=False
+) -> None:
     layer = io.BytesIO()
     with tarfile.open(fileobj=layer, mode="w") as archive:
         info = tarfile.TarInfo("var/lib/dpkg/status")
@@ -38,10 +40,13 @@ def write_image_archive(path: Path, content: bytes, config=None) -> None:
         "RepoTags": ["test:local"],
         "Layers": ["layer/layer.tar"],
     }]).encode()
+    config_data = json.dumps(
+        image_config, indent=2 if pretty_config else None
+    ).encode()
     with tarfile.open(path, mode="w") as archive:
         files = (
             ("manifest.json", manifest),
-            ("config.json", json.dumps(image_config).encode()),
+            ("config.json", config_data),
             ("layer/layer.tar", layer_bytes),
         )
         for name, data in files:
@@ -112,6 +117,19 @@ class DockerImageLayerDiagnosticTests(unittest.TestCase):
         self.assertIn("1970-01-01T00:00:01Z", result.stdout)
         self.assertIn("$.config.Env[0]: <redacted> -> <redacted>", result.stdout)
         self.assertNotIn("PRIVATE_VALUE", result.stdout)
+
+    def test_reports_raw_config_delta_when_fields_and_layers_match(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            first, second = Path(temp_dir) / "first.tar", Path(temp_dir) / "second.tar"
+            write_image_archive(first, b"same layer\n")
+            write_image_archive(second, b"same layer\n", pretty_config=True)
+
+            result = self.compare_archives(first, second)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Image config raw bytes differ", result.stdout)
+        self.assertIn("parsed fields are identical", result.stdout)
+        self.assertIn("first differing byte", result.stdout)
 
     def test_owned_dockerfiles_remove_diagnostic_nondeterministic_caches(self):
         for service in ("emailens-mcp", "ubuntu-mcp"):
