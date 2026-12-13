@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7.1@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+ARG SOURCE_DATE_EPOCH=0
 FROM node:24.20.0-trixie-slim@sha256:50c3b2f6988dfc307b86e5301d69611af31f4789bdf232863b07d3b02fe55ae0
 # mcp-ssh-manager ssh_key_manage shells out to ssh-keyscan; without it the
 # tool throws ENOENT and kills the stdio child. openssh-client provides it.

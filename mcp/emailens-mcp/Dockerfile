@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7.1@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+ARG SOURCE_DATE_EPOCH=0
 FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
 # Coolify native HTTP health checks use curl/wget inside the image.
 # Keep the health probe executable in the production runtime stage.
