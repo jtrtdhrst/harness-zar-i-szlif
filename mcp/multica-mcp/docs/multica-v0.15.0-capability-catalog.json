@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-12T21:29:42.501Z",
+  "generatedAt": "2026-12-13T11:02:43.788Z",
   "multica": {
     "version": "0.15.0",
     "commit": "2e230d5e40549caa4ccafa71fb444274dfaccfbd",
@@ -26,7 +26,7 @@
       "name": "multica__agent__archive",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.archive operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native agent.archive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -129,8 +129,8 @@
       "name": "multica__agent__copy",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.copy operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.copy operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "custom-args",
@@ -357,6 +357,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -370,8 +374,8 @@
       "name": "multica__agent__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "conversation-starters",
@@ -588,6 +592,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -655,8 +663,8 @@
       "name": "multica__agent__env__set",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.env.set operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.env.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "custom-env",
@@ -725,6 +733,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -823,8 +835,8 @@
       "name": "multica__agent__mcp__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.mcp.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.mcp.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -863,6 +875,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -877,8 +893,8 @@
       "name": "multica__agent__mcp__disable",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.mcp.disable operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.mcp.disable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -917,6 +933,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -931,8 +951,8 @@
       "name": "multica__agent__mcp__enable",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.mcp.enable operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.mcp.enable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -971,6 +991,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -1029,7 +1053,7 @@
       "name": "multica__agent__mcp__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.mcp.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native agent.mcp.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -1087,7 +1111,7 @@
       "name": "multica__agent__restore",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.restore operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native agent.restore operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -1135,8 +1159,8 @@
       "name": "multica__agent__skills__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.skills.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.skills.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -1178,6 +1202,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -1235,8 +1263,8 @@
       "name": "multica__agent__skills__set",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.skills.set operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.skills.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -1278,6 +1306,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -1353,8 +1385,8 @@
       "name": "multica__agent__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native agent.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native agent.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "conversation-starters",
@@ -1561,6 +1593,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -1684,8 +1720,8 @@
       "name": "multica__auth__status",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native auth.status operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native auth.status operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [],
       "positionals": [],
       "omittedFlags": [],
@@ -1695,6 +1731,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -1706,8 +1746,8 @@
       "name": "multica__autopilot__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native autopilot.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native autopilot.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "agent",
@@ -1811,6 +1851,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -1825,7 +1869,7 @@
       "name": "multica__autopilot__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native autopilot.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native autopilot.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
       "positionals": [
@@ -2090,7 +2134,7 @@
       "name": "multica__autopilot__trigger",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Manually starts an autopilot run and may create or update an issue. Use only when an immediate run is intended; confirmation is required. Destructive or run-starting action: set confirm=true.",
+      "description": "Manually starts an autopilot run and may create or update an issue. Use only when an immediate run is intended; confirmation is required. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -2138,7 +2182,7 @@
       "name": "multica__autopilot__trigger-add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native autopilot.trigger-add operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native autopilot.trigger-add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -2233,8 +2277,8 @@
       "name": "multica__autopilot__trigger-delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native autopilot.trigger-delete operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native autopilot.trigger-delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [],
       "positionals": [
         {
@@ -2263,6 +2307,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -2330,8 +2378,8 @@
       "name": "multica__autopilot__trigger-rotate-url",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native autopilot.trigger-rotate-url operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native autopilot.trigger-rotate-url operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -2379,6 +2427,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -2393,8 +2445,8 @@
       "name": "multica__autopilot__trigger-update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native autopilot.trigger-update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native autopilot.trigger-update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "clear-event-filters",
@@ -2489,6 +2541,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -2503,8 +2559,8 @@
       "name": "multica__autopilot__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native autopilot.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native autopilot.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "agent",
@@ -2636,6 +2692,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -2759,8 +2819,8 @@
       "name": "multica__chat__wakeup__cancel",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native chat.wakeup.cancel operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native chat.wakeup.cancel operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -2790,6 +2850,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -2803,8 +2867,8 @@
       "name": "multica__chat__wakeup__checkin",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native chat.wakeup.checkin operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native chat.wakeup.checkin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "note",
@@ -2843,6 +2907,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -2856,7 +2924,7 @@
       "name": "multica__chat__wakeup__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native chat.wakeup.create operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native chat.wakeup.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -3050,8 +3118,8 @@
       "name": "multica__chat__wakeup__finish",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native chat.wakeup.finish operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native chat.wakeup.finish operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -3081,6 +3149,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -3170,7 +3242,7 @@
       "name": "multica__chat__wakeup__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native chat.wakeup.update operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native chat.wakeup.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -3375,8 +3447,8 @@
       "name": "multica__config__set",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native config.set operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native config.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [],
       "positionals": [
         {
@@ -3405,6 +3477,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -3441,8 +3517,8 @@
       "name": "multica__daemon__autostart__disable",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native daemon.autostart.disable operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native daemon.autostart.disable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [],
       "positionals": [],
       "omittedFlags": [],
@@ -3452,6 +3528,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -3463,8 +3543,8 @@
       "name": "multica__daemon__autostart__enable",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native daemon.autostart.enable operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native daemon.autostart.enable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [],
       "positionals": [],
       "omittedFlags": [],
@@ -3474,6 +3554,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -3485,8 +3569,8 @@
       "name": "multica__daemon__autostart__status",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native daemon.autostart.status operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native daemon.autostart.status operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -3506,6 +3590,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -3703,7 +3791,7 @@
       "name": "multica__daemon__restart",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native daemon.restart operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native daemon.restart operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4059,8 +4147,8 @@
       "name": "multica__daemon__status",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native daemon.status operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native daemon.status operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -4080,6 +4168,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -4091,7 +4183,7 @@
       "name": "multica__daemon__stop",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native daemon.stop operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native daemon.stop operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4127,7 +4219,7 @@
       "name": "multica__doc__comment__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Add a discussion reply to a document; this changes the shared discussion and requires explicit confirmation. Destructive or run-starting action: set confirm=true.",
+      "description": "Add a discussion reply to a document; this changes the shared discussion and requires explicit confirmation. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4278,7 +4370,7 @@
       "name": "multica__doc__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Create a durable shared-knowledge document only when explicitly requested. Search/list first, choose an existing folder, set workspace/private visibility deliberately, and send content inline; host-local files and stdin are not accepted. Destructive or run-starting action: set confirm=true.",
+      "description": "Create a durable shared-knowledge document only when explicitly requested. Search/list first, choose an existing folder, set workspace/private visibility deliberately, and send content inline; host-local files and stdin are not accepted. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4382,7 +4474,7 @@
       "name": "multica__doc__edit",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Prefer a surgical edit: quote unique current Markdown with --old and provide --new. The native server applies it to the live document or refuses if the quote is missing/ambiguous. Destructive or run-starting action: set confirm=true.",
+      "description": "Prefer a surgical edit: quote unique current Markdown with --old and provide --new. The native server applies it to the live document or refuses if the quote is missing/ambiguous. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4489,7 +4581,7 @@
       "name": "multica__doc__folder__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Create a knowledge folder only when explicitly requested; check doc.folder.list first and choose workspace/private visibility deliberately. Destructive or run-starting action: set confirm=true.",
+      "description": "Create a knowledge folder only when explicitly requested; check doc.folder.list first and choose workspace/private visibility deliberately. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4596,7 +4688,7 @@
       "name": "multica__doc__folder__move",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Move a folder within the native knowledge hierarchy; Multica enforces workspace/private access. Cross-scope visibility changes are human-only; preserve native permission denials. Destructive or run-starting action: set confirm=true.",
+      "description": "Move a folder within the native knowledge hierarchy; Multica enforces workspace/private access. Cross-scope visibility changes are human-only; preserve native permission denials. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4663,7 +4755,7 @@
       "name": "multica__doc__folder__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Rename/update a knowledge folder within the caller’s native workspace permissions. Destructive or run-starting action: set confirm=true.",
+      "description": "Rename/update a knowledge folder within the caller’s native workspace permissions. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4860,7 +4952,7 @@
       "name": "multica__doc__move",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Move a document entity (identified by doc-id, not a folder) to a destination folder or root. Use an Archive folder for reversible archival; permanent deletion is not supported by the CLI and is not emulated. Cross-scope visibility changes are human-only; preserve native permission denials. Destructive or run-starting action: set confirm=true.",
+      "description": "Move a document entity (identified by doc-id, not a folder) to a destination folder or root. Use an Archive folder for reversible archival; permanent deletion is not supported by the CLI and is not emulated. Cross-scope visibility changes are human-only; preserve native permission denials. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4927,7 +5019,7 @@
       "name": "multica__doc__restore",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Restore a historical version as a new saved version. Requires --base-revision from current doc.get; stale revisions are refused by Multica. Destructive or run-starting action: set confirm=true.",
+      "description": "Restore a historical version as a new saved version. Requires --base-revision from current doc.get; stale revisions are refused by Multica. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -5066,7 +5158,7 @@
       "name": "multica__doc__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Replace a document title/content only with --base-revision from a preceding doc.get. Native optimistic concurrency rejects stale revisions/conflicts; prefer doc.edit for targeted changes. Destructive or run-starting action: set confirm=true.",
+      "description": "Replace a document title/content only with --base-revision from a preceding doc.get. Native optimistic concurrency rejects stale revisions/conflicts; prefer doc.edit for targeted changes. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -5174,7 +5266,7 @@
       "name": "multica__issue__assign",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.assign operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.assign operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -5258,7 +5350,7 @@
       "name": "multica__issue__batch__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Apply the same fields to several issues. Prefer --dry-run first; --no-start prevents the update from starting agent runs. Use issue.update when records need different values. Destructive or run-starting action: set confirm=true.",
+      "description": "Apply the same fields to several issues. Prefer --dry-run first; --no-start prevents the update from starting agent runs. Use issue.update when records need different values. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -5476,7 +5568,7 @@
       "name": "multica__issue__cancel-task",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Interrupts an in-progress or queued agent run. Confirm the exact run/issue first; this action is not a substitute for changing issue status. Destructive or run-starting action: set confirm=true.",
+      "description": "Interrupts an in-progress or queued agent run. Confirm the exact run/issue first; this action is not a substitute for changing issue status. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -5586,7 +5678,7 @@
       "name": "multica__issue__comment__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.comment.add operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.comment.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -5723,7 +5815,7 @@
       "name": "multica__issue__comment__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.comment.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.comment.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
       "positionals": [
@@ -5895,8 +5987,8 @@
       "name": "multica__issue__comment__pin",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.comment.pin operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.comment.pin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -5926,6 +6018,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -5939,8 +6035,8 @@
       "name": "multica__issue__comment__resolve",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.comment.resolve operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.comment.resolve operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -5970,6 +6066,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -5983,8 +6083,8 @@
       "name": "multica__issue__comment__unpin",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.comment.unpin operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.comment.unpin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -6014,6 +6114,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -6027,8 +6131,8 @@
       "name": "multica__issue__comment__unresolve",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.comment.unresolve operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.comment.unresolve operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -6058,6 +6162,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -6071,8 +6179,8 @@
       "name": "multica__issue__comment__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.comment.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.comment.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "allow-external-file",
@@ -6151,6 +6259,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -6164,7 +6276,7 @@
       "name": "multica__issue__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.create operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -6405,7 +6517,7 @@
       "name": "multica__issue__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -6474,8 +6586,8 @@
       "name": "multica__issue__edit-description",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.edit-description operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.edit-description operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "new",
@@ -6553,6 +6665,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -6610,8 +6726,8 @@
       "name": "multica__issue__label__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.label.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.label.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "full-id",
@@ -6659,6 +6775,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -6726,7 +6846,7 @@
       "name": "multica__issue__label__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.label.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.label.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -6984,7 +7104,7 @@
       "name": "multica__issue__metadata__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.metadata.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.metadata.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -7140,8 +7260,8 @@
       "name": "multica__issue__metadata__set",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.metadata.set operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.metadata.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "key",
@@ -7198,6 +7318,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -7257,8 +7381,8 @@
       "name": "multica__issue__property__set",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.property.set operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.property.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "name",
@@ -7306,6 +7430,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -7320,8 +7448,8 @@
       "name": "multica__issue__property__unset",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.property.unset operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.property.unset operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "name",
@@ -7360,6 +7488,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -7374,8 +7506,8 @@
       "name": "multica__issue__pull-requests__link",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Link an already-synced pull request to an issue by URL. This changes Multica issue metadata, not GitHub PR state.",
-      "destructive": false,
+      "description": "Link an already-synced pull request to an issue by URL. This changes Multica issue metadata, not GitHub PR state. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -7414,6 +7546,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -7428,8 +7564,8 @@
       "name": "multica__issue__pull-requests__unlink",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Remove a linked pull request from an issue. This does not close or modify the GitHub pull request.",
-      "destructive": false,
+      "description": "Remove a linked pull request from an issue. This does not close or modify the GitHub pull request. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -7468,6 +7604,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -7482,8 +7622,8 @@
       "name": "multica__issue__reorder",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.reorder operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.reorder operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "after",
@@ -7549,6 +7689,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -7562,7 +7706,7 @@
       "name": "multica__issue__rerun-task",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Starts another execution using a prior run’s agent and trigger context. Inspect the prior run and current prerequisites first; confirmation is required. Destructive or run-starting action: set confirm=true.",
+      "description": "Starts another execution using a prior run’s agent and trigger context. Inspect the prior run and current prerequisites first; confirmation is required. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -7832,7 +7976,7 @@
       "name": "multica__issue__status",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.status operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.status operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -7908,8 +8052,8 @@
       "name": "multica__issue__subscriber__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.subscriber.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.subscriber.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -7957,6 +8101,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -8014,7 +8162,7 @@
       "name": "multica__issue__subscriber__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.subscriber.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.subscriber.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -8172,7 +8320,7 @@
       "name": "multica__issue__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Update one issue. --blocked-by adds prerequisites and --remove-blocked-by removes manual blockers; native dependents wait until every blocker is done or closed/cancelled, or removed. Failed runs alone do not release blockers, and backlog still suppresses auto-start. Use --no-start for non-dispatching edits. Destructive or run-starting action: set confirm=true.",
+      "description": "Update one issue. --blocked-by adds prerequisites and --remove-blocked-by removes manual blockers; native dependents wait until every blocker is done or closed/cancelled, or removed. Failed runs alone do not release blockers, and backlog still suppresses auto-start. Use --no-start for non-dispatching edits. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -8455,8 +8603,8 @@
       "name": "multica__issue__wakeup__checkin",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.wakeup.checkin operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.wakeup.checkin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "note",
@@ -8495,6 +8643,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -8509,7 +8661,7 @@
       "name": "multica__issue__wakeup__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Create an event, time, or stored-condition wakeup. Prefer one --until-* condition when the platform can observe the predicate; event rules can start agent runs, so scope actor/task filters and expiry. Destructive or run-starting action: set confirm=true.",
+      "description": "Create an event, time, or stored-condition wakeup. Prefer one --until-* condition when the platform can observe the predicate; event rules can start agent runs, so scope actor/task filters and expiry. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -8823,7 +8975,7 @@
       "name": "multica__issue__wakeup__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.wakeup.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.wakeup.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -8881,8 +9033,8 @@
       "name": "multica__issue__wakeup__disable",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.wakeup.disable operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native issue.wakeup.disable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -8921,6 +9073,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -9109,7 +9265,7 @@
       "name": "multica__issue__wakeup__trigger",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Immediately starts the wakeup target as though its rule fired. Use only when an immediate run is intended; confirmation is required. Destructive or run-starting action: set confirm=true.",
+      "description": "Immediately starts the wakeup target as though its rule fired. Use only when an immediate run is intended; confirmation is required. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -9167,7 +9323,7 @@
       "name": "multica__issue__wakeup__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native issue.wakeup.update operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native issue.wakeup.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -9491,8 +9647,8 @@
       "name": "multica__label__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native label.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native label.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "color",
@@ -9548,6 +9704,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -9562,7 +9722,7 @@
       "name": "multica__label__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native label.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native label.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -9704,8 +9864,8 @@
       "name": "multica__label__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native label.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native label.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "color",
@@ -9762,6 +9922,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -9869,7 +10033,7 @@
       "name": "multica__project__archive",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.archive operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native project.archive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -9917,8 +10081,8 @@
       "name": "multica__project__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native project.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "description",
@@ -10034,6 +10198,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -10047,7 +10215,7 @@
       "name": "multica__project__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native project.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -10270,8 +10438,8 @@
       "name": "multica__project__member__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.member.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native project.member.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -10313,6 +10481,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -10371,7 +10543,7 @@
       "name": "multica__project__member__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.member.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native project.member.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
       "positionals": [
@@ -10525,8 +10697,8 @@
       "name": "multica__project__resource__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.resource.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native project.resource.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "daemon-id",
@@ -10649,6 +10821,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -10715,7 +10891,7 @@
       "name": "multica__project__resource__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.resource.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native project.resource.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -10773,8 +10949,8 @@
       "name": "multica__project__resource__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.resource.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native project.resource.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "clear-label",
@@ -10924,6 +11100,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -10938,7 +11118,7 @@
       "name": "multica__project__restore",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.restore operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native project.restore operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -10986,8 +11166,8 @@
       "name": "multica__project__status",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.status operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native project.status operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -11026,6 +11206,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11040,8 +11224,8 @@
       "name": "multica__project__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native project.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "description",
@@ -11155,6 +11339,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11212,8 +11400,8 @@
       "name": "multica__project__workflow__set",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native project.workflow.set operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native project.workflow.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "dry-run",
@@ -11273,6 +11461,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11287,7 +11479,7 @@
       "name": "multica__property__archive",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native property.archive operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native property.archive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -11335,8 +11527,8 @@
       "name": "multica__property__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native property.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native property.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "description",
@@ -11404,6 +11596,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11503,8 +11699,8 @@
       "name": "multica__property__unarchive",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native property.unarchive operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native property.unarchive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -11534,6 +11730,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11547,8 +11747,8 @@
       "name": "multica__property__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native property.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native property.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "description",
@@ -11617,6 +11817,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11630,7 +11834,7 @@
       "name": "multica__repo__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native repo.add operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native repo.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -11708,8 +11912,8 @@
       "name": "multica__repo__checkout",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native repo.checkout operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native repo.checkout operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "fresh",
@@ -11769,6 +11973,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11814,7 +12022,7 @@
       "name": "multica__repo__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native repo.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native repo.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -11906,8 +12114,8 @@
       "name": "multica__runtime__concurrency",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native runtime.concurrency operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native runtime.concurrency operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -11946,6 +12154,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -11960,7 +12172,7 @@
       "name": "multica__runtime__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native runtime.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native runtime.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -12049,8 +12261,8 @@
       "name": "multica__runtime__profile__create",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native runtime.profile.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native runtime.profile.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "command-name",
@@ -12133,6 +12345,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -12147,7 +12363,7 @@
       "name": "multica__runtime__profile__delete",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native runtime.profile.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native runtime.profile.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
       "positionals": [
@@ -12263,7 +12479,7 @@
       "name": "multica__runtime__profile__unset-path",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native runtime.profile.unset-path operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native runtime.profile.unset-path operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
       "positionals": [
@@ -12301,8 +12517,8 @@
       "name": "multica__runtime__profile__update",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native runtime.profile.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native runtime.profile.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "command-name",
@@ -12386,6 +12602,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -12399,8 +12619,8 @@
       "name": "multica__runtime__rename",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native runtime.rename operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native runtime.rename operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "machine",
@@ -12448,6 +12668,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -12462,8 +12686,8 @@
       "name": "multica__runtime__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native runtime.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native runtime.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -12511,6 +12735,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -12678,8 +12906,8 @@
       "name": "multica__skill__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native skill.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "config",
@@ -12756,6 +12984,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -12769,7 +13001,7 @@
       "name": "multica__skill__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native skill.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -12817,7 +13049,7 @@
       "name": "multica__skill__files__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.files.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native skill.files.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -12928,8 +13160,8 @@
       "name": "multica__skill__files__upsert",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.files.upsert operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native skill.files.upsert operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "base-revision",
@@ -13007,6 +13239,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -13075,8 +13311,8 @@
       "name": "multica__skill__import",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.import operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native skill.import operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "file",
@@ -13125,6 +13361,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -13136,8 +13376,8 @@
       "name": "multica__skill__label__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.label.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native skill.label.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "full-id",
@@ -13185,6 +13425,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -13252,7 +13496,7 @@
       "name": "multica__skill__label__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.label.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native skill.label.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -13351,8 +13595,8 @@
       "name": "multica__skill__refresh",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.refresh operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native skill.refresh operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -13382,6 +13626,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -13439,8 +13687,8 @@
       "name": "multica__skill__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native skill.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native skill.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "base-revision",
@@ -13536,6 +13784,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -13665,8 +13917,8 @@
       "name": "multica__squad__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native squad.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native squad.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "description",
@@ -13713,6 +13965,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -13726,7 +13982,7 @@
       "name": "multica__squad__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native squad.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native squad.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -13850,8 +14106,8 @@
       "name": "multica__squad__member__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native squad.member.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native squad.member.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "member-id",
@@ -13908,6 +14164,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -13966,7 +14226,7 @@
       "name": "multica__squad__member__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native squad.member.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native squad.member.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -14033,8 +14293,8 @@
       "name": "multica__squad__member__set-role",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native squad.member.set-role operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native squad.member.set-role operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "member-id",
@@ -14091,6 +14351,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -14106,8 +14370,8 @@
       "name": "multica__squad__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Update squad fields. --handoff-mode=direct allows members to hand work to one another; leader mode routes replies to the leader. Changing this requires squad-management permission.",
-      "destructive": false,
+      "description": "Update squad fields. --handoff-mode=direct allows members to hand work to one another; leader mode routes replies to the leader. Changing this requires squad-management permission. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "avatar-url",
@@ -14191,6 +14455,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -14204,8 +14472,8 @@
       "name": "multica__update",
       "status": "ARCHITECTURALLY_INCOMPATIBLE",
       "reason": "This CLI command manages local authentication, configuration, daemon state, or runtime profile files; a remote MCP container must not impersonate or control the host CLI runtime.",
-      "description": "Run the native update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "download-timeout",
@@ -14225,6 +14493,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -14268,8 +14540,8 @@
       "name": "multica__user__profile__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native user.profile.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native user.profile.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "allow-external-file",
@@ -14338,6 +14610,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -14381,8 +14657,8 @@
       "name": "multica__view__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native view.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native view.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "agent-idle",
@@ -14711,6 +14987,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -14722,7 +15002,7 @@
       "name": "multica__view__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native view.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native view.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -14770,8 +15050,8 @@
       "name": "multica__view__duplicate",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native view.duplicate operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native view.duplicate operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "agent-idle",
@@ -15092,6 +15372,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -15306,8 +15590,8 @@
       "name": "multica__view__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native view.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native view.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "agent-idle",
@@ -15628,6 +15912,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -15641,8 +15929,8 @@
       "name": "multica__workflow__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workflow.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workflow.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "description",
@@ -15691,6 +15979,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -15704,7 +15996,7 @@
       "name": "multica__workflow__delete",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workflow.delete operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native workflow.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -15796,8 +16088,8 @@
       "name": "multica__workflow__handoff__set",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workflow.handoff.set operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workflow.handoff.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "back",
@@ -15892,6 +16184,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -15947,8 +16243,8 @@
       "name": "multica__workflow__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workflow.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workflow.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "description",
@@ -16028,6 +16324,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -16041,8 +16341,8 @@
       "name": "multica__workspace__create",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workspace.create operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workspace.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "context",
@@ -16128,6 +16428,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],
@@ -16222,8 +16526,8 @@
       "name": "multica__workspace__mcp__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workspace.mcp.add operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workspace.mcp.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -16292,6 +16596,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -16347,7 +16655,7 @@
       "name": "multica__workspace__mcp__remove",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workspace.mcp.remove operation using the caller’s Multica identity and permission scope. Destructive or run-starting action: set confirm=true.",
+      "description": "Run the native workspace.mcp.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -16404,8 +16712,8 @@
       "name": "multica__workspace__mcp__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workspace.mcp.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workspace.mcp.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "name",
@@ -16483,6 +16791,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -16496,8 +16808,8 @@
       "name": "multica__workspace__member__invite",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workspace.member.invite operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workspace.member.invite operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "output",
@@ -16545,6 +16857,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [
@@ -16634,8 +16950,8 @@
       "name": "multica__workspace__update",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native workspace.update operation using the caller’s Multica identity and permission scope.",
-      "destructive": false,
+      "description": "Run the native workspace.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
+      "destructive": true,
       "nativeFlags": [
         {
           "name": "context",
@@ -16722,6 +17038,10 @@
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true before this mutating, destructive, or run-creating operation is dispatched."
           }
         },
         "required": [],

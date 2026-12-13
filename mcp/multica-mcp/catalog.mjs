@@ -22,6 +22,7 @@ const CONFIRMATION_REQUIRED = new Set([
   'repo.add',
 ]);
 const DESTRUCTIVE_OPERATION = /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/;
+const MUTATING_OPERATION = /(?:^|\.)(?:create|update|edit(?:-[a-z0-9]+)*|delete|remove|add|link|unlink|disable|enable|archive|unarchive|restore|move|assign|status|resolve|unresolve|cancel|trigger(?:-(?:add|delete|rotate-url|update))?|set(?:-role)?|unset|invite|copy|duplicate|pin|unpin|reorder|rename|finish|checkin|checkout|import|refresh|upsert|concurrency)$/;
 export const PINNED_MULTICA_VERSION = '0.15.0';
 export const PINNED_MULTICA_COMMIT = '2e230d5e40549caa4ccafa71fb444274dfaccfbd';
 
@@ -58,9 +59,9 @@ const SEMANTIC_GUIDANCE = {
   'squad.update': 'Update squad fields. --handoff-mode=direct allows members to hand work to one another; leader mode routes replies to the leader. Changing this requires squad-management permission.',
 };
 
-export function semanticDescription(path, destructive = false) {
+export function semanticDescription(path, confirmationRequired = false) {
   const guidance = SEMANTIC_GUIDANCE[path] || `Run the native ${path} operation using the caller’s Multica identity and permission scope.`;
-  return destructive ? `${guidance} Destructive or run-starting action: set confirm=true.` : guidance;
+  return confirmationRequired ? `${guidance} Mutating or run-starting action: set confirm=true.` : guidance;
 }
 
 export function isHostLocalFlag(path, name) {
@@ -210,7 +211,9 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
       type: 'string',
       description: 'Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role.',
     };
-    const confirmationRequired = CONFIRMATION_REQUIRED.has(path) || DESTRUCTIVE_OPERATION.test(path);
+    const confirmationRequired = CONFIRMATION_REQUIRED.has(path)
+      || DESTRUCTIVE_OPERATION.test(path)
+      || MUTATING_OPERATION.test(path);
     if (confirmationRequired) {
       properties.confirm = { type: 'boolean', description: 'Must be true before this mutating, destructive, or run-creating operation is dispatched.' };
     }

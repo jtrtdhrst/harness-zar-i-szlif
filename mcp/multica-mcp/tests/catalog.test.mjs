@@ -92,3 +92,27 @@ test('official catalog exposes native queue/dependency controls and safe docs li
   assert.equal(docCreate.inputSchema.properties['content-stdin'], undefined);
   assert.equal(byPath.has('doc.delete'), false, 'the official CLI has no permanent doc delete operation');
 });
+
+test('all exposed mutators carry a confirmation guard while read-only commands do not', () => {
+  const { operations } = buildCatalog();
+  const byPath = new Map(operations.map((operation) => [operation.path, operation]));
+  const mutators = [
+    'agent.copy', 'autopilot.trigger-rotate-url', 'chat.wakeup.checkin', 'chat.wakeup.finish',
+    'issue.comment.pin', 'issue.comment.resolve', 'issue.comment.unpin', 'issue.comment.unresolve',
+    'issue.comment.update', 'issue.edit-description', 'issue.label.add', 'issue.metadata.set',
+    'issue.property.unset', 'issue.pull-requests.link', 'issue.pull-requests.unlink', 'issue.reorder',
+    'issue.wakeup.disable', 'property.unarchive', 'project.status', 'repo.checkout', 'runtime.concurrency',
+    'skill.files.upsert', 'skill.import', 'skill.refresh', 'squad.member.set-role', 'squad.update',
+    'view.duplicate',
+  ];
+  for (const path of mutators) {
+    const operation = byPath.get(path);
+    assert(operation, `missing native operation ${path}`);
+    assert.equal(operation.inputSchema.properties.confirm?.type, 'boolean', `${path} must expose confirm`);
+    assert.equal(operation.destructive, true, `${path} must be guarded at dispatch`);
+    assert.match(operation.description, /set confirm=true/, `${path} must explain confirmation`);
+  }
+  for (const path of ['autopilot.trigger-list', 'issue.list', 'doc.get']) {
+    assert.equal(byPath.get(path)?.destructive, false, `${path} is read-only`);
+  }
+});

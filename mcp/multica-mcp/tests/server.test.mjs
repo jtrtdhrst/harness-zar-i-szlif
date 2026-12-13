@@ -13,7 +13,7 @@ const help = args.at(-1) === '--help';
 const command = args.filter((x) => x !== '--server-url' && x !== '--workspace-id');
 const path = command.filter((x) => !x.startsWith('--') && x !== 'https://multica.zariszlif.pl');
 if (help && path.length === 1 && path[0] === 'doc') { console.log('COMMANDS\\n  comment: comment\\n  create: create\\n  edit: edit\\n  folder: folder\\n  get: get\\n  history: history\\n  list: list\\n  move: move\\n  restore: restore\\n  search: search\\n  update: update\\n\\nFLAGS\\n'); process.exit(0); }
-if (help && path.length === 1 && path[0] === 'issue') { console.log('COMMANDS\\n  batch: batch\\n  create: create\\n  get: get\\n  list: list\\n  runs: runs\\n  update: update\\n  wakeup: wakeup\\n\\nFLAGS\\n'); process.exit(0); }
+if (help && path.length === 1 && path[0] === 'issue') { console.log('COMMANDS\\n  batch: batch\\n  comment: comment\\n  create: create\\n  edit-description: edit description\\n  get: get\\n  list: list\\n  runs: runs\\n  update: update\\n  wakeup: wakeup\\n\\nFLAGS\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue create') { console.log('FLAGS\\n  --title string       Issue title (required)\\n  --blocked-by stringArray  Add native blockers\\n  --output string      Output format\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue get') { console.log('USAGE\\n  multica issue get <id> [flags]\\n\\nFLAGS\\n  --output string      Output format\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue update') { console.log('USAGE\\n  multica issue update <id> [flags]\\n\\nFLAGS\\n  --blocked-by stringArray  Add a native blocker\\n  --remove-blocked-by stringArray  Remove a native blocker\\n  --status string      New status\\n  --no-start           Do not start an agent\\n'); process.exit(0); }
@@ -21,8 +21,12 @@ if (help && path.join(' ') === 'issue list') { console.log('FLAGS\\n  --blocked 
 if (help && path.join(' ') === 'issue runs') { console.log('FLAGS\\n  --active             Only in-flight runs\\n  --siblings           Include sibling issues\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue batch') { console.log('COMMANDS\\n  update: update\\n\\nFLAGS\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue batch update') { console.log('USAGE\\n  multica issue batch update <id>... [flags]\\n\\nFLAGS\\n  --dry-run            Do not write\\n  --no-start           Do not start runs\\n'); process.exit(0); }
-if (help && path.join(' ') === 'issue wakeup') { console.log('COMMANDS\\n  create: create\\n\\nFLAGS\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue comment') { console.log('COMMANDS\\n  update: update\\n\\nFLAGS\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue comment update') { console.log('USAGE\\n  multica issue comment update <comment-id> [flags]\\n\\nFLAGS\\n  --content string       New comment content\\n  --expected-revision int  Current positive revision (required)\\n  --output string        Output format\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue edit-description') { console.log('USAGE\\n  multica issue edit-description <id> [flags]\\n\\nFLAGS\\n  --new string            Replacement text (required)\\n  --old string            Exact text to replace (required)\\n  --output string         Output format\\n  --replace-all           Replace every occurrence\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue wakeup') { console.log('COMMANDS\\n  create: create\\n  disable: disable\\n\\nFLAGS\\n'); process.exit(0); }
 if (help && path.join(' ') === 'issue wakeup create') { console.log('USAGE\\n  multica issue wakeup create <issue-id> [flags]\\n\\nFLAGS\\n  --event string       Event name\\n  --instruction string Instruction\\n'); process.exit(0); }
+if (help && path.join(' ') === 'issue wakeup disable') { console.log('USAGE\\n  multica issue wakeup disable <issue-id> <wakeup-id> [flags]\\n\\nFLAGS\\n  --output string      Output format\\n'); process.exit(0); }
 if (help && path.join(' ') === 'doc create') { console.log('FLAGS\\n  --content string     Markdown content\\n  --content-file string Read Markdown from a file\\n  --content-stdin      Read Markdown from stdin\\n  --title string       Document title\\n  --visibility string  Document visibility\\n  --output string      Output format\\n'); process.exit(0); }
 if (help && path.join(' ') === 'doc list') { console.log('FLAGS\\n  --output string      Output format\\n  --scope string       Document scope\\n'); process.exit(0); }
 if (help && path.join(' ') === 'doc search') { console.log('USAGE\\n  multica doc search <query> [flags]\\n\\nFLAGS\\n  --output string      Output format\\n  --scope string       Document scope\\n'); process.exit(0); }
@@ -130,7 +134,7 @@ test('HTTP transport authenticates, exposes the CLI catalog, and forwards caller
   assert.match(destructive.result.content[0].text, /confirm=true/);
 });
 
-test('run-creating updates and wakeup registration require explicit confirmation', async (t) => {
+test('mutating operations require explicit confirmation and do not forward it to the CLI', async (t) => {
   const server = startHttpServer(0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => {
@@ -152,12 +156,27 @@ test('run-creating updates and wakeup registration require explicit confirmation
     assert.equal(denied.result.isError, true);
     assert.match(denied.result.content[0].text, /confirm=true/);
   }
+  const newlyExposedMutators = [
+    ['multica__issue__edit-description', { id: 'issue-id', old: 'draft', new: 'ready' }],
+    ['multica__issue__wakeup__disable', { 'issue-id': 'issue-id', 'wakeup-id': 'wakeup-id' }],
+    ['multica__issue__comment__update', { 'comment-id': 'comment-id', content: 'updated', 'expected-revision': 1 }],
+  ];
+  for (const [name, args] of newlyExposedMutators) {
+    const denied = await call(name, args, 51);
+    assert.equal(denied.result.isError, true, `${name} must reject omitted confirmation`);
+    assert.match(denied.result.content[0].text, /confirm=true/);
+  }
   for (const [id, name, args] of [
     [43, 'multica__issue__update', { id: 'issue-id', status: 'todo', confirm: true }],
     [44, 'multica__issue__wakeup__create', { 'issue-id': 'issue-id', event: 'issue.updated', confirm: true }],
   ]) {
     const allowed = await call(name, args, id);
     assert.equal(allowed.result.isError, false);
+    assert.equal(allowed.result.structuredContent.argv.includes('--confirm'), false, 'confirmation is adapter-only and must not be passed through');
+  }
+  for (const [name, args] of newlyExposedMutators) {
+    const allowed = await call(name, { ...args, confirm: true }, 52);
+    assert.equal(allowed.result.isError, false, `${name} should dispatch when explicitly confirmed: ${JSON.stringify(allowed.result)}`);
     assert.equal(allowed.result.structuredContent.argv.includes('--confirm'), false, 'confirmation is adapter-only and must not be passed through');
   }
 
