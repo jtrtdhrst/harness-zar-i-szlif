@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "upstream_repository": "https://github.com/mautic/docker-mautic.git",
+  "upstream_commit": "78ddcb1463d61e431202c651a3f316786de95d16",
+  "mautic_version": "7.3.0",
+  "flavour": "apache",
+  "base_image": {
+    "repository": "php",
+    "tag": "8.3-apache-bookworm",
+    "digest": "sha256:353569a793b80b5e7e90bd750f5939e21b9f2a96b22cf77d6fa86cb0fc23570f",
+    "platform": "linux/amd64",
+    "platform_digest": "sha256:e17c5a8006e8d155507c48655ea9a293cd7e5a17f4c5035f1e3e9bb9f5066af0",
+    "observed_at": "2026-12-14"
+  },
+  "local_image": "local/mautic-zari480:7.3.0"
+}

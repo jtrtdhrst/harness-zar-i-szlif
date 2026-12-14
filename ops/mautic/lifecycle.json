@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "coolify_uuid": "8byf8qjxdixpwp7lsnr8zpto",
+  "database": "always_on",
+  "persistent_volumes": "preserve_existing_six_unchanged",
+  "roles": {
+    "web": {
+      "lifecycle": "sablier_lazy_after_ingress_proof",
+      "sablier_active_label_enabled": false,
+      "activation_prerequisite": "independently verify authenticated cold wake through the actual user-facing ingress and all private callers"
+    },
+    "worker": {
+      "lifecycle": "always_on",
+      "stop_condition": "none based on HTTP inactivity"
+    },
+    "cron": {
+      "lifecycle": "always_on",
+      "stop_condition": "none based on HTTP inactivity"
+    }
+  },
+  "stop_worker_when_http_idle": false,
+  "stop_cron_when_http_idle": false,
+  "stop_database_when_http_idle": false,
+  "test_safety": {
+    "network_egress": "disabled for smoke test containers",
+    "outbound_email": "disabled",
+    "production_credentials": "absent",
+    "campaign_activation": "forbidden",
+    "webhook_delivery": "disabled",
+    "customer_mutation": "forbidden"
+  },
+  "deployment": {
+    "allowed_in_this_stage": false,
+    "release_hold": "preserve",
+    "require_existing_coolify_configuration_and_all_six_volume_mounts_unchanged": true
+  }
+}
