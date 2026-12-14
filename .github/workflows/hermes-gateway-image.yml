@@ -186,7 +186,12 @@ jobs:
             return 1
           }
           wait_healthy
-          test "$(docker exec "$name" stat -c '%u:%g' /mnt/clone/skills/.hub)" = "10000:10000"
+          hub_owner="$(docker exec "$name" stat -c '%u:%g' /mnt/clone/skills/.hub 2>/dev/null || true)"
+          if [ "$hub_owner" != "10000:10000" ]; then
+            docker logs "$name"
+            echo "skills/.hub owner is '$hub_owner', expected 10000:10000" >&2
+            exit 1
+          fi
           docker exec --user 10000:10000 "$name" sh -ec \
             'touch /mnt/clone/skills/.hub/.startup-probe && rm /mnt/clone/skills/.hub/.startup-probe'
           docker exec "$name" /opt/hermes/.venv/bin/python -c '
