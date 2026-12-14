@@ -28,6 +28,111 @@ jobs:
       - run: |
           test -f integrations/hermes-paperclip/gateway/Dockerfile
           python3 -m compileall -q integrations/hermes-paperclip/gateway
+          python3 -m unittest discover \
+            -s integrations/hermes-paperclip/gateway/tests \
+            -p 'test_plugin_compat.py' -v
+  candidate-image-plugin-lsp:
+    # Build and exercise the pinned candidate locally on an ephemeral hosted
+    # runner. This job never publishes an image or accesses production state.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the pinned candidate image without publishing
+        run: >-
+          docker build
+          --tag hermes-gateway-candidate:${{ github.sha }}
+          --file integrations/hermes-paperclip/gateway/Dockerfile
+          integrations/hermes-paperclip/gateway
+      - name: Create the credential-free synthetic plugin home
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d "$RUNNER_TEMP/zari506-home.XXXXXX")/home"
+          python3 integrations/hermes-paperclip/gateway/tests/prepare_synthetic_plugin_home.py --home "$home"
+          sudo chown -R 10000:10000 "$home"
+          printf 'ZARI506_PLUGIN_HOME=%s\n' "$home" >> "$GITHUB_ENV"
+      - name: Provision reviewed plugin dependency contracts in the candidate
+        run: |
+          set -euo pipefail
+          docker run --rm --network bridge --read-only --user 10000:10000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone" \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
+            --entrypoint /opt/hermes/.venv/bin/python \
+            "hermes-gateway-candidate:${GITHUB_SHA}" -B \
+            /opt/hermes/gateway/plugin-compat/prepare_home.py \
+            --phase sync --home /mnt/clone
+      - name: Run all four native plugin doctors with networking disabled
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --user 10000:10000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone" \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
+            --entrypoint /opt/hermes/.venv/bin/python \
+            "hermes-gateway-candidate:${GITHUB_SHA}" -B \
+            /opt/hermes/gateway/plugin-compat/prepare_home.py \
+            --phase doctor --home /mnt/clone \
+            --hermes /opt/hermes/.venv/bin/hermes
+      - name: Verify native PM rejects a missing dependency
+        run: |
+          set -euo pipefail
+          bad_home="$(mktemp -d "$RUNNER_TEMP/zari506-missing-dep.XXXXXX")/home"
+          python3 integrations/hermes-paperclip/gateway/tests/prepare_synthetic_plugin_home.py \
+            --home "$bad_home" --missing-dependency
+          sudo chown -R 10000:10000 "$bad_home"
+          if docker run --rm --network bridge --read-only --user 10000:10000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$bad_home,dst=/mnt/clone" \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
+            --entrypoint /opt/hermes/.venv/bin/python \
+            "hermes-gateway-candidate:${GITHUB_SHA}" -B \
+            /opt/hermes/gateway/plugin-compat/prepare_home.py \
+            --phase sync --home /mnt/clone; then
+            echo 'native PM unexpectedly accepted a missing dependency'
+            exit 1
+          fi
+      - name: Verify plugin doctor fails closed on a wrong hook count
+        run: |
+          set -euo pipefail
+          plugin="$ZARI506_PLUGIN_HOME/plugins/opik/__init__.py"
+          backup="$RUNNER_TEMP/zari506-opik-init.py"
+          cp "$plugin" "$backup"
+          restore() { sudo cp "$backup" "$plugin"; }
+          trap restore EXIT
+          sudo sed -i 's/range(12)/range(11)/' "$plugin"
+          if docker run --rm --network none --read-only --user 10000:10000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone" \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
+            --entrypoint /opt/hermes/.venv/bin/python \
+            "hermes-gateway-candidate:${GITHUB_SHA}" -B \
+            /opt/hermes/gateway/plugin-compat/prepare_home.py \
+            --phase doctor --home /mnt/clone \
+            --hermes /opt/hermes/.venv/bin/hermes; then
+            echo 'plugin doctor unexpectedly accepted an incorrect hook count'
+            exit 1
+          fi
+          restore
+          trap - EXIT
+      - name: Exercise the native Hermes LSP edit-check protocol
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --user 10000:10000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/integrations/hermes-paperclip/gateway/tests,dst=/tests,readonly" \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/tmp/hermes -e PYTHONPATH=/opt/hermes \
+            --entrypoint /opt/hermes/.venv/bin/python \
+            "hermes-gateway-candidate:${GITHUB_SHA}" -B \
+            /tests/lsp_edit_check_smoke.py
   validate-hermes-gateway-image:
     # Production-like image build is opt-in and must use the local runner.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
