@@ -31,6 +31,11 @@ on:
       - 'ops/harness/credentials/test_zari330_agent_env_rotation.py'
       - 'ops/harness/credentials/test_zari263_postissue_revocation.py'
       - 'ops/harness/credentials/test_zari468_checks_publisher_role.py'
+      - 'ops/harness/credentials/test_zari481_independent_reviewer_issuer.py'
+      - 'ops/harness/credentials/github_app_capability_registry.py'
+      - 'ops/harness/credentials/github-app-capability-registry.json'
+      - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
+      - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
       - 'ops/systemd/github-ops-reader-refresh.service'
       - 'scripts/service-coverage.json'
       - 'scripts/check_service_coverage.py'
@@ -64,6 +69,11 @@ on:
       - 'ops/harness/credentials/test_zari330_agent_env_rotation.py'
       - 'ops/harness/credentials/test_zari263_postissue_revocation.py'
       - 'ops/harness/credentials/test_zari468_checks_publisher_role.py'
+      - 'ops/harness/credentials/test_zari481_independent_reviewer_issuer.py'
+      - 'ops/harness/credentials/github_app_capability_registry.py'
+      - 'ops/harness/credentials/github-app-capability-registry.json'
+      - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
+      - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
       - 'ops/systemd/github-ops-reader-refresh.service'
       - 'scripts/service-coverage.json'
       - 'scripts/check_service_coverage.py'
@@ -92,6 +102,7 @@ jobs:
       - name: Validate GitHub App credential broker source
         run: |
           python3 -m py_compile ops/harness/credentials/multica-zar-github-app-refresh.py ops/harness/credentials/github-ops-token-project.py
+          python3 -m py_compile ops/harness/credentials/github_app_capability_registry.py ops/harness/credentials/github-ops-runtime-preflight.py
           python3 -m py_compile ops/harness/credentials/multica-git-credential-broker.py
           python3 -m py_compile ops/harness/credentials/github-ops-image-reader-project.py
       - name: Role-scoped GitHub workflow permission grant regressions
@@ -125,6 +136,8 @@ jobs:
           python3 ops/harness/credentials/test_zari263_runtime_preflight.py -q
       - name: Verify COO checks publisher role authorization regressions
         run: python3 ops/harness/credentials/test_zari468_checks_publisher_role.py -q
+      - name: Verify distinct issuer and fail-closed reviewer role projection
+        run: python3 ops/harness/credentials/test_zari481_independent_reviewer_issuer.py -q
       # The token-file tests intentionally require root-owned 0640 files.
       # Run inside the unprivileged BuildKit sandbox (root in the build stage),
       # not as host root or by relaxing production credential checks.
