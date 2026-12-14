@@ -1,338 +1,198 @@
-"""Prepare a credential-free Hermes home clone with native plugin dependencies."""
+"""Verify native Hermes plugin migration on a marked, credential-free home clone.
+
+This is a non-promoting compatibility test. It deliberately delegates all Python
+resolution and installation to Hermes' existing PM; no second dependency manager.
+"""
 from __future__ import annotations
 
-import json
+import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
-import tempfile
+import sys
 from typing import Callable
 
 CLONE_MARKER = ".zari506-plugin-home-clone"
 CLONE_MARKER_VALUE = "credential-free-clone-v1"
-ENVIRONMENT = "zari506-plugin-compat"
-ENVIRONMENT_RECEIPT = ".zari506-plugin-compat.json"
 REQUIRED_ENABLED = frozenset({"hindsight", "opik", "tokenwatch"})
 REQUIRED_DISABLED = frozenset({"ponytail"})
-EXPECTED_VERSIONS = {
-    "hindsight": "1.2.3",
-    "opik": "0.1.0",
-    "tokenwatch": "0.1.0",
-    "ponytail": "5.3.3",
-}
-
+EXPECTED_VERSIONS = {"hindsight": "1.2.3", "opik": "0.1.0",
+                     "tokenwatch": "0.1.0", "ponytail": "5.3.3"}
 
 
 class CloneHomeError(RuntimeError):
-    """The isolated compatibility check could not safely complete."""
+    """The isolated compatibility test could not safely complete."""
 
 
 def _home_path(home: Path) -> Path:
     requested = Path(home).expanduser()
     if not requested.is_absolute() or requested.is_symlink():
-        raise CloneHomeError("home must be an absolute, non-symlink clone directory")
+        raise CloneHomeError("home must be an absolute non-symlink clone")
     resolved = requested.resolve(strict=True)
     if resolved == Path("/opt/data") or Path("/opt/data") in resolved.parents:
         raise CloneHomeError("refusing the gateway's live /opt/data home")
     if not resolved.is_dir():
         raise CloneHomeError("clone home is not a directory")
     marker = resolved / CLONE_MARKER
-    if marker.is_symlink():
-        raise CloneHomeError("credential-free clone marker must not be a symlink")
-    try:
-        marker_value = marker.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise CloneHomeError("credential-free clone marker is missing") from exc
-    if marker_value != CLONE_MARKER_VALUE:
+    if marker.is_symlink() or not marker.is_file():
+        raise CloneHomeError("credential-free clone marker is missing or unsafe")
+    if marker.read_text(encoding="utf-8").strip() != CLONE_MARKER_VALUE:
         raise CloneHomeError("credential-free clone marker is invalid")
     config = resolved / "config.yaml"
     plugins = resolved / "plugins"
-    if config.is_symlink() or not config.is_file():
-        raise CloneHomeError("clone has no regular config.yaml")
-    if plugins.is_symlink() or not plugins.is_dir():
-        raise CloneHomeError("clone has no regular plugins directory")
-    if not (resolved.stat().st_mode & stat.S_IWUSR) or not os.access(resolved, os.W_OK | os.X_OK):
+    if config.is_symlink() or not config.is_file() or plugins.is_symlink() or not plugins.is_dir():
+        raise CloneHomeError("clone needs regular config.yaml and plugins directory")
+    if not os.access(resolved, os.W_OK | os.X_OK) or not os.access(config, os.W_OK):
         raise CloneHomeError("clone home is not writable by the current user")
-    if not (config.stat().st_mode & stat.S_IWUSR) or not os.access(config, os.W_OK):
-        raise CloneHomeError("clone config.yaml is not writable by the current user")
     return resolved
 
 
 def _plugin_selection(home: Path) -> tuple[frozenset[str], frozenset[str]]:
-    import hermes_yaml as yaml
+    import hermes_yaml  # bundled with pinned Hermes; no PyYAML bootstrap dependency
 
     try:
-        config = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
+        data = hermes_yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
     except Exception as exc:
-        raise CloneHomeError("clone config.yaml could not be parsed") from exc
-    plugins = config.get("plugins") if isinstance(config, dict) else None
+        raise CloneHomeError("invalid cloned Hermes config") from exc
+    plugins = data.get("plugins") if isinstance(data, dict) else None
     if not isinstance(plugins, dict):
-        raise CloneHomeError("clone plugin selection is missing or invalid")
+        raise CloneHomeError("missing cloned plugin configuration")
     enabled, disabled = plugins.get("enabled"), plugins.get("disabled")
-    if not isinstance(enabled, list) or not all(isinstance(item, str) for item in enabled):
-        raise CloneHomeError("clone enabled plugin selection is missing or invalid")
-    if not isinstance(disabled, list) or not all(isinstance(item, str) for item in disabled):
-        raise CloneHomeError("clone disabled plugin selection is missing or invalid")
+    if not isinstance(enabled, list) or not all(isinstance(s, str) for s in enabled):
+        raise CloneHomeError("invalid cloned enabled plugin list")
+    if not isinstance(disabled, list) or not all(isinstance(s, str) for s in disabled):
+        raise CloneHomeError("invalid cloned disabled plugin list")
     enabled_set, disabled_set = frozenset(enabled), frozenset(disabled)
-    if not REQUIRED_ENABLED.issubset(enabled_set):
-        raise CloneHomeError("clone must retain enabled Hindsight, Opik, and Tokenwatch")
-    if enabled_set - REQUIRED_ENABLED:
-        raise CloneHomeError("clone has an enabled plugin outside the reviewed compatibility set")
-    if not REQUIRED_DISABLED.issubset(disabled_set) or REQUIRED_DISABLED & enabled_set:
-        raise CloneHomeError("clone must keep Ponytail disabled")
+    if not REQUIRED_ENABLED.issubset(enabled_set) or not REQUIRED_DISABLED.issubset(disabled_set):
+        raise CloneHomeError("required plugin enable/disable parity missing")
+    if enabled_set & disabled_set:
+        raise CloneHomeError("contradictory enabled/disabled plugin selection")
+    # Native Hermes may enable bundled plugins such as google during startup.
+    # Block only NEW third-party sources that have an on-disk user plugin tree.
+    unreviewed_custom = [name for name in enabled_set - REQUIRED_ENABLED
+                         if (home / "plugins" / name).exists()]
+    if unreviewed_custom:
+        raise CloneHomeError("unreviewed third-party plugin enabled in clone")
     return enabled_set, disabled_set
 
 
-def _plugin_candidates(home: Path, enabled: frozenset[str]) -> list[Path]:
-    result = []
-    for plugin in sorted(REQUIRED_ENABLED & enabled):
-        directory = home / "plugins" / plugin
-        if directory.is_symlink() or not directory.is_dir():
-            raise CloneHomeError(f"clone is missing enabled plugin source: {plugin}")
-        if not any((directory / name).is_file() and not (directory / name).is_symlink()
-                   for name in ("plugin.yaml", "plugin.yml", "plugin.json")):
-            raise CloneHomeError(f"clone is missing enabled plugin manifest: {plugin}")
-        result.append(directory)
-    return result
+def _check_sources(home: Path) -> None:
+    import hermes_yaml
+
+    for name, version in EXPECTED_VERSIONS.items():
+        directory = home / "plugins" / name
+        manifest = directory / "plugin.yaml"
+        if directory.is_symlink() or not directory.is_dir() or manifest.is_symlink() or not manifest.is_file():
+            raise CloneHomeError(f"missing regular installed source for {name}")
+        try:
+            data = hermes_yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise CloneHomeError(f"invalid manifest for {name}") from exc
+        if not isinstance(data, dict) or data.get("version") != version:
+            raise CloneHomeError(f"unreviewed plugin version for {name}")
 
 
-def _assert_config_unchanged(home: Path, original: bytes, mode: int) -> None:
-    config = home / "config.yaml"
-    try:
-        info = config.lstat()
-        current = config.read_bytes() if stat.S_ISREG(info.st_mode) else None
-        current_mode = stat.S_IMODE(info.st_mode)
-    except OSError as exc:
-        raise CloneHomeError("clone config.yaml became unreadable") from exc
-    if current == original and current_mode == mode:
-        return
-    restore_path = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=home, prefix=".zari506-config-restore-", delete=False) as staged:
-            restore_path = Path(staged.name)
-            staged.write(original)
-        restore_path.chmod(mode)
-        os.replace(restore_path, config)
-    except OSError as exc:
-        raise CloneHomeError("plugin selection changed and config restore failed") from exc
-    finally:
-        if restore_path is not None:
-            restore_path.unlink(missing_ok=True)
-    raise CloneHomeError("Hermes changed plugin selection; original config was restored")
-
-
-def _hermes_env(home: Path) -> dict[str, str]:
-    allowed = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL")
+def _env(home: Path) -> dict[str, str]:
+    allowed = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL")
     env = {key: os.environ[key] for key in allowed if key in os.environ}
     env["HERMES_HOME"] = str(home)
+    env["PYTHONPATH"] = "/opt/hermes"
     return env
 
 
-def _pm_source() -> str:
-    return "\n".join((
-        "import json, os, subprocess, sys, tempfile",
-        "from pathlib import Path",
-        "import pm",
-        "from pm.operations import environment_python",
-        "from hermes_cli.plugins_manifest import parse_manifest_file",
-        "from utils import fast_safe_load",
-        "home = Path(os.environ['HERMES_HOME']).resolve()",
-        "allowed = {'hindsight': {'hindsight-client', 'hindsight-embed'}, 'opik': {'opik'}, 'tokenwatch': {'pyyaml'}}",
-        "expected_versions = " + repr(EXPECTED_VERSIONS),
-        "requirements = []",
-        "for name in ('hindsight', 'opik', 'tokenwatch'):",
-        "    plugin = home / 'plugins' / name",
-        "    manifest_path = next((plugin / n for n in ('plugin.yaml', 'plugin.yml', 'plugin.json') if (plugin / n).is_file()), None)",
-        "    if manifest_path is None:",
-        "        raise RuntimeError(f'missing manifest for {name}')",
-        "    parsed = parse_manifest_file(manifest_path, plugin, source='user', prefix='')",
-        "    if parsed is None:",
-        "        raise RuntimeError(f'Hermes could not parse manifest for {name}')",
-        "    requirements.extend(parsed.python_dependencies)",
-        "    raw = fast_safe_load(manifest_path.read_text(encoding='utf-8-sig')) or {}",
-        "    if not isinstance(raw, dict) or raw.get('version') != expected_versions[name]:",
-        "        raise RuntimeError(f'unexpected installed plugin version for {name}')",
-        "    legacy = raw.get('pip_dependencies', []) if isinstance(raw, dict) else []",
-        "    if legacy:",
-        "        if not isinstance(legacy, list) or not all(isinstance(item, str) and item.strip() for item in legacy):",
-        "            raise RuntimeError(f'invalid pip_dependencies in {name} manifest')",
-        "        requirements.extend(item.strip() for item in legacy)",
-        "    declared = list(parsed.python_dependencies) + list(legacy)",
-        "    found = set()",
-        "    for item in declared:",
-        "        match = __import__('re').fullmatch(r'([A-Za-z0-9][A-Za-z0-9._-]*)\\s*(?:===|==|~=|!=|<=|>=|<|>)\\s*[A-Za-z0-9.*+!_-]+(?:\\s*,\\s*(?:===|==|~=|!=|<=|>=|<|>)\\s*[A-Za-z0-9.*+!_-]+)*', item.strip())",
-        "        if match is None:",
-        "            raise RuntimeError(f'unsafe or unpinned dependency in {name} manifest')",
-        "        package = __import__('re').sub(r'[-_.]+', '-', match.group(1)).lower()",
-        "        if package not in allowed[name]:",
-        "            raise RuntimeError(f'unreviewed dependency {package} in {name} manifest')",
-        "        found.add(package)",
-        "    if found != allowed[name]:",
-        "        raise RuntimeError(f'incomplete dependency set in {name} manifest')",
-        "requirements = list(dict.fromkeys(requirements))",
-        "if not requirements:",
-        "    raise RuntimeError('enabled plugin manifests declare no Python dependencies')",
-        "environment_root = home / 'plugin-compat' / 'environment'",
-        "pm.ensure_environment('zari506-plugin-compat', requirements, root=environment_root, explicit=True, timeout=1800)",
-        "python = environment_python('zari506-plugin-compat', root=environment_root)",
-        "if python is None:",
-        "    raise RuntimeError('Hermes PM did not select the dependency environment')",
-        "python = Path(python).resolve()",
-        "if not python.is_relative_to(home):",
-        "    raise RuntimeError('PM environment escaped the credential-free clone')",
-        "probe = subprocess.run([str(python), '-c', 'import json, site; print(json.dumps(site.getsitepackages()))'], check=True, capture_output=True, text=True)",
-        "site_packages = json.loads(probe.stdout)",
-        "if not site_packages or any(not Path(path).resolve().is_relative_to(home) for path in site_packages):",
-        "    raise RuntimeError('PM site-packages escaped the credential-free clone')",
-        "receipt = {'python': str(python), 'site_packages': site_packages, 'requirements': requirements}",
-        "receipt_path = home / '.zari506-plugin-compat.json'",
-        "with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=home, prefix='.zari506-pm-', delete=False) as staged:",
-        "    json.dump(receipt, staged, sort_keys=True)",
-        "    staged.write('\\n')",
-        "os.replace(staged.name, receipt_path)",
-        "print(json.dumps({'environment': str(python), 'requirements': requirements}, sort_keys=True))",
-    ))
+def _verify_no_mutation(home: Path, config_before: bytes, mode_before: int) -> None:
+    config = home / "config.yaml"
+    if config.is_symlink() or not config.is_file():
+        raise CloneHomeError("clone config was replaced with an unsafe file")
+    if config.read_bytes() != config_before or stat.S_IMODE(config.stat().st_mode) != mode_before:
+        raise CloneHomeError("Hermes altered clone config during compatibility test")
+    _plugin_selection(home)
+    _check_sources(home)
 
 
 def sync_plugin_home(home: Path, *, runner: Callable = subprocess.run) -> str:
-    """Provision manifest-declared dependencies in Hermes PM's clone-local environment."""
-    import sys
-
+    """Let Hermes PM resolve the ORIGINAL manifest/pyproject dependencies."""
     clone = _home_path(home)
-    enabled, _ = _plugin_selection(clone)
-    _plugin_candidates(clone, enabled)
-    config = clone / "config.yaml"
-    original, mode = config.read_bytes(), stat.S_IMODE(config.stat().st_mode)
-    env = _hermes_env(clone)
-    env["PYTHONPATH"] = "/opt/hermes"
-    try:
-        result = runner([sys.executable, "-c", _pm_source()], env=env, check=False,
-                        capture_output=True, text=True, timeout=1800, cwd="/opt/hermes")
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        _assert_config_unchanged(clone, original, mode)
-        raise CloneHomeError("Hermes PM dependency sync failed to start or timed out") from exc
-    _assert_config_unchanged(clone, original, mode)
-    if result.returncode != 0:
-        raise CloneHomeError(f"Hermes PM dependency sync failed with exit {result.returncode}")
     _plugin_selection(clone)
-    receipt = clone / ENVIRONMENT_RECEIPT
-    if receipt.is_symlink() or not receipt.is_file():
-        raise CloneHomeError("Hermes PM did not write its clone-local environment receipt")
-    data = json.loads(receipt.read_text(encoding="utf-8"))
-    if not isinstance(data.get("site_packages"), list) or not data["site_packages"]:
-        raise CloneHomeError("Hermes PM environment receipt has no site-packages")
-    if any(not Path(path).resolve().is_relative_to(clone) for path in data["site_packages"]):
-        raise CloneHomeError("Hermes PM environment receipt escaped the clone")
+    _check_sources(clone)
+    original = (clone / "config.yaml").read_bytes()
+    mode = stat.S_IMODE((clone / "config.yaml").stat().st_mode)
+    command = [sys.executable, "-c", "import pm; pm.sync_venv(explicit=True)"]
+    try:
+        result = runner(command, env=_env(clone), check=False, capture_output=True,
+                        text=True, timeout=1800, cwd="/opt/hermes")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CloneHomeError("native Hermes PM failed to start or timed out") from exc
+    _verify_no_mutation(clone, original, mode)
+    if result.returncode != 0:
+        raise CloneHomeError(f"native Hermes PM exited {result.returncode}")
     return result.stdout or ""
 
 
-def _require_network_disabled(network_interfaces: Path = Path("/sys/class/net")) -> None:
+def _require_network_disabled(path: Path = Path("/sys/class/net")) -> None:
     try:
-        interfaces = {entry.name for entry in network_interfaces.iterdir()}
+        entries = {item.name for item in path.iterdir()}
     except OSError as exc:
-        raise CloneHomeError("cannot verify network isolation for plugin doctor") from exc
-    if interfaces != {"lo"}:
-        raise CloneHomeError("plugin doctor must run in a network-disabled container")
+        raise CloneHomeError("cannot verify no-network doctor container") from exc
+    if entries != {"lo"}:
+        raise CloneHomeError("plugin doctor requires --network none")
 
 
-def _environment_receipt(home: Path) -> dict:
-    receipt = home / ENVIRONMENT_RECEIPT
-    if receipt.is_symlink() or not receipt.is_file():
-        raise CloneHomeError("clone-local PM dependency environment is missing; run sync first")
-    try:
-        data = json.loads(receipt.read_text(encoding="utf-8"))
-        packages = data["site_packages"]
-        if not isinstance(packages, list) or not packages:
-            raise ValueError("empty package path")
-        if any(not Path(path).resolve().is_relative_to(home) for path in packages):
-            raise ValueError("package path outside clone")
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise CloneHomeError("clone-local PM dependency receipt is invalid") from exc
-    return data
-
-
-def _manifest_version(home: Path, plugin: str) -> str:
-    import hermes_yaml as yaml
-
-    manifest = home / "plugins" / plugin / "plugin.yaml"
-    if manifest.is_symlink() or not manifest.is_file():
-        raise CloneHomeError(f"Hermes plugin manifest is missing for {plugin}")
-    try:
-        data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise CloneHomeError(f"Hermes plugin manifest is invalid for {plugin}") from exc
-    version = data.get("version") if isinstance(data, dict) else None
-    if not isinstance(version, str):
-        raise CloneHomeError(f"Hermes plugin manifest has no version for {plugin}")
-    if version != EXPECTED_VERSIONS[plugin]:
-        raise CloneHomeError(f"unexpected {plugin} manifest version {version}")
-    return version
-
-
-def _doctor_report(plugin: str, version: str, output: str, returncode: int) -> str:
-    if "Plugin Doctor:" not in output:
-        raise CloneHomeError(f"Hermes plugin doctor produced no report for {plugin}")
-    if returncode != 0:
-        raise CloneHomeError(f"Hermes plugin doctor failed for {plugin} with exit {returncode}")
-    warning_lines = [line for line in output.splitlines()
-                     if "hook" in line.lower() and "provides_hooks" in line.lower()]
-    if plugin == "opik" and len(warning_lines) != 12:
-        raise CloneHomeError("Opik doctor did not report all 12 undeclared runtime hooks")
-    return f"Plugin Doctor: {plugin} {version}; declared-hook warnings={len(warning_lines)}"
-
-
-def doctor_plugin_home(home: Path, *, hermes: str, runner: Callable = subprocess.run,
+def doctor_plugin_home(home: Path, *, hermes: str,
+                       runner: Callable = subprocess.run,
                        network_check: Callable = _require_network_disabled) -> list[str]:
-    """Load enabled plugins and the disabled Ponytail through native doctor offline."""
+    """Import all four installed plugins using Hermes' actual active PM runtime."""
     clone = _home_path(home)
-    enabled, _ = _plugin_selection(clone)
-    _plugin_candidates(clone, enabled)
-    receipt = _environment_receipt(clone)
-    config = clone / "config.yaml"
-    original, mode = config.read_bytes(), stat.S_IMODE(config.stat().st_mode)
-    network_check()
-    env = _hermes_env(clone)
-    env["PYTHONPATH"] = os.pathsep.join(["/opt/hermes", *receipt["site_packages"]])
-    results = []
-    for plugin in sorted(REQUIRED_ENABLED | REQUIRED_DISABLED):
-        version = _manifest_version(clone, plugin)
-        try:
-            result = runner([hermes, "plugins", "doctor", plugin, "--ci"], env=env,
-                            check=False, capture_output=True, text=True, timeout=300,
-                            cwd="/opt/hermes")
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            _assert_config_unchanged(clone, original, mode)
-            raise CloneHomeError(f"Hermes plugin doctor failed to start or timed out: {plugin}") from exc
-        _assert_config_unchanged(clone, original, mode)
-        output = "\n".join(part for part in (result.stdout, result.stderr) if part)
-        results.append(_doctor_report(plugin, version, output, result.returncode))
     _plugin_selection(clone)
+    _check_sources(clone)
+    network_check()
+    config = clone / "config.yaml"
+    before, mode = config.read_bytes(), stat.S_IMODE(config.stat().st_mode)
+    results = []
+    for plugin in sorted(EXPECTED_VERSIONS):
+        try:
+            result = runner([hermes, "plugins", "doctor", plugin, "--ci"],
+                            env=_env(clone), check=False, capture_output=True,
+                            text=True, timeout=300, cwd="/opt/hermes")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise CloneHomeError(f"native doctor failed to start: {plugin}") from exc
+        _verify_no_mutation(clone, before, mode)
+        output = "\n".join(x for x in (result.stdout, result.stderr) if x)
+        if result.returncode != 0:
+            raise CloneHomeError(f"native plugin doctor failed: {plugin} (exit {result.returncode})")
+        if "OK: runtime discovery, manifest parsing, import, and registration passed" not in output:
+            raise CloneHomeError(f"native plugin doctor missing successful registration: {plugin}")
+        if not re.search(r"manifest:\s+" + re.escape(plugin) + r"\s+" +
+                         re.escape(EXPECTED_VERSIONS[plugin]) + r"\b", output):
+            raise CloneHomeError(f"unexpected doctor manifest/version: {plugin}")
+        if plugin == "opik" and not re.search(r"registrations:\s+\d+ tool\(s\),\s+12 hook\(s\)", output):
+            raise CloneHomeError("Opik 12-hook runtime registration missing")
+        results.append(f"{plugin} {EXPECTED_VERSIONS[plugin]}: PASS")
     return results
 
 
 def main() -> int:
-    import argparse
-    import shutil
-    import sys
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--home", required=True, type=Path, help="credential-free cloned Hermes home")
+    parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--phase", required=True, choices=("sync", "doctor"))
-    parser.add_argument("--hermes", default=shutil.which("hermes"), help="Hermes executable for doctor phase")
+    parser.add_argument("--hermes", default=shutil.which("hermes"))
     args = parser.parse_args()
-    if args.phase == "doctor" and not args.hermes:
-        parser.error("Hermes executable was not found")
     try:
-        outputs = [sync_plugin_home(args.home)] if args.phase == "sync" else doctor_plugin_home(
-            args.home, hermes=args.hermes)
+        if args.phase == "sync":
+            result = sync_plugin_home(args.home)
+            if result:
+                print(result, end="" if result.endswith("\n") else "\n")
+        else:
+            if not args.hermes:
+                parser.error("Hermes executable not found")
+            for result in doctor_plugin_home(args.home, hermes=args.hermes):
+                print(result)
     except CloneHomeError as exc:
         print(f"plugin compatibility check failed: {exc}", file=sys.stderr)
         return 1
-    for output in outputs:
-        if output:
-            print(output, end="" if output.endswith("\n") else "\n")
     return 0
 
 
