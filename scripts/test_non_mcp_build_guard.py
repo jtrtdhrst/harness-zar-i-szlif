@@ -66,8 +66,8 @@ def compliant(workflow_name, job):
             "docker build",
             "--file integrations/hermes-paperclip/gateway/Dockerfile",
             "integrations/hermes-paperclip/gateway",
-            "dst=/mnt/clone,rw=true",
-            "dst=/tests,readonly=true",
+            'dst=/mnt/clone"',
+            "dst=/tests,readonly",
             "docker run --rm --network none",
             "--phase sync --home /mnt/clone",
             "--phase doctor --home /mnt/clone",
@@ -290,8 +290,8 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             ("persist-credentials: false", "persist-credentials: true"),
             ("--network none", "--network host"),
             ("docker build", "docker buildx bake"),
-            ("dst=/mnt/clone,rw=true", "dst=/mnt/clone,rw"),
-            ("dst=/tests,readonly=true", "dst=/tests,ro"),
+            ('dst=/mnt/clone"', 'dst=/mnt/clone,rw=true"'),
+            ("dst=/tests,readonly", "dst=/tests,ro"),
         ):
             self.assertIn(original, job)
             self.assertFalse(
