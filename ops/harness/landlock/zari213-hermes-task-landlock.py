@@ -7,6 +7,8 @@ are inherited by exec and all descendants, including CLI subprocesses.
 """
 import ctypes
 from dataclasses import dataclass
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -14,19 +16,32 @@ import stat
 import subprocess
 import sys
 
-TARGET = "/opt/hermes/.venv/bin/hermes"
+TARGET = "/srv/multica-zar/hermes-stage-v1.0.3/data/hermes-agent/.hermes/bin/hermes"
+LAUNCHER_PATH = "/usr/local/libexec/zari213-hermes-task-landlock"
+MANIFEST_PATH = "/usr/local/libexec/zari213-hermes-task-landlock.manifest.json"
+INSTALL_UID = 0
+INSTALL_GID = 0
 ROOT = Path("/srv/multica-zar/workspaces")
 UID_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
-# Root-owned, independently reviewed role/provider authority. Do not derive
-# this grant from task-writable profile YAML: that would let a task select the
-# more privileged OpenAI OAuth credential merely by changing its model field.
-# All workspace agents are authorized for the existing Hermes OpenCode provider.
-# No agent task may acquire shared Codex OAuth credentials, even as fallback.
-# This is a trusted, static allowlist; do NOT derive it from a task-writable file.
-CODEX_ROLES = frozenset()
-OPENCODE_ROLES = frozenset({"ceo", "cho", "cmo", "coo", "cpo", "cto",
-    "designer", "email-creative", "engineer", "harness-engineer",
-    "lifecycle-ops", "mascot-designer", "mcp-engineer", "ui-qa"})
+# Root-owned, independently reviewed identity/provider authority. Never derive
+# this mapping from task-writable profile YAML or MULTICA_AGENT_NAME alone.
+ROLE_AGENT_IDS = {
+    "engineer": "3ae3fe95-5120-4053-8ab5-345f94b3a6e1",
+    "cho": "19eb944f-ff52-4fbd-ba67-56924764591b",
+    "cmo": "9317c1ca-827a-432c-9aa3-f9af08ae1e06",
+    "coo": "774ab8a9-4e60-42a1-af03-c1c09860c15f",
+    "cto": "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4",
+    "designer": "90ffbaaa-1a73-47ef-9955-ecc62f139205",
+    "email-creative": "3baae56b-3a39-4dc1-8f2b-9cd36209f0a0",
+    "harness-engineer": "c1c8b457-e602-4eda-8ac7-67b994348878",
+    "lifecycle-ops": "7b96cbd5-f7a9-4d53-8ad2-dd77410801f7",
+    "mascot-designer": "64e83444-0f11-4b7a-adb5-4d682fbdc75e",
+    "mcp-engineer": "25699638-4a0f-4a0d-acdb-01aad0a27ba6",
+    "ui-qa": "fd8b1d38-13bc-469e-93b2-37140994f5ce",
+}
+CODEX_ROLES = frozenset(ROLE_AGENT_IDS)
+# Preserve only the existing CTO-specific OpenCode fallback.
+OPENCODE_ROLES = frozenset({"cto"})
 
 UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 HARNESS_PROJECT_ID = "d48d10af-68ec-4d93-9c1e-11a087df16a1"
@@ -44,6 +59,129 @@ GIT_ENV = {
     "LC_ALL": "C",
     "LANG": "C",
 }
+
+
+def _read_fd(fd, *, limit):
+    chunks = []
+    total = 0
+    os.lseek(fd, 0, os.SEEK_SET)
+    while True:
+        block = os.read(fd, min(65536, limit + 1 - total))
+        if not block:
+            return b"".join(chunks)
+        total += len(block)
+        if total > limit:
+            raise ValueError("installed_asset_too_large")
+        chunks.append(block)
+
+
+def _sha256_fd(fd, *, limit):
+    digest = hashlib.sha256()
+    total = 0
+    os.lseek(fd, 0, os.SEEK_SET)
+    while True:
+        block = os.read(fd, min(1024 * 1024, limit + 1 - total))
+        if not block:
+            return digest.hexdigest()
+        total += len(block)
+        if total > limit:
+            raise ValueError("installed_asset_too_large")
+        digest.update(block)
+
+
+def verified_target_fd():
+    """Open only the immutable, manifest-pinned Hermes executable for exec."""
+    manifest_fd = launcher_fd = target_fd = -1
+    try:
+        manifest_fd = os.open(MANIFEST_PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        info = os.fstat(manifest_fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != INSTALL_UID
+                or info.st_gid != INSTALL_GID or stat.S_IMODE(info.st_mode) != 0o644
+                or info.st_nlink != 1):
+            raise ValueError("installed_manifest_permissions_invalid")
+        try:
+            data = json.loads(_read_fd(manifest_fd, limit=16384).decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError):
+            raise ValueError("installed_manifest_invalid") from None
+        required = {
+            "schema_version", "source_sha", "source_blob_sha", "launcher_sha256",
+            "target_path", "target_resolved_path", "target_sha256", "target_uid",
+            "target_gid", "target_mode",
+        }
+        if (not isinstance(data, dict) or set(data) != required
+                or data.get("schema_version") != 1
+                or not re.fullmatch(r"[0-9a-f]{40}", str(data.get("source_sha", "")))
+                or not re.fullmatch(r"[0-9a-f]{40}", str(data.get("source_blob_sha", "")))
+                or not re.fullmatch(r"[0-9a-f]{64}", str(data.get("launcher_sha256", "")))
+                or not re.fullmatch(r"[0-9a-f]{64}", str(data.get("target_sha256", "")))
+                or data.get("target_path") != TARGET):
+            raise ValueError("installed_manifest_invalid")
+        launcher_fd = os.open(LAUNCHER_PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        launcher = os.fstat(launcher_fd)
+        if (not stat.S_ISREG(launcher.st_mode) or launcher.st_uid != INSTALL_UID
+                or launcher.st_gid != INSTALL_GID or stat.S_IMODE(launcher.st_mode) != 0o755
+                or launcher.st_nlink != 1
+                or _sha256_fd(launcher_fd, limit=256 * 1024) != data["launcher_sha256"]):
+            raise ValueError("installed_launcher_hash_mismatch")
+        target_fd = os.open(TARGET, os.O_RDONLY | os.O_CLOEXEC)
+        target = os.fstat(target_fd)
+        resolved = os.readlink(f"/proc/self/fd/{target_fd}")
+        if (not stat.S_ISREG(target.st_mode) or not target.st_mode & 0o111
+                or target.st_mode & 0o022 or target.st_nlink != 1
+                or resolved.endswith(" (deleted)")
+                or resolved != data["target_resolved_path"]
+                or target.st_uid != data["target_uid"]
+                or target.st_gid != data["target_gid"]
+                or stat.S_IMODE(target.st_mode) != data["target_mode"]
+                or _sha256_fd(target_fd, limit=512 * 1024 * 1024) != data["target_sha256"]):
+            raise ValueError("installed_hermes_hash_mismatch")
+        os.close(manifest_fd)
+        manifest_fd = -1
+        os.close(launcher_fd)
+        launcher_fd = -1
+        return target_fd
+    except OSError:
+        if target_fd >= 0:
+            os.close(target_fd)
+        raise ValueError("installed_manifest_unavailable") from None
+    except Exception:
+        if target_fd >= 0:
+            os.close(target_fd)
+        raise
+    finally:
+        if manifest_fd >= 0:
+            os.close(manifest_fd)
+        if launcher_fd >= 0:
+            os.close(launcher_fd)
+
+
+def exec_verified_target(argv, *, fd=None):
+    """Exec the checked open file descriptor; never re-resolve a mutable path."""
+    if fd is None:
+        fd = verified_target_fd()
+    try:
+        # A shebang-based Hermes entrypoint needs the descriptor to survive exec.
+        os.set_inheritable(fd, True)
+        # Use libc fexecve rather than re-resolving TARGET. The descriptor
+        # must remain inheritable for Linux to execute a shebang entrypoint.
+        target_argv = [TARGET, *argv]
+        argv_bytes = [os.fsencode(arg) for arg in target_argv]
+        env_bytes = [os.fsencode(key + "=" + value)
+                     for key, value in os.environ.items()]
+        argv_array = (ctypes.c_char_p * (len(argv_bytes) + 1))(
+            *argv_bytes, None)
+        env_array = (ctypes.c_char_p * (len(env_bytes) + 1))(
+            *env_bytes, None)
+        libc = ctypes.CDLL(None, use_errno=True)
+        fexecve = libc.fexecve
+        fexecve.argtypes = (ctypes.c_int, ctypes.POINTER(ctypes.c_char_p),
+                            ctypes.POINTER(ctypes.c_char_p))
+        fexecve.restype = ctypes.c_int
+        fexecve(fd, argv_array, env_array)
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    finally:
+        os.close(fd)
 
 
 class TaskCheckoutDenied(ValueError):
@@ -415,6 +553,26 @@ def grant(ruleset, path, rights, *, require_regular_nofollow=False):
     finally:
         os.close(fd)
 
+
+def grant_verified_target(ruleset, target_fd):
+    """Grant EXECUTE on only the already-verified target inode."""
+    target = os.fstat(target_fd)
+    if not stat.S_ISREG(target.st_mode) or not target.st_mode & 0o111:
+        raise ValueError("verified_hermes_target_not_executable")
+    path_fd = os.open(f"/proc/self/fd/{target_fd}", os.O_PATH | os.O_CLOEXEC)
+    try:
+        pinned = os.fstat(path_fd)
+        if (not stat.S_ISREG(pinned.st_mode)
+                or (pinned.st_dev, pinned.st_ino) != (target.st_dev, target.st_ino)):
+            raise ValueError("verified_hermes_target_changed")
+        # Script entrypoints are read by their interpreter through the
+        # inherited descriptor; do not grant access to the containing tree.
+        attr = PathBeneath(EXECUTE | READ_FILE, path_fd)
+        checked_syscall(445, ruleset, 1, ctypes.byref(attr), 0)
+    finally:
+        os.close(path_fd)
+
+
 def private_role_auth_file(shared_home: Path, role: str, uid: int) -> Path:
     """Require a private role credential file; never follow common OAuth links.
 
@@ -480,9 +638,8 @@ def role_model_provider(shared_home: Path, role: str, uid: int) -> str:
     if blocks != 1 or len(found) != 1:
         raise ValueError("ambiguous role model provider")
     provider = found[0]
-    approved = (
-        role in OPENCODE_ROLES and provider == "opencode-go"
-    )
+    approved = ((role in CODEX_ROLES and provider == "openai-codex")
+                or (role in OPENCODE_ROLES and provider == "opencode-go"))
     if not approved:
         raise ValueError("role model provider not approved")
     return provider
@@ -510,6 +667,8 @@ def verified_hermes_home_profile(task: Path, home: Path, session_root: Path,
     must not be mistaken for a foreign shared/persistent Hermes profile.
     Never follow a symlink and never broaden the shared-profile READ grant.
     """
+    if ROLE_AGENT_IDS.get(role) != agent:
+        raise ValueError("agent identity and role mismatch")
     if not UUID.fullmatch(agent) or not UID_NAME.fullmatch(role):
         raise ValueError("invalid task agent/role identity for Hermes home")
     resolved = home.resolve(strict=True)
@@ -562,10 +721,11 @@ def task_scope():
         raise ValueError("temporary directory outside task scope")
     return task, tmpdir
 
-def restrict(task, tmpdir):
+def restrict(task, tmpdir, target_fd):
     ruleset = checked_syscall(444, ctypes.byref(Ruleset(ALL)),
                               ctypes.sizeof(Ruleset), 0)
     try:
+        grant_verified_target(ruleset, target_fd)
         # Runtime and system libraries/configuration only; no global workspace,
         # no shared bare mirrors, no other task roots.
         for path in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc",
@@ -786,10 +946,12 @@ def main():
     argv = sys.argv[1:]
     if not argv:
         raise ValueError("missing Hermes command")
+    # Pin the reviewed target before any task-specific Landlock restrictions.
+    target_fd = verified_target_fd()
     # Discovery/version probe is trusted daemon-owned work without a task cwd.
     # Never permit an ACP process outside an authenticated task scope.
     if argv in (["--version"], ["-V"], ["version"]):
-        os.execv(TARGET, [TARGET, *argv])
+        exec_verified_target(argv, fd=target_fd)
     # This daemon-owned cleanup runs BEFORE a task's ACP subprocess is
     # launched; it is not an agent tool call. An agent already inside Landlock
     # cannot escape its restrictions by executing this trusted command.
@@ -802,7 +964,7 @@ def main():
                     "MULTICA_WORKSPACE_ID", "MULTICA_TASK_CONFIG_ROOT",
                     "MULTICA_TASK_WORKSPACES_ROOT", "MULTICA_LANDLOCK_REQUIRED"):
             os.environ.pop(key, None)
-        os.execv(TARGET, [TARGET, *argv])
+        exec_verified_target(argv, fd=target_fd)
     task, tmpdir = task_scope()
     localize_sqlite_locks(task)
     role = re.sub(r"[^a-z0-9]+", "-", os.environ.get("MULTICA_AGENT_NAME", "").lower()).strip("-")
@@ -824,8 +986,8 @@ def main():
     cache.mkdir(mode=0o700, exist_ok=True)
     os.environ["PYTHONPYCACHEPREFIX"] = str(cache / "pycache")
     os.environ["XDG_CACHE_HOME"] = str(cache)
-    restrict(task, tmpdir)
-    os.execv(TARGET, [TARGET, *argv])
+    restrict(task, tmpdir, target_fd)
+    exec_verified_target(argv, fd=target_fd)
 
 if __name__ == "__main__":
     try:

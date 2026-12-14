@@ -59,19 +59,43 @@ class RoleProjectionTests(unittest.TestCase):
         self.assertEqual((self.root / ".env").read_text(),
                          "OPENCODE_GO_API_KEY="+self.key+"\n")
 
-    def test_missing_or_extra_source_variable_refused_before_mutation(self):
+    def test_codex_projection_never_reads_shared_opencode_key(self):
         (self.root / ".env").write_text(
             "OPENCODE_GO_API_KEY="+self.key+"\nUNEXPECTED_PROVIDER_SECRET=TEST\n")
-        with self.assertRaisesRegex(RuntimeError, "schema drift"):
-            self.call(apply=True)
-        self.assertTrue((self.root/"profiles"/"cho"/".env").is_symlink())
+        with mock.patch("role_env_projector._source_key",
+                        side_effect=AssertionError("shared provider key read")):
+            result = self.call(apply=True)
+        self.assertEqual(result["changed"], len(ROLE_PROVIDER))
+        for role in ROLE_PROVIDER:
+            content = (self.root / "profiles" / role / ".env").read_text()
+            self.assertNotIn("OPENCODE_GO_API_KEY=", content)
+            self.assertNotIn(self.key, content)
 
     def test_role_provider_drift_refused(self):
-        (self.root / "profiles" / "cto" / "config.yaml").write_text(
-            "model:\n  provider: openai-codex\n")
+        (self.root / "profiles" / "harness-engineer" / "config.yaml").write_text(
+            "model:\n  provider: opencode-go\n")
         with self.assertRaisesRegex(RuntimeError, "provider drift"):
             self.call(apply=True)
         self.assertTrue((self.root/"profiles"/"cho"/".env").is_symlink())
+
+    def test_cto_fallback_receives_key_only_when_selected(self):
+        (self.root / "profiles" / "cto" / "config.yaml").write_text(
+            "model:\n  provider: opencode-go\n")
+        self.assertEqual(self.call(apply=True)["changed"], len(ROLE_PROVIDER))
+        cto_env = (self.root / "profiles" / "cto" / ".env").read_text()
+        self.assertIn("OPENCODE_GO_API_KEY=" + self.key, cto_env)
+        for role in set(ROLE_PROVIDER) - {"cto"}:
+            content = (self.root / "profiles" / role / ".env").read_text()
+            self.assertNotIn("OPENCODE_GO_API_KEY=", content)
+        self.assertEqual(self.call(apply=True)["changed"], 0)
+
+    def test_malformed_key_fails_before_cto_fallback_mutation(self):
+        (self.root / "profiles" / "cto" / "config.yaml").write_text(
+            "model:\n  provider: opencode-go\n")
+        (self.root / ".env").write_text("UNEXPECTED_PROVIDER_SECRET=TEST\n")
+        with self.assertRaisesRegex(RuntimeError, "schema drift"):
+            self.call(apply=True)
+        self.assertTrue((self.root / "profiles" / "cto" / ".env").is_symlink())
 
     def test_arbitrary_symlink_target_refused(self):
         p=self.root / "profiles" / "cho" / ".env"

@@ -1,24 +1,23 @@
 # ZARI-213 — provider-scoped Hermes model .env projection
 
-Security scope: harden global model-credential filesystem paths without breaking the provider-specific bootstrap. Shared Codex OAuth auth.json and same-provider token reuse are STILL unresolved. This change does not qualify the parent isolation HOLD for release.
+Security scope: keep shared OpenCode environment credentials and role-local Codex OAuth separate. This source candidate does not clear the parent isolation HOLD or authorize host installation.
 
 ## Causal native evidence
-2026-11-19 real CHO native TOOL_USE/TOOL_RESULT one-shot only opened/closed files; own CHO profile ALLOWED, CTO profile and shared repo DENIED (errno 13), global auth.json and global .env BOTH ALLOWED. No credential bytes read.
-14 role profiles currently link .env to same global OPENCODE_GO_API_KEY. Six roles are openai-codex; eight are opencode-go. Old Landlock launcher granted global auth.json and .env READ to everyone.
+Historical 2026-11-19 evidence: a real CHO native TOOL_USE/TOOL_RESULT one-shot observed own CHO profile ALLOWED, CTO profile and shared repo DENIED (errno 13), global auth.json and global .env BOTH ALLOWED. No credential bytes were read. These observations are not current-state verification.
+
+The 2026-12-13 task audit reports the active workspace agents selecting `openai-codex/gpt-6-luna`. The source candidate binds the 12 active agent IDs to the corresponding role names; CEO/CPO are not in the current active inventory and are not admitted by the candidate. CTO alone retains an explicit OpenCode fallback. Live profile/config/credential ownership and entitlements remain unverified.
 
 ## Source change
-role_env_projector.py runs unprivileged as multica-zar. It preflights the exact provider/role mapping, single-key global .env schema, ownership and symlink targets; it atomically materializes private 0600 per-role env files, leaving Codex roles without the unrelated OpenCode key. It never prints credential values. All eight OpenCode roles still use a common provider key; uniqueness is not claimed.
-Landlock policy checks normalized MULTICA_AGENT_NAME against persisted HERMES_HOME role, rejects non-approved role mapping, removes global .env READ for all roles and global auth.json READ for OpenCode roles. Codex roles retain shared OAuth access until a separate trusted credential broker exists. Auth authority must not be inferred from task-writable profile YAML.
-Existing role canary now sets its actual agent role; new native kernel provider canary performs only open/close and records denial errno, without reading contents.
+`role_env_projector.py` retains the non-root execution guard. It preflights the static role/provider map and all role profiles before mutation. Codex-only projection does not read the global OpenCode key; it writes private marker-only `.env` files. The explicit CTO fallback reads the key only when CTO's provider config selects OpenCode. It never prints credential values.
+
+The Landlock launcher validates the task role against the static role/agent-ID map, validates the selected provider against the static allowlist, grants access only to that role's private OAuth `auth.json` or OpenCode `.env`, and denies global/foreign credential paths. Task-writable provider YAML is not authorization. The provider canary uses open/close probes only; it never reads credential content. All current synthetic results must be collected from the exact PR HEAD before delivery.
 
 ## Tests
-Operator unprivileged synthetic: role_env_projector 5/5 PASS; staged kernel Landlock CHO 5/5 PASS and Engineer 5/5 PASS. Non-mutating production preflight validated all 14 role provider configs. No live .env, launcher or service changed as part of candidate tests.
+Historical 2026-11-19 counts above referred to the prior provider design. Current-source focused synthetic tests are pending; no live `.env`, launcher, or service was changed by this task.
 
 ## Controlled rollout and rollback
-1. Independent exact-SHA CTO review of source, filesystem boundaries and tests, followed by CI.
-2. Back up role .env symlink metadata and root-owned Landlock launcher; stage approved files. Run projector as multica-zar (never as root) to replace only 14 validated symlinks atomically. Verify role files are 0600, no links to shared .env, provider startup and rollback path.
-3. Only then atomically install approved root-owned Landlock launcher; validate native two-role TOOL_USE/TOOL_RESULT positive own-profile and negative global/foreign opens, provider inference, task resume and gateway health. If negative, restore launcher and role .env link metadata in controlled order.
-4. Existing root-owned Hermes key refresh timer may execute the projector as multica-zar through a reviewed ExecStartPost; no duplicate timers/watchdogs.
-5. Keep ZARI-213 BLOCKED: role-specific Codex OAuth broker, no shared token across roles, historical session overlays and native full-cycle release remain separate acceptance requirements.
+1. Independent exact-HEAD source review and current required CI.
+2. A later authorized operator must verify exact source SHA/blob, host ownership/mode, active binary, backups, drain, install/verify/rollback capability, current HOLD and all native source-to-host consumers before any install.
+3. Only after those gates, exercise same-role positive and foreign/global negative file access, fresh/resume, restart recovery, and the original native canaries; confirm rollback. This task does not perform these host operations.
 
-No raw tokens or secret content is included in this repository.
+No raw tokens or secret content is included in this repository. Installation, credential projection, daemon restart, and production E2E are NOT_RUN and remain separate gates.
