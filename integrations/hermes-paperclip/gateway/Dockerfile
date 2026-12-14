@@ -7,9 +7,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY run_mcp.py /opt/hermes/gateway/run_mcp.py
+COPY plugin-compat/ /opt/hermes/gateway/plugin-compat/
 COPY install_run_mcp.py /tmp/install_run_mcp.py
 RUN python3 /tmp/install_run_mcp.py \
-    && python3 -m py_compile /opt/hermes/gateway/run_mcp.py /opt/hermes/gateway/platforms/api_server_runs.py \
+    && python3 -m py_compile \
+        /opt/hermes/gateway/run_mcp.py \
+        /opt/hermes/gateway/platforms/api_server_runs.py \
+        /opt/hermes/gateway/plugin-compat/prepare_home.py \
     && rm -f /tmp/install_run_mcp.py
 
 CMD ["gateway", "run"]
