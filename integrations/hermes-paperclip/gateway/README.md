@@ -116,6 +116,17 @@ unreviewed user plugin was enabled. Built-in Hermes defaults (such as
 `google`) are not misclassified as user-installed plugins. It does not
 copy credentials, allow the live `/opt/data` home, or promote an image.
 
+The pull-request `candidate-image-plugin-lsp` job builds the pinned image on
+an ephemeral GitHub-hosted runner without publishing it. Its credential-free
+fixture mirrors only these recorded versions, enablement flags, and dependency
+contracts; native Hermes PM installs the dependency environments, then native
+plugin doctor checks all four fixtures with networking disabled. This does not
+prove equivalence to the private historical plugin source/configuration or
+their external-service behavior. The LSP step exercises Hermes' native
+`start_edit_check` path against a deterministic stdio protocol peer; it is not
+a real language-server semantic check. Exact sanitized old-home equivalence
+and real language-server behavior remain independent acceptance gates.
+
 Use a sanitized, writable copy with **no `.env` or service credentials**.
 Add its marker only after sanitization:
 
