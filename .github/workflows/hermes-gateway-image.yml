@@ -157,7 +157,7 @@ jobs:
           before="$(source_hash)"
           docker run -d --name "$name" --network none \
             -e API_SERVER_PORT=8642 -e HERMES_HOME=/opt/data \
-            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/opt/data,rw" \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/opt/data" \
             "hermes-gateway-candidate:${GITHUB_SHA}"
 
           wait_healthy() {
