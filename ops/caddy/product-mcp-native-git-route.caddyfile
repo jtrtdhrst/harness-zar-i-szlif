@@ -1,0 +1,7 @@
+# Public Product MCP, served by the native Coolify Git-backed application.
+# Deploy only after the Git-backed service is configured for production,
+# reviewed source/CI is accepted and direct authenticated MCP canary passes.
+https://mcp.zariszlif.pl {
+    encode zstd gzip
+    reverse_proxy zar-i-szlif-mcp-host:8080
+}
