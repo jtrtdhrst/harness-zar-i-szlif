@@ -13,6 +13,10 @@ PrivateTmp=yes
 TimeoutStartSec=240
 # Opt-in writer credential is independent and must never be minted by this timer.
 Environment=GITHUB_OPS_WRITER_MINT_ENABLED=false
+# Independent reviewer grants use App 5774969 with native role-local Docker identity.
+# Writer/check-publisher gates stay disabled; full rotation remains on this existing timer.
+Environment=GITHUB_OPS_REVIEWER_MINT_ENABLED=true
+Environment=GITHUB_OPS_REVIEWER_IDENTITY_MODE=runtime
 # Only the EXISTING full native refresh phase projects per-role installation grants
 # into owned Multica agent environments through secret-free CLI argv and stdin.
 # Deployment remains gated by ZARI-213 security HOLD and source SHA verification.
