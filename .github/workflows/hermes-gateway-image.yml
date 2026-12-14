@@ -158,14 +158,17 @@ jobs:
           before="$(source_hash)"
           # PM records absolute HERMES_HOME paths in plugin generations; keep
           # the same mount path used by the preceding sync and doctor phases.
-          docker run -d --name "$name" --network none \
+          # This isolated, credential-free cold boot may fetch its pinned
+          # dependency artifacts; no host port is published to the network.
+          docker run -d --name "$name" --network bridge \
             -e API_SERVER_PORT=8642 -e HERMES_HOME=/mnt/clone \
             --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone" \
             "hermes-gateway-candidate:${GITHUB_SHA}"
+          test -z "$(docker port "$name")"
 
           wait_healthy() {
             streak=0
-            for attempt in $(seq 1 180); do
+            for attempt in $(seq 1 360); do
               if docker exec "$name" wget -q --timeout=2 -O /dev/null \
                 http://127.0.0.1:8642/health; then
                 streak=$((streak + 1))
