@@ -50,9 +50,12 @@ def main() -> None:
             )
             if future is None:
                 raise AssertionError("native LSP edit check did not select the fixture server")
-            diagnostics = future.result(timeout=30)
+            result = future.result(timeout=30)
+            diagnostics = getattr(result, "diagnostics", None)
+            if diagnostics is None:
+                raise AssertionError(f"native LSP edit check returned no verdict: {result!r}")
             if not any("synthetic LSP diagnostic received" in str(item) for item in diagnostics):
-                raise AssertionError(f"native LSP diagnostic was not returned: {diagnostics!r}")
+                raise AssertionError(f"native LSP diagnostic was not returned: {result!r}")
         finally:
             service.shutdown()
 
