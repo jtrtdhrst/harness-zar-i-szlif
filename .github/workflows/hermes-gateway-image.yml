@@ -39,6 +39,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build the pinned candidate image without publishing
         run: >-
           docker build
@@ -48,7 +50,7 @@ jobs:
       - name: Create the credential-free synthetic plugin home
         run: |
           set -euo pipefail
-          home="$(mktemp -d "$RUNNER_TEMP/zari506-home.XXXXXX")"
+          home="$(mktemp -d "$RUNNER_TEMP/zari506-home.XXXXXX")/home"
           python3 integrations/hermes-paperclip/gateway/tests/prepare_synthetic_plugin_home.py --home "$home"
           sudo chown -R 10000:10000 "$home"
           printf 'ZARI506_PLUGIN_HOME=%s\n' "$home" >> "$GITHUB_ENV"
@@ -80,8 +82,7 @@ jobs:
       - name: Verify native PM rejects a missing dependency
         run: |
           set -euo pipefail
-          bad_home="$(mktemp -d "$RUNNER_TEMP/zari506-missing-dep.XXXXXX")"
-          rmdir "$bad_home"
+          bad_home="$(mktemp -d "$RUNNER_TEMP/zari506-missing-dep.XXXXXX")/home"
           python3 integrations/hermes-paperclip/gateway/tests/prepare_synthetic_plugin_home.py \
             --home "$bad_home" --missing-dependency
           sudo chown -R 10000:10000 "$bad_home"

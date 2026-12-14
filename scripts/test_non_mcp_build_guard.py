@@ -13,6 +13,7 @@ AUTO_MCP_IMAGE_WORKFLOWS = {"github-ops-mcp-ci.yml", "opik-mcp-access-guard.yml"
 # Reviewed inventory: deleting a workflow must require an explicit policy update.
 EXPECTED_DOCKER_BUILD_JOBS = {
     ("github-ops-mcp-ci.yml", "verify"),
+    ("hermes-gateway-image.yml", "candidate-image-plugin-lsp"),
     ("native-coolify-health-ci.yml", "image-health-tools"),
     ("hermes-gateway-image.yml", "validate-hermes-gateway-image"),
     ("hermes-paperclip-adapter-overlay.yml", "validate-and-publish"),
@@ -48,6 +49,33 @@ def image_build_jobs(content):
     return jobs
 
 def compliant(workflow_name, job):
+    if (workflow_name == "hermes-gateway-image.yml"
+            and "hermes-gateway-candidate:${{ github.sha }}" in job):
+        forbidden = (
+            "self-hosted", "secrets.", "github.token", "github_token",
+            "packages: write", "id-token: write", "attestations: write",
+            "/var/run/docker.sock", "/api/v1/deploy", "coolify deploy",
+            "docker push ", "docker/build-push-action@", "buildah bud",
+            "--privileged", "--network host", "curl -x post", "curl -x patch",
+        )
+        required = (
+            "    if: github.event_name == 'pull_request'",
+            "    runs-on: ubuntu-latest",
+            "    timeout-minutes: 45",
+            "persist-credentials: false",
+            "docker build",
+            "--file integrations/hermes-paperclip/gateway/Dockerfile",
+            "integrations/hermes-paperclip/gateway",
+            "docker run --rm --network none",
+            "--phase sync --home /mnt/clone",
+            "--phase doctor --home /mnt/clone",
+            "lsp_edit_check_smoke.py",
+        )
+        builds = [line.strip() for line in job.splitlines()
+                  if line.strip().startswith("docker build")]
+        return (all(value in job for value in required)
+                and not any(item.lower() in job.lower() for item in forbidden)
+                and builds == ["docker build"])
     if workflow_name == "vendor-repowise-source.yml":
         # Narrow, audited exception: exact vendored RepoWise app source, NOT
         # arbitrary non-MCP builds. PR may smoke-build only on a disposable
@@ -248,6 +276,34 @@ def compliant(workflow_name, job):
             and re.search(r"(?m)^    runs-on: \[self-hosted,.*local-build.*\]", job) is not None)
 
 class NonMcpBuildGuardTests(unittest.TestCase):
+    def test_hermes_candidate_pr_build_is_isolated_and_nonpromoting(self):
+        source = (WORKFLOWS / "hermes-gateway-image.yml").read_text(encoding="utf8")
+        header = source.split("\njobs:\n", 1)[0]
+        job = dict(image_build_jobs(source))["candidate-image-plugin-lsp"]
+        self.assertIn("permissions:\n  contents: read", header)
+        self.assertTrue(compliant("hermes-gateway-image.yml", job))
+        for original, replacement in (
+            ("github.event_name == 'pull_request'", "github.event_name == 'push'"),
+            ("runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]"),
+            ("persist-credentials: false", "persist-credentials: true"),
+            ("--network none", "--network host"),
+            ("docker build", "docker buildx bake"),
+        ):
+            self.assertIn(original, job)
+            self.assertFalse(
+                compliant("hermes-gateway-image.yml", job.replace(original, replacement, 1)),
+                f"unsafe Hermes candidate build mutation accepted: {original}",
+            )
+        for injected in (
+            "secrets.GH_TOKEN",
+            "packages: write",
+            "id-token: write",
+            "docker push ghcr.io/example:latest",
+            "curl -X POST https://host/api/v1/deploy",
+            "/var/run/docker.sock",
+        ):
+            self.assertFalse(compliant("hermes-gateway-image.yml", job + "\n" + injected))
+
     def test_no_automatic_builds_from_non_mcp_sources(self):
         observed = set()
         for workflow in sorted(WORKFLOWS.glob("*.yml")):
