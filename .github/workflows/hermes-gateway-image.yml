@@ -204,7 +204,7 @@ jobs:
           else:
               raise AssertionError("unauthenticated /v1/runs unexpectedly succeeded")
           '
-          docker exec "$name" /package/admin/s6/command/s6-svc -r /run/service/gateway-default
+          docker exec --user 10000:10000 "$name" /command/s6-svc -r /run/hermes-service/gateway-default
           wait_healthy
           after="$(source_hash)"
           test "$before" = "$after"
