@@ -66,7 +66,9 @@ def prepare_gateway(*, argv: list[str], environ: dict[str, str],
         cwd="/opt/hermes", env=environ, check=True)
     run([python, "/opt/hermes/tools/skills_sync.py"],
         cwd="/opt/hermes", env=environ, check=True)
-    execvp(argv[0], argv)
+    # The inherited main wrapper translates the Docker CMD `gateway run` to
+    # `hermes gateway run`; `gateway` is not a standalone executable.
+    execvp("hermes", ["hermes", *argv])
 
 
 def main(argv: list[str] | None = None) -> int:

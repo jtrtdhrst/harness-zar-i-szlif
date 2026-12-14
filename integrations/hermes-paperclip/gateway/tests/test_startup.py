@@ -69,7 +69,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(calls[1][0], ["/opt/hermes/.venv/bin/python",
                                        "/opt/hermes/tools/skills_sync.py"])
         self.assertTrue(all(call[1:] == (True, "/opt/hermes") for call in calls[:2]))
-        self.assertEqual(calls[2], ("exec", "gateway", ["gateway", "run"]))
+        self.assertEqual(calls[2], ("exec", "hermes", ["hermes", "gateway", "run"]))
 
     def test_plugin_provisioning_failure_never_starts_gateway(self):
         calls = []
