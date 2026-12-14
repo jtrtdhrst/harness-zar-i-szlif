@@ -8,7 +8,14 @@ import types
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin-compat"))
+# Source checkout and CI image use different mounted test locations. In CI
+# tests are mounted read-only as /tests; the helper is baked into the image.
+COMPAT = Path(__file__).resolve().parents[1] / "plugin-compat"
+if not (COMPAT / "prepare_home.py").is_file():
+    COMPAT = Path("/opt/hermes/gateway/plugin-compat")
+if not (COMPAT / "prepare_home.py").is_file():
+    raise RuntimeError("Hermes plugin compatibility helper unavailable")
+sys.path.insert(0, str(COMPAT))
 from prepare_home import (
     CloneHomeError, _home_path, _plugin_selection, _require_network_disabled,
     doctor_plugin_home, sync_plugin_home,
