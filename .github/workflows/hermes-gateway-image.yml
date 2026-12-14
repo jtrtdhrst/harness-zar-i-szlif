@@ -149,15 +149,18 @@ jobs:
           root = pathlib.Path(sys.argv[1]) / "plugins"
           rows = []
           for path in sorted(root.rglob("*")):
-              if path.is_file() and not path.is_symlink():
+              if (path.is_file() and not path.is_symlink()
+                      and "__pycache__" not in path.parts and path.suffix != ".pyc"):
                   rows.append((path.relative_to(root).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()))
           print(hashlib.sha256(repr(rows).encode()).hexdigest())
           PY
           }
           before="$(source_hash)"
+          # PM records absolute HERMES_HOME paths in plugin generations; keep
+          # the same mount path used by the preceding sync and doctor phases.
           docker run -d --name "$name" --network none \
-            -e API_SERVER_PORT=8642 -e HERMES_HOME=/opt/data \
-            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/opt/data" \
+            -e API_SERVER_PORT=8642 -e HERMES_HOME=/mnt/clone \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone" \
             "hermes-gateway-candidate:${GITHUB_SHA}"
 
           wait_healthy() {
@@ -180,9 +183,9 @@ jobs:
             return 1
           }
           wait_healthy
-          test "$(docker exec "$name" stat -c '%u:%g' /opt/data/skills/.hub)" = "10000:10000"
+          test "$(docker exec "$name" stat -c '%u:%g' /mnt/clone/skills/.hub)" = "10000:10000"
           docker exec --user 10000:10000 "$name" sh -ec \
-            'touch /opt/data/skills/.hub/.startup-probe && rm /opt/data/skills/.hub/.startup-probe'
+            'touch /mnt/clone/skills/.hub/.startup-probe && rm /mnt/clone/skills/.hub/.startup-probe'
           docker exec "$name" /opt/hermes/.venv/bin/python -c '
           import urllib.error, urllib.request
           request = urllib.request.Request("http://127.0.0.1:8642/v1/runs", data=b"{}", method="POST")
