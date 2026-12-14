@@ -6,23 +6,33 @@
   "ruleset_id": 27806176,
   "required_check": {
     "context": "COO pre-merge release admission",
-    "integration_id": null,
-    "integration_id_state": "MUST_BE_FILLED_FROM_VERIFIED_DEDICATED_CHECK_APP_BEFORE_ACTIVATION"
+    "integration_id": 5398752,
+    "integration_id_state": "Pinned to dedicated GitHub App 5398752 (checks:write verified); context not yet required in ruleset 27806176"
   },
   "preserve_required_checks": [
-    {"context": "PR baseline", "integration_id": 15368},
-    {"context": "Verify GitHub PR and main checkout", "integration_id": 15368}
+    {
+      "context": "PR baseline",
+      "integration_id": 15368
+    },
+    {
+      "context": "Verify GitHub PR and main checkout",
+      "integration_id": 15368
+    }
   ],
   "pull_request_policy": {
     "required_approving_review_count": 1,
     "require_last_push_approval": true,
     "dismiss_stale_reviews_on_push": true,
-    "allowed_merge_methods": ["squash"]
+    "allowed_merge_methods": [
+      "squash"
+    ]
   },
   "bypass_actors": [],
   "trusted_publisher": {
-    "integration_id": null,
-    "required_permissions": ["Checks:write"],
+    "integration_id": 5398752,
+    "required_permissions": [
+      "Checks:write"
+    ],
     "must_be_distinct_from_shared_github_actions_integration_id": 15368,
     "source_execution": "default-branch immutable code only; never execute PR-controlled workflow/source with write authority"
   },
