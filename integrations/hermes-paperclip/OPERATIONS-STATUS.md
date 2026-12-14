@@ -2,7 +2,7 @@
 
 **Document owner:** Harness Engineer (implementation); CTO (independent source/security review); CHO (DAG, promotion and production release).
 **Last verified baseline:** 2026-11-04, UTC. This is an evidence snapshot, NOT a live health monitor.
-**Scope:** `miloszspyrka-code/harness-zar-i-szlif`; Paperclip Hermes adapter; Hermes v0.22.5 receiver; native Named MCP; Hindsight; Opik; GitHub/Coolify.
+**Scope:** `jtrtdhrst/harness-zar-i-szlif`; Paperclip Hermes adapter; Hermes Gateway receiver (v1.0.3 candidate; v0.22.5 historical deployed baseline); native Named MCP; Hindsight; Opik; GitHub/Coolify.
 **Release verdict at baseline:** **NO-GO for production Hermes cutover**. Adapter security review has passed; the issuer-bound end-to-end run and deployment gates have not.
 
 ## 1. Truth sources and precedence
@@ -35,7 +35,7 @@ The PR history is retained as evidence; obsolete local SHA snapshots are not the
 | **Deployable Paperclip overlay** | `paperclip-core-overlay/overlay.patch` plus `adapter-runmcp-tests.patch` | Applies to pinned `ghcr.io/paperclipai/paperclip:2026.1023.0`, with independently merged native Core review recovery from PR #43 |
 | Historical adapter candidate | `gateway/adapter-runmcp.patch` | Diff relative to earlier adapter source `4d90f3bc8`; **NOT applicable as the deploy patch against the pinned image** |
 | Image assembly | `paperclip-core-overlay/Dockerfile` and workflow `.github/workflows/hermes-paperclip-adapter-overlay.yml` | Root-repository Docker build context, source hashes before/after both patches, focused tests/typechecks, compiled server runtime |
-| Hermes receiver | `gateway/install_run_mcp.py`, `gateway/run_mcp.py`, `gateway/Dockerfile` | Pinned Hermes v0.22.5 source, private run-scoped MCP receiver, admission/cleanup and profile-bound routing |
+| Hermes receiver | `gateway/install_run_mcp.py`, `gateway/run_mcp.py`, `gateway/Dockerfile` | Version-pinned Hermes source, private run-scoped MCP receiver, admission/cleanup and profile-bound routing |
 | Native Core fix | `integrations/paperclip-core-review-recovery/overlay.patch` | Existing PR #43 (merged); preserve exactly; do not reimplement in the Hermes adapter |
 | Opik role segmentation | PR #39 (open at baseline) | Must be independently reviewed and verified before relying on its production claims |
 | Service promotion policy | PR #41 (merged at baseline) | Per-service explicit promotion; do **not** globally assume every merged `main` change automatically deploys |
@@ -54,10 +54,16 @@ The image Dockerfile checks preimage
 `e3593d03d40b37b215d68342c8d615d26014bf5892eef79151b6153737764701`
 and the above postimage SHA-256. A mismatch is **STOP**, not a reason to bypass the checksum.
 
-Hermes base: `nousresearch/hermes-agent:v0.22.5`;
+Hermes **historical deployed baseline**: `nousresearch/hermes-agent:v0.22.5`;
 upstream source pin `bf0203a794a07aac3ff764972ab9087baa4e4f4e`.
-Receiver installer checks pinned upstream `api_server_runs.py` source SHA-256
-`a9c3b02e51407ca30fc948753149984c0ec75dcc047763cf75a356c1baaba466`.
+The current source candidate pins the linux/amd64 image
+`nousresearch/hermes-agent@sha256:e9dd9c02a6545a48f0f3d2c8540dfd5f84d1b2666bb14072adafacbaeaf4149d`
+(Hermes v1.0.3, upstream tag commit `0d1146454c1f98757ec420f14ab480c29dc8367e`); its receiver installer checks
+`gateway/platforms/api_server_runs.py` SHA-256
+`2d354c3df231c5063ed234ec284861809df817046a72b67cd924aed480d0d940`.
+This exact-source patch check is not a completed image build, deployment, or
+compatibility acceptance. See `../../ops/harness/runtime/hermes-1.0.3-upgrade.md` for
+the gated, volume-preserving host/runtime procedure.
 
 ## 3. Acceptance ledger — observed status at 2026-11-04 baseline
 

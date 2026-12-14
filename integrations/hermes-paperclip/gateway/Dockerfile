@@ -1,5 +1,5 @@
-# Pinned Hermes production image; source drift fails the build.
-FROM nousresearch/hermes-agent:v0.22.5
+# Pinned Hermes candidate image; source drift fails the build.
+FROM --platform=linux/amd64 nousresearch/hermes-agent@sha256:e9dd9c02a6545a48f0f3d2c8540dfd5f84d1b2666bb14072adafacbaeaf4149d
 
 USER root
 RUN apt-get update \
@@ -7,9 +7,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY run_mcp.py /opt/hermes/gateway/run_mcp.py
+COPY plugin-compat/ /opt/hermes/gateway/plugin-compat/
 COPY install_run_mcp.py /tmp/install_run_mcp.py
 RUN python3 /tmp/install_run_mcp.py \
-    && python3 -m py_compile /opt/hermes/gateway/run_mcp.py /opt/hermes/gateway/platforms/api_server_runs.py \
+    && python3 -m py_compile \
+        /opt/hermes/gateway/run_mcp.py \
+        /opt/hermes/gateway/platforms/api_server_runs.py \
+        /opt/hermes/gateway/plugin-compat/prepare_home.py \
     && rm -f /tmp/install_run_mcp.py
 
 CMD ["gateway", "run"]
