@@ -148,11 +148,12 @@ jobs:
           import pathlib
           import sys
           root = pathlib.Path(sys.argv[1]) / "plugins"
+          fixtures = {"hindsight", "opik", "tokenwatch", "ponytail"}
           rows = []
           for path in sorted(root.rglob("*")):
               relative = path.relative_to(root)
               if (path.is_file() and not path.is_symlink() and relative.parts
-                      and not relative.parts[0].startswith(".")
+                      and relative.parts[0] in fixtures
                       and "__pycache__" not in path.parts and path.suffix != ".pyc"):
                   rows.append((relative.as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()))
           print(json.dumps(rows, separators=(",", ":")))
