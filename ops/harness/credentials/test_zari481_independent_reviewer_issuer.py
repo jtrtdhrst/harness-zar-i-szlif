@@ -17,6 +17,7 @@ SOURCE = Path(__file__).with_name("multica-zar-github-app-refresh.py")
 spec = importlib.util.spec_from_file_location("zari481_reviewer_refresh", SOURCE)
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+import github_app_capability_registry as capability_registry
 VERIFY_REVIEWER_WORKSPACE_IDENTITY = m._verify_reviewer_workspace_git_identity
 
 CHO = "19eb944f-ff52-4fbd-ba67-56924764591b"
@@ -169,6 +170,104 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
         })
         self.workspace_cli.start()
         self.addCleanup(self.workspace_cli.stop)
+
+    def test_nonsecret_registry_matches_both_reviewer_role_contracts(self):
+        inventory = capability_registry.verify_rotator_contract(
+            app_id=m.REVIEWER_APP_ID,
+            installation_id=m.REVIEWER_INSTALLATION_ID,
+            owner=m.REVIEWER_APP_OWNER,
+            roles=m.INDEPENDENT_REVIEWER_ROLES,
+            permissions=m.ROLE_PERMISSIONS,
+            repositories=m.ROLE_REPOS,
+            key_path=m.REVIEWER_APP_PRIVATE_KEY,
+        )
+        reviewer = inventory["applications"]["independent_reviewer"]
+        self.assertEqual(reviewer["secret_reference"],
+                         "multica-backend:GITHUB_APP_PRIVATE_KEY")
+        self.assertEqual(reviewer["provider_readback_state"], "not_verified")
+        self.assertEqual(inventory["native_managed_bot"][
+            "reviewer_fallback_compatible"], False)
+
+    def test_registry_mismatch_fails_closed_before_reviewer_issuance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "registry.json"
+            inventory = capability_registry.load_registry()
+            inventory["applications"]["independent_reviewer"]["app_id"] = m.APP_ID
+            path.write_text(json.dumps(inventory))
+            with self.assertRaisesRegex(RuntimeError, "identity or capability"):
+                capability_registry.verify_rotator_contract(
+                    app_id=m.REVIEWER_APP_ID,
+                    installation_id=m.REVIEWER_INSTALLATION_ID,
+                    owner=m.REVIEWER_APP_OWNER,
+                    roles=m.INDEPENDENT_REVIEWER_ROLES,
+                    permissions=m.ROLE_PERMISSIONS,
+                    repositories=m.ROLE_REPOS,
+                    key_path=m.REVIEWER_APP_PRIVATE_KEY,
+                    registry_path=path,
+                )
+
+    def test_registry_rejects_secret_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "registry.json"
+            inventory = capability_registry.load_registry()
+            inventory["applications"]["independent_reviewer"]["private_key"] = "synthetic-secret"
+            path.write_text(json.dumps(inventory))
+            with self.assertRaisesRegex(RuntimeError, "schema rejected"):
+                capability_registry.load_registry(path)
+
+    def test_capability_classifier_requires_fresh_exact_provider_readback(self):
+        now = datetime.datetime(2026, 12, 14, 12, 0, tzinfo=datetime.timezone.utc)
+        good = {
+            "status": "verified",
+            "role": "github-ops-reviewer-harness",
+            "app_id": m.REVIEWER_APP_ID,
+            "app_slug": "multica-zar-i-szlif",
+            "installation_id": m.REVIEWER_INSTALLATION_ID,
+            "installation_owner": "jtrtdhrst",
+            "permissions": dict(m.ROLE_PERMISSIONS["github-ops-reviewer-harness"]),
+            "repositories": [m.REPOS[0]],
+            "last_verified_at": (now - datetime.timedelta(minutes=5)).isoformat(),
+            "expires_at": (now + datetime.timedelta(minutes=50)).isoformat(),
+        }
+        classify = capability_registry.classify_capability
+        self.assertEqual(classify("absent", "MISSING", now=now),
+                         "ABSENT_PROVIDER_CREDENTIAL")
+        self.assertEqual(classify("configured", "MISSING", now=now),
+                         "PRESENT_UNBOUND")
+        self.assertEqual(classify("configured", "PRESENT", None, now), "UNKNOWN")
+        self.assertEqual(classify("transient_failure", "PRESENT", now=now),
+                         "TRANSIENT_FAILURE")
+        for override in (
+                {"app_id": m.APP_ID},
+                {"installation_id": m.INSTALLATION_ID},
+                {"repositories": [m.REPOS[1]]},
+                {"permissions": {**good["permissions"], "contents": "write"}},
+        ):
+            with self.subTest(override=override):
+                self.assertEqual(classify("configured", "PRESENT",
+                                          {**good, **override}, now),
+                                 "WRONG_IDENTITY_OR_SCOPE")
+        for status in ("expired", "revoked"):
+            self.assertEqual(classify("configured", "PRESENT",
+                                      {**good, "status": status}, now),
+                             "EXPIRED_OR_REVOKED")
+        self.assertEqual(classify("configured", "PRESENT",
+                                  {**good, "last_verified_at":
+                                   (now - datetime.timedelta(minutes=30)).isoformat()}, now),
+                         "TRANSIENT_FAILURE")
+        self.assertEqual(classify("configured", "PRESENT", good, now),
+                         "VERIFIED_READY")
+
+    def test_static_owner_report_and_missing_binding_never_claim_live_readiness(self):
+        with patch.object(capability_registry, "inspect_key_binding", return_value="MISSING"):
+            result = capability_registry.capability_summary(
+                registry_path=capability_registry.REGISTRY_PATH,
+                key_path=capability_registry.REVIEWER_KEY_PATH,
+            )
+        self.assertEqual(result["consumer_binding"], "MISSING")
+        self.assertEqual(result["provider_readback"], "NOT_VERIFIED")
+        self.assertEqual(result["classification"], "PRESENT_UNBOUND")
+        self.assertFalse(result["reviewer_fallback_compatible"])
 
     def test_default_is_dormant_and_does_not_bind_reviewer_agents(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -492,15 +591,12 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_missing_app_key_fails_before_provider_request(self):
-        with tempfile.TemporaryDirectory() as temp:
-            key_path = Path(temp) / "missing.pem"
-            with patch.object(m, "REVIEWER_APP_PRIVATE_KEY", key_path), \
-                    patch.object(m.os, "lstat", side_effect=root_owned_lstat), \
-                    patch.object(m.os, "geteuid", return_value=0), \
-                    patch.object(m, "_github_app_request") as request:
-                with self.assertRaisesRegex(RuntimeError, "private key unavailable"):
-                    m.mint("github-ops-reviewer-harness")
-            request.assert_not_called()
+        with patch.object(m, "_open_reviewer_app_private_key",
+                          side_effect=RuntimeError("private key unavailable")), \
+                patch.object(m, "_github_app_request") as request:
+            with self.assertRaisesRegex(RuntimeError, "private key unavailable"):
+                m.mint("github-ops-reviewer-harness")
+        request.assert_not_called()
 
     def test_github_api_opener_disables_proxies_and_rejects_redirects(self):
         with patch.object(m.urllib.request, "build_opener", return_value=object()) as build:

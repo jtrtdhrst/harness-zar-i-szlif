@@ -76,7 +76,7 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
                     def fake_request(method, path, jwt, body=None):
                         requests.append((method, path, jwt, body))
                         if method == "GET" and path == "/app":
-                            return 200, {"id": app_id}
+                            return 200, {"id": app_id, "slug": "multica-zar-i-szlif"}
                         if method == "GET" and path == f"/app/installations/{installation_id}":
                             return 200, {
                                 "id": installation_id,

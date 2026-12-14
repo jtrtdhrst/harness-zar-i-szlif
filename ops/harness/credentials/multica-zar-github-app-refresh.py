@@ -16,13 +16,15 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from github_app_capability_registry import verify_rotator_contract
+from github_app_capability_registry import classify_capability
 
 APP_ID = 5398752
 INSTALLATION_ID = 173456397
 REVIEWER_APP_ID = 5774969
 REVIEWER_INSTALLATION_ID = 182354529
 REVIEWER_APP_OWNER = "jtrtdhrst"
-# Provision separately through the approved secret path; never copy the backend key.
+# Owner-provisioned root-only consumer binding; never copy or disclose key bytes.
 REVIEWER_APP_PRIVATE_KEY = Path(
     "/etc/multica-git-credential/reviewer-app-5774969.pem")
 OPENSSL = "/usr/bin/openssl"
@@ -235,6 +237,15 @@ def revoke_new_writer_token(token):
 
 def _issuer_for_role(role):
     if role in INDEPENDENT_REVIEWER_ROLES:
+        verify_rotator_contract(
+            app_id=REVIEWER_APP_ID,
+            installation_id=REVIEWER_INSTALLATION_ID,
+            owner=REVIEWER_APP_OWNER,
+            roles=INDEPENDENT_REVIEWER_ROLES,
+            permissions=ROLE_PERMISSIONS,
+            repositories=ROLE_REPOS,
+            key_path=REVIEWER_APP_PRIVATE_KEY,
+        )
         return REVIEWER_APP_ID, REVIEWER_INSTALLATION_ID
     return APP_ID, INSTALLATION_ID
 
@@ -349,7 +360,8 @@ def _mint_reviewer_grant(role):
     app_id, installation_id = _issuer_for_role(role)
     jwt = _github_app_jwt()
     status, app = _github_app_request("GET", "/app", jwt)
-    if status != 200 or app.get("id") != app_id:
+    if (status != 200 or app.get("id") != app_id or
+            app.get("slug") != "multica-zar-i-szlif"):
         raise RuntimeError("Independent reviewer App identity verification failed")
     path = f"/app/installations/{installation_id}"
     status, installation = _github_app_request("GET", path, jwt)
@@ -390,6 +402,20 @@ def _mint_reviewer_grant(role):
         "expires_at": grant.get("expires_at"),
         "permissions": grant.get("permissions"),
         "repositories": repositories,
+        "provider_readback": {
+            "status": "verified",
+            "role": role,
+            "provider": "github",
+            "app_id": app_id,
+            "app_slug": app.get("slug"),
+            "installation_id": installation_id,
+            "installation_owner": installation["account"]["login"],
+            "repositories": repositories,
+            "permissions": grant.get("permissions"),
+            "last_verified_at": datetime.datetime.now(
+                datetime.timezone.utc).isoformat(),
+            "expires_at": grant.get("expires_at"),
+        },
     }
 
 
@@ -490,6 +516,8 @@ def mint(role):
         "repositories": sorted(expected_repos),
         "permissions": permissions,
         "role": role,
+        **({"provider_readback": grant["provider_readback"]}
+           if role in INDEPENDENT_REVIEWER_ROLES else {}),
     }
 
 
@@ -510,6 +538,74 @@ def write_token(role, payload):
     finally:
         if tempname is not None:
             os.unlink(tempname)
+
+
+def _load_capability_readback():
+    path = DEST / "capability-readback.json"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return {"schema_version": 1, "roles": {}}
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
+                info.st_gid != 0 or info.st_nlink != 1 or
+                stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 65536):
+            raise RuntimeError("Untrusted capability readback file")
+        try:
+            data = json.load(stream)
+        except (ValueError, TypeError):
+            raise RuntimeError("Invalid capability readback file") from None
+    if (not isinstance(data, dict) or data.get("schema_version") != 1 or
+            not isinstance(data.get("roles"), dict) or
+            any(role not in INDEPENDENT_REVIEWER_ROLES
+                for role in data["roles"])):
+        raise RuntimeError("Invalid capability readback schema")
+    return data
+
+
+def _write_capability_readback(data):
+    path = DEST / "capability-readback.json"
+    out_fd, tempname = tempfile.mkstemp(prefix=".capability-readback-", dir=DEST)
+    try:
+        os.fchown(out_fd, 0, 0)
+        os.fchmod(out_fd, 0o600)
+        with os.fdopen(out_fd, "w", encoding="utf-8") as out:
+            json.dump(data, out, separators=(",", ":"))
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tempname, path)
+    finally:
+        if os.path.exists(tempname):
+            os.unlink(tempname)
+
+
+def write_capability_readback(role, evidence):
+    """Persist sanitized provider scope/expiry only; never copy the token."""
+    if (role not in INDEPENDENT_REVIEWER_ROLES or
+            classify_capability("configured", "PRESENT", evidence) != "VERIFIED_READY"):
+        raise RuntimeError("Reviewer provider readback does not match registered scope")
+    data = _load_capability_readback()
+    data["roles"][role] = evidence
+    _write_capability_readback(data)
+
+
+def mark_capability_readback(role, status):
+    if role not in INDEPENDENT_REVIEWER_ROLES or status not in ("expired", "revoked"):
+        raise RuntimeError("Invalid reviewer capability retirement state")
+    data = _load_capability_readback()
+    evidence = data["roles"].get(role)
+    if evidence is None:
+        return False
+    if not isinstance(evidence, dict):
+        raise RuntimeError("Invalid reviewer capability readback role")
+    evidence = dict(evidence)
+    evidence.update({"status": status, "updated_at":
+                     datetime.datetime.now(datetime.timezone.utc).isoformat()})
+    data["roles"][role] = evidence
+    _write_capability_readback(data)
+    return True
 
 
 def retire_independent_reviewer_grants():
@@ -546,6 +642,7 @@ def retire_independent_reviewer_grants():
         if expiry > now:
             revoke_new_writer_token(grant.get("token"))
         os.unlink(target)
+        mark_capability_readback(role, "revoked" if expiry > now else "expired")
         retired += 1
     return retired
 
@@ -940,8 +1037,12 @@ def _refresh_core(*, reader_only=False):
                     cleanup_failed_writer()
                     writer_blocked = True
                     continue
+                persisted = False
                 try:
                     write_token(role, payload)
+                    persisted = True
+                    if role in INDEPENDENT_REVIEWER_ROLES:
+                        write_capability_readback(role, payload["provider_readback"])
                 except Exception as write_error:
                     if role in INDEPENDENT_REVIEWER_ROLES:
                         reviewer_failure = True
@@ -954,6 +1055,9 @@ def _refresh_core(*, reader_only=False):
                         raise RuntimeError(
                             "Check publisher persistence failed; new token revoked") from write_error
                     if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE, *INDEPENDENT_REVIEWER_ROLES):
+                        if role in INDEPENDENT_REVIEWER_ROLES and persisted:
+                            raise WriterGrantPostIssueError(
+                                "Reviewer grant persisted; cleanup will revoke it") from write_error
                         # The new token may exist only in memory; revoking
                         # the prior on-disk role is not sufficient.
                         try:
