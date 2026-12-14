@@ -1,11 +1,11 @@
-"""Apply the audited Paperclip run-grant bridge to pinned Hermes v0.22.5 at build time."""
+"""Apply the audited Paperclip run-grant bridge to pinned Hermes v1.0.3 at build time."""
 from __future__ import annotations
 import ast
 import hashlib
 from pathlib import Path
 
 TARGET = Path("/opt/hermes/gateway/platforms/api_server_runs.py")
-EXPECTED_SHA256 = "a9c3b02e51407ca30fc948753149984c0ec75dcc047763cf75a356c1baaba466"
+EXPECTED_SHA256 = "2d354c3df231c5063ed234ec284861809df817046a72b67cd924aed480d0d940"
 
 def patch_source(original: str) -> str:
     code = original
