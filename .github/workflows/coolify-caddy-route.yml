@@ -1,0 +1,25 @@
+name: Coolify MCP Caddy access route contract
+
+on:
+  pull_request:
+    paths:
+      - "ops/caddy/**"
+      - ".github/workflows/coolify-caddy-route.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ops/caddy/**"
+      - ".github/workflows/coolify-caddy-route.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  route-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Test first-match JWT guard, unchanged fallback and rollback
+        run: python3 -m unittest discover -s ops/caddy -p 'test_*.py' -v

@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodic authenticated Multica lifecycle metadata export to Opik
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=15s
+Persistent=true
+Unit=multica-opik-export.service
+
+[Install]
+WantedBy=timers.target

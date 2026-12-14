@@ -1,0 +1,13 @@
+[Unit]
+Description=Check RepoWise freshness against GitHub main every 10 minutes
+
+[Timer]
+OnBootSec=6min
+OnCalendar=*-*-* *:0/10:00
+OnUnitInactiveSec=10min
+AccuracySec=30sec
+Persistent=true
+Unit=repowise-freshness-check.service
+
+[Install]
+WantedBy=timers.target

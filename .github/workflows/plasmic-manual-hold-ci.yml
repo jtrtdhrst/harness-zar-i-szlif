@@ -1,0 +1,34 @@
+name: Plasmic manual HOLD path gate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/plasmic/**'
+      - '.github/workflows/plasmic-manual-hold-ci.yml'
+      - 'scripts/test_independent_source_root_ci.py'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/plasmic/**'
+      - '.github/workflows/plasmic-manual-hold-ci.yml'
+      - 'scripts/test_independent_source_root_ci.py'
+
+permissions:
+  contents: read
+
+jobs:
+  manual-hold:
+    name: Plasmic source remains manual HOLD
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify independent source-root CI contract
+        run: python3 scripts/test_independent_source_root_ci.py
+      - name: Report manual HOLD — no image build, publish, or deployment
+        shell: bash
+        run: |
+          printf '%s\n' 'apps/plasmic: MANUAL HOLD; source_build_ready=false; no image build, no publish, no deployment.' >> "$GITHUB_STEP_SUMMARY"
