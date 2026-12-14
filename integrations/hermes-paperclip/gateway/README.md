@@ -101,6 +101,66 @@ The source-pinned candidate image was rebuilt from current receiver code, not re
 - New `tests/test_run_mcp_scope.py` supplies 5 native-registry seam tests: positive scoped registration and cleanup, concurrent role/run isolation, wrong-profile admission denial, missing-discovery rejection, cleanup under agent exception. Combined with 7 grant/auth tests: **12/12 PASS**, repeated using the newly built image in `--network none` with synthetic test credentials.
 - **Not real external MCP E2E:** the scope tests mock only the native `_borrowed` registry boundary; no real Paperclip-issued bearer, real Wiki call, or correlated Opik Hermes trace is asserted. No production container or profile was altered.
 
+## Existing plugin compatibility migration (clone only)
+
+Hermes v1.0.3 already has a native Python package manager. The owned
+`plugin-compat/prepare_home.py` is a **non-promoting compatibility test**:
+it invokes `pm.sync_venv(explicit=True)` on an explicitly marked,
+credential-free copy of the old gateway home. This resolves the original
+`plugin.yaml` and `pyproject.toml` requirements using Hermes itself,
+without a second package environment or changes to the plugin sources.
+
+The helper validates exact installed versions (Hindsight 1.2.3, Opik 0.1.0,
+Tokenwatch 0.1.0 and disabled Ponytail 5.3.3) and checks that no additional
+unreviewed user plugin was enabled. Built-in Hermes defaults (such as
+`google`) are not misclassified as user-installed plugins. It does not
+copy credentials, allow the live `/opt/data` home, or promote an image.
+
+Use a sanitized, writable copy with **no `.env` or service credentials**.
+Add its marker only after sanitization:
+
+```sh
+printf 'credential-free-clone-v1\n' > /path/to/clone/.zari506-plugin-home-clone
+```
+
+Run the package sync in an isolated candidate container (package-index
+egress only, no host socket or live production volumes). Keep the **same
+clone mount path** in both phases because PM-selected virtualenv paths are
+absolute:
+
+```sh
+docker run --rm --init --read-only --user 10000:10000 \
+  --mount type=bind,src=/path/to/clone,dst=/mnt/clone,rw \
+  --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+  -e HERMES_HOME=/mnt/clone \
+  --entrypoint /opt/hermes/.venv/bin/python <candidate-image> \
+  -B /opt/hermes/gateway/plugin-compat/prepare_home.py \
+  --phase sync --home /mnt/clone
+```
+
+Then use a network-disabled candidate container for native plugin import
+and registration checks (do not reuse production credentials):
+
+```sh
+docker run --rm --init --network none --read-only --user 10000:10000 \
+  --mount type=bind,src=/path/to/clone,dst=/mnt/clone,rw \
+  --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+  -e HERMES_HOME=/mnt/clone \
+  --entrypoint /opt/hermes/.venv/bin/python <candidate-image> \
+  -B /opt/hermes/gateway/plugin-compat/prepare_home.py \
+  --phase doctor --home /mnt/clone --hermes /opt/hermes/.venv/bin/hermes
+```
+
+The native doctor must positively import/register all four plugins, with
+Opik reporting 12 hooks. Existing Opik manifest warnings are not confused
+with failures. The source-owned tests include negative checks for missing
+markers, symlinks, extra custom plugins, wrong versions, network access,
+a missing disabled Ponytail, failed PM or doctor, and credential forwarding.
+
+This test is not a production deployment: the live volume needs the
+normal Hermes native package migration under `/opt/data` at release,
+plus exact-SHA review/COO approval, rollback and independent production QA.
+
 **Historical note only:** this earlier candidate had a wedged reviewer and
 missing H01 approval. That condition was resolved: Paperclip issue
 `KOMAA-1564` is `done` with independent first-class CTO approval at
