@@ -6,18 +6,19 @@
     {
       "id": "product-panel",
       "environment": "production",
-      "mode": "git_promoted",
+      "mode": "git_main",
       "repository": "jtrtdhrst/zar-i-szlif",
       "integration_ref": "main",
-      "release_ref": "ci-approved",
       "coolify_kind": "application",
       "coolify_uuid": "k0vwdsjazxguvgmh4qixjgxn",
       "ci_workflow": ".github/workflows/product-ci.yml",
       "production_readback": "https://panel.zariszlif.pl/__release.json",
       "exact_sha_required": true,
       "review_required": true,
-      "observed_baseline": "2026-11-04: main=ci-approved=deployed=7322f946a5a395db29fa95d14da1ea9037e30d7c",
-      "reviewer_role": "CTO"
+      "observed_baseline": "2026-12-14: authenticated Coolify configuration readback selects jtrtdhrst/zar-i-szlif:main; native webhook auto-deploy enabled. Configuration only, not a new release authorization or runtime SHA claim.",
+      "reviewer_role": "CTO",
+      "git_branch": "main",
+      "auto_deploy_expected": true
     },
     {
       "id": "hermes-gateway-canary",
