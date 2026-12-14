@@ -59,7 +59,7 @@ jobs:
           set -euo pipefail
           docker run --rm --network bridge --read-only --user 10000:10000 \
             --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone,rw" \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone,rw=true" \
             --tmpfs /tmp:rw,nosuid,nodev,size=128m \
             -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
             --entrypoint /opt/hermes/.venv/bin/python \
@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           docker run --rm --network none --read-only --user 10000:10000 \
             --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone,rw" \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone,rw=true" \
             --tmpfs /tmp:rw,nosuid,nodev,size=128m \
             -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
             --entrypoint /opt/hermes/.venv/bin/python \
@@ -88,7 +88,7 @@ jobs:
           sudo chown -R 10000:10000 "$bad_home"
           if docker run --rm --network bridge --read-only --user 10000:10000 \
             --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,src=$bad_home,dst=/mnt/clone,rw" \
+            --mount "type=bind,src=$bad_home,dst=/mnt/clone,rw=true" \
             --tmpfs /tmp:rw,nosuid,nodev,size=128m \
             -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
             --entrypoint /opt/hermes/.venv/bin/python \
@@ -109,7 +109,7 @@ jobs:
           sudo sed -i 's/range(12)/range(11)/' "$plugin"
           if docker run --rm --network none --read-only --user 10000:10000 \
             --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone,rw" \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone,rw=true" \
             --tmpfs /tmp:rw,nosuid,nodev,size=128m \
             -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/mnt/clone \
             --entrypoint /opt/hermes/.venv/bin/python \
@@ -127,7 +127,7 @@ jobs:
           set -euo pipefail
           docker run --rm --network none --read-only --user 10000:10000 \
             --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/integrations/hermes-paperclip/gateway/tests,dst=/tests,ro" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/integrations/hermes-paperclip/gateway/tests,dst=/tests,readonly=true" \
             --tmpfs /tmp:rw,nosuid,nodev,size=128m \
             -e HOME=/tmp -e TMPDIR=/tmp -e HERMES_HOME=/tmp/hermes -e PYTHONPATH=/opt/hermes \
             --entrypoint /opt/hermes/.venv/bin/python \

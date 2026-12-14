@@ -66,6 +66,8 @@ def compliant(workflow_name, job):
             "docker build",
             "--file integrations/hermes-paperclip/gateway/Dockerfile",
             "integrations/hermes-paperclip/gateway",
+            "dst=/mnt/clone,rw=true",
+            "dst=/tests,readonly=true",
             "docker run --rm --network none",
             "--phase sync --home /mnt/clone",
             "--phase doctor --home /mnt/clone",
@@ -288,10 +290,12 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             ("persist-credentials: false", "persist-credentials: true"),
             ("--network none", "--network host"),
             ("docker build", "docker buildx bake"),
+            ("dst=/mnt/clone,rw=true", "dst=/mnt/clone,rw"),
+            ("dst=/tests,readonly=true", "dst=/tests,ro"),
         ):
             self.assertIn(original, job)
             self.assertFalse(
-                compliant("hermes-gateway-image.yml", job.replace(original, replacement, 1)),
+                compliant("hermes-gateway-image.yml", job.replace(original, replacement)),
                 f"unsafe Hermes candidate build mutation accepted: {original}",
             )
         for injected in (
