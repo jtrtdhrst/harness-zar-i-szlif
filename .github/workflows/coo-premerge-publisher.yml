@@ -1,0 +1,34 @@
+name: Trusted COO publisher adapter (dormant)
+
+on:
+  workflow_run:
+    workflows: ["PR Merge Gate"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  protected-base-entrypoint:
+    name: Protected-base COO adapter (NOT ARMED)
+    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && vars.COO_PREMERGE_PUBLISHER_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted default-branch source only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify protected source context
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Invoke fail-closed adapter
+        run: python3 scripts/coo_premerge_workflow.py
