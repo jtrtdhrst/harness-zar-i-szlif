@@ -58,6 +58,13 @@ async function handlePost(req, res) {
   } catch {
     return json(res, 400, { error: "bad json" });
   }
+  if (
+    process.env.STUB_REJECT_CLOSED_TOOL_LIST === "1" &&
+    msg.method === "tools/list" &&
+    req.headers.connection === "close"
+  ) {
+    return json(res, 400, { error: "upstream closed session transport" });
+  }
   if (msg.method === "initialize") {
     const sid = randomUUID();
     sessions.set(sid, { url: "about:blank" });

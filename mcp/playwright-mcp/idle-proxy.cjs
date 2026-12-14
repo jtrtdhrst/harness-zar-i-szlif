@@ -4,6 +4,7 @@
 // backend session created on their behalf. Logs to stderr only.
 const http = require("http");
 const { spawn } = require("child_process");
+const sessionUpstreamAgent = new http.Agent({ keepAlive: true });
 
 const IDLE_SECONDS = (() => {
   const v = parseInt(process.env.IDLE_SECONDS || "600", 10);
@@ -147,12 +148,13 @@ async function handleMcp(clientReq, clientRes, chunks) {
     ensureBackend((err) => {
       if (err || !backend) { clientRes.writeHead(502).end('{"error":"backend unavailable"}'); return; }
       const be = backend;
-      const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}`, connection: "close" };
+      const headers = { ...clientReq.headers, host: `127.0.0.1:${be.port}` };
+      delete headers["connection"];
       delete headers["content-length"];
       inFlight++;
       let released = false;
       const release = () => { if (released) return; released = true; inFlight--; };
-      const proxy = http.request({ host: "127.0.0.1", port: be.port, method: "POST", path: "/mcp", headers, timeout: REQUEST_TIMEOUT_MS },
+      const proxy = http.request({ host: "127.0.0.1", port: be.port, method: "POST", path: "/mcp", headers, agent: sessionUpstreamAgent, timeout: REQUEST_TIMEOUT_MS },
         (bRes) => {
           const h = { ...bRes.headers };
           delete h["connection"]; delete h["transfer-encoding"];
