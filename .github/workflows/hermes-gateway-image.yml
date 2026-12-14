@@ -141,8 +141,9 @@ jobs:
           set -euo pipefail
           name=hermes-gateway-cold-start
           trap 'docker rm -f -v "$name" >/dev/null 2>&1 || true' EXIT
-          source_hash() {
+          source_manifest() {
             python3 - "$ZARI506_PLUGIN_HOME" <<'PY'
+          import json
           import hashlib
           import pathlib
           import sys
@@ -154,10 +155,10 @@ jobs:
                       and not relative.parts[0].startswith(".")
                       and "__pycache__" not in path.parts and path.suffix != ".pyc"):
                   rows.append((relative.as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()))
-          print(hashlib.sha256(repr(rows).encode()).hexdigest())
+          print(json.dumps(rows, separators=(",", ":")))
           PY
           }
-          before="$(source_hash)"
+          before="$(source_manifest)"
           # PM records absolute HERMES_HOME paths in plugin generations; keep
           # the same mount path used by the preceding sync and doctor phases.
           # This isolated, credential-free cold boot may fetch its pinned
@@ -208,8 +209,20 @@ jobs:
           '
           docker exec --user 10000:10000 "$name" /command/s6-svc -r /run/hermes-service/gateway-default
           wait_healthy
-          after="$(source_hash)"
-          test "$before" = "$after"
+          after="$(source_manifest)"
+          if [ "$before" != "$after" ]; then
+            python3 - "$before" "$after" <<'PY'
+          import json
+          import sys
+          before = dict(json.loads(sys.argv[1]))
+          after = dict(json.loads(sys.argv[2]))
+          for path in sorted(before.keys() | after.keys()):
+              if before.get(path) != after.get(path):
+                  print(f"plugin source changed: {path}: {before.get(path)} -> {after.get(path)}")
+          PY
+            echo 'plugin source changed during cold boot or supervisor restart' >&2
+            exit 1
+          fi
           if docker logs "$name" 2>&1 | grep -q 'still pins dependency generation'; then
             echo 'gateway restarted because plugin installation changed its pinned generation'
             docker logs "$name"
