@@ -1,25 +1,23 @@
 # Plasmic self-host source — migration status
 
-Upstream: `plasmicapp/plasmic` @ `e2e0b744f22638782736fe3a24ce9772e7cdb1b0` (2026-11-15, `master`).
-Previous pin: `85b861115687fde8e7970a9f270660aecb62b38e` (2026-10-09). The live images
-before 2026-11-15 were tagged `2026-11-05-8f017624`; that tag's provenance is not
-recorded in this repository.
+Upstream target: `plasmicapp/plasmic` @ `ce8093f8faeb1a8d2af259a0c4ffe063a52a27b0`.
+The exact pin is enforced by `bootstrap-source.sh`; the public upstream is stored
+as the `apps/plasmic/upstream` Git submodule. The WAB Dockerfile is taken directly
+from that pin, avoiding drift in copied workspace build inputs. Local deployment
+files and the narrow GitHub App devflags patch are applied by the bootstrap step.
 
-A complete recursive Git SHA comparison against the current pin finds exactly
-**5 added, 2 modified, 16 omitted** files:
-added `.dockerignore`, `.env.example`, `SELFHOST.md`, `studio.Dockerfile`,
-`studio/nginx.conf`; modified `docker-compose.yml` and
-`platform/wab/src/wab/shared/devflags.ts`; omitted the upstream files listed in
-`bootstrap-source.sh` (CI/IDE artifacts not needed for the build). The complete
-public upstream is a Git submodule at `plasmic/upstream/`.
+This source pin and successful context materialization do not prove image build,
+artifact provenance, release authorization, migration safety or production
+readiness. Those remain explicitly gated in `release-contract.json`.
 
 From a clean clone of this repository, run:
 
 ```bash
-bash plasmic/bootstrap-source.sh
+bash apps/plasmic/bootstrap-source.sh
 ```
 
-This generates `.build/plasmic/`, matching the recorded build source while
-avoiding duplication of the upstream tree. **Do not directly point Coolify at
-`plasmic/`**: the live build needs a generated complete context, a validated
-release process, E2E and rollback. Preserve upstream AGPL-3.0 license obligations.
+This generates `.build/plasmic/` from the exact upstream pin plus local overlays.
+**Do not directly point Coolify at `apps/plasmic/`**: the deployable source tree is
+generated, and release remains blocked pending independent build, review, E2E and
+rollback proof. Source changes do not mutate deployments or persistent databases.
+Preserve upstream AGPL-3.0 license obligations.

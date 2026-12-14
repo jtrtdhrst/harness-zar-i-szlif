@@ -1,9 +1,11 @@
 # plasmic-production
 
 Self-hosted Plasmic (Studio + WAB + codegen) deployed from this repository.
-Everything the deployment needs is in this repo; `platform/` is a vendored copy of
-[`plasmicapp/plasmic`](https://github.com/plasmicapp/plasmic) at
-`85b861115687fde8e7970a9f270660aecb62b38e` with a single local change.
+The complete build source is materialized from the pinned
+[`plasmicapp/plasmic`](https://github.com/plasmicapp/plasmic) submodule by
+`bash apps/plasmic/bootstrap-source.sh`. The current source pin is recorded in
+`apps/plasmic/bootstrap-source.sh`; the GitHub App's public client ID and name
+are applied as a narrow patch after copying upstream source.
 
 ## What runs
 
@@ -14,19 +16,20 @@ Everything the deployment needs is in this repo; `platform/` is a vendored copy 
 | `plasmic-codegen` | same image, `codegen-backend.ts` | 3005 | `/api/v1/code/*`, `/api/v1/loader/*` |
 | `plasmic-studio` | `studio.Dockerfile` (nginx) | 8080 | Studio UI + reverse proxy |
 
-The only source change against upstream is `githubClientId` / `githubAppName` in
+The only local WAB source override is `githubClientId` / `githubAppName` in
 `platform/wab/src/wab/shared/devflags.ts` (our GitHub App). The GitHub App private
 key is **not** in the image: `plasmic-wab` writes it from
 `PLASMIC_GITHUB_SECRETS_B64` at container start.
 
-`platform/shared/.keep` exists because the pinned upstream commit predates
-`platform/shared/`, while `platform/wab/Dockerfile` copies that directory.
+The pinned upstream includes `platform/shared/`; the build uses its upstream WAB
+Dockerfile so new workspace inputs are not silently omitted by a stale local copy.
 
 ## Local run
 
 ```bash
-cp .env.example .env   # fill in every value
-docker compose up -d --build
+bash apps/plasmic/bootstrap-source.sh
+cp .build/plasmic/.env.example .build/plasmic/.env   # fill in every value
+docker compose -f .build/plasmic/docker-compose.yml up -d --build
 curl -s http://127.0.0.1:8080/api/v1/app-config
 ```
 
@@ -71,7 +74,7 @@ frame to be misclassified, never sending PLASMIC_HOST_REGISTER (blank editor).
 
 - Studio: https://plasmic.kompaszbiorek.pl
 - Canvas host: https://plasmic-host.51.89.174.58.sslip.io/static/host.html
-- Caddy configuration source: plasmic/host-origin.caddyfile
+- Caddy configuration source: apps/plasmic/host-origin.caddyfile
 - Active mounted config: /data/caddy/Caddyfile (automatic Let's Encrypt TLS).
 - Only /static/* is exposed on the separate Canvas host vhost.
 - Set project.hostUrl to the Canvas host URL and add the host origin to the
@@ -79,6 +82,6 @@ frame to be misclassified, never sending PLASMIC_HOST_REGISTER (blank editor).
 - Keep compiled Studio and WAB defaultHostUrl aligned; the project override
   is deliberate and independent of that default.
 
-Regression: run plasmic/tests/canvas-host.e2e.cjs in a Playwright environment
+Regression: run apps/plasmic/tests/canvas-host.e2e.cjs in a Playwright environment
 and require PLASMIC_HOST_REGISTER. HTTP 200 alone is not sufficient.
 The script is read-only and does not assert logged-in artboard rendering.

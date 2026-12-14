@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "plasmic",
   "uuid": "mzmlcorgkfgdy44hqfmmtxgw",
-  "root": "plasmic",
+  "root": "apps/plasmic",
   "release_state": "BLOCKED",
   "source_build_ready": false,
   "observed_at": "2026-11-22",
@@ -50,7 +50,7 @@
   "removed_unowned_build": false,
   "secret_literals_replaced": 0,
   "watch_paths": [
-    "plasmic/"
+    "apps/plasmic/"
   ],
   "required_release_gates": [
     "independent exact SHA review",
