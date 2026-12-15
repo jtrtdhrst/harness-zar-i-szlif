@@ -56,17 +56,19 @@ jobs:
           python3 -m unittest discover -s scripts -p test_mcp_autodeploy_retirement.py -v
           python3 -m unittest discover -s scripts -p test_coo_premerge_workflow.py -v
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
+          # Required PR baseline: fail closed on invalid per-service lane fixtures.
+          python3 scripts/check-release-lanes.py --self-test
       - name: Build changed owned Dockerfile contexts before merge
         shell: bash
         run: |
           set -euo pipefail
           python3 -m unittest discover -s scripts -p 'test_select_mcp_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -q
+          python3 -m unittest discover -s scripts -p 'test_pr_build_root_selection.py' -q
           python3 - <<'PYROOTS'
           import os, pathlib, subprocess, sys
           sys.path.insert(0, 'scripts')
-          from select_mcp_builds import MCP_BUILD_CONTEXTS
-          from select_owned_runtime_builds import SERVICE_ROOTS
+          from pr_build_root_selection import select_pr_build_roots
           repo='jtrtdhrst/harness-zar-i-szlif'
           assert os.environ['GITHUB_REPOSITORY']==repo
           sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
@@ -74,18 +76,15 @@ jobs:
           changed=set(subprocess.check_output(
               ['git','diff','--name-only','--no-renames','HEAD^1','HEAD'],text=True
           ).splitlines())
-          matrix=[]
-          for service,root in MCP_BUILD_CONTEXTS.items():
-              if any(p.startswith(root+'/') and not p.lower().endswith(('.md','.markdown')) for p in changed):
-                  dockerfile = 'backend/Dockerfile' if service=='opik-mcp' else 'Dockerfile.http' if service=='mantic-mcp' else 'Dockerfile'
-                  matrix.append((service,root,root+'/'+dockerfile))
-          for service,(root,dockerfile) in SERVICE_ROOTS.items():
-              if any(p.startswith(root+'/') and not p.lower().endswith(('.md','.markdown')) for p in changed):
-                  matrix.append((service,root,dockerfile))
-          assert len(matrix)==len({row[0] for row in matrix}), 'duplicate_build_root'
+          matrix=select_pr_build_roots(changed)
           if not matrix:
               print('PASS: no source-owned runtime image requires a PR build')
-          for service,root,df in sorted(matrix):
+          for item in matrix:
+              service=item['service']
+              root=item['directory']
+              df=item['dockerfile']
+              if not df.startswith(root+'/'):
+                  df=root+'/'+df
               folder=pathlib.Path(root).resolve()
               source=pathlib.Path(df).resolve()
               assert folder.is_dir() and source.is_file() and source.is_relative_to(folder), 'invalid_build_root:'+service
