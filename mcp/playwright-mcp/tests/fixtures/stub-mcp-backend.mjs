@@ -141,6 +141,7 @@ const server = createServer((req, res) => {
   if (path !== "/mcp") return json(res, 404, { error: "not found" });
   // Test-only observation: expose the presence, never the value, of a leaked credential.
   res.setHeader("x-stub-auth-present", String(Boolean(req.headers.authorization)));
+  res.setHeader("x-stub-token-env-present", String(Object.hasOwn(process.env, "MCP_AUTH_TOKEN")));
   if (req.method === "POST") {
     handlePost(req, res).catch(() => {
       if (!res.headersSent) json(res, 500, { error: "internal" });

@@ -327,6 +327,7 @@ test("valid proxy token is never forwarded to browser backend on POST, GET or DE
     });
     assert.equal(init.status, 200);
     assert.equal(init.headers["x-stub-auth-present"], "false", "POST forwarded the Bearer secret");
+    assert.equal(init.headers["x-stub-token-env-present"], "false", "backend inherited MCP_AUTH_TOKEN");
     const sid = init.headers["mcp-session-id"];
     assert.ok(sid);
     const listing = await mcp(p.port, { sid, method: "tools/list" });

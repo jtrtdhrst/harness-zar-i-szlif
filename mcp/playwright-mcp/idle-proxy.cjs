@@ -63,7 +63,9 @@ function markDead(code, sig) {
 function spawnBackend() {
   // Random port per spawn (--port 0): no EADDRINUSE races with a previous
   // backend that is still shutting down. Port discovered from stderr.
-  const child = spawn("node", [BACKEND_ENTRY, ...BACKEND_ARGS], { stdio: ["ignore", "pipe", "pipe"] });
+  const env = { ...process.env };
+  delete env.MCP_AUTH_TOKEN;
+  const child = spawn("node", [BACKEND_ENTRY, ...BACKEND_ARGS], { env, stdio: ["ignore", "pipe", "pipe"] });
   let port = 0;
   child.stderr.on("data", (d) => {
     process.stderr.write(`[pw] ${d}`);
