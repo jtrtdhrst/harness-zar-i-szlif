@@ -34,3 +34,14 @@ jobs:
         run: node --test tests/idle-proxy.test.mjs
       - name: Validate native Compose can be parsed without secrets
         run: docker compose -f docker-compose.yml config --quiet
+
+  docker-browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Build image with Chromium and live MCP session smoke
+        run: docker build --tag playwright-mcp-e2e:${{ github.sha }} ./mcp/playwright-mcp
