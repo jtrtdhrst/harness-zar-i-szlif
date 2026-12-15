@@ -264,9 +264,21 @@ describe('non-interactive machine principal isolation', () => {
       expect(observation.json.result?.isError).not.toBe(true);
       const observationData = JSON.parse(
         observation.json.result?.content?.[0]?.text ?? 'null',
-      ) as { provenance_status: string; provenance_verified: boolean };
-      expect(observationData.provenance_status).toBe('MATCHED_APPROVED_CATALOG');
-      expect(observationData.provenance_verified).toBe(true);
+      ) as {
+        provenance_status: string;
+        provenance_verified: boolean;
+        coolify_reported_rollback_image_reference: string | null;
+        runtime_image_digest: string | null;
+        runtime_source_sha: string | null;
+        observation_gaps: string[];
+      };
+      expect(observationData.provenance_status).toBe('NOT_VERIFIED');
+      expect(observationData.provenance_verified).toBe(false);
+      expect(observationData.coolify_reported_rollback_image_reference).toBe(approvedImage);
+      expect(observationData.runtime_image_digest).toBeNull();
+      expect(observationData.runtime_source_sha).toBeNull();
+      expect(observationData.observation_gaps).toContain('actual_runtime_image_unavailable');
+      expect(observationData.observation_gaps).toContain('runtime_source_sha_unavailable');
       expect(JSON.stringify(observationData)).toContain('mcp/coolify-mcp/**');
       expect(JSON.stringify(observationData)).not.toContain('must-not-leak');
       expect(JSON.stringify(observationData)).not.toContain('must-not-leak-either');
