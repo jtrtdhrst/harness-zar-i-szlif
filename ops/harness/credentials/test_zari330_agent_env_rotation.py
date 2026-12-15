@@ -55,16 +55,10 @@ class NativeAgentSimulator:
                 "HERMES_OTEL_AGENT_NAME": agent_id[:8],
                 "OTHER_SECRET": "original-private-value-" + agent_id[:8],
                 "GH_TOKEN": "expired-but-existing-secret-" + agent_id[:8],
-                "TERMINAL_ENV": "docker",
-                "DOCKER_HOST": "unix:///run/user/997/docker.sock",
-                "TERMINAL_DOCKER_VOLUMES": "[]",
-                "TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES": "false",
-                "TERMINAL_DOCKER_IMAGE_PINNED": "1",
-                "TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE": "true",
-                "TERMINAL_DOCKER_FORWARD_ENV": json.dumps([
-                    "MULTICA_TOKEN", "MULTICA_TASK_ID", "GH_TOKEN",
-                    "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
-                ]),
+                "GH_CONFIG_DIR": ".gh",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_SYSTEM": "/dev/null",
+                "GIT_TERMINAL_PROMPT": "0",
             }
             for agent_id in m.AGENT_BINDINGS
         }
@@ -83,6 +77,9 @@ class NativeAgentSimulator:
                 "workspace_id": m.AGENT_WORKSPACE_ID,
                 "owner_id": "foreign-user" if agent_id == self.corrupt_owner else m.AGENT_OWNER_ID,
                 "runtime_id": m.AGENT_RUNTIME_ID,
+                "runtime_bound": True,
+                "runtime_mode": "local",
+                "runtime_config": {},
                 "permission_mode": "private",
             }
         if parts[1:3] == ("env", "get"):
@@ -215,37 +212,43 @@ class ScopedRotationTests(unittest.TestCase):
                 "implementer-harness", "implementer-product",
                 "implementer-mcp-product", "release"})
 
-    def test_missing_docker_forwarding_denies_entire_batch_before_writes(self):
-        agent_id = list(m.AGENT_BINDINGS)[0]
-        self.native.state[agent_id]["TERMINAL_DOCKER_FORWARD_ENV"] = "[]"
-        with self.assertRaisesRegex(RuntimeError, "forwarded"):
-            m.project_scoped_agent_grants(self.grants)
-        self.assertEqual(self.native.calls, [])
+    def test_wrong_codex_binding_denies_batch_before_writes(self):
+        for field, value in (("runtime_id", "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"),
+                             ("runtime_bound", False), ("runtime_mode", "cloud"),
+                             ("runtime_config", {"override": True}),
+                             ("id", "foreign"), ("workspace_id", "foreign"),
+                             ("permission_mode", "public")):
+            def changed(*parts, **kwargs):
+                answer = self.native(*parts, **kwargs)
+                if parts[1] == "get":
+                    answer[field] = value
+                return answer
+            with self.subTest(field=field), patch.object(m, "_native_agent_cli", side_effect=changed):
+                with self.assertRaisesRegex(RuntimeError, "identity/workspace/runtime"):
+                    m.project_scoped_agent_grants(self.grants)
+                self.assertEqual(self.native.calls, [])
 
-    def test_local_terminal_cannot_receive_any_writer_grant(self):
-        agent_id = next(iter(m.AGENT_BINDINGS))
-        self.native.state[agent_id]["TERMINAL_ENV"] = "local"
-        with self.assertRaisesRegex(RuntimeError, "isolation"):
-            m.project_scoped_agent_grants(self.grants)
-        self.assertEqual(self.native.calls, [])
+    def test_unbound_agent_denied(self):
+        with self.assertRaisesRegex(RuntimeError, "Unbound"):
+            m._checked_agent_environment("foreign")
 
-    def test_coo_release_requires_forwarded_token_and_isolated_terminal(self):
-        coo_id = "774ab8a9-4e60-42a1-af03-c1c09860c15f"
-        coo_env = self.native.state[coo_id]
-        coo_env["TERMINAL_DOCKER_FORWARD_ENV"] = json.dumps([
-            "MULTICA_TOKEN", "MULTICA_TASK_ID"])
-        with self.assertRaisesRegex(RuntimeError, "forwarded"):
-            m.project_scoped_agent_grants(self.grants)
-        self.assertEqual(self.native.calls, [])
+    def test_release_isolation_checked_before_any_write(self):
+        coo = next(a for a, t in m.AGENT_BINDINGS.items() if "release" in t.values())
+        for key in ("GH_TOKEN", "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT"):
+            with self.subTest(key=key), patch.dict(self.native.state[coo], {key: ""}):
+                with self.assertRaisesRegex(RuntimeError, "precedence/isolation"):
+                    m.project_scoped_agent_grants(self.grants)
+                self.assertEqual(self.native.calls, [])
 
-        self.native = NativeAgentSimulator()
-        self.patches[0].stop()
-        self.patches[0] = patch.object(m, "_native_agent_cli", side_effect=self.native)
-        self.patches[0].start()
-        self.native.state[coo_id]["TERMINAL_ENV"] = "local"
-        with self.assertRaisesRegex(RuntimeError, "isolation"):
-            m.project_scoped_agent_grants(self.grants)
-        self.assertEqual(self.native.calls, [])
+    def test_second_rotation_replaces_only_role_tokens(self):
+        m.project_scoped_agent_grants(self.grants)
+        renewed = valid_grants()
+        for grant in renewed.values():
+            grant["token"] += "_renewed"
+        m.project_scoped_agent_grants(renewed)
+        for agent, targets in m.AGENT_BINDINGS.items():
+            self.assertEqual(self.native.state[agent], {
+                **self.native.initial[agent], "GH_TOKEN": renewed[targets["GH_TOKEN"]]["token"]})
 
     def test_release_grant_rejects_foreign_repo_and_added_permissions(self):
         for replacement in (
