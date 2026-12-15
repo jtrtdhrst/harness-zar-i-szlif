@@ -105,8 +105,11 @@ async function backendInitialize(be) {
 }
 
 function ensureBackend(cb) {
-  if (backend) return cb(null);
   if (starting) return starting.push(cb);
+  if (backend) {
+    if (!backend.port || !sharedSid) return cb(new Error("backend is not ready"));
+    return cb(null);
+  }
   starting = [cb];
   touch(); // a spawn counts as activity
   const be = spawnBackend();
