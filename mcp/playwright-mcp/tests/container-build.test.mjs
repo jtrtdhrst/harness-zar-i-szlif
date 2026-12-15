@@ -26,3 +26,15 @@ test("image uses npm ci and fails closed on an unlaunchable browser", () => {
   assert.match(d, /page\.goto\("data:text\/html,/);
   assert.match(d, /browser\.close/);
 });
+
+test("image smoke rejects missing full Chromium before starting MCP", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const smoke = "tests/image-smoke.mjs";
+  const result = spawnSync(process.execPath, [smoke], {
+    cwd: dir, encoding: "utf8", timeout: 5000,
+    env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(dir, "missing-browsers") },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /ENOENT.*missing-browsers.*chromium-/);
+  assert.ok(readFileSync(join(dir, "Dockerfile"), "utf8").includes("timeout 90s node " + smoke));
+});

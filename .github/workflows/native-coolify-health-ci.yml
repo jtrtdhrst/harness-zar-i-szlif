@@ -31,6 +31,8 @@ jobs:
           grep -Fq 'path === "/healthz"' mcp/ubuntu-mcp/server.mjs
           node --check mcp/emailens-mcp/bridge.mjs
           node --check mcp/ubuntu-mcp/server.mjs
+          node --check mcp/ubuntu-mcp/test-auth.mjs
+          node mcp/ubuntu-mcp/test-auth.mjs
       - name: Build each owned source context
         shell: bash
         run: |

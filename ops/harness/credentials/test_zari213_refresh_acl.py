@@ -37,14 +37,21 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
                     self.assertNotIn("workflows", permissions)
 
     def test_mint_requests_only_the_exact_role_repository_and_permissions(self):
+        with patch.dict(refresh.os.environ, {
+                refresh.REVIEWER_OPT_IN: "true",
+                refresh.REVIEWER_IDENTITY_MODE: "runtime"}):
+            self._assert_mint_payloads_are_exact()
+
+    def _assert_mint_payloads_are_exact(self):
         for role, permissions in refresh.ROLE_PERMISSIONS.items():
             with self.subTest(role=role):
                 repos = refresh.ROLE_REPOS.get(role, refresh.REPOS)
                 names = refresh.ROLE_REPO_NAMES.get(role, refresh.REPO_NAMES)
+                app_id, installation_id = refresh._issuer_for_role(role)
                 payload = {
                     "status": 201,
-                    "app_id": refresh.APP_ID,
-                    "installation_id": refresh.INSTALLATION_ID,
+                    "app_id": app_id,
+                    "installation_id": installation_id,
                     "token": "ghs_" + "x" * 50,
                     "expires_at": "2099-01-01T00:00:00Z",
                     "repositories": list(repos),
@@ -57,13 +64,52 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
                     return types.SimpleNamespace(
                         returncode=0, stdout=json.dumps(payload), stderr="")
 
-                with patch.object(refresh.subprocess, "run", side_effect=fake_run):
-                    grant = refresh.mint(role)
+                if role in refresh.INDEPENDENT_REVIEWER_ROLES:
+                    requests = []
+                    response = {
+                        "token": payload["token"],
+                        "expires_at": payload["expires_at"],
+                        "repositories": [{"full_name": repo} for repo in repos],
+                        "permissions": permissions,
+                    }
+
+                    def fake_request(method, path, jwt, body=None):
+                        requests.append((method, path, jwt, body))
+                        if method == "GET" and path == "/app":
+                            return 200, {"id": app_id, "slug": "multica-zar-i-szlif"}
+                        if method == "GET" and path == f"/app/installations/{installation_id}":
+                            return 200, {
+                                "id": installation_id,
+                                "app_id": app_id,
+                                "account": {"login": refresh.REVIEWER_APP_OWNER},
+                                "permissions": {**permissions, "contents": "write"},
+                            }
+                        if method == "POST":
+                            return 201, response
+                        raise AssertionError((method, path))
+
+                    with patch.object(refresh, "_verify_reviewer_workspace_git_identity",
+                                      return_value=True), \
+                            patch.object(refresh, "_github_app_jwt", return_value="fixture.jwt"), \
+                            patch.object(refresh, "_github_app_request", side_effect=fake_request):
+                        grant = refresh.mint(role)
+                    self.assertEqual([call[:2] for call in requests], [
+                        ("GET", "/app"),
+                        ("GET", f"/app/installations/{installation_id}"),
+                        ("POST", f"/app/installations/{installation_id}/access_tokens"),
+                    ])
+                    self.assertEqual(requests[-1][2], "fixture.jwt")
+                    self.assertEqual(requests[-1][3], {
+                        "repositories": list(names), "permissions": permissions,
+                    })
+                else:
+                    with patch.object(refresh.subprocess, "run", side_effect=fake_run):
+                        grant = refresh.mint(role)
+                    self.assertIn('"repositories"=>'+refresh.php_list(names), calls[0])
+                    self.assertIn('"permissions"=>'+refresh.php_map(permissions), calls[0])
 
                 self.assertEqual(grant["repositories"], list(repos))
                 self.assertEqual(grant["permissions"], permissions)
-                self.assertIn('"repositories"=>'+refresh.php_list(names), calls[0])
-                self.assertIn('"permissions"=>'+refresh.php_map(permissions), calls[0])
 
 
 class SafeRefreshPathTests(unittest.TestCase):
@@ -75,7 +121,8 @@ class SafeRefreshPathTests(unittest.TestCase):
         self.target = self.parent / "roles"
         self.original_fstat = os.fstat
 
-    def run_refresh(self, *, uid=0, gid=0, lock_uid=0, writer_enabled='false', writer_denied=False):
+    def run_refresh(self, *, uid=0, gid=0, lock_uid=0, writer_enabled='false', writer_denied=False,
+                    publisher_enabled='false', publisher_denied=False):
         def root_fstat(fd):
             info = self.original_fstat(fd)
             owner = lock_uid if stat.S_ISREG(info.st_mode) else uid
@@ -84,32 +131,39 @@ class SafeRefreshPathTests(unittest.TestCase):
         def mint_role(role):
             if writer_denied and role == refresh.WRITER_ROLE:
                 raise RuntimeError("GitHub App writer permission not granted")
+            if publisher_denied and role == refresh.CHECK_PUBLISHER_ROLE:
+                raise RuntimeError("GitHub App checks permission not granted")
             return {"expires_at": "2099-01-01T00:00:00Z"}
-        with patch.dict(refresh.os.environ, {refresh.WRITER_OPT_IN: writer_enabled}), \
+        with patch.dict(refresh.os.environ, {
+                refresh.WRITER_OPT_IN: writer_enabled,
+                refresh.CHECK_PUBLISHER_OPT_IN: publisher_enabled}), \
              patch.object(refresh, "DEST", self.target), \
              patch.object(refresh.os, "geteuid", return_value=0), \
              patch.object(refresh.os, "fstat", side_effect=root_fstat), \
              patch.object(refresh, "mint", side_effect=mint_role) as minted, \
              patch.object(refresh, "write_token") as wrote, \
-             patch.object(refresh, "cleanup_failed_writer", side_effect=refresh.retire_writer_grant):
+             patch.object(refresh, "cleanup_failed_writer", side_effect=refresh.retire_writer_grant) as cleanup:
             try:
                 refresh.main()
             finally:
                 self.minted_count = minted.call_count
                 self.wrote_count = wrote.call_count
+                self.cleanup_count = cleanup.call_count
 
     def test_good_0700_real_directory_and_0600_lock(self):
         self.run_refresh()
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 1)
-        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        expected = len(refresh.ROLE_PERMISSIONS) - 2 - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        self.assertEqual(self.minted_count, expected)
+        self.assertEqual(self.wrote_count, expected)
         lock = self.target / ".refresh.lock"
         self.assertTrue(lock.is_file())
         self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o600)
 
     def test_writer_mint_requires_explicit_root_service_opt_in(self):
         self.run_refresh(writer_enabled='true')
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS))
-        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS))
+        expected = len(refresh.ROLE_PERMISSIONS) - 1 - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        self.assertEqual(self.minted_count, expected)
+        self.assertEqual(self.wrote_count, expected)
 
     def test_invalid_writer_gate_denied_before_any_token_issuance(self):
         with self.assertRaisesRegex(RuntimeError, "Invalid writer mint gate"):
@@ -119,8 +173,17 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_refused_optional_writer_grant_does_not_break_reader_rotation(self):
         self.run_refresh(writer_enabled='true', writer_denied=True)
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS))
-        self.assertEqual(self.wrote_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        expected = len(refresh.ROLE_PERMISSIONS) - 1 - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        self.assertEqual(self.minted_count, expected)
+        self.assertEqual(self.wrote_count, expected - 1)
+
+    def test_refused_optional_publisher_grant_does_not_break_other_role_rotation(self):
+        self.run_refresh(writer_enabled='true', publisher_enabled='true', publisher_denied=True)
+        expected = len(refresh.ROLE_PERMISSIONS) - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        self.assertEqual(self.minted_count, expected)
+        self.assertEqual(self.wrote_count, expected - 1)
+        self.assertEqual(self.cleanup_count, 0,
+                         "publisher refusal must not trigger writer cleanup")
 
     def test_disabled_writer_revokes_stale_role_file(self):
         self.target.mkdir(mode=0o700)
@@ -129,7 +192,8 @@ class SafeRefreshPathTests(unittest.TestCase):
         stale.chmod(0o600)
         self.run_refresh(writer_enabled='false')
         self.assertFalse(stale.exists(), "opt-out must revoke the stale role file")
-        self.assertEqual(self.minted_count, len(refresh.ROLE_PERMISSIONS) - 1)
+        self.assertEqual(self.minted_count,
+                         len(refresh.ROLE_PERMISSIONS) - 2 - len(refresh.INDEPENDENT_REVIEWER_ROLES))
 
     def test_disabled_writer_refuses_symlink_without_touching_target(self):
         self.target.mkdir(mode=0o700)
@@ -320,6 +384,63 @@ if __name__ == "__main__":
 
 
 class FailClosedRefreshIntegration(unittest.TestCase):
+    def test_later_refresh_failure_revokes_publisher_but_preserves_unrelated_roles(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = pathlib.Path(temporary) / "roles"
+            target.mkdir(mode=0o700)
+            unrelated = target / "release.json"
+            unrelated.write_text('{"role":"release","marker":"preserve"}\n')
+            unrelated.chmod(0o600)
+            publisher_role = refresh.CHECK_PUBLISHER_ROLE
+            publisher = {
+                "token": "ghs_" + "p" * 50,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "app_id": refresh.APP_ID,
+                "installation_id": refresh.INSTALLATION_ID,
+                "repositories": sorted(refresh.REPOS),
+                "permissions": refresh.ROLE_PERMISSIONS[publisher_role],
+                "role": publisher_role,
+            }
+            writer = {
+                "token": "ghs_" + "w" * 50,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "app_id": refresh.APP_ID,
+                "installation_id": refresh.INSTALLATION_ID,
+                "repositories": sorted(refresh.REPOS),
+                "permissions": refresh.ROLE_PERMISSIONS[refresh.WRITER_ROLE],
+                "role": refresh.WRITER_ROLE,
+            }
+            original_fstat = os.fstat
+
+            def root_owned_fstat(fd):
+                info = original_fstat(fd)
+                return types.SimpleNamespace(st_mode=info.st_mode, st_uid=0,
+                                             st_gid=0, st_nlink=info.st_nlink)
+
+            with patch.object(refresh, "DEST", target), \
+                 patch.object(refresh.os, "geteuid", return_value=0), \
+                 patch.object(refresh.os, "fstat", side_effect=root_owned_fstat), \
+                 patch.object(refresh.os, "fchown"), \
+                 patch.object(refresh, "selected_roles",
+                              return_value=[refresh.WRITER_ROLE, publisher_role]), \
+                 patch.object(refresh, "mint",
+                              side_effect=[writer, publisher]), \
+                 patch.object(refresh, "cleanup_failed_writer") as writer_cleanup, \
+                 patch.object(refresh, "revoke_new_writer_token", return_value=True) as revoke, \
+                 patch.dict(os.environ, {
+                     "GITHUB_OPS_IMAGE_APP_UUID": "fixture-app",
+                     "GITHUB_OPS_IMAGE_READER_VOLUME": "",
+                 }, clear=True):
+                with self.assertRaisesRegex(RuntimeError,
+                                            "Incomplete image-reader rotation configuration"):
+                    refresh._refresh_core()
+
+            self.assertFalse((target / f"{publisher_role}.json").exists())
+            self.assertEqual(unrelated.read_text(),
+                             '{"role":"release","marker":"preserve"}\n')
+            writer_cleanup.assert_called_once_with()
+            revoke.assert_called_once_with(publisher["token"])
+
     def test_main_does_not_cleanup_after_core_releases_lock(self):
         # Lifecycle cleanup is performed inside _refresh_core while flock is
         # held. An outer catch would reintroduce a cross-refresh race.

@@ -26,8 +26,67 @@ DENIED = frozenset(
 )
 SAFE = frozenset(
     ("clarify", "image_gen", "memory", "skills", "todo", "tts",
-     "vision", "web", "wiki_fs")
+     "vision", "web", "wiki_fs", "repowise", "repowise_product",
+     "repowise_harness")
 )
+
+
+REPOWISE_SCOPES = {
+    # None = no native Multica RepoWise grant. Admin-only legacy profiles
+    # (ceo, cpo) are not mapped to an active Multica agent.
+    "ceo": "repowise",
+    "cho": "repowise_harness",
+    "cmo": None,
+    "coo": "repowise_product",
+    "cpo": "repowise_product",
+    "cto": "repowise_product",
+    "designer": "repowise_product",
+    "email-creative": None,
+    "engineer": "repowise_product",
+    "harness-engineer": "repowise_harness",
+    "lifecycle-ops": None,
+    "mascot-designer": None,
+    "mcp-engineer": "repowise_product",
+    "ui-qa": "repowise_product",
+}
+
+REPOWISE_ENDPOINTS = {
+    "repowise": "http://repowise-mcp:7338/mcp",
+    "repowise_product": "http://repowise-product-mcp:7338/mcp",
+    "repowise_harness": "http://repowise-harness-mcp:7338/mcp",
+}
+
+
+def verify_repo_scope(profile: str, record: dict) -> None:
+    """Fail closed on any unauthorized MCP identity, not only RepoWise aliases."""
+    expected = REPOWISE_SCOPES[profile]
+    servers = record.get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise RuntimeError("Missing MCP servers for " + profile)
+
+    # A name such as 'research' must not evade the role's RepoWise policy.
+    # Wiki is the one other approved server, with exact scoped stdio identity.
+    wiki = servers.get("wiki_fs")
+    if (not isinstance(wiki, dict) or wiki.get("enabled") is not True
+            or wiki.get("command") != "/opt/hermes/.venv/bin/python"
+            or wiki.get("args") != [
+                "/opt/data/mcp/wiki_scoped.py", "--profile", profile]
+            or "url" in wiki):
+        raise RuntimeError("Invalid scoped Wiki MCP identity for " + profile)
+    allowed_names = {"wiki_fs"} | ({expected} if expected else set())
+    for name, cfg in servers.items():
+        if name not in allowed_names:
+            if not isinstance(cfg, dict) or cfg.get("enabled") is not False:
+                raise RuntimeError("Foreign RepoWise/MCP enabled for " + profile)
+
+    if expected is None:
+        return
+    selected = servers.get(expected)
+    if (not isinstance(selected, dict) or selected.get("enabled") is not True
+            or selected.get("url") != REPOWISE_ENDPOINTS[expected]
+            or (selected.get("headers") or {}).get("Authorization")
+            != "Bearer ${MCP_REPOWISE_API_KEY}"):
+        raise RuntimeError("RepoWise server identity/credential mismatch for " + profile)
 
 
 def check_manifest(path: Path) -> dict[str, list[str]]:
@@ -35,13 +94,16 @@ def check_manifest(path: Path) -> dict[str, list[str]]:
     if doc.get("schema_version") != 1 or not isinstance(doc.get("profiles"), dict):
         raise RuntimeError("Unsupported manifest schema")
     roles = doc["profiles"]
-    if len(roles) != 14:
-        raise RuntimeError("Expected exactly 14 active profiles")
+    if set(roles) != set(REPOWISE_SCOPES):
+        raise RuntimeError("Unexpected Hermes role inventory")
     for profile, items in roles.items():
         if (not isinstance(items, list) or len(set(items)) != len(items)
                 or not {"memory", "skills", "wiki_fs"} <= set(items)
                 or not set(items) <= SAFE or set(items) & DENIED):
             raise RuntimeError("Invalid API toolset for " + profile)
+        expected = REPOWISE_SCOPES.get(profile)
+        if {name for name in items if name.startswith("repowise")} != ({expected} if expected else set()):
+            raise RuntimeError("Incorrect RepoWise role toolset for " + profile)
     return roles
 
 
@@ -70,6 +132,7 @@ def main() -> None:
         wiki = record.get("mcp_servers", {}).get("wiki_fs", {})
         if wiki.get("args", [])[-2:] != ["--profile", role]:
             raise RuntimeError("Scoped Wiki not configured: " + role)
+        verify_repo_scope(role, record)
         if set(record.get("platform_toolsets", {}).get("api_server", [])) & DENIED:
             raise RuntimeError("Current API toolset still unsafe: " + role)
         nextrecord = dict(record)
@@ -108,6 +171,7 @@ def main() -> None:
         "mode": "APPLY" if args.apply else "DRY_RUN",
         "verified_banks": 14,
         "verified_scoped_wiki": 14,
+        "verified_repo_scopes": 14,
         "profiles": [{
             "profile": role, "before": before, "after": after,
             "changed": before != after,

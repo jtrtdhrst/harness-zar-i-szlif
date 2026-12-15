@@ -7,10 +7,10 @@ This is the lightweight native GitHub delivery contract. It does not replace Mul
 1. An assigned Multica agent checks out this repository through the native Multica workspace/worktree mechanism.
 2. The actual Hermes task process uses standard `git` and GitHub CLI. `gh auth status` **must succeed in that process** before claiming agent write access. Successful GitHub operations by a separate operator do not establish agent permission.
 3. Commit to an unprotected feature branch and push with an authenticated GitHub identity; open a pull request targeting `main`.
-4. The active GitHub `main-protection` ruleset requires both `PR baseline` and `Verify GitHub PR and main checkout`, plus a squash merge via pull request. An independent approving review is not required by the current ruleset.
+4. Read GitHub's effective `main` rules before each release; this snapshot can change. On 2026-12-14, `main-protection` required one approving review, dismissed stale approvals on push, required approval of the latest push and resolution of review threads, required both `PR baseline` and `Verify GitHub PR and main checkout`, and allowed squash merges only. Any applicable issue-specific COO premerge authorization and release HOLD are additional gates; this repository snapshot does not authorize a release.
 5. After merge, read the exact `main` SHA and verify the native GitHub delivery smoke workflow passed at **that SHA**.
 6. Image publishing, Coolify source selection, production health and release SHA readback are **separate** deployment checks. Do not claim a full production release based on GitHub CI alone.
 
-For a non-mutating agent authentication probe use `GIT_TERMINAL_PROMPT=0 git push --dry-run origin HEAD:refs/heads/<isolated-test-name>`; this is not proof of a real push and must be reported as such.
+For a non-mutating agent authentication probe, target a task-owned non-main branch that does not already exist: `GIT_TERMINAL_PROMPT=0 git push --dry-run origin HEAD:refs/heads/<task-owned-test-branch>`. A repository object's `permissions.push` value alone is not conclusive evidence of an installation token's Git write access; test the actual task-local Git transport instead. A successful dry-run is not proof of a real push and must be reported as such; preserve the sanitized provider error if it is denied.
 
 The native GitHub test workflow is `.github/workflows/native-git-delivery-e2e.yml`. This document is intentionally limited to repository delivery behavior, not an application feature or automatic deployment approval.

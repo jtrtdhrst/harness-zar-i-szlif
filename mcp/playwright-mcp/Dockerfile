@@ -22,6 +22,8 @@ RUN node -e "if (Number(process.versions.node.split('.')[0]) < 22) process.exit(
     && timeout 90s node -e 'const {chromium}=require("playwright"); (async()=>{const browser=await chromium.launch({headless:true,args:["--no-sandbox"]}); try {const page=await browser.newPage(); await page.goto("data:text/html,<h1>READY</h1>"); if((await page.locator("h1").textContent())!=="READY")throw Error("browser smoke mismatch");} finally {await browser.close();}})().catch(e=>{console.error(e.message);process.exit(1)})'
 
 COPY idle-proxy.cjs ./
+COPY tests/image-smoke.mjs ./tests/
+RUN HOME=/tmp/smoke timeout 90s node tests/image-smoke.mjs && rm -rf /tmp/smoke /app/.playwright-mcp
 
 EXPOSE 8932 8761
 ENTRYPOINT ["node", "/app/idle-proxy.cjs"]

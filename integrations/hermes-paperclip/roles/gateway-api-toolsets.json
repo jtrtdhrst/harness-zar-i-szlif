@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "comment": "Role-scoped built-in Hermes API tools; Paperclip agent migration and provider configuration explicitly deferred.",
+  "comment": "API toolsets mirror native Multica read grants for active agents. Disabled RepoWise roles do not receive a RepoWise tool. Legacy ceo/cpo profiles require separate lifecycle review.",
   "profiles": {
     "ceo": [
       "clarify",
@@ -8,7 +8,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise"
     ],
     "cho": [
       "clarify",
@@ -16,7 +17,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_harness"
     ],
     "cmo": [
       "clarify",
@@ -34,7 +36,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "cpo": [
       "clarify",
@@ -43,7 +46,8 @@
       "skills",
       "todo",
       "vision",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "cto": [
       "clarify",
@@ -51,7 +55,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "designer": [
       "clarify",
@@ -60,7 +65,8 @@
       "skills",
       "todo",
       "vision",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "email-creative": [
       "clarify",
@@ -76,7 +82,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "harness-engineer": [
       "clarify",
@@ -84,7 +91,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_harness"
     ],
     "lifecycle-ops": [
       "clarify",
@@ -109,7 +117,8 @@
       "skills",
       "todo",
       "web",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ],
     "ui-qa": [
       "clarify",
@@ -117,7 +126,8 @@
       "skills",
       "todo",
       "vision",
-      "wiki_fs"
+      "wiki_fs",
+      "repowise_product"
     ]
   }
 }

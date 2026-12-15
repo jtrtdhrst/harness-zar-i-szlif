@@ -162,7 +162,25 @@ advance_live_sources() {
       preserve_decisions=1
     fi
     if [[ $old != "$expected" ]]; then
-      git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" merge --ff-only "$expected" || fail "source-fast-forward-failed repo=$repo"
+      # An unrelated live Git reader/writer may briefly own index.lock.
+      # Never delete the lock or bypass the fail-closed HEAD/readback gates.
+      local attempt merge_output
+      for attempt in 1 2 3; do
+        if merge_output=$(git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" merge --ff-only "$expected" 2>&1); then
+          [[ -z $merge_output ]] || printf '%s\n' "$merge_output"
+          break
+        fi
+        printf '%s\n' "$merge_output" >&2
+        # Retry ONLY the exact live repo's transient index.lock collision.
+        [[ $merge_output == *"$LIVE/$repo/.git/index.lock"* &&
+           $merge_output == *"File exists"* ]] ||
+          fail "source-fast-forward-failed repo=$repo"
+        [[ $(git -c "safe.directory=$LIVE/$repo" -C "$LIVE/$repo" rev-parse HEAD) == "$old" ]] ||
+          fail "source-head-drift-after-lock repo=$repo"
+        [[ $attempt -lt 3 ]] || fail "source-index-lock-retries-exhausted repo=$repo"
+        echo "SOURCE_INDEX_LOCK_RETRY repo=$repo attempt=$attempt" >&2
+        sleep 2
+      done
     fi
     if [[ $preserve_decisions == 1 ]]; then
       cp -p "$DECISIONS_SAVE" "$LIVE/$repo/$DECISIONS_REL" || fail "decisions-post-merge-restore-failed"
