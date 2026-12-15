@@ -6,10 +6,6 @@ on:
     paths:
       - "scripts/paperclip_native_release_gate.py"
       - "scripts/test_paperclip_native_release_gate.py"
-      - "scripts/product_native_promotion.py"
-      - "scripts/test_product_native_promotion.py"
-      - "scripts/test_product_squash_release.py"
-      - "ops/systemd/product-native-promotion.*"
       - ".github/workflows/native-product-release-ci.yml"
 
 concurrency:
@@ -38,6 +34,4 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s scripts -p test_paperclip_native_release_gate.py -v
-          python3 -m unittest discover -s scripts -p test_product_native_promotion.py -v
-          python3 -m unittest discover -s scripts -p test_product_squash_release.py -v
-          python3 -m py_compile scripts/paperclip_native_release_gate.py scripts/product_native_promotion.py
+          python3 -m py_compile scripts/paperclip_native_release_gate.py

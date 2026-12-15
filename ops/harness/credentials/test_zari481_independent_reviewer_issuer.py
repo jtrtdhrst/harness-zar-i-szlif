@@ -22,6 +22,7 @@ VERIFY_REVIEWER_WORKSPACE_IDENTITY = m._verify_reviewer_workspace_git_identity
 
 CHO = "19eb944f-ff52-4fbd-ba67-56924764591b"
 CTO = "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4"
+NATIVE_RUNTIME_ID = "runtime-current-fixture"
 REVIEWER_GIT_ISOLATION = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     "GIT_CONFIG_SYSTEM": "/dev/null",
@@ -115,6 +116,12 @@ class NativeAgentFixture:
         self.fail_after_set_once = None
 
     def __call__(self, *parts, stdin_json=None):
+        if parts[:2] == ("runtime", "list"):
+            return [{"id": NATIVE_RUNTIME_ID,
+                     "workspace_id": m.AGENT_WORKSPACE_ID,
+                     "owner_id": m.AGENT_OWNER_ID,
+                     "provider": "codex", "runtime_mode": "local",
+                     "status": "online", "created_at": "2026-12-15T16:57:05Z"}]
         if parts[:2] == ("workspace", "get"):
             return {
                 "id": m.AGENT_WORKSPACE_ID,
@@ -126,7 +133,7 @@ class NativeAgentFixture:
                 "id": agent_id,
                 "workspace_id": m.AGENT_WORKSPACE_ID,
                 "owner_id": m.AGENT_OWNER_ID,
-                "runtime_id": m.AGENT_RUNTIME_ID,
+                "runtime_id": NATIVE_RUNTIME_ID,
                 "runtime_bound": True,
                 "runtime_mode": "local",
                 "runtime_config": {},
