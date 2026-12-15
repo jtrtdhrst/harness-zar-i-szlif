@@ -1,7 +1,7 @@
 name: Release Lanes Policy
 
 # Run the complete path and release-policy contract on trusted main pushes
-# or main dispatch, and validate pull requests on GitHub-hosted infrastructure.
+# or main dispatch on GitHub-hosted infrastructure.
 on:
   push:
     branches: [main]
