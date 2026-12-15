@@ -98,20 +98,10 @@ class NativeAgentFixture:
                 "GITHUB_TOKEN": "",
                 "GH_ENTERPRISE_TOKEN": "",
                 "GITHUB_ENTERPRISE_TOKEN": "",
-                "TERMINAL_ENV": "docker",
-                "DOCKER_HOST": "unix:///run/user/997/docker.sock",
-                "TERMINAL_DOCKER_VOLUMES": "[]",
-                "TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES": "false",
-                "TERMINAL_DOCKER_IMAGE_PINNED": "1",
-                "TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE": "true",
-                "TERMINAL_DOCKER_FORWARD_ENV": json.dumps([
-                    "MULTICA_TOKEN", "MULTICA_TASK_ID", "GH_TOKEN",
-                    "GH_CONFIG_DIR", m.REVIEWER_IDENTITY_MODE,
-                    *REVIEWER_GIT_ISOLATION,
-                ] if agent_id in m.REVIEWER_AGENT_BINDINGS else [
-                    "MULTICA_TOKEN", "MULTICA_TASK_ID", "GH_TOKEN",
-                    "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
-                ]),
+                "GH_CONFIG_DIR": ".gh",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_SYSTEM": "/dev/null",
+                "GIT_TERMINAL_PROMPT": "0",
             }
             if agent_id in m.REVIEWER_AGENT_BINDINGS:
                 env.update({
@@ -137,6 +127,9 @@ class NativeAgentFixture:
                 "workspace_id": m.AGENT_WORKSPACE_ID,
                 "owner_id": m.AGENT_OWNER_ID,
                 "runtime_id": m.AGENT_RUNTIME_ID,
+                "runtime_bound": True,
+                "runtime_mode": "local",
+                "runtime_config": {},
                 "permission_mode": "private",
             }
         if parts[1:3] == ("env", "get"):
@@ -794,14 +787,12 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
                 self.assertEqual(native.calls, [])
                 self.assertEqual(native.state, native.initial)
 
-    def test_reviewer_forward_allowlist_rejects_broad_or_cross_role_tokens(self):
+    def test_reviewer_native_environment_rejects_broad_or_cross_role_tokens(self):
         for forbidden in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
                           "GITHUB_ENTERPRISE_TOKEN", "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
                           "GH_TOKEN_WRITER", "GH_TOKEN_RELEASE", "COO_GITHUB_TOKEN"):
             native = NativeAgentFixture()
-            forwarded = json.loads(native.state[CHO]["TERMINAL_DOCKER_FORWARD_ENV"])
-            forwarded.append(forbidden)
-            native.state[CHO]["TERMINAL_DOCKER_FORWARD_ENV"] = json.dumps(forwarded)
+            native.state[CHO][forbidden] = "foreign"
             native.initial[CHO] = dict(native.state[CHO])
             grants = {role: grant_for(role) for role in
                       {role for binding in m._selected_agent_bindings().values()
@@ -809,7 +800,7 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden), \
                     patch.object(m, "_native_agent_cli", side_effect=native), \
                     patch.object(m.os, "geteuid", return_value=0):
-                with self.assertRaisesRegex(RuntimeError, "forwarded exclusively"):
+                with self.assertRaisesRegex(RuntimeError, "precedence/isolation"):
                     m.project_scoped_agent_grants(grants)
                 self.assertEqual(native.calls, [])
                 self.assertEqual(native.state, native.initial)

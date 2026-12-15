@@ -21,6 +21,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("paperclip-core-review-recovery.yml", "validate"),
     ("mcp-images-ghcr.yml", "build-and-push"),
     ("coolify-mcp-ci.yml", "verify"),
+    ("playwright-mcp-ci.yml", "docker-browser-smoke"),
     ("coolify-mcp-ci.yml", "publish"),
     ("owned-runtime-images-ghcr.yml", "source-regressions"),
     ("owned-runtime-images-ghcr.yml", "publish"),
@@ -49,6 +50,26 @@ def image_build_jobs(content):
     return jobs
 
 def compliant(workflow_name, job):
+    if workflow_name == "playwright-mcp-ci.yml":
+        # Isolated test of the existing MCP image on a GitHub-hosted runner.
+        # Building this disposable image cannot grant registry or release rights.
+        forbidden = (
+            "self-hosted", "secrets.", "github.token", "github_token",
+            "packages: write", "id-token: write", "attestations: write",
+            "/var/run/docker.sock", "/api/v1/deploy", "coolify deploy",
+            "docker push ", "docker/build-push-action@", "buildah bud",
+            "--privileged", "--network host", "curl -x post", "curl -x patch",
+        )
+        required = (
+            "    runs-on: ubuntu-latest",
+            "    timeout-minutes: 25",
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "persist-credentials: false",
+            "docker build --tag playwright-mcp-e2e:${{ github.sha }} ./mcp/playwright-mcp",
+        )
+        return (all(value in job for value in required)
+                and not any(value in job.lower() for value in forbidden)
+                and len(re.findall(r"\bdocker build\b", job)) == 1)
     if (workflow_name == "hermes-gateway-image.yml"
             and "hermes-gateway-candidate:${{ github.sha }}" in job):
         forbidden = (
@@ -263,17 +284,37 @@ def compliant(workflow_name, job):
                 and "test \"$GITHUB_REF\" = \"refs/heads/main\"" in job
                 and "test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"" in job)
     if workflow_name == "mcp-images-ghcr.yml":
-        # Trusted main builds inside a private rootless user namespace on the
-        # existing local-build runner. The job must never reach a host or guest
-        # Docker socket, and only the package-write job may push OCI artifacts
-        # (this does NOT grant Coolify promotion).
-        return ("    runs-on: [self-hosted, linux, x64, local-build]" in job
-                and "      packages: write" in job
-                and "buildah bud" in job
-                and "buildah push" in job
-                and "ghcr.io/" in job
-                and "! test -w /var/run/docker.sock" in job
-                and "! test -w /run/zis-ci-guest/docker.sock" in job)
+        # Only the trusted main ref may publish SHA-tagged artifacts to GHCR
+        # from a fresh GitHub-hosted runner. No Coolify promotion privileges.
+        required = (
+            "    runs-on: ubuntu-latest",
+            "    if: needs.select.outputs.matrix != '[]' && github.ref == 'refs/heads/main'",
+            "      packages: write",
+            "      id-token: write",
+            "      attestations: write",
+            "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
+            "docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9",
+            "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+            "registry: ghcr.io",
+            "password: ${{ secrets.GITHUB_TOKEN }}",
+            "context: ./${{ matrix.directory }}",
+            "file: ./${{ matrix.directory }}/${{ matrix.dockerfile }}",
+            "push: true",
+            "tags: ghcr.io/${{ github.repository_owner }}/harness-${{ matrix.service }}:sha-${{ github.sha }}",
+            "org.opencontainers.image.revision=${{ github.sha }}",
+            'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
+        )
+        forbidden = (
+            "self-hosted", "local-build", "actions-zis", "buildah ",
+            "/var/run/docker.sock", "/api/v1/deploy", "coolify deploy",
+            "docker push ", "curl -x post", "curl -x patch",
+            "--privileged", "--network host", "continue-on-error: true",
+            "ghp_", "github_pat_", "ghs_", ":latest",
+        )
+        return (all(value in job for value in required)
+                and not any(value in job.lower() for value in forbidden)
+                and job.count("docker/build-push-action@") == 1
+                and job.count("push: true") == 1)
     return (re.search(r"(?m)^    if: .*workflow_dispatch.*refs/heads/main", job) is not None
             and re.search(r"(?m)^    runs-on: \[self-hosted,.*local-build.*\]", job) is not None)
 
@@ -307,6 +348,28 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             "/var/run/docker.sock",
         ):
             self.assertFalse(compliant("hermes-gateway-image.yml", job + "\n" + injected))
+
+    def test_playwright_image_smoke_is_disposable_and_nonpromoting(self):
+        source = (WORKFLOWS / "playwright-mcp-ci.yml").read_text(encoding="utf8")
+        header, _ = source.split("\njobs:\n", 1)
+        jobs = dict(image_build_jobs(source))
+        self.assertIn("permissions:\n  contents: read", header)
+        self.assertEqual(set(jobs), {"docker-browser-smoke"})
+        job = jobs["docker-browser-smoke"]
+        self.assertTrue(compliant("playwright-mcp-ci.yml", job))
+        for original, replacement in (
+            ("runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]"),
+            ("persist-credentials: false", "persist-credentials: true"),
+            ("timeout-minutes: 25", "timeout-minutes: 600"),
+            ("./mcp/playwright-mcp", "."),
+        ):
+            self.assertIn(original, job)
+            self.assertFalse(compliant("playwright-mcp-ci.yml", job.replace(original, replacement)))
+        for unsafe in (
+            "secrets.RELEASE_TOKEN", "packages: write", "docker push ghcr.io/example:latest",
+            "--network host", "curl -X POST /api/v1/deploy", "/var/run/docker.sock",
+        ):
+            self.assertFalse(compliant("playwright-mcp-ci.yml", job + "\n" + unsafe))
 
     def test_no_automatic_builds_from_non_mcp_sources(self):
         observed = set()
@@ -390,28 +453,42 @@ class NonMcpBuildGuardTests(unittest.TestCase):
         for forbidden in ("self-hosted", "/api/v1/deploy", "curl -X PATCH"):
             self.assertFalse(compliant("coolify-mcp-ci.yml", publish + "\n" + forbidden))
 
-    def test_mcp_image_workflow_uses_unprivileged_rootless_runner(self):
+    def test_mcp_image_workflow_uses_ephemeral_github_hosted_runner(self):
         text = (WORKFLOWS / "mcp-images-ghcr.yml").read_text(encoding="utf8")
-        self.assertIn("runs-on: [self-hosted, linux, x64, local-build]", text)
-        self.assertNotIn("runs-on: ubuntu-latest", text)
+        self.assertEqual(text.count("runs-on: ubuntu-latest"), 2)
+        self.assertNotIn("self-hosted", text)
+        self.assertNotIn("local-build", text)
         self.assertIn("github.ref == 'refs/heads/main'", text)
         self.assertIn("      packages: write", text)
         self.assertIn("scripts/select_mcp_builds.py", text)
-        # Protect SHA-bound package publication and prevent lost push events.
         self.assertNotIn("\nconcurrency:", text)
-        pins = {"actions/checkout": "11d5960a326750d5838078e36cf38b85af677262"}
-        for action, commit in pins.items():
+        for action, commit in {
+            "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
+            "docker/setup-buildx-action": "8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
+            "docker/login-action": "c94ce9fb468520275223c153574b00df6fe4bcc9",
+            "docker/build-push-action": "10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+        }.items():
             self.assertIn("uses: " + action + "@" + commit, text)
             self.assertNotRegex(text, r"uses: " + re.escape(action) + r"@v\d")
-        # Rootless Buildah only: no privileged Docker actions, no host/guest socket.
-        for forbidden in ("docker/setup-buildx-action", "docker/login-action",
-                          "docker/build-push-action"):
-            self.assertNotIn(forbidden, text)
-        self.assertIn("buildah bud --isolation=chroot", text)
-        self.assertIn("--digestfile", text)
-        self.assertIn('test "$(id -un)" = actions-zis', text)
-        self.assertIn("! test -w /var/run/docker.sock", text)
-        self.assertIn("! test -w /run/zis-ci-guest/docker.sock", text)
+        job = dict(image_build_jobs(text))["build-and-push"]
+        self.assertTrue(compliant("mcp-images-ghcr.yml", job))
+        for original, replacement in (
+            ("runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]"),
+            ("packages: write", "packages: read"),
+            ("id-token: write", "id-token: read"),
+            ("attestations: write", "attestations: read"),
+            ("push: true", "push: false"),
+            ("${{ github.sha }}", "latest"),
+            ("./${{ matrix.directory }}", "."),
+            ("${{ matrix.dockerfile }}", "Dockerfile.missing"),
+        ):
+            self.assertIn(original, job)
+            self.assertFalse(compliant("mcp-images-ghcr.yml", job.replace(original, replacement)),
+                             f"unsafe hosted publisher mutation accepted: {original}")
+        for injected in ("curl -X POST /api/v1/deploy", "docker push :latest",
+                         "--privileged", "self-hosted", "/var/run/docker.sock",
+                         "continue-on-error: true", "github_pat_EXAMPLE"):
+            self.assertFalse(compliant("mcp-images-ghcr.yml", job + "\n" + injected))
         self.assertNotIn("curl -X PATCH", text)
         self.assertNotIn("/api/v1/deploy", text.lower())
 
