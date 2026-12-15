@@ -21,9 +21,8 @@ def workflow_paths(path):
 def trusted_main_only_release_policy(path):
     """Only the exact trusted-main release-lanes workflow may replace PR CI.
 
-    Unreviewed PR YAML must never execute on the persistent self-hosted runner.
-    This is *not* a claim of PR-head GitHub CI: independent premerge review and
-    local validation are still required before a trusted main push.
+    This main-only validation lane uses GitHub-hosted Actions and verifies the
+    checkout against the event SHA.
     """
     if path.name != "release-lanes-policy.yml":
         return False
@@ -39,13 +38,10 @@ def trusted_main_only_release_policy(path):
     required = (
         "  validate-release-lanes:",
         "    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
-        "    runs-on: [self-hosted, linux, x64, local-build]",
-        "      - name: Trusted main-only runner admission",
-        "          test \"$GITHUB_REF\" = 'refs/heads/main'",
+        "    runs-on: ubuntu-latest",
+        "      - name: Verify exact event ref and source SHA",
         "          test \"$GITHUB_REPOSITORY\" = 'jtrtdhrst/harness-zar-i-szlif'",
-        "          test \"$(id -un)\" = actions-zis",
-        "          ! test -w /var/run/docker.sock",
-        "          ! test -r /opt/zis-actions-runner/.credentials",
+        '          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
         "          persist-credentials: false",
         "        run: python scripts/check-release-lanes.py --self-test",
     )

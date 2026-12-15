@@ -72,7 +72,7 @@ function patchImageTool() {
   // 3. include SHA in response text when base64 path used (preserve shape otherwise)
   const respNeedle = 'Uploaded via HTTP.\\n\\nFilename: ${reference}\\n\\n';
   if (!s.includes(respNeedle)) throw new Error('response anchor not found');
-  s = s.replace(respNeedle, 'Uploaded via HTTP.` + (uploadSha256 ? `\\nSHA-256: ${uploadSha256}\\n` : `\\n`) + `\\nFilename: ${reference}\\n\\n');
+  s = s.replace(respNeedle, 'Uploaded via HTTP.` + (uploadSha256 ? `\nSHA-256: ${uploadSha256}\n` : `\n`) + `\nFilename: ${reference}\n\n');
   writeFileSync(IMG_TOOL, s);
   console.log('patched image-management.js with data_base64');
 }

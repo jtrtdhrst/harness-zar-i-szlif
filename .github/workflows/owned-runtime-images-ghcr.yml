@@ -73,6 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --mount "type=bind,src=$PWD/integrations/hermes-paperclip/gateway/tests,dst=/tests,readonly" \
             -e PYTHONPATH=/opt/hermes:/opt/hermes/gateway \
             -w /opt/hermes --entrypoint python3 hermes-gateway-owned-pr:${{ github.sha }} \
