@@ -21,9 +21,8 @@ def workflow_paths(path):
 def trusted_main_only_release_policy(path):
     """Only the exact trusted-main release-lanes workflow may replace PR CI.
 
-    Unreviewed PR YAML must never execute on the persistent self-hosted runner.
-    This is *not* a claim of PR-head GitHub CI: independent premerge review and
-    local validation are still required before a trusted main push.
+    This main-only validation lane uses GitHub-hosted Actions and verifies the
+    checkout against the event SHA.
     """
     if path.name != "release-lanes-policy.yml":
         return False
