@@ -121,6 +121,18 @@ test('GET /mcp has protocol-appropriate 405 rather than misleading 404',async()=
   assert.equal(response.headers.get('allow'),'POST');
  }finally{await f.close()}
 });
+test('client URL variants (trailing slash, query, DELETE) do not 404',async()=>{
+ const f=await fixture();try{
+  for(const path of ['/mcp/','/mcp?sessionId=stale']){
+   const r=await fetch(f.root+path,{method:'POST',headers:{authorization:'Bearer my-private-token','content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{}})});
+   assert.equal(r.status,200,path);
+  }
+  const del=await fetch(f.root+'/mcp',{method:'DELETE',headers:{authorization:'Bearer my-private-token'}});
+  assert.equal(del.status,204);
+  const h=await fetch(f.root+'/health?probe=1');
+  assert.equal(h.status,200);
+ }finally{await f.close()}
+});
 test('repo allowlist and live read',async()=>{
   const f=await fixture();try{
     assert.equal((await f.request('github_repo_info',{repo:REPO})).body.result.structuredContent.full_name,REPO);
