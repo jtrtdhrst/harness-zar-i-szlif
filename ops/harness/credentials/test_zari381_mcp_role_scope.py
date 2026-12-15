@@ -9,6 +9,7 @@ SRC = Path(__file__).with_name("multica-zar-github-app-refresh.py")
 MCP_AGENT = "25699638-4a0f-4a0d-acdb-01aad0a27ba6"
 ENGINEER = "3ae3fe95-5120-4053-8ab5-345f94b3a6e1"
 COO = "774ab8a9-4e60-42a1-af03-c1c09860c15f"
+NATIVE_RUNTIME_ID = "runtime-current-fixture"
 
 
 class ScopedMcpWriter(unittest.TestCase):
@@ -45,11 +46,21 @@ class ScopedMcpWriter(unittest.TestCase):
         m = self.mod
         self.assertEqual(m["AGENT_BINDINGS"][MCP_AGENT]["GH_TOKEN"], "implementer-mcp-product")
         agent = dict(id=MCP_AGENT, workspace_id=m["AGENT_WORKSPACE_ID"],
-                     owner_id=m["AGENT_OWNER_ID"], runtime_id=m["AGENT_RUNTIME_ID"],
+                     owner_id=m["AGENT_OWNER_ID"], runtime_id=NATIVE_RUNTIME_ID,
                      permission_mode="private", runtime_mode="local", runtime_config={},
                      runtime_bound=False)
         check = m["_checked_agent_environment"]
-        with patch.dict(check.__globals__, {"_native_agent_cli": lambda *args: agent}):
+        def native(*args):
+            if args[:2] == ("runtime", "list"):
+                return [{"id": NATIVE_RUNTIME_ID,
+                         "workspace_id": m["AGENT_WORKSPACE_ID"],
+                         "owner_id": m["AGENT_OWNER_ID"], "provider": "codex",
+                         "runtime_mode": "local", "status": "online",
+                         "created_at": "2026-12-15T16:57:05Z"}]
+            return agent
+        with patch.dict(check.__globals__, {
+                "_native_agent_cli": native,
+                "_expected_agent_runtime_id": lambda: NATIVE_RUNTIME_ID}):
             with self.assertRaisesRegex(RuntimeError, "identity/workspace/runtime"):
                 check(MCP_AGENT)
 
