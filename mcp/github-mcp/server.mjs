@@ -708,14 +708,17 @@ export function makeServer(config={}) {
   const authChallenge='Bearer resource_metadata="'+resourceMetadata+'", error="invalid_token", error_description="Authenticate with Cloudflare Access OAuth"';
   const server=http.createServer(async(req,res)=>{
     const json=(status,obj)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(obj));};
-    if(req.method==='GET'&&req.url==='/health'){
+    // Normalize path: clients may add a query string, trailing slash, or send DELETE on reconnect; strict req.url equality caused 404 session flapping.
+    const urlPath=(()=>{try{return new URL(req.url,'http://internal').pathname.replace(/\/+$/,'')||'/';}catch{return req.url;}})();
+    if(req.method==='GET'&&urlPath==='/health'){
       const readerInfo=tokenFile?await scopedTokenFromFile(tokenFile,tokenFileRole,{includeScope:true}).catch(()=>null):null;
       const configured=tokenFile?Boolean(readerInfo):Boolean(githubToken);
       const writerConfigured=writerTokenFile?await scopedTokenFromFile(writerTokenFile,'github-ops-writer').then(()=>true,()=>false):false;
       return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,pr_provenance_reader_ready:Boolean(readerInfo?.pr_provenance_reader_ready),writer_configured:writerConfigured,write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'EXACT_OPERATOR_GRANT_REQUIRED'});
     }
-    if(req.url==='/mcp'&&req.method==='GET'){res.writeHead(405,{'allow':'POST','cache-control':'no-store'});return res.end();}
-    if(req.url!=='/mcp'||req.method!=='POST')return json(404,{error:'not_found'});
+    if(urlPath==='/mcp'&&req.method==='GET'){res.writeHead(405,{'allow':'POST','cache-control':'no-store'});return res.end();}
+    if(urlPath==='/mcp'&&req.method==='DELETE'){res.writeHead(204,{'cache-control':'no-store'});return res.end();}
+    if(urlPath!=='/mcp'||req.method!=='POST')return json(404,{error:'not_found'});
     const bearer=req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]??'';
     const bearerAuthorized=Boolean(callerToken&&secureEqual(bearer,callerToken));
     const accessAuthorized=bearerAuthorized?false:await access(req.headers['cf-access-jwt-assertion']);
