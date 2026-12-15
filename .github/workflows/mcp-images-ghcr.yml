@@ -1,6 +1,8 @@
 name: MCP OCI images - trusted source builds
 
 # Artifact build only; Coolify promotion still requires signed independent gates.
+# The SHA-bearing tag is a lookup label, not an immutable identity. Consumers
+# must use the attested digest recorded in the release manifest.
 on:
   push:
     branches: [main]
@@ -46,8 +48,8 @@ permissions:
 jobs:
   select:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    # Trusted main only; hosted ubuntu-latest jobs cannot start in this repo.
-    runs-on: [self-hosted, linux, x64, local-build]
+    # Standard GitHub-hosted runner; only trusted main/dispatch selects images.
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.detect.outputs.matrix }}
@@ -65,16 +67,14 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_REPOSITORY" = jtrtdhrst/harness-zar-i-szlif
-          test "$(id -un)" = actions-zis
-          ! test -w /var/run/docker.sock
-          ! test -w /run/zis-ci-guest/docker.sock
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 scripts/select_mcp_builds.py
 
   build-and-push:
     needs: select
     if: needs.select.outputs.matrix != '[]' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    # Private rootless user namespace. Never attach the production Docker daemon.
-    runs-on: [self-hosted, linux, x64, local-build]
+    # Ephemeral GitHub-hosted VM. No persistent VPS runner or production Docker socket.
+    runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
       contents: read
@@ -90,83 +90,87 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # pinned v4
         with:
           persist-credentials: false
-      - name: Build and publish exact main SHA with isolated rootless Buildah
-        id: publish
-        shell: bash
+      - name: Verify exact trusted main source and selected Dockerfile
         env:
-          SERVICE: ${{ matrix.service }}
           BUILD_ROOT: ${{ matrix.directory }}
           DOCKERFILE: ${{ matrix.dockerfile }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
           set -euo pipefail
-          umask 077
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_REPOSITORY" = jtrtdhrst/harness-zar-i-szlif
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(id -un)" = actions-zis
-          ! test -w /var/run/docker.sock
-          ! test -w /run/zis-ci-guest/docker.sock
-          test -f "$BUILD_ROOT/$DOCKERFILE"
           test "${#GITHUB_SHA}" -eq 40
-          command -v buildah
-          work=$(mktemp -d "$RUNNER_TEMP/ghcr-rootless.XXXXXXXX")
-          chmod 0700 "$work"
-          mkdir -m 0700 "$work/home" "$work/run" "$work/data" "$work/config"
-          export HOME="$work/home"
-          export XDG_RUNTIME_DIR="$work/run"
-          export XDG_DATA_HOME="$work/data"
-          export XDG_CONFIG_HOME="$work/config"
-          export BUILDAH_ISOLATION=chroot
-          cleanup() { buildah unshare rm -rf -- "$work" || :; }
-          trap cleanup EXIT
-          tag="ghcr.io/${GITHUB_REPOSITORY_OWNER}/harness-${SERVICE}:sha-${GITHUB_SHA}"
-          buildah bud --isolation=chroot --format=oci --pull=always \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -f "$BUILD_ROOT/$DOCKERFILE" -t "$tag" "$BUILD_ROOT"
-          # Inject GHCR credentials only after source compilation.
-          printf '%s' "$GHCR_TOKEN" | buildah login --authfile "$work/auth.json" \
-            --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          buildah push --authfile "$work/auth.json" --digestfile "$work/digest" \
-            "$tag" "docker://$tag"
-          digest=$(cat "$work/digest")
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          printf '%s %s %s\n' "$SERVICE" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
-          echo 'OCI artifact published; Coolify promotion is separately gated.'
-          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER}/harness-${SERVICE}" >> "$GITHUB_OUTPUT"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          export RELEASE_DIGEST="$digest" RELEASE_IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER}/harness-${SERVICE}"
+          test -f "$BUILD_ROOT/$DOCKERFILE"
+          case "$BUILD_ROOT" in mcp/*) ;; *) exit 1 ;; esac
+          case "$DOCKERFILE" in *..* | /*) exit 1 ;; esac
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish reviewed MCP context to GHCR
+        id: publish
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./${{ matrix.directory }}
+          file: ./${{ matrix.directory }}/${{ matrix.dockerfile }}
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/harness-${{ matrix.service }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Validate published OCI digest and emit non-authorizing release evidence
+        id: evidence
+        shell: bash
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          SERVICE: ${{ matrix.service }}
+          BUILD_ROOT: ${{ matrix.directory }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/harness-${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REPOSITORY" = jtrtdhrst/harness-zar-i-szlif
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s %s %s\n' "$SERVICE" "$GITHUB_SHA" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/mcp-image-releases/$SERVICE"
-          python3 - <<'PY'
+          export RELEASE_DIGEST="$DIGEST" RELEASE_IMAGE="$IMAGE" RELEASE_BUILD_ROOT="$BUILD_ROOT" RELEASE_DOCKERFILE="$DOCKERFILE" RELEASE_SERVICE="$SERVICE"
+          python3 - <<'PYMANIFEST'
           import json, os, pathlib, re
           e = os.environ
           assert re.fullmatch(r"[a-f0-9]{40}", e["GITHUB_SHA"])
           assert re.fullmatch(r"sha256:[a-f0-9]{64}", e["RELEASE_DIGEST"])
           data = {
-              "schema_version": 1, "service": e["SERVICE"],
+              "schema_version": 1, "service": e["RELEASE_SERVICE"],
               "source_repository": e["GITHUB_REPOSITORY"],
               "source_sha": e["GITHUB_SHA"],
-              "source_root": e["BUILD_ROOT"],
-              "dockerfile": e["BUILD_ROOT"] + "/" + e["DOCKERFILE"],
+              "source_root": e["RELEASE_BUILD_ROOT"],
+              "dockerfile": e["RELEASE_BUILD_ROOT"] + "/" + e["RELEASE_DOCKERFILE"],
               "image": e["RELEASE_IMAGE"],
               "image_digest": e["RELEASE_DIGEST"],
               "subject": e["RELEASE_IMAGE"] + "@" + e["RELEASE_DIGEST"],
               "release_authorized": False, "production_verified": False,
           }
-          path = pathlib.Path(e["RUNNER_TEMP"]) / "mcp-image-releases" / e["SERVICE"] / "release.json"
+          path = pathlib.Path(e["RUNNER_TEMP"]) / "mcp-image-releases" / e["RELEASE_SERVICE"] / "release.json"
           path.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
-          PY
+          PYMANIFEST
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "manifest=$RUNNER_TEMP/mcp-image-releases/$SERVICE/release.json" >> "$GITHUB_OUTPUT"
+          echo 'OCI artifact published; use its attested digest, never the mutable SHA tag, for consumption. Production promotion remains independently gated.'
       - name: Attest exact main SHA-bound OCI digest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-name: ${{ steps.publish.outputs.image }}
-          subject-digest: ${{ steps.publish.outputs.digest }}
+          subject-name: ${{ steps.evidence.outputs.image }}
+          subject-digest: ${{ steps.evidence.outputs.digest }}
       - name: Upload non-authorizing release evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mcp-oci-${{ matrix.service }}-${{ github.sha }}
-          path: ${{ steps.publish.outputs.manifest }}
+          path: ${{ steps.evidence.outputs.manifest }}
           if-no-files-found: error
           retention-days: 30

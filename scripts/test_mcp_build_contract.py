@@ -216,6 +216,10 @@ class McpSourceBuildContract(unittest.TestCase):
                 self.assertIn("production_verified", source)
                 require_exact_main_publish_gate(source, flow)
                 self.assertNotIn("git reset --hard origin/main", source)
+        general = (WORKFLOWS / GENERAL_FLOW).read_text()
+        self.assertIn("not an immutable identity", general)
+        self.assertIn("use the attested digest", general)
+        self.assertIn('"subject": e["RELEASE_IMAGE"] + "@" + e["RELEASE_DIGEST"]', general)
 
     def test_nonblocking_or_conditional_attestation_is_rejected(self):
         """Regress the exact soft-failure configuration identified in CTO review."""
