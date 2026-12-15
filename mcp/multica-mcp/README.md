@@ -4,7 +4,7 @@
 > Kod jest w tym folderze; bieżąca produkcyjna wersja musi być potwierdzona digestem i pozytywnym E2E.
 
 
-Independent, stateless MCP adapter for the official Multica **v0.15.0** CLI at commit `2e230d5e40549caa4ccafa71fb444274dfaccfbd`. It does not patch or deploy Multica Core. The Dockerfile copies the pinned CLI from `ghcr.io/multica-ai/multica-backend:v0.15.0@sha256:f22738e9cd6e813253e019a64897292acdbecd7702f144406c1541fdfb2eb7d3`; each tool invocation delegates to it with the caller’s token, so Multica remains the authorization authority.
+Independent, stateless MCP adapter for the official Multica **v0.15.1** CLI at commit `ad2c3d2f2bed6d0e07b7bb53973fab090d00680e`. It does not patch or deploy Multica Core. The Dockerfile copies the pinned CLI from `ghcr.io/multica-ai/multica-backend:v0.15.1@sha256:5d1c662f72aa31ebd8df60149c022cb1c271ee406a64d838d7cb8df3b9e32411`; each tool invocation delegates to it with the caller’s token, so Multica remains the authorization authority.
 
 ## Transports and identity
 
@@ -24,7 +24,7 @@ Independent, stateless MCP adapter for the official Multica **v0.15.0** CLI at c
 The capability-selection tests run identical natural-language fixtures against the hash-pinned pre-change catalog snapshot and current advertised cards, then report measured tool/argument accuracy, context size, selector-call deltas, and safe no-mutation behavior. The selector ranks tool names, descriptions, and schema fields; fixture oracle paths are used only for scoring, never to choose a tool. It never accepts a command string, shell fragment, arbitrary URL, or arbitrary HTTP path. Unknown flags/arguments are rejected, subprocesses run with `shell:false`, and credentials are excluded from logs and redacted from returned output.
 At startup, the adapter discovers leaf commands and argument types from the pinned CLI’s own `--help` output. The catalog is startup-only and advertises `tools.listChanged=false`; after upgrading/restarting this server, reconnect the MCP client and call `tools/list` again to refresh cached tool descriptions and schemas. Clients must not assume an already-connected session receives a catalog-change notification. `tools/list` exposes native issue dependency/queue controls (`--blocked-by`, `--remove-blocked-by`, `issue.list --blocked`, and active/sibling run filters) plus native Workspace Docs tools. The adapter delegates queueing and dependency decisions to Multica; it does not schedule or retry runs itself. A failed agent run does not release a blocker unless the predecessor issue becomes done/closed/cancelled or the blocker is removed; backlog still suppresses auto-start.
 
-The complete machine-readable catalog is available as the MCP resource `multica://capabilities/v0.15.0.json` and can be regenerated with `npm run catalog` (requires the pinned CLI at `MULTICA_CLI`). It includes every discovered CLI leaf, typed flag schema, semantic guidance, filtered host-local flags, and one status:
+The complete machine-readable catalog is available as the MCP resource `multica://capabilities/v0.15.1.json` and can be regenerated with `npm run catalog` (requires the pinned CLI at `MULTICA_CLI`). It includes every discovered CLI leaf, typed flag schema, semantic guidance, filtered host-local flags, and one status:
 
 - `PASS_NATIVE`: fixed operation delegated to the pinned CLI with caller identity.
 - `BLOCKED`: depends on a file/path in the CLI container that is not the caller’s filesystem.
@@ -70,11 +70,11 @@ docker build -t local/multica-mcp-control-plane:0.2.0 .
 
 `MULTICA_MCP_HOME` overrides the CLI runtime working directory (default `/tmp/multica-mcp-home`), which lets the suite run where that path is not writable by the current user.
 
-The Docker image fails closed unless the copied CLI reports v0.15.0 and commit prefix `2e230d5e4`. PR CI downloads the official Linux CLI release asset, verifies SHA-256 `76bc8c7d12d272103516e3a9baae6cda901d1b6807f2066f86c2c5c0b7c73519`, and runs catalog, protocol and negative-path tests on Node 24. No npm packages or database are required. `npm run catalog` additionally requires `MULTICA_CLI` to point at that binary.
+The Docker image fails closed unless the copied CLI reports v0.15.1 and commit prefix `ad2c3d2f2`. PR CI downloads the official Linux CLI release asset, verifies SHA-256 `5382dd62b7ac39fd614d867bab963f8c2ddb9042ef889fd6c8e479be2fbb1b6e`, and runs catalog, protocol and negative-path tests on Node 24. No npm packages or database are required. `npm run catalog` additionally requires `MULTICA_CLI` to point at that binary.
 
 ## Coolify deployment
 
-Production is a Coolify Git-backed application from this folder (`base_directory=/multica-mcp`, `Dockerfile=/Dockerfile`, watch path `multica-mcp/**`). Coolify builds on every push to `main`; no local image or host build context is used. The dedicated Cloudflare Tunnel connector is a separate Coolify service and routes `mcp-multifca.zariszlif.pl` to `http://multica-mcp:3000` over the `coolify` network alias. Keep `TUNNEL_TOKEN` in Coolify’s secret environment variables, never in Git or Compose source.
+Production is a Coolify Git-backed application from this folder (`base_directory=/mcp/multica-mcp`, `Dockerfile=/Dockerfile`, watch path `mcp/multica-mcp/**`). Coolify builds on every push to `main`; no local image or host build context is used. The dedicated Cloudflare Tunnel connector is a separate Coolify service and routes `mcp-multifca.zariszlif.pl` to `http://multica-mcp:3000` over the `coolify` network alias. Keep `TUNNEL_TOKEN` in Coolify’s secret environment variables, never in Git or Compose source.
 
 The local `docker-compose.yml` is for development only. It publishes port 3000 and does not include the tunnel connector.
 

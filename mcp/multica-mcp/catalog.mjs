@@ -23,8 +23,8 @@ const CONFIRMATION_REQUIRED = new Set([
 ]);
 const DESTRUCTIVE_OPERATION = /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/;
 const MUTATING_OPERATION = /(?:^|\.)(?:create|update|edit(?:-[a-z0-9]+)*|delete|remove|add|link|unlink|disable|enable|archive|unarchive|restore|move|assign|status|resolve|unresolve|cancel|trigger(?:-(?:add|delete|rotate-url|update))?|set(?:-role)?|unset|invite|copy|duplicate|pin|unpin|reorder|rename|finish|checkin|checkout|import|refresh|upsert|concurrency)$/;
-export const PINNED_MULTICA_VERSION = '0.15.0';
-export const PINNED_MULTICA_COMMIT = '2e230d5e40549caa4ccafa71fb444274dfaccfbd';
+export const PINNED_MULTICA_VERSION = '0.15.1';
+export const PINNED_MULTICA_COMMIT = 'ad2c3d2f2bed6d0e07b7bb53973fab090d00680e';
 
 const SEMANTIC_GUIDANCE = {
   'autopilot.list': 'Find configured automations and inspect status before changing or triggering one. This is a read-only listing; status accepts active or paused.',
@@ -167,7 +167,7 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
     env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp/multica-catalog' },
   });
   const versionText = `${versionRun.stdout || ''}${versionRun.stderr || ''}`.trim();
-  if (versionRun.status !== 0 || !/^multica v?0\.15\.0 \(commit: 2e230d5e4\b/.test(versionText)) {
+  if (versionRun.status !== 0 || !/^multica v?0\.15\.1 \(commit: ad2c3d2f2\b/.test(versionText)) {
     throw new Error(`Pinned Multica CLI mismatch; expected v${PINNED_MULTICA_VERSION} commit ${PINNED_MULTICA_COMMIT.slice(0, 9)}.`);
   }
 

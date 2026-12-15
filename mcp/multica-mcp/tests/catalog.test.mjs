@@ -53,7 +53,7 @@ test('parses required repeated positionals in Cobra form', () => {
 
 test('official catalog exposes native queue/dependency controls and safe docs lifecycle', () => {
   const { operations, multica } = buildCatalog();
-  assert.equal(multica.version, '0.15.0');
+  assert.equal(multica.version, '0.15.1');
   const byPath = new Map(operations.map((operation) => [operation.path, operation]));
   const create = byPath.get('issue.create');
   const update = byPath.get('issue.update');

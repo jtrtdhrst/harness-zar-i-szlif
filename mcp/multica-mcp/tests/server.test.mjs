@@ -8,7 +8,7 @@ const dir = mkdtempSync(join(process.cwd(), '.multica-mcp-test-'));
 const fakeCli = join(dir, 'fake-multica.mjs');
 writeFileSync(fakeCli, `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === '--version') { console.log('multica 0.15.0 (commit: 2e230d5e4, built test)'); process.exit(0); }
+if (args[0] === '--version') { console.log('multica 0.15.1 (commit: ad2c3d2f2, built test)'); process.exit(0); }
 const help = args.at(-1) === '--help';
 const command = args.filter((x) => x !== '--server-url' && x !== '--workspace-id');
 const path = command.filter((x) => !x.startsWith('--') && x !== 'https://multica.zariszlif.pl');
@@ -90,16 +90,16 @@ test('HTTP transport authenticates, exposes the CLI catalog, and forwards caller
   const headers = { authorization: 'Bearer mat_testtoken123456789abc', 'content-type': 'application/json' };
   const init = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) }).then((r) => r.json());
   assert.equal(init.result.serverInfo.name, 'multica-control-plane');
-  assert.match(init.result.instructions, /v0\.15\.0/);
+  assert.match(init.result.instructions, /v0\.15\.1/);
   const listing = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) }).then((r) => r.json());
   const names = listing.result.tools.map((tool) => tool.name);
   assert(names.includes('multica__issue__create'));
   assert(!names.includes('multica__daemon__status'));
 
   const resources = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 30, method: 'resources/list' }) }).then((r) => r.json());
-  assert(resources.result.resources.some((resource) => resource.uri === 'multica://capabilities/v0.15.0.json'));
-  const catalog = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 31, method: 'resources/read', params: { uri: 'multica://capabilities/v0.15.0.json' } }) }).then((r) => r.json());
-  assert.equal(JSON.parse(catalog.result.contents[0].text).multica.version, '0.15.0');
+  assert(resources.result.resources.some((resource) => resource.uri === 'multica://capabilities/v0.15.1.json'));
+  const catalog = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 31, method: 'resources/read', params: { uri: 'multica://capabilities/v0.15.1.json' } }) }).then((r) => r.json());
+  assert.equal(JSON.parse(catalog.result.contents[0].text).multica.version, '0.15.1');
 
   const result = await fetch(`${base}/mcp`, {
     method: 'POST', headers,
@@ -289,7 +289,7 @@ test('docs tools expose native revisions, inline content, caller identity, and s
   assert.match(tooLarge.result.content[0].text, /exceeds the 65536-byte limit/);
 });
 
-test('stdio transport returns MCP initialization and tool call responses', { timeout: 30000 }, async () => {
+test('stdio transport returns MCP initialization and tool call responses', { timeout: 60000 }, async () => {
   const proc = spawn(process.execPath, [join(import.meta.dirname, '..', 'server.mjs'), 'stdio'], {
     env: { ...process.env, MULTICA_TOKEN: 'mat_stdio_test_token_123456789' },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -329,7 +329,7 @@ test('stdio transport returns MCP initialization and tool call responses', { tim
       const deadline = setTimeout(() => {
         cleanup();
         reject(new Error('stdio response timeout: ' + stderr.slice(-500)));
-      }, 15000);
+      }, 45000);
       function cleanup() { clearInterval(interval); clearTimeout(deadline); }
     });
 

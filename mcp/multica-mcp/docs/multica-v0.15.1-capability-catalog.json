@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-13T11:02:43.788Z",
+  "generatedAt": "2026-12-15T16:31:13.152Z",
   "multica": {
-    "version": "0.15.0",
-    "commit": "2e230d5e40549caa4ccafa71fb444274dfaccfbd",
-    "cliVersion": "multica 0.15.0 (commit: 2e230d5e4, built: 2026-12-11T10:47:34Z)\ngo: go1.27.5, os/arch: linux/amd64"
+    "version": "0.15.1",
+    "commit": "ad2c3d2f2bed6d0e07b7bb53973fab090d00680e",
+    "cliVersion": "multica 0.15.1 (commit: ad2c3d2f2, built: 2026-12-14T10:21:57Z)\ngo: go1.27.5, os/arch: linux/amd64"
   },
   "adapter": {
     "version": "0.2.0",
@@ -25,7 +25,7 @@
       "path": "agent.archive",
       "name": "multica__agent__archive",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.archive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -128,7 +128,7 @@
       "path": "agent.copy",
       "name": "multica__agent__copy",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.copy operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -373,7 +373,7 @@
       "path": "agent.create",
       "name": "multica__agent__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -609,7 +609,7 @@
       "path": "agent.env.get",
       "name": "multica__agent__env__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.env.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -662,7 +662,7 @@
       "path": "agent.env.set",
       "name": "multica__agent__env__set",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.env.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -749,7 +749,7 @@
       "path": "agent.get",
       "name": "multica__agent__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -793,7 +793,7 @@
       "path": "agent.list",
       "name": "multica__agent__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -834,7 +834,7 @@
       "path": "agent.mcp.add",
       "name": "multica__agent__mcp__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.mcp.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -892,7 +892,7 @@
       "path": "agent.mcp.disable",
       "name": "multica__agent__mcp__disable",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.mcp.disable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -950,7 +950,7 @@
       "path": "agent.mcp.enable",
       "name": "multica__agent__mcp__enable",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.mcp.enable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -1008,7 +1008,7 @@
       "path": "agent.mcp.list",
       "name": "multica__agent__mcp__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.mcp.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -1052,7 +1052,7 @@
       "path": "agent.mcp.remove",
       "name": "multica__agent__mcp__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.mcp.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -1110,7 +1110,7 @@
       "path": "agent.restore",
       "name": "multica__agent__restore",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.restore operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -1158,7 +1158,7 @@
       "path": "agent.skills.add",
       "name": "multica__agent__skills__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.skills.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -1218,7 +1218,7 @@
       "path": "agent.skills.list",
       "name": "multica__agent__skills__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.skills.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -1262,7 +1262,7 @@
       "path": "agent.skills.set",
       "name": "multica__agent__skills__set",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.skills.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -1322,7 +1322,7 @@
       "path": "agent.tasks",
       "name": "multica__agent__tasks",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.tasks operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -1384,7 +1384,7 @@
       "path": "agent.update",
       "name": "multica__agent__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native agent.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -1745,7 +1745,7 @@
       "path": "autopilot.create",
       "name": "multica__autopilot__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -1868,7 +1868,7 @@
       "path": "autopilot.delete",
       "name": "multica__autopilot__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
@@ -1906,7 +1906,7 @@
       "path": "autopilot.deliveries",
       "name": "multica__autopilot__deliveries",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.deliveries operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -1968,7 +1968,7 @@
       "path": "autopilot.get",
       "name": "multica__autopilot__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -2021,7 +2021,7 @@
       "path": "autopilot.list",
       "name": "multica__autopilot__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Find configured automations and inspect status before changing or triggering one. This is a read-only listing; status accepts active or paused.",
       "destructive": false,
       "nativeFlags": [
@@ -2071,7 +2071,7 @@
       "path": "autopilot.runs",
       "name": "multica__autopilot__runs",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.runs operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -2133,7 +2133,7 @@
       "path": "autopilot.trigger",
       "name": "multica__autopilot__trigger",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Manually starts an autopilot run and may create or update an issue. Use only when an immediate run is intended; confirmation is required. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -2181,7 +2181,7 @@
       "path": "autopilot.trigger-add",
       "name": "multica__autopilot__trigger-add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.trigger-add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -2276,7 +2276,7 @@
       "path": "autopilot.trigger-delete",
       "name": "multica__autopilot__trigger-delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.trigger-delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
@@ -2324,7 +2324,7 @@
       "path": "autopilot.trigger-list",
       "name": "multica__autopilot__trigger-list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.trigger-list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -2377,7 +2377,7 @@
       "path": "autopilot.trigger-rotate-url",
       "name": "multica__autopilot__trigger-rotate-url",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.trigger-rotate-url operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -2444,7 +2444,7 @@
       "path": "autopilot.trigger-update",
       "name": "multica__autopilot__trigger-update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.trigger-update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -2558,7 +2558,7 @@
       "path": "autopilot.update",
       "name": "multica__autopilot__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native autopilot.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -2708,7 +2708,7 @@
       "path": "chat.history",
       "name": "multica__chat__history",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.history operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -2758,7 +2758,7 @@
       "path": "chat.thread",
       "name": "multica__chat__thread",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.thread operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -2818,7 +2818,7 @@
       "path": "chat.wakeup.cancel",
       "name": "multica__chat__wakeup__cancel",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.wakeup.cancel operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -2866,7 +2866,7 @@
       "path": "chat.wakeup.checkin",
       "name": "multica__chat__wakeup__checkin",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.wakeup.checkin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -2923,7 +2923,7 @@
       "path": "chat.wakeup.create",
       "name": "multica__chat__wakeup__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.wakeup.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -3117,7 +3117,7 @@
       "path": "chat.wakeup.finish",
       "name": "multica__chat__wakeup__finish",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.wakeup.finish operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -3165,7 +3165,7 @@
       "path": "chat.wakeup.get",
       "name": "multica__chat__wakeup__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.wakeup.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -3209,7 +3209,7 @@
       "path": "chat.wakeup.list",
       "name": "multica__chat__wakeup__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.wakeup.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -3241,7 +3241,7 @@
       "path": "chat.wakeup.update",
       "name": "multica__chat__wakeup__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native chat.wakeup.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -4218,7 +4218,7 @@
       "path": "doc.comment.add",
       "name": "multica__doc__comment__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Add a discussion reply to a document; this changes the shared discussion and requires explicit confirmation. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -4307,7 +4307,7 @@
       "path": "doc.comment.list",
       "name": "multica__doc__comment__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native doc.comment.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -4369,7 +4369,7 @@
       "path": "doc.create",
       "name": "multica__doc__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Create a durable shared-knowledge document only when explicitly requested. Search/list first, choose an existing folder, set workspace/private visibility deliberately, and send content inline; host-local files and stdin are not accepted. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -4473,7 +4473,7 @@
       "path": "doc.edit",
       "name": "multica__doc__edit",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Prefer a surgical edit: quote unique current Markdown with --old and provide --new. The native server applies it to the live document or refuses if the quote is missing/ambiguous. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -4580,7 +4580,7 @@
       "path": "doc.folder.create",
       "name": "multica__doc__folder__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Create a knowledge folder only when explicitly requested; check doc.folder.list first and choose workspace/private visibility deliberately. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -4646,7 +4646,7 @@
       "path": "doc.folder.list",
       "name": "multica__doc__folder__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native doc.folder.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -4687,7 +4687,7 @@
       "path": "doc.folder.move",
       "name": "multica__doc__folder__move",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Move a folder within the native knowledge hierarchy; Multica enforces workspace/private access. Cross-scope visibility changes are human-only; preserve native permission denials. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -4754,7 +4754,7 @@
       "path": "doc.folder.update",
       "name": "multica__doc__folder__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Rename/update a knowledge folder within the caller’s native workspace permissions. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -4813,7 +4813,7 @@
       "path": "doc.get",
       "name": "multica__doc__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Read a document and its current native revision. Supply that revision as --base-revision for doc.update or doc.restore; the native server rejects stale revisions and merge conflicts.",
       "destructive": false,
       "nativeFlags": [
@@ -4857,7 +4857,7 @@
       "path": "doc.history",
       "name": "multica__doc__history",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Inspect saved document versions and select a version for native restore.",
       "destructive": false,
       "nativeFlags": [
@@ -4910,7 +4910,7 @@
       "path": "doc.list",
       "name": "multica__doc__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "List documents and folders visible to this caller in the selected workspace. Native scope defaults and ACLs apply; do not widen scope or share private content.",
       "destructive": false,
       "nativeFlags": [
@@ -4951,7 +4951,7 @@
       "path": "doc.move",
       "name": "multica__doc__move",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Move a document entity (identified by doc-id, not a folder) to a destination folder or root. Use an Archive folder for reversible archival; permanent deletion is not supported by the CLI and is not emulated. Cross-scope visibility changes are human-only; preserve native permission denials. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -5018,7 +5018,7 @@
       "path": "doc.restore",
       "name": "multica__doc__restore",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Restore a historical version as a new saved version. Requires --base-revision from current doc.get; stale revisions are refused by Multica. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -5095,7 +5095,7 @@
       "path": "doc.search",
       "name": "multica__doc__search",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Search accessible document titles and content before creating a knowledge page; native workspace/private ACLs remain authoritative. Do not copy private results into shared issues or docs.",
       "destructive": false,
       "nativeFlags": [
@@ -5157,7 +5157,7 @@
       "path": "doc.update",
       "name": "multica__doc__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Replace a document title/content only with --base-revision from a preceding doc.get. Native optimistic concurrency rejects stale revisions/conflicts; prefer doc.edit for targeted changes. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -5265,7 +5265,7 @@
       "path": "issue.assign",
       "name": "multica__issue__assign",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.assign operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -5349,7 +5349,7 @@
       "path": "issue.batch.update",
       "name": "multica__issue__batch__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Apply the same fields to several issues. Prefer --dry-run first; --no-start prevents the update from starting agent runs. Use issue.update when records need different values. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -5567,7 +5567,7 @@
       "path": "issue.cancel-task",
       "name": "multica__issue__cancel-task",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Interrupts an in-progress or queued agent run. Confirm the exact run/issue first; this action is not a substitute for changing issue status. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -5624,7 +5624,7 @@
       "path": "issue.children",
       "name": "multica__issue__children",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.children operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -5677,7 +5677,7 @@
       "path": "issue.comment.add",
       "name": "multica__issue__comment__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -5814,7 +5814,7 @@
       "path": "issue.comment.delete",
       "name": "multica__issue__comment__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
@@ -5852,7 +5852,7 @@
       "path": "issue.comment.list",
       "name": "multica__issue__comment__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -5986,7 +5986,7 @@
       "path": "issue.comment.pin",
       "name": "multica__issue__comment__pin",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.pin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6034,7 +6034,7 @@
       "path": "issue.comment.resolve",
       "name": "multica__issue__comment__resolve",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.resolve operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6082,7 +6082,7 @@
       "path": "issue.comment.unpin",
       "name": "multica__issue__comment__unpin",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.unpin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6130,7 +6130,7 @@
       "path": "issue.comment.unresolve",
       "name": "multica__issue__comment__unresolve",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.unresolve operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6178,7 +6178,7 @@
       "path": "issue.comment.update",
       "name": "multica__issue__comment__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.comment.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6275,7 +6275,7 @@
       "path": "issue.create",
       "name": "multica__issue__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6516,7 +6516,7 @@
       "path": "issue.delete",
       "name": "multica__issue__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6585,7 +6585,7 @@
       "path": "issue.edit-description",
       "name": "multica__issue__edit-description",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.edit-description operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6681,7 +6681,7 @@
       "path": "issue.get",
       "name": "multica__issue__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -6725,7 +6725,7 @@
       "path": "issue.label.add",
       "name": "multica__issue__label__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.label.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6792,7 +6792,7 @@
       "path": "issue.label.list",
       "name": "multica__issue__label__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.label.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -6845,7 +6845,7 @@
       "path": "issue.label.remove",
       "name": "multica__issue__label__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.label.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -6912,7 +6912,7 @@
       "path": "issue.list",
       "name": "multica__issue__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "List and filter native issues, including --blocked. A failed agent run does not itself close an issue or release its dependents; dependency state is owned by Multica.",
       "destructive": false,
       "nativeFlags": [
@@ -7103,7 +7103,7 @@
       "path": "issue.metadata.delete",
       "name": "multica__issue__metadata__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.metadata.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7161,7 +7161,7 @@
       "path": "issue.metadata.get",
       "name": "multica__issue__metadata__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.metadata.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -7215,7 +7215,7 @@
       "path": "issue.metadata.list",
       "name": "multica__issue__metadata__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.metadata.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -7259,7 +7259,7 @@
       "path": "issue.metadata.set",
       "name": "multica__issue__metadata__set",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.metadata.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7336,7 +7336,7 @@
       "path": "issue.property.list",
       "name": "multica__issue__property__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.property.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -7380,7 +7380,7 @@
       "path": "issue.property.set",
       "name": "multica__issue__property__set",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.property.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7447,7 +7447,7 @@
       "path": "issue.property.unset",
       "name": "multica__issue__property__unset",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.property.unset operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7505,7 +7505,7 @@
       "path": "issue.pull-requests.link",
       "name": "multica__issue__pull-requests__link",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Link an already-synced pull request to an issue by URL. This changes Multica issue metadata, not GitHub PR state. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7563,7 +7563,7 @@
       "path": "issue.pull-requests.unlink",
       "name": "multica__issue__pull-requests__unlink",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Remove a linked pull request from an issue. This does not close or modify the GitHub pull request. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7621,7 +7621,7 @@
       "path": "issue.reorder",
       "name": "multica__issue__reorder",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.reorder operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7705,7 +7705,7 @@
       "path": "issue.rerun-task",
       "name": "multica__issue__rerun-task",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Starts another execution using a prior run’s agent and trigger context. Inspect the prior run and current prerequisites first; confirmation is required. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -7771,7 +7771,7 @@
       "path": "issue.run-messages",
       "name": "multica__issue__run-messages",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Read one execution’s message trace. --since is a sequence-number cursor for incremental reads, not a timestamp.",
       "destructive": false,
       "nativeFlags": [
@@ -7833,7 +7833,7 @@
       "path": "issue.runs",
       "name": "multica__issue__runs",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Inspect execution history. Use --active for in-flight work and --siblings to include the parent and sibling issues before dispatching or retrying.",
       "destructive": false,
       "nativeFlags": [
@@ -7904,7 +7904,7 @@
       "path": "issue.search",
       "name": "multica__issue__search",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.search operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -7975,7 +7975,7 @@
       "path": "issue.status",
       "name": "multica__issue__status",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.status operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -8051,7 +8051,7 @@
       "path": "issue.subscriber.add",
       "name": "multica__issue__subscriber__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.subscriber.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -8117,7 +8117,7 @@
       "path": "issue.subscriber.list",
       "name": "multica__issue__subscriber__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.subscriber.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -8161,7 +8161,7 @@
       "path": "issue.subscriber.remove",
       "name": "multica__issue__subscriber__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.subscriber.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -8227,7 +8227,7 @@
       "path": "issue.timeline",
       "name": "multica__issue__timeline",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.timeline operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -8319,7 +8319,7 @@
       "path": "issue.update",
       "name": "multica__issue__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Update one issue. --blocked-by adds prerequisites and --remove-blocked-by removes manual blockers; native dependents wait until every blocker is done or closed/cancelled, or removed. Failed runs alone do not release blockers, and backlog still suppresses auto-start. Use --no-start for non-dispatching edits. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -8558,7 +8558,7 @@
       "path": "issue.usage",
       "name": "multica__issue__usage",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.usage operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -8602,7 +8602,7 @@
       "path": "issue.wakeup.checkin",
       "name": "multica__issue__wakeup__checkin",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.wakeup.checkin operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -8660,7 +8660,7 @@
       "path": "issue.wakeup.create",
       "name": "multica__issue__wakeup__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Create an event, time, or stored-condition wakeup. Prefer one --until-* condition when the platform can observe the predicate; event rules can start agent runs, so scope actor/task filters and expiry. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -8974,7 +8974,7 @@
       "path": "issue.wakeup.delete",
       "name": "multica__issue__wakeup__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.wakeup.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -9032,7 +9032,7 @@
       "path": "issue.wakeup.disable",
       "name": "multica__issue__wakeup__disable",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.wakeup.disable operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -9090,7 +9090,7 @@
       "path": "issue.wakeup.events",
       "name": "multica__issue__wakeup__events",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Read supported event names and filters before creating a wakeup; this command does not register or trigger one.",
       "destructive": false,
       "nativeFlags": [],
@@ -9112,7 +9112,7 @@
       "path": "issue.wakeup.get",
       "name": "multica__issue__wakeup__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.wakeup.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -9166,7 +9166,7 @@
       "path": "issue.wakeup.list",
       "name": "multica__issue__wakeup__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "List configured wakeups for an issue without changing them.",
       "destructive": false,
       "nativeFlags": [
@@ -9210,7 +9210,7 @@
       "path": "issue.wakeup.runs",
       "name": "multica__issue__wakeup__runs",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Inspect executions started by a wakeup; use this to verify its effects rather than assuming registration succeeded.",
       "destructive": false,
       "nativeFlags": [
@@ -9264,7 +9264,7 @@
       "path": "issue.wakeup.trigger",
       "name": "multica__issue__wakeup__trigger",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Immediately starts the wakeup target as though its rule fired. Use only when an immediate run is intended; confirmation is required. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -9322,7 +9322,7 @@
       "path": "issue.wakeup.update",
       "name": "multica__issue__wakeup__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native issue.wakeup.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -9646,7 +9646,7 @@
       "path": "label.create",
       "name": "multica__label__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native label.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -9721,7 +9721,7 @@
       "path": "label.delete",
       "name": "multica__label__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native label.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -9769,7 +9769,7 @@
       "path": "label.get",
       "name": "multica__label__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native label.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -9813,7 +9813,7 @@
       "path": "label.list",
       "name": "multica__label__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native label.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -9863,7 +9863,7 @@
       "path": "label.update",
       "name": "multica__label__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native label.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -9970,7 +9970,7 @@
       "path": "project.activity",
       "name": "multica__project__activity",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.activity operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -10032,7 +10032,7 @@
       "path": "project.archive",
       "name": "multica__project__archive",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.archive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -10080,7 +10080,7 @@
       "path": "project.create",
       "name": "multica__project__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -10136,6 +10136,11 @@
         },
         {
           "name": "visibility",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "workflow",
           "type": "string",
           "required": false
         }
@@ -10195,6 +10200,10 @@
             "type": "string",
             "description": "Who can see the project: workspace (default) or private (its members only)"
           },
+          "workflow": {
+            "type": "string",
+            "description": "Initial workflow (ID, ID prefix, exact name, or default)"
+          },
           "workspace_id": {
             "type": "string",
             "description": "Optional Multica workspace UUID. Forwarded as native CLI context; Multica validates membership and role."
@@ -10214,7 +10223,7 @@
       "path": "project.delete",
       "name": "multica__project__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -10262,7 +10271,7 @@
       "path": "project.get",
       "name": "multica__project__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -10306,7 +10315,7 @@
       "path": "project.list",
       "name": "multica__project__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -10437,7 +10446,7 @@
       "path": "project.member.add",
       "name": "multica__project__member__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.member.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -10498,7 +10507,7 @@
       "path": "project.member.list",
       "name": "multica__project__member__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.member.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -10542,7 +10551,7 @@
       "path": "project.member.remove",
       "name": "multica__project__member__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.member.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [],
@@ -10590,7 +10599,7 @@
       "path": "project.overview",
       "name": "multica__project__overview",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.overview operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -10634,7 +10643,7 @@
       "path": "project.progress",
       "name": "multica__project__progress",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.progress operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -10696,7 +10705,7 @@
       "path": "project.resource.add",
       "name": "multica__project__resource__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.resource.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -10837,7 +10846,7 @@
       "path": "project.resource.list",
       "name": "multica__project__resource__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.resource.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -10890,7 +10899,7 @@
       "path": "project.resource.remove",
       "name": "multica__project__resource__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.resource.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -10948,7 +10957,7 @@
       "path": "project.resource.update",
       "name": "multica__project__resource__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.resource.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11117,7 +11126,7 @@
       "path": "project.restore",
       "name": "multica__project__restore",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.restore operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11165,7 +11174,7 @@
       "path": "project.status",
       "name": "multica__project__status",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.status operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11223,7 +11232,7 @@
       "path": "project.update",
       "name": "multica__project__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11355,7 +11364,7 @@
       "path": "project.workflow.get",
       "name": "multica__project__workflow__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.workflow.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -11399,7 +11408,7 @@
       "path": "project.workflow.set",
       "name": "multica__project__workflow__set",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native project.workflow.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11478,7 +11487,7 @@
       "path": "property.archive",
       "name": "multica__property__archive",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native property.archive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11526,7 +11535,7 @@
       "path": "property.create",
       "name": "multica__property__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native property.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11613,7 +11622,7 @@
       "path": "property.get",
       "name": "multica__property__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native property.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -11657,7 +11666,7 @@
       "path": "property.list",
       "name": "multica__property__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native property.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -11698,7 +11707,7 @@
       "path": "property.unarchive",
       "name": "multica__property__unarchive",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native property.unarchive operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11746,7 +11755,7 @@
       "path": "property.update",
       "name": "multica__property__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native property.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11833,7 +11842,7 @@
       "path": "repo.add",
       "name": "multica__repo__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native repo.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11911,7 +11920,7 @@
       "path": "repo.checkout",
       "name": "multica__repo__checkout",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native repo.checkout operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -11989,7 +11998,7 @@
       "path": "repo.list",
       "name": "multica__repo__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native repo.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -12021,7 +12030,7 @@
       "path": "repo.remove",
       "name": "multica__repo__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native repo.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -12069,7 +12078,7 @@
       "path": "runtime.activity",
       "name": "multica__runtime__activity",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native runtime.activity operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -12113,7 +12122,7 @@
       "path": "runtime.concurrency",
       "name": "multica__runtime__concurrency",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native runtime.concurrency operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -12171,7 +12180,7 @@
       "path": "runtime.delete",
       "name": "multica__runtime__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native runtime.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -12228,7 +12237,7 @@
       "path": "runtime.list",
       "name": "multica__runtime__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native runtime.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -12618,7 +12627,7 @@
       "path": "runtime.rename",
       "name": "multica__runtime__rename",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native runtime.rename operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -12685,7 +12694,7 @@
       "path": "runtime.update",
       "name": "multica__runtime__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native runtime.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -12752,7 +12761,7 @@
       "path": "runtime.usage",
       "name": "multica__runtime__usage",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native runtime.usage operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -12905,7 +12914,7 @@
       "path": "skill.create",
       "name": "multica__skill__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13000,7 +13009,7 @@
       "path": "skill.delete",
       "name": "multica__skill__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13048,7 +13057,7 @@
       "path": "skill.files.delete",
       "name": "multica__skill__files__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.files.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13106,7 +13115,7 @@
       "path": "skill.files.list",
       "name": "multica__skill__files__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.files.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -13159,7 +13168,7 @@
       "path": "skill.files.upsert",
       "name": "multica__skill__files__upsert",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.files.upsert operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13257,7 +13266,7 @@
       "path": "skill.get",
       "name": "multica__skill__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -13310,7 +13319,7 @@
       "path": "skill.import",
       "name": "multica__skill__import",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.import operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13375,7 +13384,7 @@
       "path": "skill.label.add",
       "name": "multica__skill__label__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.label.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13442,7 +13451,7 @@
       "path": "skill.label.list",
       "name": "multica__skill__label__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.label.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -13495,7 +13504,7 @@
       "path": "skill.label.remove",
       "name": "multica__skill__label__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.label.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13562,7 +13571,7 @@
       "path": "skill.list",
       "name": "multica__skill__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -13594,7 +13603,7 @@
       "path": "skill.refresh",
       "name": "multica__skill__refresh",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.refresh operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13642,7 +13651,7 @@
       "path": "skill.search",
       "name": "multica__skill__search",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.search operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -13686,7 +13695,7 @@
       "path": "skill.update",
       "name": "multica__skill__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native skill.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13800,7 +13809,7 @@
       "path": "squad.activity",
       "name": "multica__squad__activity",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.activity operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -13863,7 +13872,7 @@
       "path": "squad.briefs",
       "name": "multica__squad__briefs",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.briefs operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -13916,7 +13925,7 @@
       "path": "squad.create",
       "name": "multica__squad__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -13981,7 +13990,7 @@
       "path": "squad.delete",
       "name": "multica__squad__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -14029,7 +14038,7 @@
       "path": "squad.get",
       "name": "multica__squad__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -14073,7 +14082,7 @@
       "path": "squad.list",
       "name": "multica__squad__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -14105,7 +14114,7 @@
       "path": "squad.member.add",
       "name": "multica__squad__member__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.member.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -14181,7 +14190,7 @@
       "path": "squad.member.list",
       "name": "multica__squad__member__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.member.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -14225,7 +14234,7 @@
       "path": "squad.member.remove",
       "name": "multica__squad__member__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.member.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -14292,7 +14301,7 @@
       "path": "squad.member.set-role",
       "name": "multica__squad__member__set-role",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native squad.member.set-role operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -14369,7 +14378,7 @@
       "path": "squad.update",
       "name": "multica__squad__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Update squad fields. --handoff-mode=direct allows members to hand work to one another; leader mode routes replies to the leader. Changing this requires squad-management permission. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -14507,7 +14516,7 @@
       "path": "user.profile.get",
       "name": "multica__user__profile__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native user.profile.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -14539,7 +14548,7 @@
       "path": "user.profile.update",
       "name": "multica__user__profile__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native user.profile.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -14656,7 +14665,7 @@
       "path": "view.create",
       "name": "multica__view__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native view.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -15001,7 +15010,7 @@
       "path": "view.delete",
       "name": "multica__view__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native view.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -15049,7 +15058,7 @@
       "path": "view.duplicate",
       "name": "multica__view__duplicate",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native view.duplicate operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -15388,7 +15397,7 @@
       "path": "view.get",
       "name": "multica__view__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native view.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -15432,7 +15441,7 @@
       "path": "view.issues",
       "name": "multica__view__issues",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native view.issues operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -15530,7 +15539,7 @@
       "path": "view.list",
       "name": "multica__view__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native view.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -15589,7 +15598,7 @@
       "path": "view.update",
       "name": "multica__view__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native view.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -15928,7 +15937,7 @@
       "path": "workflow.create",
       "name": "multica__workflow__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workflow.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -15995,7 +16004,7 @@
       "path": "workflow.delete",
       "name": "multica__workflow__delete",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workflow.delete operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16043,7 +16052,7 @@
       "path": "workflow.get",
       "name": "multica__workflow__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workflow.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -16087,7 +16096,7 @@
       "path": "workflow.handoff.set",
       "name": "multica__workflow__handoff__set",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workflow.handoff.set operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16124,6 +16133,11 @@
         {
           "name": "output",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "route-by-instructions",
+          "type": "bool",
           "required": false
         }
       ],
@@ -16173,6 +16187,10 @@
             "type": "string",
             "description": "Output format: table or json (default \"json\")"
           },
+          "route-by-instructions": {
+            "type": "boolean",
+            "description": "Let the handler pick the next status from the instructions instead of --next/--back"
+          },
           "workflow": {
             "type": "string",
             "description": "Positional argument for workflow.handoff.set."
@@ -16201,7 +16219,7 @@
       "path": "workflow.list",
       "name": "multica__workflow__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workflow.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -16242,7 +16260,7 @@
       "path": "workflow.update",
       "name": "multica__workflow__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workflow.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16340,7 +16358,7 @@
       "path": "workspace.create",
       "name": "multica__workspace__create",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.create operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16442,7 +16460,7 @@
       "path": "workspace.get",
       "name": "multica__workspace__get",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.get operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -16484,7 +16502,7 @@
       "path": "workspace.list",
       "name": "multica__workspace__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -16525,7 +16543,7 @@
       "path": "workspace.mcp.add",
       "name": "multica__workspace__mcp__add",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.mcp.add operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16612,7 +16630,7 @@
       "path": "workspace.mcp.list",
       "name": "multica__workspace__mcp__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.mcp.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -16654,7 +16672,7 @@
       "path": "workspace.mcp.remove",
       "name": "multica__workspace__mcp__remove",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.mcp.remove operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16711,7 +16729,7 @@
       "path": "workspace.mcp.update",
       "name": "multica__workspace__mcp__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.mcp.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16807,7 +16825,7 @@
       "path": "workspace.member.invite",
       "name": "multica__workspace__member__invite",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.member.invite operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
@@ -16873,7 +16891,7 @@
       "path": "workspace.member.list",
       "name": "multica__workspace__member__list",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.member.list operation using the caller’s Multica identity and permission scope.",
       "destructive": false,
       "nativeFlags": [
@@ -16949,7 +16967,7 @@
       "path": "workspace.update",
       "name": "multica__workspace__update",
       "status": "PASS_NATIVE",
-      "reason": "Invoked through the pinned Multica v0.15.0 CLI using the caller’s bearer token; Multica remains the authorization authority.",
+      "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
       "description": "Run the native workspace.update operation using the caller’s Multica identity and permission scope. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
