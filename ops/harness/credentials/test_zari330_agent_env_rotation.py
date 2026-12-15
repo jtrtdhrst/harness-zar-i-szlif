@@ -28,6 +28,8 @@ def _root_owned_fixture_stat(fd):
 spec = importlib.util.spec_from_file_location("zari330_agent_grant_rotation", SOURCE)
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+NATIVE_RUNTIME_ID = "runtime-current-fixture"
+LEGACY_RUNTIME_ID = "runtime-legacy-fixture"
 
 
 def valid_grants():
@@ -38,8 +40,8 @@ def valid_grants():
         role: {
             "token": "ghs_" + role.replace("-", "_") + "_" + "x" * 64,
             "expires_at": expiry,
-            "app_id": m.APP_ID,
-            "installation_id": m.INSTALLATION_ID,
+            "app_id": m._issuer_for_role(role)[0],
+            "installation_id": m._issuer_for_role(role)[1],
             "role": role,
             "repositories": sorted(m.ROLE_REPOS[role]),
             "permissions": dict(m.ROLE_PERMISSIONS[role]),
@@ -60,15 +62,42 @@ class NativeAgentSimulator:
                 "GIT_CONFIG_SYSTEM": "/dev/null",
                 "GIT_TERMINAL_PROMPT": "0",
             }
-            for agent_id in m.AGENT_BINDINGS
+            for agent_id in set(m.AGENT_BINDINGS) | set(m.COO_RELEASE_APPROVAL_BINDINGS)
         }
         self.initial = {a: dict(e) for a, e in self.state.items()}
         self.calls = []
         self.fail_after_set_once = None
         self.corrupt_owner = None
+        self.corrupt_runtime_agent = None
+        self.runtime_id = NATIVE_RUNTIME_ID
+        self.runtime_owner = m.AGENT_OWNER_ID
         self.fail_restore = False
 
     def __call__(self, *parts, stdin_json=None):
+        if parts[:2] == ("workspace", "get"):
+            return {"id": m.AGENT_WORKSPACE_ID,
+                    "settings": {"agent_git_identity_mode": "bot"}}
+        if parts[:2] == ("runtime", "list"):
+            records = [
+                {"id": LEGACY_RUNTIME_ID, "workspace_id": m.AGENT_WORKSPACE_ID,
+                 "owner_id": m.AGENT_OWNER_ID, "provider": "codex",
+                 "runtime_mode": "local", "status": "online",
+                 "created_at": "2026-12-14T22:49:27Z"},
+                {"id": NATIVE_RUNTIME_ID, "workspace_id": m.AGENT_WORKSPACE_ID,
+                 "owner_id": m.AGENT_OWNER_ID, "provider": "codex",
+                 "runtime_mode": "local", "status": "online",
+                 "created_at": "2026-12-15T16:57:05Z"},
+            ]
+            if self.runtime_id not in {LEGACY_RUNTIME_ID, NATIVE_RUNTIME_ID}:
+                records.append({"id": self.runtime_id,
+                                "workspace_id": m.AGENT_WORKSPACE_ID,
+                                "owner_id": self.runtime_owner,
+                                "provider": "codex", "runtime_mode": "local",
+                                "status": "online", "created_at": "2026-12-16T00:00:00Z"})
+            for runtime in records:
+                if runtime["id"] == self.runtime_id:
+                    runtime["owner_id"] = self.runtime_owner
+            return records
         assert parts[:1] == ("agent",)
         if parts[1] == "get":
             agent_id = parts[2]
@@ -76,7 +105,9 @@ class NativeAgentSimulator:
                 "id": agent_id,
                 "workspace_id": m.AGENT_WORKSPACE_ID,
                 "owner_id": "foreign-user" if agent_id == self.corrupt_owner else m.AGENT_OWNER_ID,
-                "runtime_id": m.AGENT_RUNTIME_ID,
+                "runtime_id": (LEGACY_RUNTIME_ID
+                               if agent_id == self.corrupt_runtime_agent
+                               else self.runtime_id),
                 "runtime_bound": True,
                 "runtime_mode": "local",
                 "runtime_config": {},
@@ -182,6 +213,51 @@ class ScopedRotationTests(unittest.TestCase):
             self.assertEqual(self.native.calls[[a for a, _ in self.native.calls].index(agent_id)][1]["OTHER_SECRET"], "****")
         self.assertFalse(any(grant["token"] in visible.getvalue() for grant in self.grants.values()))
 
+    def test_coo_approval_tokens_project_only_to_coo_with_exact_scope(self):
+        roles = set(m.COO_RELEASE_APPROVAL_ROLES)
+        with patch.dict(os.environ, {m.COO_RELEASE_APPROVAL_OPT_IN: "true"}, clear=True):
+            grants = valid_grants()
+            self.assertTrue(roles.issubset(grants))
+            count = m.project_scoped_agent_grants(grants)
+        coo = m.COO_RELEASE_APPROVAL_AGENT_ID
+        self.assertEqual(count, 4)
+        for env_name, role in m.COO_RELEASE_APPROVAL_BINDINGS[coo].items():
+            self.assertEqual(self.native.state[coo][env_name], grants[role]["token"])
+            self.assertEqual(grants[role]["permissions"], {
+                "statuses": "write", "contents": "read", "metadata": "read"})
+            self.assertEqual(grants[role]["repositories"], [m.ROLE_REPOS[role][0]])
+        for agent_id in set(m.AGENT_BINDINGS) - {coo}:
+            self.assertFalse(set(m.COO_RELEASE_APPROVAL_BINDINGS[coo]) &
+                             set(self.native.state[agent_id]))
+        self.assertEqual([agent for agent, _ in self.native.calls].count(coo), 1)
+        with patch.dict(os.environ, {m.COO_RELEASE_APPROVAL_OPT_IN: "true"}, clear=True):
+            renewed = valid_grants()
+            for role in roles:
+                renewed[role]["token"] += "_renewed"
+            m.project_scoped_agent_grants(renewed)
+        for env_name, role in m.COO_RELEASE_APPROVAL_BINDINGS[coo].items():
+            self.assertEqual(self.native.state[coo][env_name], renewed[role]["token"])
+        self.assertEqual(self.native.state[coo]["GH_TOKEN"],
+                         renewed["release"]["token"])
+
+    def test_coo_approval_grant_rejects_foreign_repo_permissions_and_expiry(self):
+        role = "coo-release-approval-harness"
+        cases = [
+            {"repositories": [m.REPOS[1]]},
+            {"permissions": {**m.COO_RELEASE_APPROVAL_PERMISSIONS,
+                              "pull_requests": "write"}},
+            {"expires_at": (datetime.datetime.now(datetime.timezone.utc) +
+                            datetime.timedelta(minutes=5)).isoformat()},
+        ]
+        with patch.dict(os.environ, {m.COO_RELEASE_APPROVAL_OPT_IN: "true"}, clear=True):
+            for replacement in cases:
+                grants = valid_grants()
+                grants[role].update(replacement)
+                with self.subTest(replacement=list(replacement)):
+                    with self.assertRaisesRegex(RuntimeError, "scope mismatch|expires too soon"):
+                        m.project_scoped_agent_grants(grants)
+                    self.assertEqual(self.native.calls, [])
+
     def test_wrong_repo_forged_role_expired_extra_scope_denied_before_writes(self):
         role = "implementer-harness"
         bad_cases = [
@@ -213,8 +289,7 @@ class ScopedRotationTests(unittest.TestCase):
                 "implementer-mcp-product", "release"})
 
     def test_wrong_codex_binding_denies_batch_before_writes(self):
-        for field, value in (("runtime_id", "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"),
-                             ("runtime_bound", False), ("runtime_mode", "cloud"),
+        for field, value in (("runtime_bound", False), ("runtime_mode", "cloud"),
                              ("runtime_config", {"override": True}),
                              ("id", "foreign"), ("workspace_id", "foreign"),
                              ("permission_mode", "public")):
@@ -224,9 +299,22 @@ class ScopedRotationTests(unittest.TestCase):
                     answer[field] = value
                 return answer
             with self.subTest(field=field), patch.object(m, "_native_agent_cli", side_effect=changed):
-                with self.assertRaisesRegex(RuntimeError, "identity/workspace/runtime"):
+                with self.assertRaisesRegex(RuntimeError,
+                                            "identity/workspace/runtime|Selected agents disagree|Selected native"):
                     m.project_scoped_agent_grants(self.grants)
                 self.assertEqual(self.native.calls, [])
+
+    def test_runtime_cohort_tracks_native_migration_and_rejects_foreign_binding(self):
+        self.assertEqual(m._expected_agent_runtime_id(), NATIVE_RUNTIME_ID)
+        self.native.runtime_id = "runtime-after-migration"
+        self.assertEqual(m._expected_agent_runtime_id(), "runtime-after-migration")
+        self.native.corrupt_runtime_agent = next(iter(m.AGENT_BINDINGS))
+        with self.assertRaisesRegex(RuntimeError, "Selected agents disagree"):
+            m._expected_agent_runtime_id()
+        self.native.corrupt_runtime_agent = None
+        self.native.runtime_owner = "foreign-owner"
+        with self.assertRaisesRegex(RuntimeError, "absent or untrusted"):
+            m._expected_agent_runtime_id()
 
     def test_unbound_agent_denied(self):
         with self.assertRaisesRegex(RuntimeError, "Unbound"):

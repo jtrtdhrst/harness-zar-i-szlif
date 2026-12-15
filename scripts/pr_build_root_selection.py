@@ -1,0 +1,63 @@
+"""Use the trusted image publishers' selectors for the required PR build matrix.
+
+This selects validation builds only. It cannot authorize publication or deploy.
+"""
+from pathlib import PurePosixPath
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from select_mcp_builds import MCP_BUILD_CONTEXTS, select as select_mcp
+from select_owned_runtime_builds import SERVICE_ROOTS, select as select_owned
+
+KNOWN_MCP_ROOTS = (
+    set(MCP_BUILD_CONTEXTS.values())
+    | {root for root, _dockerfile in SERVICE_ROOTS.values() if root.startswith("mcp/")}
+    | {"mcp/qdrant-mcp"}  # Retired explicitly; never select an image.
+)
+
+
+def _changed_paths(paths):
+    normalized = set()
+    for path in paths:
+        if not isinstance(path, str) or not path or "\\" in path:
+            raise ValueError("invalid_changed_path")
+        pure = PurePosixPath(path)
+        if pure.is_absolute() or ".." in pure.parts or path.startswith("./"):
+            raise ValueError("invalid_changed_path")
+        normalized.add(pure.as_posix())
+    return normalized
+
+
+def select_pr_build_roots(changed_paths):
+    """Return the exact union of canonical MCP and owned-runtime selections."""
+    paths = _changed_paths(changed_paths)
+    for path in paths:
+        parts = path.split("/")
+        if len(parts) > 1 and parts[0] == "mcp":
+            root = "/".join(parts[:2])
+            if root not in KNOWN_MCP_ROOTS:
+                raise ValueError("unclassified_mcp_source_root:" + root)
+
+    selected = (
+        select_mcp(paths, event_name="push")
+        + select_owned(paths, event_name="push")
+    )
+    services = [row["service"] for row in selected]
+    if len(services) != len(set(services)):
+        raise ValueError("duplicate_build_service")
+
+    for row in selected:
+        root = PurePosixPath(row["directory"])
+        dockerfile = PurePosixPath(row["dockerfile"])
+        if (root.is_absolute() or ".." in root.parts or dockerfile.is_absolute()
+                or ".." in dockerfile.parts):
+            raise ValueError("invalid_selected_build_context:" + row["service"])
+        resolved_dockerfile = dockerfile if dockerfile.is_relative_to(root) else root / dockerfile
+        if not resolved_dockerfile.is_relative_to(root):
+            raise ValueError("invalid_selected_build_context:" + row["service"])
+
+    return sorted(selected, key=lambda row: row["service"])

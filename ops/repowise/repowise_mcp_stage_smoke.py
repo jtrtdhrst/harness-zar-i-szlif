@@ -108,8 +108,8 @@ def main():
             fail(f"get_context missed {alias} target")
         print(f"PASS {alias} search/context")
 
-    wrong_repo_search, _ = tool("search_codebase", {"query": "scripts/product_native_promotion.py", "repo": "product", "mode": "path", "limit": 5})
-    if any(item.get("path") == "scripts/product_native_promotion.py" for item in wrong_repo_search.get("results", [])):
+    wrong_repo_search, _ = tool("search_codebase", {"query": "scripts/service-coverage.json", "repo": "product", "mode": "path", "limit": 5})
+    if any(item.get("path") == "scripts/service-coverage.json" for item in wrong_repo_search.get("results", [])):
         fail("repo contamination: harness-only file surfaced as product")
     print("PASS negative cross-repo ownership check")
 

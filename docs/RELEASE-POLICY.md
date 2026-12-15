@@ -4,13 +4,11 @@ Owner/orchestrator: CHO. Independent native reviewer: CTO for release infrastruc
 
 ## Release immutable artifact, not an arbitrary branch
 
-Approved **source commit and immutable image digest** (or Cloudflare version ID) is the release identity, never merely a branch name. Each service may have its own integration ref, candidate ref and approved release ref. **No system-wide requirement for production `main`.** A PR merge does not itself deploy a pinned-image service.
+Approved **source commit and immutable image digest** (or Cloudflare version ID) is the release identity, never merely a branch name. Each service may have its own integration ref, candidate ref and approved release ref. **Owned Git-backed production applications use protected main; pinned upstream images remain pinned.** A PR merge does not itself deploy a pinned-image service.
 
-### Working product lane: preserve
+### Product native Git deployment (2026-12-14)
 
-`zar-i-szlif/main` → Product CI `validate-product` → fast-forward-only `ci-approved` → Coolify webhook → `https://panel.zariszlif.pl/__release.json` readback matching the exact SHA.
-
-Real evidence from 2026-11-04: GitHub `main=ci-approved` and finished Coolify deployment = `7322f946a5a395db29fa95d14da1ea9037e30d7c`, production release readback same SHA, `/healthz` HTTP 200. Preserve `main` as *integration* branch and `ci-approved` as *release* branch for this service only. Do not directly deploy feature branches. The workflow's `promote-release` uses `needs: validate-product` and `if: github.event_name == 'push' && github.ref == 'refs/heads/main'`; it pushes only fast-forward (no force).
+All three Git-backed Product applications are configured to build the protected main branch through the existing Coolify GitHub integration. Use native independent current-head review, required GitHub checks and squash merge. Coolify Watch Paths select affected applications; CI-only changes do not authorize deployment of a held application. The separate ci-approved ref and its retired local promoter are no longer release inputs. Verify the actual deployment commit, image digest, live authenticated checks and rollback for every affected service. Preserve existing HOLD decisions and do not infer runtime SHA parity from configuration.
 
 ### Manual pinned-image release lane for unverified Coolify services
 
@@ -61,21 +59,6 @@ Keep all three existing Workers, secrets, production profiles and agent model al
 
 Snapshot 2026-11-04T17:02:30Z: **5 Coolify applications + 26 services = 31 distinct UUIDs**, plus 3 existing Cloudflare Workers. The extra Hermes Git release candidate was created at 16:49:56Z, after the previous 30-resource snapshot, and is represented explicitly. Another concurrent production change replaced the old upstream-only Paperclip Core runtime with a locally built overlay from PR #43; both source layers and runtime image ID are recorded separately. Fresh readback is required at merge time because other teams may create or redeploy services in parallel. A policy CI pass alone does not freeze live inventory or make a runtime release safe.
 
-## Product promotion: local-CI attestation trust boundary
+## Retired Product promotion mechanism (2026-12-14)
 
-When GitHub-hosted Actions cannot start a job for an account billing block, the product promotion controller (`scripts/product_native_promotion.py`) refuses to treat that as a pass. It admits the release only with the root-owned local-CI attestation of the reviewed head, and only while that head's git tree equals the merged commit's tree.
-
-That attestation is **release authority**, so its provenance is part of the gate, not an assumption:
-
-- **Trust boundary**: the single writer is `product-local-ci-attest.service` (`User=root`) writing into `/var/lib/paperclip-gitops`, which is `root:root 0700`. No non-root principal can create, replace or edit a file in that tree.
-- **What the consumer proves** before parsing any JSON: the directory is root-owned and not group/other-writable; the entry is opened with `O_NOFOLLOW` (a symlink is never followed) and must be a regular file; it must be owned `root:root`, single-link, not group/other-writable, and at most 8192 bytes. A FIFO cannot block the timer (`O_NONBLOCK`) and is rejected by the regular-file test.
-- **TOCTOU**: ownership, mode, link count and size are read from the same descriptor that is then read for content (`fstat` + `read` on one fd), so replacing the path between check and read cannot substitute content.
-- **What it still cannot prove**: atomic creation by the writer. The consumer reads one inode snapshot, so a concurrent replace yields either the old or the new file, never a mixture; the writer is expected to publish via temp file + `os.replace`, and a non-atomic write can only shorten the window, not forge a pass.
-- **Required checks a privileged operator confirms** (agents cannot: the tree is root-only):
-
-```bash
-stat -c '%n %U:%G %a %h %F' /var/lib/paperclip-gitops/local-ci/*.json | head
-stat -c '%n %U:%G %a %F' /var/lib/paperclip-gitops/local-ci /var/lib/paperclip-gitops
-```
-
-If any attestation is not `root root`, is group/other-writable, is not a regular single-link file, or the directory is writable by group/other, the controller denies with a named reason (`local_ci_attestation_owner_untrusted`, `local_ci_attestation_mode_untrusted`, `local_ci_attestation_link_untrusted`, `local_ci_attestation_dir_untrusted`, ...). The fix belongs to the root attester (chown/chmod + atomic publish), not to the consumer, and must not be worked around by relaxing the gate.
+The former local branch-promotion timer and executable are not installed on the current host and are retired. GitHub required checks and independent review remain the source admission boundary; Coolify handles native webhook deployment from the configured branch. Historical attestation evidence remains available in Git history. Do not recreate the former release branch or timer. This is not authorization to release a held service.

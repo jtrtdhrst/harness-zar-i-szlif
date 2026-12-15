@@ -14,9 +14,9 @@ def check(data):
     lanes, other, workers = data.get("lanes"), data.get("other_resources"), data.get("cloudflare_workers")
     snap = data.get("scope_snapshot", {})
     must(all(isinstance(x, list) and len(x) for x in (lanes, other, workers)), "incomplete inventory arrays")
-    must(snap.get("coolify_applications") == 5 and snap.get("coolify_services") == 25 and snap.get("coolify_total") == 30, "incomplete Coolify snapshot")
+    must(snap.get("coolify_applications") == 7 and snap.get("coolify_services") == 25 and snap.get("coolify_total") == 32, "incomplete Coolify declared scope")
     must(snap.get("cloudflare_workers") == 3 == len(workers), "incomplete Workers snapshot")
-    allowed = {"git_promoted", "git_canary_manual", "git_canary_auto", "manual_pinned", "upstream_pinned"}
+    allowed = {"git_main", "git_canary_manual", "git_canary_auto", "manual_pinned", "upstream_pinned"}
     ids, uuids, counts = set(), set(), {"application": 0, "service": 0}
     for lane in lanes:
         name, uuid = lane.get("id"), lane.get("coolify_uuid")
@@ -34,10 +34,11 @@ def check(data):
         expected_reviewer = "CTO" if lane["repository"] == "jtrtdhrst/zar-i-szlif" else "CHO"
         must(lane.get("reviewer_role") == expected_reviewer, f"{name}: wrong review owner")
         must(bool(lane.get("observed_baseline")), f"{name}: missing observed baseline")
-        if lane["mode"] == "git_promoted":
-            must(lane["environment"] == "production", "canary cannot be promoted")
-            must(all(lane.get(k) for k in ("integration_ref", "release_ref", "ci_workflow", "production_readback")), f"{name}: incomplete git promotion")
-            must(lane["integration_ref"] != lane["release_ref"], f"{name}: integration branch deployed directly")
+        if lane["mode"] == "git_main":
+            must(name == "product-panel" and lane["repository"] == "jtrtdhrst/zar-i-szlif" and uuid == "k0vwdsjazxguvgmh4qixjgxn", f"{name}: wrong native Product target")
+            must(lane["environment"] == "production" and kind == "application", f"{name}: wrong native Git deployment target")
+            must(lane.get("integration_ref") == "main" and lane.get("git_branch") == "main" and "release_ref" not in lane, f"{name}: separate promotion ref is retired")
+            must(lane.get("auto_deploy_expected") is True and bool(lane.get("ci_workflow")) and bool(lane.get("production_readback")), f"{name}: incomplete native Git release observation")
         elif lane["mode"] == "git_canary_manual":
             must(lane["environment"] == "canary" and lane.get("auto_deploy_expected") is False and bool(lane.get("candidate_ref")), f"{name}: unsafe canary")
         elif lane["mode"] == "git_canary_auto":
@@ -50,6 +51,14 @@ def check(data):
         "emailens-mcp", "mantic-mcp", "plasmic-mcp",
         "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
     }
+    # Live Git-backed applications remain inventory-only until trusted per-UUID
+    # admission is enforced. Source-build inventory stays release_eligible=false.
+    inactive_native_git_apps = {
+        "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
+            "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5"),
+        "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
+            "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865"),
+    }
     for r in other:
         name, uuid, kind = r.get("id"), r.get("coolify_uuid"), r.get("coolify_kind")
         must(bool(name) and isinstance(uuid, str) and uuid not in uuids and len(uuid) >= 12, f"missing/duplicate resource: {name}")
@@ -57,6 +66,16 @@ def check(data):
         route = r.get("release_route")
         must(route in ("coolify_reviewed_digest_manual", "inactive_no_promotion",
                        "coolify_auto_main_digest"), f"{name}: unsafe release route")
+        if name in inactive_native_git_apps:
+            expected_uuid, source_root, rollback_id = inactive_native_git_apps[name]
+            must(route == "inactive_no_promotion" and r.get("promotion_state") == "hold"
+                 and r.get("auto_deploy_expected") is False,
+                 f"{name}: native Git app must remain inactive and held")
+            must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
+            must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
+            must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
+            must(r.get("rollback_image_id") == rollback_id and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback_id)) is not None, f"{name}: unproven prior rollback image")
+            must(r.get("release_ticket") == "ZARI-382" and "inventory-only" in r.get("release_contract", "").lower(), f"{name}: missing dormant release boundary")
         if route == "coolify_auto_main_digest":
             # Explicit, reviewed automatic lane: merge to trusted main is the
             # release authorization; exact source/digest/health/rollback remain.
@@ -141,6 +160,15 @@ def negative_cases(manifest):
     reject("coolify-approval-forged-production-e2e", lambda x: approved_coolify(x).update(evidence_state="production_verified"))
     reject("coolify-approval-autodeploy", lambda x: approved_coolify(x).update(auto_deploy_expected=True))
     reject("coolify-approval-review-dropped", lambda x: approved_coolify(x).update(review_required=False))
+    def native_git_app(x, name):
+        return next(r for r in x["other_resources"] if r["id"] == name)
+    reject("github-ops-native-uuid-drift", lambda x: native_git_app(x, "github-ops-mcp").update(coolify_uuid="another-uuid-not-allowed"))
+    reject("multica-native-watch-drift", lambda x: native_git_app(x, "multica-mcp").update(watch_paths=["other/**"]))
+    reject("github-ops-rollback-forged", lambda x: native_git_app(x, "github-ops-mcp").update(rollback_image_id="sha256:" + "0" * 64))
+    reject("multica-native-review-dropped", lambda x: native_git_app(x, "multica-mcp").update(review_required=False))
+    reject("github-ops-native-authorization-missing", lambda x: native_git_app(x, "github-ops-mcp").pop("release_ticket"))
+    reject("github-ops-native-auto-main-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
+    reject("multica-native-auto-main-enabled", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
 
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
@@ -150,10 +178,12 @@ def negative_cases(manifest):
     reject("wrong-upstream-repo", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-core").update(repository="miloszspyrka-code/paperclip"))
     reject("auto-canary-to-production", lambda x: next(a for a in x["lanes"] if a["id"] == "hermes-gateway-git-release-candidate").update(production_auto_promotion=True))
     reject("false-overlay-source-attestation", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-core").update(overlay_source_to_runtime_digest_verified=True))
+    reject("legacy-product-promotion-ref", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(release_ref="ci-approved"))
+    reject("wrong-product-git-branch", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(git_branch="feature"))
     reject("wrong-product-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(reviewer_role="CHO"))
     reject("wrong-harness-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-mcp").update(reviewer_role="CTO"))
     reject("duplicate-reviewers-for-manual-MCP", lambda x: next(a for a in x["other_resources"] if a["id"] == "opik-mcp").update(release_contract="CHO + CTO approved digest"))
-    print("PASS: 18 fail-closed structural regressions (not live deploy/rollback tests)")
+    print("PASS: 20 fail-closed structural regressions (not live deploy/rollback tests)")
 
 if __name__ == "__main__":
     arg = argparse.ArgumentParser()
