@@ -39,7 +39,8 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
     def test_mint_requests_only_the_exact_role_repository_and_permissions(self):
         with patch.dict(refresh.os.environ, {
                 refresh.REVIEWER_OPT_IN: "true",
-                refresh.REVIEWER_IDENTITY_MODE: "runtime"}):
+                refresh.REVIEWER_IDENTITY_MODE: "runtime",
+                refresh.COO_RELEASE_APPROVAL_OPT_IN: "true"}):
             self._assert_mint_payloads_are_exact()
 
     def _assert_mint_payloads_are_exact(self):
@@ -64,7 +65,8 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
                     return types.SimpleNamespace(
                         returncode=0, stdout=json.dumps(payload), stderr="")
 
-                if role in refresh.INDEPENDENT_REVIEWER_ROLES:
+                if role in (*refresh.INDEPENDENT_REVIEWER_ROLES,
+                            *refresh.COO_RELEASE_APPROVAL_ROLES):
                     requests = []
                     response = {
                         "token": payload["token"],
@@ -152,7 +154,9 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_good_0700_real_directory_and_0600_lock(self):
         self.run_refresh()
-        expected = len(refresh.ROLE_PERMISSIONS) - 2 - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        expected = (len(refresh.ROLE_PERMISSIONS) - 2 -
+                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
+                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
         self.assertEqual(self.minted_count, expected)
         self.assertEqual(self.wrote_count, expected)
         lock = self.target / ".refresh.lock"
@@ -161,7 +165,9 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_writer_mint_requires_explicit_root_service_opt_in(self):
         self.run_refresh(writer_enabled='true')
-        expected = len(refresh.ROLE_PERMISSIONS) - 1 - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        expected = (len(refresh.ROLE_PERMISSIONS) - 1 -
+                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
+                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
         self.assertEqual(self.minted_count, expected)
         self.assertEqual(self.wrote_count, expected)
 
@@ -173,13 +179,17 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_refused_optional_writer_grant_does_not_break_reader_rotation(self):
         self.run_refresh(writer_enabled='true', writer_denied=True)
-        expected = len(refresh.ROLE_PERMISSIONS) - 1 - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        expected = (len(refresh.ROLE_PERMISSIONS) - 1 -
+                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
+                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
         self.assertEqual(self.minted_count, expected)
         self.assertEqual(self.wrote_count, expected - 1)
 
     def test_refused_optional_publisher_grant_does_not_break_other_role_rotation(self):
         self.run_refresh(writer_enabled='true', publisher_enabled='true', publisher_denied=True)
-        expected = len(refresh.ROLE_PERMISSIONS) - len(refresh.INDEPENDENT_REVIEWER_ROLES)
+        expected = (len(refresh.ROLE_PERMISSIONS) -
+                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
+                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
         self.assertEqual(self.minted_count, expected)
         self.assertEqual(self.wrote_count, expected - 1)
         self.assertEqual(self.cleanup_count, 0,
@@ -193,7 +203,9 @@ class SafeRefreshPathTests(unittest.TestCase):
         self.run_refresh(writer_enabled='false')
         self.assertFalse(stale.exists(), "opt-out must revoke the stale role file")
         self.assertEqual(self.minted_count,
-                         len(refresh.ROLE_PERMISSIONS) - 2 - len(refresh.INDEPENDENT_REVIEWER_ROLES))
+                         len(refresh.ROLE_PERMISSIONS) - 2 -
+                         len(refresh.INDEPENDENT_REVIEWER_ROLES) -
+                         len(refresh.COO_RELEASE_APPROVAL_ROLES))
 
     def test_disabled_writer_refuses_symlink_without_touching_target(self):
         self.target.mkdir(mode=0o700)
@@ -501,11 +513,13 @@ class FailClosedRefreshIntegration(unittest.TestCase):
                 original = trusted_stat(fd)
                 return type("RootStat", (), dict(st_mode=original.st_mode, st_uid=0,
                                                  st_gid=0, st_nlink=original.st_nlink))()
+            opener = MagicMock()
+            opener.open.return_value = response
             with patch.object(refresh, "DEST", root), \
                  patch.object(refresh.os, "fstat", side_effect=root_owned_stat), \
-                 patch("urllib.request.urlopen", return_value=response) as send:
+                 patch.object(refresh, "_github_api_opener", return_value=opener):
                 self.assertTrue(refresh.revoke_existing_writer_at_github())
-                request = send.call_args.args[0]
+                request = opener.open.call_args.args[0]
                 self.assertEqual(request.get_method(), "DELETE")
                 self.assertEqual(request.full_url, "https://api.github.com/installation/token")
             self.assertTrue(path.exists())
