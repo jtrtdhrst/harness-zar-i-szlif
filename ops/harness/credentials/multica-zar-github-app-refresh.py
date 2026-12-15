@@ -109,7 +109,7 @@ REVIEWER_AGENT_BINDINGS = {
     "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {
         "GH_TOKEN": "github-ops-reviewer-product"},
 }
-# Prevent reviewer Docker terminals from consulting inherited Git helpers or SSH.
+# Prevent reviewer tasks from consulting inherited Git helpers or SSH.
 # GH_TOKEN is the intended separately checked, role-scoped API credential.
 REVIEWER_GIT_ISOLATION_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -755,7 +755,8 @@ def refresh_bgh_reader():
 AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
 AGENT_WORKSPACE_ID = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
 AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
-AGENT_RUNTIME_ID = "2c84d3ef-7bf7-4e1c-b81a-3078d9e5512c"
+# Native Codex runtime with the operator-verified task isolation profile.
+AGENT_RUNTIME_ID = "0243c3ef-a180-4812-9a82-5519cf8550c6"
 AGENT_BINDINGS = {
     "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
     "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
@@ -813,10 +814,15 @@ def _verified_agent_grant(role, grant):
 
 
 def _checked_agent_environment(agent_id):
+    if agent_id not in _selected_agent_bindings():
+        raise RuntimeError("Unbound agent")
     agent = _native_agent_cli("agent", "get", agent_id)
     if (agent.get("id") != agent_id or agent.get("workspace_id") != AGENT_WORKSPACE_ID or
             agent.get("owner_id") != AGENT_OWNER_ID or
             agent.get("runtime_id") != AGENT_RUNTIME_ID or
+            agent.get("runtime_bound") is not True or
+            agent.get("runtime_mode") != "local" or
+            agent.get("runtime_config") != {} or
             agent.get("permission_mode") != "private"):
         raise RuntimeError("Agent identity/workspace/runtime mismatch")
     answer = _native_agent_cli("agent", "env", "get", agent_id, "--show-values")
@@ -825,30 +831,23 @@ def _checked_agent_environment(agent_id):
             not isinstance(k, str) or not isinstance(v, str) or v == "****"
             for k, v in values.items()):
         raise RuntimeError("Agent env readback invalid/redacted")
-    if agent_id in REVIEWER_AGENT_BINDINGS and _reviewer_rotation_enabled():
+    # Codex receives custom_env directly. Reject alternate credentials even
+    # when no legacy terminal forwarding list exists. Rotate existing slots only.
+    expected = {
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    if agent_id in REVIEWER_AGENT_BINDINGS:
         _verify_reviewer_identity_mode()
-        expected_isolation = {
-            **REVIEWER_GIT_ISOLATION_ENV,
-            REVIEWER_IDENTITY_MODE: "runtime",
-            "GH_CONFIG_DIR": f"/tmp/multica-gh-{agent_id}",
-        }
-        forbidden_credentials = (
-            "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
-        )
-        if (any(values.get(key) != value
-                for key, value in expected_isolation.items()) or
-                any(values.get(key) not in (None, "")
-                    for key in forbidden_credentials)):
-            raise RuntimeError("Reviewer token precedence/isolation not proven")
-    # Secret material is permitted only in the user's isolated per-task Docker
-    # terminal. Default/local terminal profiles may not receive write grants.
-    if (values.get("TERMINAL_ENV") != "docker" or
-            values.get("DOCKER_HOST") != "unix:///run/user/997/docker.sock" or
-            values.get("TERMINAL_DOCKER_VOLUMES") != "[]" or
-            values.get("TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES") != "false" or
-            values.get("TERMINAL_DOCKER_IMAGE_PINNED") != "1" or
-            values.get("TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE") != "true"):
-        raise RuntimeError("Agent task Docker isolation not proven")
+        expected.update(REVIEWER_GIT_ISOLATION_ENV)
+        expected[REVIEWER_IDENTITY_MODE] = "runtime"
+    if (not values.get("GH_TOKEN") or
+            values.get("GH_CONFIG_DIR") not in (".gh", f"/tmp/multica-gh-{agent_id}") or
+            any(values.get(k) != v for k, v in expected.items()) or
+            any(v and k != "GH_TOKEN" and "TOKEN" in k and
+                ("GITHUB" in k or "GH_" in k) for k, v in values.items())):
+        raise RuntimeError("Agent token precedence/isolation not proven")
     return values
 
 
@@ -866,23 +865,6 @@ def project_scoped_agent_grants(grants):
     prepared = {}
     for agent_id, targets in _selected_agent_bindings().items():
         original = _checked_agent_environment(agent_id)
-        try:
-            forwarded = json.loads(original.get("TERMINAL_DOCKER_FORWARD_ENV", "null"))
-        except (TypeError, ValueError):
-            raise RuntimeError("Agent task Docker environment allowlist invalid") from None
-        required_forwarded = set(targets)
-        if agent_id in REVIEWER_AGENT_BINDINGS and _reviewer_rotation_enabled():
-            _verify_reviewer_identity_mode()
-            required_forwarded.update({
-                "MULTICA_TOKEN", "MULTICA_TASK_ID", REVIEWER_IDENTITY_MODE,
-                "GH_CONFIG_DIR", *REVIEWER_GIT_ISOLATION_ENV,
-            })
-        if (not isinstance(forwarded, list) or len(forwarded) != len(set(forwarded)) or
-                not all(isinstance(v, str) for v in forwarded) or
-                not required_forwarded.issubset(forwarded) or
-                (agent_id in REVIEWER_AGENT_BINDINGS and
-                 set(forwarded) != required_forwarded)):
-            raise RuntimeError("Agent role token not forwarded exclusively to own task")
         patch = {key: "****" for key in original}
         for variable, role in targets.items():
             if role == WRITER_ROLE or role not in grants:

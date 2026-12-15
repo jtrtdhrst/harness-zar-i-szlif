@@ -43,15 +43,15 @@ class ScopedMcpWriter(unittest.TestCase):
 
     def test_preflight_fails_closed_before_projecting_any_token(self):
         m = self.mod
-        # The existing preflight must validate task Docker isolation BEFORE
-        # any token projection; no local/host terminal may obtain a write grant.
-        with patch.dict(m["_checked_agent_environment"].__globals__, {}, clear=False):
-            self.assertEqual(m["AGENT_BINDINGS"][MCP_AGENT]["GH_TOKEN"], "implementer-mcp-product")
-            self.assertIn("Agent task Docker isolation not proven", SRC.read_text())
-            self.assertIn('values.get("TERMINAL_ENV") != "docker"', SRC.read_text())
-            self.assertIn('values.get("DOCKER_HOST") != "unix:///run/user/997/docker.sock"', SRC.read_text())
-            self.assertIn("Agent token rollback incomplete", SRC.read_text())
-
+        self.assertEqual(m["AGENT_BINDINGS"][MCP_AGENT]["GH_TOKEN"], "implementer-mcp-product")
+        agent = dict(id=MCP_AGENT, workspace_id=m["AGENT_WORKSPACE_ID"],
+                     owner_id=m["AGENT_OWNER_ID"], runtime_id=m["AGENT_RUNTIME_ID"],
+                     permission_mode="private", runtime_mode="local", runtime_config={},
+                     runtime_bound=False)
+        check = m["_checked_agent_environment"]
+        with patch.dict(check.__globals__, {"_native_agent_cli": lambda *args: agent}):
+            with self.assertRaisesRegex(RuntimeError, "identity/workspace/runtime"):
+                check(MCP_AGENT)
 
     def test_source_profile_forwarding_matches_rotator_and_denies_foreign_repo(self):
         # Source-only contract: do not inspect native agent.env, install a token,
