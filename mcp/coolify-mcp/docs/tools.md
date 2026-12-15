@@ -39,10 +39,11 @@ the table below misses a tool the roster has.
 
 The opt-in release-evidence mode (`COOLIFY_ZIS_RELEASE_TOOLS=true`) also exposes
 `observe_application_runtime`. It reads one cataloged application/service UUID
-and compares Coolify's bounded runtime image reference and digest against the
-protected mounted release catalog. Missing or mismatched evidence fails closed;
-the tool never authorizes release and excludes credentials, environment
-variables, and logs. It is not part of the default 46-tool list.
+and returns bounded configuration, deployment-history, and rollback-image
+metadata. Coolify's current read-only API does not expose the actual running
+container image digest or source revision, so this tool reports those as
+unverified and never authorizes release. It excludes credentials, environment
+variables, and logs, and is not part of the default 46-tool list.
 
 With two or more instances configured ([fleet mode](fleet.md)) every tool
 also takes an optional `instance`, and one extra tool, `list_instances`,

@@ -977,8 +977,10 @@ describe('CoolifyClient', () => {
         docker_registry_image_name: 'ghcr.io/example/app',
         docker_registry_image_tag: 'a'.repeat(40),
       });
-      expect(result.current_image_reference).toBe('ghcr.io/example/app:a'.repeat(1));
+      expect(result.reported_rollback_image_reference).toBe('ghcr.io/example/app:a'.repeat(1));
       expect(result.current_image_digest).toBeNull();
+      expect(result.observation_gaps).toContain('actual_runtime_image_unavailable');
+      expect(result.observation_gaps).toContain('runtime_source_sha_unavailable');
       expect(result.provenance_verified).toBe(false);
       expect(result.latest_deployments).toEqual([
         {
@@ -1030,10 +1032,15 @@ describe('CoolifyClient', () => {
       const result = await client.observeApplicationRuntime('app-uuid');
 
       expect(result.latest_deployments).toEqual([]);
-      expect(result.current_image_reference).toBeNull();
+      expect(result.reported_rollback_image_reference).toBeNull();
       expect(result.current_image_digest).toBeNull();
       expect(result.provenance_verified).toBe(false);
-      expect(result.observation_gaps).toEqual(['deployment_history', 'current_image']);
+      expect(result.observation_gaps).toEqual([
+        'deployment_history',
+        'rollback_image',
+        'actual_runtime_image_unavailable',
+        'runtime_source_sha_unavailable',
+      ]);
     });
 
     it('should start an application', async () => {

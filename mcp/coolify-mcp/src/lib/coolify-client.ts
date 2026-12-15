@@ -186,8 +186,10 @@ export interface ApplicationRuntimeObservation {
     docker_registry_image_name: string | null;
     docker_registry_image_tag: string | null;
   };
-  current_image_reference: string | null;
-  current_image_digest: string | null;
+  /** Coolify rollback-images endpoint's current value; not proof of a running container. */
+  reported_rollback_image_reference: string | null;
+  /** Always null: Coolify's read-only API does not expose the running container image ID. */
+  current_image_digest: null;
   latest_deployments: Array<{
     deployment_uuid: string;
     status: string;
@@ -199,7 +201,9 @@ export interface ApplicationRuntimeObservation {
   }>;
   /** Always false: the Coolify API view is not signed image provenance. */
   provenance_verified: false;
-  observation_gaps: Array<'deployment_history' | 'current_image' | 'immutable_image_digest'>;
+  observation_gaps: Array<
+    'deployment_history' | 'rollback_image' | 'actual_runtime_image_unavailable' | 'runtime_source_sha_unavailable'
+  >;
 }
 
 export interface DatabaseSummary {
@@ -1560,16 +1564,14 @@ export class CoolifyClient {
       observationGaps.push('deployment_history');
     }
 
-    const currentImageReference =
+    const reportedRollbackImageReference =
       imageResult.status === 'fulfilled' && typeof imageResult.value.current === 'string'
         ? imageResult.value.current
         : null;
-    if (!currentImageReference) observationGaps.push('current_image');
-    const digestMatch = currentImageReference?.match(/(?:@)?(sha256:[a-f0-9]{64})$/i);
-    const currentImageDigest = digestMatch?.[1] ?? null;
-    if (currentImageReference && !currentImageDigest) {
-      observationGaps.push('immutable_image_digest');
-    }
+    if (!reportedRollbackImageReference) observationGaps.push('rollback_image');
+    // Rollback image metadata and deployment history are not a live container
+    // inspection. Never promote either into actual runtime digest or revision.
+    observationGaps.push('actual_runtime_image_unavailable', 'runtime_source_sha_unavailable');
 
     const app = application as Application & { watch_paths?: string };
     return {
@@ -1584,8 +1586,8 @@ export class CoolifyClient {
         docker_registry_image_name: app.docker_registry_image_name ?? null,
         docker_registry_image_tag: app.docker_registry_image_tag ?? null,
       },
-      current_image_reference: currentImageReference,
-      current_image_digest: currentImageDigest,
+      reported_rollback_image_reference: reportedRollbackImageReference,
+      current_image_digest: null,
       latest_deployments: latestDeployments,
       provenance_verified: false,
       observation_gaps: observationGaps,

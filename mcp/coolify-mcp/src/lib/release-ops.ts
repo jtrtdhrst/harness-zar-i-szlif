@@ -117,12 +117,14 @@ interface RuntimeObservation {
   catalog_source_sha?: string;
   catalog_image_reference?: string;
   catalog_image_digest?: string | null;
+  /** Rollback API metadata only; it does not identify a running container. */
+  coolify_reported_rollback_image_reference?: string | null;
   runtime_image_reference?: string | null;
   runtime_image_digest?: string | null;
   runtime_source_sha: string | null;
   latest_deployments?: ApplicationRuntimeObservation["latest_deployments"];
   provenance_status: "NOT_VERIFIED" | "MISMATCH" | "MATCHED_APPROVED_CATALOG";
-  /** Full match against Coolify-reported config, healthy status, immutable image digest, and latest successful deployment SHA; not signed attestation. */
+  /** Requires actual running image digest and source revision; Coolify's current read API does not provide either. */
   provenance_verified: boolean;
   observation_gaps: string[];
   release_authorized: false;
@@ -235,49 +237,24 @@ export async function observeRuntime(
 
   const configuration = evaluateConfig(target, evidence);
   const expectedDigest = target.image.match(PINNED)?.[2] ?? null;
-  const runtimeDigest = runtime.current_image_digest;
-  const deploymentTimes = runtime.latest_deployments.map((deployment) => ({
-    deployment,
-    createdAt: Date.parse(deployment.created_at),
-  }));
-  const timestampsValid = deploymentTimes.every(({ createdAt }) => Number.isFinite(createdAt));
-  const newestCreatedAt = timestampsValid
-    ? Math.max(...deploymentTimes.map(({ createdAt }) => createdAt))
-    : Number.NaN;
-  const newestDeployments = deploymentTimes
-    .filter(({ createdAt }) => createdAt === newestCreatedAt)
-    .map(({ deployment }) => deployment);
-  const latestDeployment = newestDeployments.length === 1 ? newestDeployments[0] : undefined;
-  const runtimeSourceSha = latestDeployment?.status === "finished"
-    ? latestDeployment.commit
-    : null;
-  const sourceShaAvailable = typeof runtimeSourceSha === "string" && SHA.test(runtimeSourceSha);
-  const sourceShaMatches = sourceShaAvailable && runtimeSourceSha === target.source_sha;
+  // Deployment history and rollback-images are metadata about deployments or
+  // candidate rollback images, not an inspection of the running container.
+  // Keep actual runtime provenance unknown until Coolify exposes a suitable
+  // read-only runtime endpoint.
+  const runtimeDigest = null;
+  const runtimeSourceSha = null;
   const applicationHealthy = runtime.application.status === "running:healthy";
-  const hasImmutableRuntimeImage = Boolean(
-    runtime.current_image_reference && runtimeDigest && DIGEST.test(runtimeDigest),
-  );
-  const exactImageMatch =
-    runtime.current_image_reference === target.image &&
-    Boolean(expectedDigest && runtimeDigest === expectedDigest);
   const gaps: string[] = [...runtime.observation_gaps];
-  if (!hasImmutableRuntimeImage && !gaps.includes("immutable_image_digest"))
-    gaps.push("immutable_image_digest");
+  if (!gaps.includes("actual_runtime_image_unavailable"))
+    gaps.push("actual_runtime_image_unavailable");
   if (!applicationHealthy && !gaps.includes("application_not_running_healthy"))
     gaps.push("application_not_running_healthy");
-  if (!sourceShaAvailable && !gaps.includes("runtime_source_sha_unavailable"))
+  if (!gaps.includes("runtime_source_sha_unavailable"))
     gaps.push("runtime_source_sha_unavailable");
-  else if (!sourceShaMatches && !gaps.includes("runtime_source_sha_mismatch"))
-    gaps.push("runtime_source_sha_mismatch");
-  const observedMismatch =
-    !configuration.config_matches_catalog || (hasImmutableRuntimeImage && !exactImageMatch) ||
-    (sourceShaAvailable && !sourceShaMatches);
-  const requiredEvidenceMissing = !hasImmutableRuntimeImage || !applicationHealthy || !sourceShaAvailable;
+  const observedMismatch = !configuration.config_matches_catalog;
   const provenanceStatus = observedMismatch
     ? ("MISMATCH" as const)
-    : requiredEvidenceMissing
-      ? ("NOT_VERIFIED" as const)
-      : ("MATCHED_APPROVED_CATALOG" as const);
+    : ("NOT_VERIFIED" as const);
 
   return {
     requested_uuid: uuid,
@@ -290,12 +267,13 @@ export async function observeRuntime(
     catalog_source_sha: target.source_sha,
     catalog_image_reference: target.image,
     catalog_image_digest: expectedDigest,
-    runtime_image_reference: runtime.current_image_reference,
+    coolify_reported_rollback_image_reference: runtime.reported_rollback_image_reference,
+    runtime_image_reference: null,
     runtime_image_digest: runtimeDigest,
-    runtime_source_sha: sourceShaAvailable ? runtimeSourceSha : null,
+    runtime_source_sha: null,
     latest_deployments: runtime.latest_deployments,
     provenance_status: provenanceStatus,
-    provenance_verified: provenanceStatus === "MATCHED_APPROVED_CATALOG",
+    provenance_verified: false,
     observation_gaps: gaps,
     release_authorized: false as const,
     production_e2e_verified: false as const,

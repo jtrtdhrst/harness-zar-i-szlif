@@ -1801,7 +1801,7 @@ export class CoolifyMcpServer extends McpServer {
         {
           title: "Observe application runtime",
           description:
-            "Read one cataloged application/service UUID and compare its bounded Coolify-reported runtime image with the protected catalog. Missing or mismatched evidence fails closed. No secrets, environment variables, logs, or release authorization.",
+            "Read one cataloged application/service UUID. Coolify rollback image and deployment history are not proof of the actually running image digest or source revision, so runtime provenance remains NOT_VERIFIED. No secrets, environment variables, logs, or release authorization.",
           inputSchema: z.object({ uuid: z.string().min(8).max(64) }),
           annotations: readonly,
         },

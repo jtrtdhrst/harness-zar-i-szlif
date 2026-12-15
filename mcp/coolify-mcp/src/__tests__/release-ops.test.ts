@@ -41,7 +41,6 @@ function runtimeClient(options: {
   deploymentCommitSha?: string | null;
   noDeployments?: boolean;
   imageReference?: string | null;
-  imageDigest?: string | null;
 } = {}) {
   const {
     configurationImage = IMAGE,
@@ -51,7 +50,6 @@ function runtimeClient(options: {
     deploymentCommitSha = SHA,
     noDeployments = false,
     imageReference = IMAGE,
-    imageDigest = DIGEST,
   } = options;
   return {
     ...fakeClient(configurationImage),
@@ -60,8 +58,8 @@ function runtimeClient(options: {
       application: {
         name: 'coolify-mcp', status: applicationStatus, git_commit_sha: applicationCommitSha,
       },
-      current_image_reference: imageReference,
-      current_image_digest: imageDigest,
+      reported_rollback_image_reference: imageReference,
+      current_image_digest: null,
       latest_deployments: noDeployments
         ? []
         : [{
@@ -74,7 +72,11 @@ function runtimeClient(options: {
             updated_at: '2026-01-03T00:05:00Z',
           }],
       provenance_verified: false,
-      observation_gaps: imageReference ? [] : ['current_image'],
+      observation_gaps: [
+        ...(!imageReference ? ['rollback_image'] : []),
+        'actual_runtime_image_unavailable',
+        'runtime_source_sha_unavailable',
+      ],
     }),
   } as unknown as CoolifyClient;
 }
@@ -182,14 +184,17 @@ describe('release evidence: never declare production verified without runtime SH
     expect(report.results[0].status).toBe('BLOCKED');
   });
 
-  it('compares the exact Coolify runtime image to the protected catalog entry', async () => {
+  it('does not promote rollback metadata or deployment history into running provenance', async () => {
     const result = await observeRuntime(runtimeClient(), UUID, file);
-    expect(result.runtime_image_reference).toBe(IMAGE);
-    expect(result.runtime_image_digest).toBe(DIGEST);
+    expect(result.coolify_reported_rollback_image_reference).toBe(IMAGE);
+    expect(result.runtime_image_reference).toBeNull();
+    expect(result.runtime_image_digest).toBeNull();
     expect(result.catalog_source_sha).toBe(SHA);
-    expect(result.runtime_source_sha).toBe(SHA);
-    expect(result.provenance_status).toBe('MATCHED_APPROVED_CATALOG');
-    expect(result.provenance_verified).toBe(true);
+    expect(result.runtime_source_sha).toBeNull();
+    expect(result.provenance_status).toBe('NOT_VERIFIED');
+    expect(result.provenance_verified).toBe(false);
+    expect(result.observation_gaps).toContain('actual_runtime_image_unavailable');
+    expect(result.observation_gaps).toContain('runtime_source_sha_unavailable');
     expect(result.release_authorized).toBe(false);
   });
 
@@ -204,15 +209,15 @@ describe('release evidence: never declare production verified without runtime SH
     expect(result.observation_gaps).toContain('runtime_source_sha_unavailable');
   });
 
-  it('uses the latest finished deployment commit instead of the application configuration SHA', async () => {
+  it('does not treat the latest finished deployment as the running source revision', async () => {
     const result = await observeRuntime(runtimeClient({
       applicationCommitSha: '2'.repeat(40),
       deploymentCommitSha: SHA,
     }), UUID, file);
 
-    expect(result.runtime_source_sha).toBe(SHA);
-    expect(result.provenance_status).toBe('MATCHED_APPROVED_CATALOG');
-    expect(result.provenance_verified).toBe(true);
+    expect(result.runtime_source_sha).toBeNull();
+    expect(result.provenance_status).toBe('NOT_VERIFIED');
+    expect(result.provenance_verified).toBe(false);
   });
 
   it('does not verify provenance from an unfinished latest deployment', async () => {
@@ -244,13 +249,13 @@ describe('release evidence: never declare production verified without runtime SH
     },
   );
 
-  it('does not verify runtime provenance when the latest deployment source SHA mismatches the catalog', async () => {
+  it('does not call deployment history a running source SHA mismatch', async () => {
     const result = await observeRuntime(runtimeClient({
       deploymentCommitSha: '2'.repeat(40),
     }), UUID, file);
-    expect(result.provenance_status).toBe('MISMATCH');
+    expect(result.provenance_status).toBe('NOT_VERIFIED');
     expect(result.provenance_verified).toBe(false);
-    expect(result.observation_gaps).toContain('runtime_source_sha_mismatch');
+    expect(result.observation_gaps).toContain('runtime_source_sha_unavailable');
   });
 
   it('keeps provenance not verified when the latest deployment source SHA is unavailable', async () => {
@@ -260,21 +265,25 @@ describe('release evidence: never declare production verified without runtime SH
     expect(result.observation_gaps).toContain('runtime_source_sha_unavailable');
   });
 
-  it('fails closed for an unapproved runtime digest, a mutable tag, and an absent catalog', async () => {
+  it('does not treat rollback image metadata as a runtime digest, and fails closed without a catalog', async () => {
     const observe = (image: string | null) => ({
       ...fakeClient(),
       observeApplicationRuntime: async (uuid: string) => ({
         application_uuid: uuid,
         application: { name: 'coolify-mcp', status: 'running:healthy', git_commit_sha: SHA },
-        current_image_reference: image,
-        current_image_digest: image?.match(/sha256:[a-f0-9]{64}$/)?.[0] ?? null,
+        reported_rollback_image_reference: image,
+        current_image_digest: null,
         latest_deployments: [],
         provenance_verified: false,
-        observation_gaps: image ? [] : ['current_image'],
+        observation_gaps: [
+          ...(!image ? ['rollback_image'] : []),
+          'actual_runtime_image_unavailable',
+          'runtime_source_sha_unavailable',
+        ],
       }),
     }) as unknown as CoolifyClient;
     const mismatch = await observeRuntime(observe(IMAGE.replace('aaaa', 'bbbb')), UUID, file);
-    expect(mismatch.provenance_status).toBe('MISMATCH');
+    expect(mismatch.provenance_status).toBe('NOT_VERIFIED');
     expect(mismatch.provenance_verified).toBe(false);
     const mutable = await observeRuntime(observe('ghcr.io/jtrtdhrst/coolify-mcp:latest'), UUID, file);
     expect(mutable.provenance_status).toBe('NOT_VERIFIED');
@@ -296,8 +305,8 @@ describe('MCP E2E in-memory (real tools/list and tools/call)', () => {
       async (uuid: string) => ({
         application_uuid: uuid,
         application: { name: 'coolify-mcp', status: 'running:healthy', git_commit_sha: SHA },
-        current_image_reference: IMAGE,
-        current_image_digest: DIGEST,
+        reported_rollback_image_reference: IMAGE,
+        current_image_digest: null,
         latest_deployments: [{
           deployment_uuid: 'deployment-1',
           status: 'finished',
@@ -308,7 +317,7 @@ describe('MCP E2E in-memory (real tools/list and tools/call)', () => {
           updated_at: '2026-01-03T00:05:00Z',
         }],
         provenance_verified: false,
-        observation_gaps: [],
+        observation_gaps: ['actual_runtime_image_unavailable', 'runtime_source_sha_unavailable'],
       });
     const client = new Client({ name: 'coolify-release-e2e', version: '1.0.0' });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -338,8 +347,8 @@ describe('MCP E2E in-memory (real tools/list and tools/call)', () => {
       const observed = JSON.parse((observation.content[0] as { text: string }).text) as {
         provenance_status: string; provenance_verified: boolean; release_authorized: boolean;
       };
-      expect(observed.provenance_status).toBe('MATCHED_APPROVED_CATALOG');
-      expect(observed.provenance_verified).toBe(true);
+      expect(observed.provenance_status).toBe('NOT_VERIFIED');
+      expect(observed.provenance_verified).toBe(false);
       expect(observed.release_authorized).toBe(false);
     } finally {
       await Promise.all([client.close(), server.close()]);
