@@ -152,6 +152,25 @@ test("sequential calls keep one backend process and one browser state", async ()
   }
 });
 
+test("concurrent cold-start initialize requests wait for the shared backend to be ready", async () => {
+  const p = await startProxy();
+  try {
+    const initializeRequest = () => mcp(p.port, {
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "cold-start-race", version: "1" } },
+    });
+    const [first, second] = await Promise.all([initializeRequest(), initializeRequest()]);
+    assert.equal(first.status, 200, `first initialize failed: ${first.status} ${first.raw}`);
+    assert.equal(second.status, 200, `second initialize failed: ${second.status} ${second.raw}`);
+    assert.ok(first.headers["mcp-session-id"]);
+    assert.ok(second.headers["mcp-session-id"]);
+    assert.notEqual(first.headers["mcp-session-id"], second.headers["mcp-session-id"]);
+    assert.equal(p.starts().length, 1, "concurrent initialize spawned more than one backend");
+  } finally {
+    await p.stop();
+  }
+});
+
 test("one failed call does not reset the session or the browser context", async () => {
   const p = await startProxy();
   try {
