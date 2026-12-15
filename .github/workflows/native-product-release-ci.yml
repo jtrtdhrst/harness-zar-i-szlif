@@ -21,26 +21,19 @@ permissions:
 
 jobs:
   validate-native-product-release:
-    # PR YAML is untrusted. Validate exact PR trees in the root-owned rootless
-    # premerge lane; only reviewed main may execute on the persistent runner.
-    # This also removes the billing-blocked ubuntu-latest false failure.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, x64, local-build]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Trusted main-only admission
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = 'push'
-          test "$GITHUB_REF" = 'refs/heads/main'
-          test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
-          test "$(id -un)" = actions-zis
-          ! test -w /var/run/docker.sock
-          ! test -r /opt/zis-actions-runner/.credentials
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify exact event ref and source SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Verify actual native approvals, stale SHA and unreviewed merges fail closed
         run: |
           set -euo pipefail

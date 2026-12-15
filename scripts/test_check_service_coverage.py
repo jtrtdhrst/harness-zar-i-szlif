@@ -157,15 +157,12 @@ class ServiceCoverageTests(unittest.TestCase):
             "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n"
             "jobs:\n  validate-release-lanes:\n"
             "    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')\n"
-            "    runs-on: [self-hosted, linux, x64, local-build]\n"
-            "    steps:\n      - name: Trusted main-only runner admission\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n"
+            "      - name: Verify exact event ref and source SHA\n"
             "        shell: bash\n        run: |\n"
-            "          test \"$GITHUB_REF\" = 'refs/heads/main'\n"
             "          test \"$GITHUB_REPOSITORY\" = 'jtrtdhrst/harness-zar-i-szlif'\n"
-            "          test \"$(id -un)\" = actions-zis\n"
-            "          ! test -w /var/run/docker.sock\n"
-            "          ! test -r /opt/zis-actions-runner/.credentials\n"
-            "      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n"
+            "          test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\n"
             "      - name: MCP tests\n        working-directory: svc\n        run: npm test\n"
             "      - name: Release policy\n"
             "        run: python scripts/check-release-lanes.py --self-test\n"
@@ -196,9 +193,9 @@ class ServiceCoverageTests(unittest.TestCase):
             workflow.replace("  workflow_dispatch:\n", ""),
             workflow.replace("    branches: [main]", "    branches: [main]\n    paths:\n      - 'svc/**'"),
             workflow.replace("    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')\n", ""),
-            workflow.replace('test "$(id -un)" = actions-zis', 'test "$(id -un)" = root'),
-            workflow.replace("! test -w /var/run/docker.sock", "test -w /var/run/docker.sock"),
-            workflow.replace("jtrtdhrst/harness-zar-i-szlif", "miloszspyrka-code/harness-zar-i-szlif"),
+            workflow.replace('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', 'echo unchecked'),
+            workflow.replace('runs-on: ubuntu-latest', 'runs-on: [self-hosted, linux]'),
+                        workflow.replace("jtrtdhrst/harness-zar-i-szlif", "miloszspyrka-code/harness-zar-i-szlif"),
             workflow.replace("persist-credentials: false", "persist-credentials: true"),
             workflow.replace("run: npm test", "run: echo skipped"),
             workflow.replace("  validate-release-lanes:", "  fake-validator:"),
