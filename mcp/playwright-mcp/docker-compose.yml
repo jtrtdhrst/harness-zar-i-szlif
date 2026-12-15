@@ -6,6 +6,9 @@ services:
     environment:
       IDLE_SECONDS: "600"
       LISTEN_PORTS: "8932,8761"
+      # Pre-provision scoped secret in Coolify before promoting this image.
+      # Empty is intentionally accepted by Compose but rejected by MCP readiness.
+      MCP_AUTH_TOKEN: ${PLAYWRIGHT_MCP_TOKEN:-}
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       NODE_ENV: production
       HOME: /home/node
@@ -14,7 +17,7 @@ services:
       - "8761"
     healthcheck:
       test:
-        ["CMD-SHELL", "node -e \"require('net').connect(8932,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""]
+        ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:8932/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
       interval: 30s
       timeout: 5s
       retries: 3

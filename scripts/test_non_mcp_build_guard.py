@@ -21,6 +21,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("paperclip-core-review-recovery.yml", "validate"),
     ("mcp-images-ghcr.yml", "build-and-push"),
     ("coolify-mcp-ci.yml", "verify"),
+    ("playwright-mcp-ci.yml", "docker-browser-smoke"),
     ("coolify-mcp-ci.yml", "publish"),
     ("owned-runtime-images-ghcr.yml", "source-regressions"),
     ("owned-runtime-images-ghcr.yml", "publish"),
@@ -49,6 +50,26 @@ def image_build_jobs(content):
     return jobs
 
 def compliant(workflow_name, job):
+    if workflow_name == "playwright-mcp-ci.yml":
+        # Isolated test of the existing MCP image on a GitHub-hosted runner.
+        # Building this disposable image cannot grant registry or release rights.
+        forbidden = (
+            "self-hosted", "secrets.", "github.token", "github_token",
+            "packages: write", "id-token: write", "attestations: write",
+            "/var/run/docker.sock", "/api/v1/deploy", "coolify deploy",
+            "docker push ", "docker/build-push-action@", "buildah bud",
+            "--privileged", "--network host", "curl -x post", "curl -x patch",
+        )
+        required = (
+            "    runs-on: ubuntu-latest",
+            "    timeout-minutes: 25",
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "persist-credentials: false",
+            "docker build --tag playwright-mcp-e2e:${{ github.sha }} ./mcp/playwright-mcp",
+        )
+        return (all(value in job for value in required)
+                and not any(value in job.lower() for value in forbidden)
+                and len(re.findall(r"\bdocker build\b", job)) == 1)
     if (workflow_name == "hermes-gateway-image.yml"
             and "hermes-gateway-candidate:${{ github.sha }}" in job):
         forbidden = (
@@ -307,6 +328,28 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             "/var/run/docker.sock",
         ):
             self.assertFalse(compliant("hermes-gateway-image.yml", job + "\n" + injected))
+
+    def test_playwright_image_smoke_is_disposable_and_nonpromoting(self):
+        source = (WORKFLOWS / "playwright-mcp-ci.yml").read_text(encoding="utf8")
+        header, _ = source.split("\njobs:\n", 1)
+        jobs = dict(image_build_jobs(source))
+        self.assertIn("permissions:\n  contents: read", header)
+        self.assertEqual(set(jobs), {"docker-browser-smoke"})
+        job = jobs["docker-browser-smoke"]
+        self.assertTrue(compliant("playwright-mcp-ci.yml", job))
+        for original, replacement in (
+            ("runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]"),
+            ("persist-credentials: false", "persist-credentials: true"),
+            ("timeout-minutes: 25", "timeout-minutes: 600"),
+            ("./mcp/playwright-mcp", "."),
+        ):
+            self.assertIn(original, job)
+            self.assertFalse(compliant("playwright-mcp-ci.yml", job.replace(original, replacement)))
+        for unsafe in (
+            "secrets.RELEASE_TOKEN", "packages: write", "docker push ghcr.io/example:latest",
+            "--network host", "curl -X POST /api/v1/deploy", "/var/run/docker.sock",
+        ):
+            self.assertFalse(compliant("playwright-mcp-ci.yml", job + "\n" + unsafe))
 
     def test_no_automatic_builds_from_non_mcp_sources(self):
         observed = set()
