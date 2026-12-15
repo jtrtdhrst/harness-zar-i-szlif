@@ -1,6 +1,8 @@
 name: MCP OCI images - trusted source builds
 
 # Artifact build only; Coolify promotion still requires signed independent gates.
+# The SHA-bearing tag is a lookup label, not an immutable identity. Consumers
+# must use the attested digest recorded in the release manifest.
 on:
   push:
     branches: [main]
@@ -159,7 +161,7 @@ jobs:
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "manifest=$RUNNER_TEMP/mcp-image-releases/$SERVICE/release.json" >> "$GITHUB_OUTPUT"
-          echo 'OCI artifact published; production promotion remains independently gated.'
+          echo 'OCI artifact published; use its attested digest, never the mutable SHA tag, for consumption. Production promotion remains independently gated.'
       - name: Attest exact main SHA-bound OCI digest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
