@@ -44,63 +44,63 @@ def grant(service="github-ops-mcp", uuid=UUID_GH, **overrides):
 
 class PlanTests(unittest.TestCase):
     def test_plan_admitted_for_github_ops_with_valid_grant(self):
-        report = rel.plan(manifest(), request(), grant(), expected_source_sha=SOURCE)
+        report = rel.plan(manifest(), request(), grant(), expected_source_sha=SOURCE, now=NOW)
         self.assertTrue(report["admitted"])
         self.assertEqual(report["coolify_uuid"], UUID_GH)
 
     def test_plan_admitted_for_multica_with_valid_grant(self):
         report = rel.plan(manifest(), request("multica-mcp", UUID_MC),
-                          grant("multica-mcp", UUID_MC), expected_source_sha=SOURCE)
+                          grant("multica-mcp", UUID_MC), expected_source_sha=SOURCE, now=NOW)
         self.assertEqual(report["service"], "multica-mcp")
 
     def test_hold_without_grant_denied(self):
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), request(), None, expected_source_sha=SOURCE)
+            rel.plan(manifest(), request(), None, expected_source_sha=SOURCE, now=NOW)
         self.assertEqual(str(ctx.exception), "release_lane_on_hold")
 
     def test_stale_sha_denied(self):
         with self.assertRaises(Denied) as ctx:
             rel.plan(manifest(), request(source_sha="d" * 40, merge_sha="d" * 40),
-                     grant(), expected_source_sha="d" * 40)
+                     grant(), expected_source_sha="d" * 40, now=NOW)
         self.assertEqual(str(ctx.exception), "grant_source_sha_mismatch")
 
     def test_pr_head_changed_after_review_denied(self):
         bad = request(); bad["approval"]["approved_sha"] = "c" * 40
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), bad, grant(), expected_source_sha=SOURCE)
+            rel.plan(manifest(), bad, grant(), expected_source_sha=SOURCE, now=NOW)
         self.assertEqual(str(ctx.exception), "pr_head_changed_after_review")
 
     def test_unauthorized_self_review_denied(self):
         bad = request(); bad["approval"]["producer_agent_id"] = bad["approval"]["reviewer_agent_id"]
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), bad, grant(), expected_source_sha=SOURCE)
+            rel.plan(manifest(), bad, grant(), expected_source_sha=SOURCE, now=NOW)
         self.assertEqual(str(ctx.exception), "self_review_forbidden")
 
     def test_wrong_uuid_denied(self):
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), request(uuid="0" * 24), grant(uuid="0" * 24), expected_source_sha=SOURCE)
+            rel.plan(manifest(), request(uuid="0" * 24), grant(uuid="0" * 24), expected_source_sha=SOURCE, now=NOW)
         self.assertEqual(str(ctx.exception), "coolify_uuid_mismatch")
 
     def test_wrong_uuid_grant_mismatch_denied(self):
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), request(), grant(uuid=UUID_MC), expected_source_sha=SOURCE)
+            rel.plan(manifest(), request(), grant(uuid=UUID_MC), expected_source_sha=SOURCE, now=NOW)
         self.assertEqual(str(ctx.exception), "grant_uuid_mismatch")
 
     def test_revoked_grant_denied(self):
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), request(), grant(revoked=True), expected_source_sha=SOURCE)
+            rel.plan(manifest(), request(), grant(revoked=True), expected_source_sha=SOURCE, now=NOW)
         self.assertEqual(str(ctx.exception), "grant_revoked")
 
     def test_source_sha_mismatch_denied(self):
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), request(), grant(), expected_source_sha="e" * 40)
+            rel.plan(manifest(), request(), grant(), expected_source_sha="e" * 40, now=NOW)
         self.assertEqual(str(ctx.exception), "admission_source_sha_mismatch")
 
     def test_unrelated_service_not_git_manual_denied(self):
         with self.assertRaises(Denied) as ctx:
             rel.plan(manifest(), request(service="emailens-mcp", uuid="16qnapdkj0qqqmeokepdechk"),
                      grant(service="emailens-mcp", uuid="16qnapdkj0qqqmeokepdechk"),
-                     expected_source_sha=SOURCE)
+                     expected_source_sha=SOURCE, now=NOW)
         self.assertIn(str(ctx.exception), ("release_route_not_git_manual", "git_release_requires_application"))
 
 

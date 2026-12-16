@@ -63,9 +63,9 @@ def load_grant(path):
     return load_gate_file(path, "grant")
 
 
-def admit_release(manifest, request, grant, *, expected_source_sha):
+def admit_release(manifest, request, grant, *, expected_source_sha, now=None):
     entry = _service_entry(manifest, request.get("service"))
-    record = evaluate_build(manifest, request, grant=grant,
+    record = evaluate_build(manifest, request, grant=grant, now=now,
                            expected_source_sha=expected_source_sha)
     if record["coolify_uuid"] != entry["coolify_uuid"]:
         raise Denied("coolify_uuid_mismatch")
@@ -441,9 +441,9 @@ def deploy(host, uuid, source_sha, *, deadline_seconds=None, entry=None, smoke_u
         raise RuntimeError(f"rolled_back_after:{type(exc).__name__}:{json.dumps(rb.get('observed',{}).get('runtime',{}), sort_keys=True)}") from exc
 
 
-def plan(manifest, request, grant=None, *, expected_source_sha):
+def plan(manifest, request, grant=None, *, expected_source_sha, now=None):
     entry = _service_entry(manifest, request.get("service"))
-    record = admit_release(manifest, request, grant, expected_source_sha=expected_source_sha)
+    record = admit_release(manifest, request, grant, expected_source_sha=expected_source_sha, now=now)
     return {"service": entry["id"], "coolify_uuid": entry["coolify_uuid"],
             "source_sha": record["source_sha"], "pr": record["pr"],
             "admitted": True, "mode": "git_build_release",
