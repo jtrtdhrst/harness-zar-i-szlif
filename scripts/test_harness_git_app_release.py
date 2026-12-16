@@ -104,6 +104,27 @@ class PlanTests(unittest.TestCase):
         self.assertIn(str(ctx.exception), ("release_route_not_git_manual", "git_release_requires_application"))
 
 
+class SmokeTests(unittest.TestCase):
+    def test_mcp_functional_smoke_requires_initialize_and_tools(self):
+        calls = []
+        def fake_post(url, payload, headers=None, timeout=20):
+            calls.append(payload["method"])
+            if payload["method"] == "initialize":
+                return 200, {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-03-26"}}
+            if payload["method"] == "tools/list":
+                return 200, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "workspace.list"}]}}
+            raise AssertionError(payload)
+        with mock.patch.object(rel, "_mcp_http_post", side_effect=fake_post):
+            out = rel.mcp_functional_smoke("https://mcp.example/mcp", token="t")
+        self.assertEqual(calls, ["initialize", "tools/list"])
+        self.assertEqual(out["tools_count"], 1)
+
+    def test_mcp_functional_smoke_fails_closed(self):
+        with mock.patch.object(rel, "_mcp_http_post", return_value=(200, {"jsonrpc":"2.0","id":2,"result":{}})):
+            with self.assertRaises(RuntimeError):
+                rel.mcp_functional_smoke("https://mcp.example/mcp")
+
+
 class SecurityTests(unittest.TestCase):
     def test_foreign_origin_denied(self):
         with self.assertRaises(Denied) as ctx:

@@ -243,7 +243,36 @@ def runtime_evidence(host, uuid):
             "image_id": image_id, "source_commit": source_commit, "health": status}
 
 
-def verify_runtime(host, uuid, source_sha):
+def _mcp_http_post(url, payload, headers=None, timeout=20):
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+        return resp.status, (json.loads(raw) if raw else {})
+
+
+def mcp_functional_smoke(url, *, token=None):
+    """Fail-closed MCP smoke: initialize + tools/list must succeed."""
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    status, init = _mcp_http_post(url, {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                   "clientInfo": {"name": "harness-release-smoke", "version": "1"}}
+    }, headers=headers)
+    if status != 200 or not isinstance(init, dict) or "result" not in init:
+        raise RuntimeError("mcp_initialize_failed")
+    status, tools = _mcp_http_post(url, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, headers=headers)
+    if status != 200 or not isinstance(tools, dict):
+        raise RuntimeError("mcp_tools_list_failed")
+    result = tools.get("result") or {}
+    tool_list = result.get("tools")
+    if not isinstance(tool_list, list):
+        raise RuntimeError("mcp_tools_list_invalid")
+    return {"initialize": True, "tools_count": len(tool_list)}
+
+
+def verify_runtime(host, uuid, source_sha, *, smoke_url=None, smoke_token=None):
     app = get_application(host, uuid)
     app_status = str(app.get("status") or "")
     evidence = runtime_evidence(host, uuid)
@@ -255,7 +284,10 @@ def verify_runtime(host, uuid, source_sha):
         raise RuntimeError("runtime_source_sha_missing")
     if commit != source_sha:
         raise RuntimeError("runtime_source_sha_mismatch")
-    return {"application_status": app_status, "runtime": evidence}
+    out = {"application_status": app_status, "runtime": evidence}
+    if smoke_url:
+        out["mcp_smoke"] = mcp_functional_smoke(smoke_url, token=smoke_token)
+    return out
 
 
 def get_rollback_images(host, uuid):
