@@ -115,7 +115,7 @@ class AdmissionTests(unittest.TestCase):
     def test_denies_unknown_service(self):
         self.deny("unknown_service", request=request(service="not-a-service"))
 
-    def test_native_git_apps_are_held_manual_git_lane_and_fail_closed(self):
+    def test_native_git_apps_are_held_auto_main_git_lane_and_fail_closed(self):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         expected = {
             "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
@@ -126,17 +126,17 @@ class AdmissionTests(unittest.TestCase):
         for service, (uuid, source_root, rollback_id) in expected.items():
             with self.subTest(service=service):
                 entry = next(e for e in data["other_resources"] if e["id"] == service)
-                self.assertEqual(entry["release_route"], "coolify_reviewed_git_manual")
+                self.assertEqual(entry["release_route"], "coolify_auto_main_git")
                 self.assertEqual(entry["promotion_state"], "hold")
-                self.assertIs(entry["auto_deploy_expected"], False)
+                self.assertIs(entry["auto_deploy_expected"], True)
                 self.assertEqual(entry["source_repository"], "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(entry["git_branch"], "main")
                 self.assertEqual(entry["coolify_uuid"], uuid)
                 self.assertEqual(entry["source_root"], source_root)
-                self.assertEqual(entry["build_dockerfile"], source_root + "/Dockerfile")
                 self.assertEqual(entry["watch_paths"], [source_root + "/**"])
                 self.assertEqual(entry["rollback_image_id"], rollback_id)
                 self.assertEqual(entry["release_ticket"], "ZARI-382")
+
                 req = request(service=service, coolify_uuid=uuid,
                               coolify_kind="application")
                 valid_grant = grant(
@@ -149,7 +149,7 @@ class AdmissionTests(unittest.TestCase):
                                         expected_source_sha=SOURCE)
                 self.assertEqual(str(caught.exception), "release_lane_on_hold")
                 # Valid scoped grant + independent review + exact SHA admits build
-                # (manual authenticated trigger path), but only for this service/UUID.
+                # (native auto-main path, only after HOLD clearance/grant), but only for this service/UUID.
                 record = gate.evaluate_build(data, req, grant=valid_grant, now=NOW,
                                              expected_source_sha=SOURCE)
                 self.assertTrue(record["admit_build"])
@@ -291,7 +291,8 @@ class AdmissionTests(unittest.TestCase):
         entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
         auto = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
                 "playwright-mcp", "supabase-mcp", "ubuntu-mcp"}
-        mcp = auto | {"paperclip-mcp", "github-ops-mcp", "multica-mcp"}
+        held_auto_main_git = {"github-ops-mcp", "multica-mcp"}
+        mcp = auto | {"paperclip-mcp"} | held_auto_main_git
         self.assertTrue(mcp.issubset(entries), "MCP services must stay in the release manifest")
         for service in sorted(mcp):
             entry = entries[service]
@@ -301,7 +302,11 @@ class AdmissionTests(unittest.TestCase):
                 continue
             self.assertEqual(entry.get("promotion_state", "hold"), "hold",
                              service + " must stay on hold in ops/release-lanes.json")
-            self.assertIs(entry.get("auto_deploy_expected"), False, service)
+            if service in held_auto_main_git:
+                self.assertEqual(entry.get("release_route"), "coolify_auto_main_git", service)
+                self.assertIs(entry.get("auto_deploy_expected"), True, service)
+            else:
+                self.assertIs(entry.get("auto_deploy_expected"), False, service)
             with self.assertRaises(gate.Denied) as caught:
                 gate.evaluate(data, request(service=service, coolify_uuid=entry["coolify_uuid"],
                                             coolify_kind=entry["coolify_kind"]),
