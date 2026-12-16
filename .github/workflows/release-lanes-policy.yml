@@ -6,6 +6,44 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      service:
+        description: 'Exact MCP image service to release (bounded allowlist)'
+        required: false
+        type: choice
+        default: ''
+        options:
+          - ''
+          - emailens-mcp
+          - mantic-mcp
+          - plasmic-mcp
+          - playwright-mcp
+          - supabase-mcp
+          - ubuntu-mcp
+      source_sha:
+        description: 'Exact approved main SHA to promote'
+        required: false
+        type: string
+      base_sha:
+        description: 'Previous delivered main SHA (exact range base)'
+        required: false
+        type: string
+      artifact_dir:
+        description: 'Root-owned release artifact dir (request/grant/attestation)'
+        required: false
+        type: string
+      attestation_key:
+        description: 'Root-owned attestation key path'
+        required: false
+        type: string
+      mode:
+        description: 'plan or deploy (deploy requires protected environment + scoped artifacts/key + host transport)'
+        required: false
+        type: choice
+        default: plan
+        options:
+          - plan
+          - deploy
 
 concurrency:
   group: release-lanes-${{ github.ref }}
@@ -15,6 +53,50 @@ permissions:
   contents: read
 
 jobs:
+  mcp-image-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.service != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: harness-native-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact main ref, selected service and source SHA
+        shell: bash
+        env:
+          SERVICE: ${{ inputs.service }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$SERVICE" =~ ^(emailens-mcp|mantic-mcp|plasmic-mcp|playwright-mcp|supabase-mcp|ubuntu-mcp)$ ]]
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$MODE" =~ ^(plan|deploy)$ ]]
+      - name: Bounded authenticated post-approval image release (fail-closed)
+        shell: bash
+        env:
+          SERVICE: ${{ inputs.service }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          ARTIFACT_DIR: ${{ inputs.artifact_dir }}
+          ATTESTATION_KEY: ${{ inputs.attestation_key }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          # Fail closed: deploy requires root-owned artifacts/key and scoped host credential.
+          # No unguarded webhook, no self-issued grant, no HOLD bypass, no blanket auto-deploy.
+          # Script enforces admission: approved PR head/main SHA, review, CI, COO auth, UUID, HOLD, digest, health, rollback.
+          test -n "$ARTIFACT_DIR" && test -n "$ATTESTATION_KEY"
+          python3 scripts/harness_native_delivery.py --mode "$MODE" --manifest ops/release-lanes.json --service "$SERVICE" --source-sha "$SOURCE_SHA" --base-sha "$BASE_SHA" --artifact-dir "$ARTIFACT_DIR" --attestation-key "$ATTESTATION_KEY"
+
   validate-release-lanes:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
