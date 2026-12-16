@@ -284,37 +284,47 @@ def compliant(workflow_name, job):
                 and "test \"$GITHUB_REF\" = \"refs/heads/main\"" in job
                 and "test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"" in job)
     if workflow_name == "mcp-images-ghcr.yml":
-        # Only the trusted main ref may publish SHA-tagged artifacts to GHCR
-        # from a fresh GitHub-hosted runner. No Coolify promotion privileges.
+        # Only the trusted main ref may publish SHA-tagged artifacts to GHCR and
+        # the local Coolify registry from the dedicated local-build runner using
+        # rootless Buildah. No production Docker socket or Coolify promotion.
         required = (
-            "    runs-on: ubuntu-latest",
+            "    runs-on: [self-hosted, linux, x64, local-build]",
             "    if: needs.select.outputs.matrix != '[]' && github.ref == 'refs/heads/main'",
             "      packages: write",
             "      id-token: write",
             "      attestations: write",
-            "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
-            "docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9",
-            "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
-            "registry: ghcr.io",
-            "password: ${{ secrets.GITHUB_TOKEN }}",
-            "context: ./${{ matrix.directory }}",
-            "file: ./${{ matrix.directory }}/${{ matrix.dockerfile }}",
-            "push: true",
-            "tags: ghcr.io/${{ github.repository_owner }}/harness-${{ matrix.service }}:sha-${{ github.sha }}",
-            "org.opencontainers.image.revision=${{ github.sha }}",
+            "buildah login --username",
+            "buildah bud --pull=newer",
+            "buildah push --digestfile",
+            "buildah push --tls-verify=false --digestfile",
+            "127.0.0.1:5000/harness-${{ matrix.service }}",
+            "ghcr.io/${{ github.repository_owner }}/harness-${{ matrix.service }}",
+            "SOURCE_SHA: ${{ github.sha }}",
+            "BUILD_ROOT: ${{ matrix.directory }}",
+            "DOCKERFILE: ${{ matrix.dockerfile }}",
+            "org.opencontainers.image.revision=$SOURCE_SHA",
             'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
+            'test "$GITHUB_REF" = refs/heads/main',
+            'test "$GITHUB_REPOSITORY" = jtrtdhrst/harness-zar-i-szlif',
+            "local_registry_digest",
+            "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
         )
         forbidden = (
-            "self-hosted", "local-build", "actions-zis", "buildah ",
-            "/var/run/docker.sock", "/api/v1/deploy", "coolify deploy",
-            "docker push ", "curl -x post", "curl -x patch",
+            "/var/run/docker.sock",
+            "docker build", "docker push", "docker/build-push-action@",
+            "docker/setup-buildx-action@", "docker/login-action@",
+            "/api/v1/deploy", "coolify deploy",
+            "curl -x post", "curl -x patch",
             "--privileged", "--network host", "continue-on-error: true",
             "ghp_", "github_pat_", "ghs_", ":latest",
         )
         return (all(value in job for value in required)
-                and not any(value in job.lower() for value in forbidden)
-                and job.count("docker/build-push-action@") == 1
-                and job.count("push: true") == 1)
+                and 'test -z "${DOCKER_HOST:-}"' in job
+                and not any(value.lower() in job.lower() for value in forbidden)
+                and job.count("buildah bud ") == 1
+                and job.count("buildah push ") == 2
+                and "push: true" not in job)
     return (re.search(r"(?m)^    if: .*workflow_dispatch.*refs/heads/main", job) is not None
             and re.search(r"(?m)^    runs-on: \[self-hosted,.*local-build.*\]", job) is not None)
 
@@ -455,38 +465,44 @@ class NonMcpBuildGuardTests(unittest.TestCase):
 
     def test_mcp_image_workflow_uses_ephemeral_github_hosted_runner(self):
         text = (WORKFLOWS / "mcp-images-ghcr.yml").read_text(encoding="utf8")
-        self.assertEqual(text.count("runs-on: ubuntu-latest"), 2)
-        self.assertNotIn("self-hosted", text)
-        self.assertNotIn("local-build", text)
+        # Selector stays on a standard hosted runner; the build/publish job runs on
+        # the dedicated local-build runner so it can push to the loopback registry.
+        self.assertEqual(text.count("runs-on: ubuntu-latest"), 1)
+        self.assertIn("runs-on: [self-hosted, linux, x64, local-build]", text)
+        self.assertIn("rootless Buildah", text)
         self.assertIn("github.ref == 'refs/heads/main'", text)
         self.assertIn("      packages: write", text)
         self.assertIn("scripts/select_mcp_builds.py", text)
         self.assertNotIn("\nconcurrency:", text)
+        self.assertNotIn("/var/run/docker.sock", text)
         for action, commit in {
             "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
-            "docker/setup-buildx-action": "8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
-            "docker/login-action": "c94ce9fb468520275223c153574b00df6fe4bcc9",
-            "docker/build-push-action": "10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+            "actions/attest": "1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "actions/upload-artifact": "ea165f8d65b6e75b540449e92b4886f43607fa02",
         }.items():
             self.assertIn("uses: " + action + "@" + commit, text)
             self.assertNotRegex(text, r"uses: " + re.escape(action) + r"@v\d")
+        for forbidden_action in ("docker/setup-buildx-action", "docker/login-action", "docker/build-push-action"):
+            self.assertNotIn(forbidden_action, text)
         job = dict(image_build_jobs(text))["build-and-push"]
         self.assertTrue(compliant("mcp-images-ghcr.yml", job))
         for original, replacement in (
-            ("runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]"),
+            ("runs-on: [self-hosted, linux, x64, local-build]", "runs-on: ubuntu-latest"),
             ("packages: write", "packages: read"),
             ("id-token: write", "id-token: read"),
             ("attestations: write", "attestations: read"),
-            ("push: true", "push: false"),
+            ("buildah bud --pull=newer", "docker build"),
+            ("buildah push --digestfile", "docker push"),
+            ("127.0.0.1:5000/harness-${{ matrix.service }}", "docker.io/harness-${{ matrix.service }}"),
             ("${{ github.sha }}", "latest"),
-            ("./${{ matrix.directory }}", "."),
+            ("${{ matrix.directory }}", "."),
             ("${{ matrix.dockerfile }}", "Dockerfile.missing"),
         ):
             self.assertIn(original, job)
             self.assertFalse(compliant("mcp-images-ghcr.yml", job.replace(original, replacement)),
-                             f"unsafe hosted publisher mutation accepted: {original}")
+                             f"unsafe local publisher mutation accepted: {original}")
         for injected in ("curl -X POST /api/v1/deploy", "docker push :latest",
-                         "--privileged", "self-hosted", "/var/run/docker.sock",
+                         "--privileged", "/var/run/docker.sock",
                          "continue-on-error: true", "github_pat_EXAMPLE"):
             self.assertFalse(compliant("mcp-images-ghcr.yml", job + "\n" + injected))
         self.assertNotIn("curl -X PATCH", text)
