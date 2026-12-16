@@ -115,7 +115,7 @@ class AdmissionTests(unittest.TestCase):
     def test_denies_unknown_service(self):
         self.deny("unknown_service", request=request(service="not-a-service"))
 
-    def test_native_git_apps_remain_inventory_only_and_never_admit(self):
+    def test_native_git_apps_are_held_manual_git_lane_and_fail_closed(self):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         expected = {
             "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
@@ -126,7 +126,7 @@ class AdmissionTests(unittest.TestCase):
         for service, (uuid, source_root, rollback_id) in expected.items():
             with self.subTest(service=service):
                 entry = next(e for e in data["other_resources"] if e["id"] == service)
-                self.assertEqual(entry["release_route"], "inactive_no_promotion")
+                self.assertEqual(entry["release_route"], "coolify_reviewed_git_manual")
                 self.assertEqual(entry["promotion_state"], "hold")
                 self.assertIs(entry["auto_deploy_expected"], False)
                 self.assertEqual(entry["source_repository"], "jtrtdhrst/harness-zar-i-szlif")
@@ -143,12 +143,25 @@ class AdmissionTests(unittest.TestCase):
                     service=service, coolify_uuid=uuid, issue_id="ZARI-382",
                     granted_by_role="COO", grant_id="grant-ZARI-382-" + service,
                 )
-                for candidate in (None, valid_grant):
-                    with self.subTest(service=service, grant=candidate is not None):
-                        with self.assertRaises(gate.Denied) as caught:
-                            gate.evaluate_build(data, req, grant=candidate, now=NOW,
-                                                expected_source_sha=SOURCE)
-                        self.assertEqual(str(caught.exception), "release_lane_inactive")
+                # HOLD is still enforced: no grant => denied.
+                with self.assertRaises(gate.Denied) as caught:
+                    gate.evaluate_build(data, req, grant=None, now=NOW,
+                                        expected_source_sha=SOURCE)
+                self.assertEqual(str(caught.exception), "release_lane_on_hold")
+                # Valid scoped grant + independent review + exact SHA admits build
+                # (manual authenticated trigger path), but only for this service/UUID.
+                record = gate.evaluate_build(data, req, grant=valid_grant, now=NOW,
+                                             expected_source_sha=SOURCE)
+                self.assertTrue(record["admit_build"])
+                self.assertEqual(record["coolify_uuid"], uuid)
+                # Wrong UUID still denied.
+                with self.assertRaises(gate.Denied) as caught:
+                    gate.evaluate_build(data, request(service=service, coolify_uuid="0" * 24,
+                                                       coolify_kind="application"),
+                                        grant=grant(service=service, coolify_uuid="0" * 24,
+                                                    issue_id="ZARI-382", granted_by_role="COO"),
+                                        now=NOW, expected_source_sha=SOURCE)
+                self.assertEqual(str(caught.exception), "coolify_uuid_mismatch")
 
     def test_denies_non_allowlisted_coolify_uuid(self):
         self.deny("coolify_uuid_mismatch", request=request(coolify_uuid="0" * 24))

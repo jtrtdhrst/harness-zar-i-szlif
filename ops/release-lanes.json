@@ -557,7 +557,7 @@
       "observed_status": "running:healthy",
       "observed_image_ref": "t09dqe2eppn2eiqmhzlf8xzp:0fea6c3665f150c481bbb0e74826958bbd4abe58",
       "rollback_image_id": "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5",
-      "release_route": "inactive_no_promotion",
+      "release_route": "coolify_reviewed_git_manual",
       "promotion_state": "hold",
       "auto_deploy_expected": false,
       "review_required": true,
@@ -566,7 +566,7 @@
       "evidence_state": "open",
       "observed_at": "2026-11-30",
       "release_ticket": "ZARI-382",
-      "release_contract": "Inventory-only live Git-backed application observation; this manifest does not admit watched-path auto-main builds or promotion. Re-entry requires a trusted independently enforced exact-SHA + target-UUID + HOLD gate, per-target admission, immutable digest, rollback and independent positive/negative live QA. Preserve all existing HOLDs and release_eligible=false inventory.",
+      "release_contract": "Held native Coolify Git-build lane. No auto-deploy and no unguarded webhook. Deployment only via native authenticated post-approval trigger after trusted independently enforced exact-SHA + target-UUID + HOLD gate, per-target admission, fresh independent review, required CI, scoped COO authorization, immutable rollback identity, and independent positive/negative live QA. Preserve existing Coolify GitHub App application, Dockerfile context and watch paths; build only the approved exact main SHA.",
       "reviewer_role": "CHO"
     },
     {
@@ -584,7 +584,7 @@
       "observed_status": "running:healthy",
       "observed_image_ref": "5o4edyfjo0wftfg08mtkknir:ba1b57607dd32f11e7c69edfbae4bd9da670a94c",
       "rollback_image_id": "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865",
-      "release_route": "inactive_no_promotion",
+      "release_route": "coolify_reviewed_git_manual",
       "promotion_state": "hold",
       "auto_deploy_expected": false,
       "review_required": true,
@@ -593,7 +593,7 @@
       "evidence_state": "open",
       "observed_at": "2026-11-30",
       "release_ticket": "ZARI-382",
-      "release_contract": "Inventory-only live Git-backed application observation; this manifest does not admit watched-path auto-main builds or promotion. Re-entry requires a trusted independently enforced exact-SHA + target-UUID + HOLD gate, per-target admission, immutable digest, rollback and independent positive/negative live QA. Preserve all existing HOLDs and release_eligible=false inventory.",
+      "release_contract": "Held native Coolify Git-build lane. No auto-deploy and no unguarded webhook. Deployment only via native authenticated post-approval trigger after trusted independently enforced exact-SHA + target-UUID + HOLD gate, per-target admission, fresh independent review, required CI, scoped COO authorization, immutable rollback identity, and independent positive/negative live QA. Preserve existing Coolify GitHub App application, Dockerfile context and watch paths; build only the approved exact main SHA.",
       "reviewer_role": "CHO"
     }
   ],

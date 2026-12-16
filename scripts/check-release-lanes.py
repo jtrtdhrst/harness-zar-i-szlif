@@ -65,17 +65,23 @@ def check(data):
         must(r.get("platform") == "coolify" and kind in counts, f"{name}: wrong platform/kind")
         route = r.get("release_route")
         must(route in ("coolify_reviewed_digest_manual", "inactive_no_promotion",
-                       "coolify_auto_main_digest"), f"{name}: unsafe release route")
+                       "coolify_auto_main_digest", "coolify_reviewed_git_manual"), f"{name}: unsafe release route")
         if name in inactive_native_git_apps:
             expected_uuid, source_root, rollback_id = inactive_native_git_apps[name]
-            must(route == "inactive_no_promotion" and r.get("promotion_state") == "hold"
+            must(route == "coolify_reviewed_git_manual" and r.get("promotion_state") == "hold"
                  and r.get("auto_deploy_expected") is False,
-                 f"{name}: native Git app must remain inactive and held")
+                 f"{name}: native Git app must remain held manual Git-build lane")
             must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
             must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
             must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
             must(r.get("rollback_image_id") == rollback_id and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback_id)) is not None, f"{name}: unproven prior rollback image")
-            must(r.get("release_ticket") == "ZARI-382" and "inventory-only" in r.get("release_contract", "").lower(), f"{name}: missing dormant release boundary")
+            contract = str(r.get("release_contract", "")).lower()
+            must(r.get("release_ticket") == "ZARI-382"
+                 and "native authenticated post-approval trigger" in contract
+                 and "no auto-deploy" in contract
+                 and "no unguarded webhook" in contract
+                 and "exact-sha" in contract,
+                 f"{name}: missing gated native git release boundary")
         if route == "coolify_auto_main_digest":
             # Explicit, reviewed automatic lane: merge to trusted main is the
             # release authorization; exact source/digest/health/rollback remain.
@@ -169,6 +175,9 @@ def negative_cases(manifest):
     reject("github-ops-native-authorization-missing", lambda x: native_git_app(x, "github-ops-mcp").pop("release_ticket"))
     reject("github-ops-native-auto-main-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
     reject("multica-native-auto-main-enabled", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
+    reject("github-ops-native-hold-dropped", lambda x: native_git_app(x, "github-ops-mcp").update(promotion_state="approved"))
+    reject("multica-native-unguarded-auto-deploy", lambda x: native_git_app(x, "multica-mcp").update(auto_deploy_expected=True))
+    reject("github-ops-native-route-drift", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="inactive_no_promotion"))
 
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
@@ -183,7 +192,7 @@ def negative_cases(manifest):
     reject("wrong-product-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(reviewer_role="CHO"))
     reject("wrong-harness-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-mcp").update(reviewer_role="CTO"))
     reject("duplicate-reviewers-for-manual-MCP", lambda x: next(a for a in x["other_resources"] if a["id"] == "opik-mcp").update(release_contract="CHO + CTO approved digest"))
-    print("PASS: 20 fail-closed structural regressions (not live deploy/rollback tests)")
+    print("PASS: 23 fail-closed structural regressions (not live deploy/rollback tests)")
 
 if __name__ == "__main__":
     arg = argparse.ArgumentParser()
@@ -209,7 +218,8 @@ if __name__ == "__main__":
         # release contract, so a hold/attestation regression cannot merge.
         for pattern in ("test_harness_release_admission.py", "test_harness_local_ci_attest.py",
                         "test_harness_delivery_controller.py", "test_harness_native_delivery.py",
-                        "test_harness_install_preflight.py", "test_harness_release_parity.py"):
+                        "test_harness_install_preflight.py", "test_harness_release_parity.py",
+                        "test_harness_git_app_release.py"):
             suite.addTests(TestLoader().discover("scripts", pattern=pattern))
         result = TextTestRunner(verbosity=2).run(suite)
         if not result.wasSuccessful():
