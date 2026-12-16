@@ -16,6 +16,15 @@ class McpBuildSelectionTests(unittest.TestCase):
              "paperclip-mcp/Dockerfile", "comfy/engine/Dockerfile"],
             event_name="push"), [])
 
+    def test_rename_or_delete_paths_still_select_changed_service(self):
+        # --no-renames reports renames/deletes as path changes; prefix selection
+        # must still rebuild the affected service.
+        self.assertEqual(images.select(
+            ["mcp/playwright-mcp/old-name.mjs"],
+            event_name="push"),
+            [{"service": "playwright-mcp", "directory": "mcp/playwright-mcp",
+              "dockerfile": "Dockerfile"}])
+
     def test_comfy_mcp_canonical_source_is_independently_selected(self):
         selected = images.select(["mcp/comfy-mcp/output-image-refs.js"], event_name="push")
         self.assertEqual(selected, [{"service":"comfy-mcp","directory":"mcp/comfy-mcp","dockerfile":"Dockerfile"}])
@@ -59,9 +68,28 @@ class McpBuildSelectionTests(unittest.TestCase):
         self.assertEqual([item["service"] for item in second], ["playwright-mcp"])
         self.assertNotEqual(first, second)
 
-    def test_workflow_or_selection_change_builds_full_reviewed_set(self):
-        selected = images.select(
+    def test_workflow_only_push_does_not_fan_out(self):
+        # Workflow-only changes must not rebuild unrelated/manual-lane images.
+        # Changed MCP roots still build automatically; workflow_dispatch remains
+        # the explicit path for a single-service rollout.
+        self.assertNotIn(".github/workflows/mcp-images-ghcr.yml",
+                         images.BUILD_CONFIG_PATHS)
+        self.assertIn("scripts/select_mcp_builds.py", images.BUILD_CONFIG_PATHS)
+        self.assertEqual(images.select(
             [".github/workflows/mcp-images-ghcr.yml"],
+            event_name="push"), [])
+        self.assertEqual(images.select(
+            [".github/workflows/mcp-images-ghcr.yml",
+             "mcp/playwright-mcp/idle-proxy.cjs"],
+            event_name="push"),
+            [{"service": "playwright-mcp", "directory": "mcp/playwright-mcp",
+              "dockerfile": "Dockerfile"}])
+
+    def test_selection_logic_change_builds_full_reviewed_set(self):
+        # First-push safety seeds changed paths with BUILD_CONFIG_PATHS; keep the
+        # selector conservative when selection logic itself changes.
+        selected = images.select(
+            ["scripts/select_mcp_builds.py"],
             event_name="push")
         self.assertEqual({x["service"] for x in selected},
                          set(images.MCP_BUILD_CONTEXTS))
