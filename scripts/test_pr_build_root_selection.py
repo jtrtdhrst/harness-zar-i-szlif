@@ -28,6 +28,16 @@ class PrBuildRootSelectionTests(unittest.TestCase):
     def test_retired_qdrant_mcp_source_stays_non_building(self):
         self.assertEqual(select_pr_build_roots(["mcp/qdrant-mcp/server.py"]), [])
 
+    def test_coolify_mcp_source_is_known_but_not_shared_built(self):
+        # coolify-mcp-ci.yml owns this service's live /coolify-mcp image.
+        # Touching its source or docs must not be rejected as unclassified and
+        # must not select the shared harness-coolify-mcp build.
+        self.assertNotIn("coolify-mcp", MCP_BUILD_CONTEXTS)
+        self.assertEqual(select_pr_build_roots([
+            "mcp/coolify-mcp/BUILD_DELIVERY_E2E.md",
+            "mcp/coolify-mcp/src/http.ts",
+        ]), [])
+
     def test_unrelated_and_owned_markdown_only_changes_select_no_images(self):
         self.assertEqual(select_pr_build_roots([
             "docs/README.md",
