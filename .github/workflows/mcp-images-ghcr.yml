@@ -131,7 +131,7 @@ jobs:
           cleanup() { rm -f -- "$REGISTRY_AUTH_FILE"; }
           trap cleanup EXIT
           mkdir -p "$(dirname "$REGISTRY_AUTH_FILE")"
-          : > "$REGISTRY_AUTH_FILE"
+          printf '{"auths":{}}\n' > "$REGISTRY_AUTH_FILE"
           chmod 600 "$REGISTRY_AUTH_FILE"
           buildah login --username "$GHCR_USER" --password-stdin ghcr.io <<<"$GHCR_TOKEN"
           tag="sha-$SOURCE_SHA"

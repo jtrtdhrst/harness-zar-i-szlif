@@ -4,7 +4,11 @@ The allowlist is intentionally narrow. MCP image tests may build on PRs,
 non-MCP image jobs must be manual and run on the dedicated local runner.
 """
 from pathlib import Path
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -310,6 +314,8 @@ def compliant(workflow_name, job):
             "export REGISTRY_AUTH_FILE=\"$RUNNER_TEMP/buildah-auth-",
             "trap cleanup EXIT",
             'rm -f -- "$REGISTRY_AUTH_FILE"',
+            "printf '{\"auths\":{}}\\n' > \"$REGISTRY_AUTH_FILE\"",
+            "chmod 600 \"$REGISTRY_AUTH_FILE\"",
             "--iidfile",
             "image_id=$(tr -d '\\n' < \"$iidfile\")",
             'buildah push --digestfile "$ghcr_digest_file" "$image_id" "docker://$ghcr_ref"',
@@ -325,6 +331,7 @@ def compliant(workflow_name, job):
             "curl -x post", "curl -x patch",
             "--privileged", "--network host", "continue-on-error: true",
             "ghp_", "github_pat_", "ghs_", ":latest",
+            ": > \"$REGISTRY_AUTH_FILE\"",
         )
         return (all(value in job for value in required)
                 and 'test -z "${DOCKER_HOST:-}"' in job
@@ -480,6 +487,9 @@ class NonMcpBuildGuardTests(unittest.TestCase):
         self.assertIn('REGISTRY_AUTH_FILE="$RUNNER_TEMP/buildah-auth-', text)
         self.assertIn("trap cleanup EXIT", text)
         self.assertIn('rm -f -- "$REGISTRY_AUTH_FILE"', text)
+        self.assertIn("printf '{\"auths\":{}}\\n' > \"$REGISTRY_AUTH_FILE\"", text)
+        self.assertIn('chmod 600 "$REGISTRY_AUTH_FILE"', text)
+        self.assertNotIn(': > "$REGISTRY_AUTH_FILE"', text)
         self.assertIn("--iidfile", text)
         self.assertIn('"$image_id" "docker://$ghcr_ref"', text)
         self.assertIn("github.ref == 'refs/heads/main'", text)
@@ -512,6 +522,8 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             ('export REGISTRY_AUTH_FILE="$RUNNER_TEMP/buildah-auth-', 'export REGISTRY_AUTH_FILE="$HOME/.config/containers/auth.json #'),
             ("trap cleanup EXIT", "# no trap"),
             ('rm -f -- "$REGISTRY_AUTH_FILE"', '# no cleanup'),
+            ("printf '{\"auths\":{}}\\n' > \"$REGISTRY_AUTH_FILE\"", ": > \"$REGISTRY_AUTH_FILE\""),
+            ("chmod 600 \"$REGISTRY_AUTH_FILE\"", "# no chmod"),
             ("--iidfile", "--no-iidfile"),
             ('"$image_id" "docker://$ghcr_ref"', '"$ghcr_ref" "docker://$ghcr_ref"'),
         ):
@@ -524,6 +536,46 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             self.assertFalse(compliant("mcp-images-ghcr.yml", job + "\n" + injected))
         self.assertNotIn("curl -X PATCH", text)
         self.assertNotIn("/api/v1/deploy", text.lower())
+
+    def test_mcp_image_buildah_auth_file_is_valid_json_before_login(self):
+        """Regression: empty REGISTRY_AUTH_FILE breaks Buildah auth parsing (ZARI-550)."""
+        text = (WORKFLOWS / "mcp-images-ghcr.yml").read_text(encoding="utf8")
+        self.assertIn("printf '{\"auths\":{}}\\n' > \"$REGISTRY_AUTH_FILE\"", text)
+        self.assertNotIn(': > "$REGISTRY_AUTH_FILE"', text)
+
+        buildah = shutil.which("buildah")
+        if not buildah:
+            self.skipTest("buildah not installed; workflow contract assertions above still ran")
+
+        with tempfile.TemporaryDirectory() as td:
+            empty = Path(td) / "empty.json"
+            empty.write_text("", encoding="utf-8")
+            empty_proc = subprocess.run(
+                [buildah, "login", "--get-login", "ghcr.io"],
+                env={**os.environ, "REGISTRY_AUTH_FILE": str(empty)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            empty_combined = (empty_proc.stdout or "") + (empty_proc.stderr or "")
+            self.assertNotEqual(empty_proc.returncode, 0)
+            self.assertIn("unexpected end of JSON input", empty_combined)
+
+            valid = Path(td) / "valid.json"
+            valid.write_text('{"auths":{}}\n', encoding="utf-8")
+            valid_proc = subprocess.run(
+                [buildah, "login", "--get-login", "ghcr.io"],
+                env={**os.environ, "REGISTRY_AUTH_FILE": str(valid)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            valid_combined = (valid_proc.stdout or "") + (valid_proc.stderr or "")
+            self.assertNotIn("unexpected end of JSON input", valid_combined)
+            self.assertNotIn("unmarshal", valid_combined.lower())
+            # No credentials stored: Buildah reports not logged in, not a parse error.
+            self.assertNotEqual(valid_proc.returncode, 0)
+            self.assertIn("not logged into", valid_combined.lower())
 
     def test_premerge_owned_root_builds_are_hosted_and_bounded(self):
         workflow = (WORKFLOWS / "source-build-roots-pr.yml").read_text(encoding="utf8")
