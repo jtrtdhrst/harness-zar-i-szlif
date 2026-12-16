@@ -38,6 +38,27 @@ def lane_rows():
     return {row["id"]: row for row in data["other_resources"]}
 
 
+def assert_template_contract(service_id, source):
+    """Assert one non-secret, pinned template. Raises AssertionError on violation."""
+    data = yaml.safe_load(source)
+    assert isinstance(data, dict), (service_id, "template must be a mapping")
+    assert {"services", "networks"} <= set(data), (service_id, "missing services/networks")
+    assert set(data) <= {"services", "networks", "volumes"}, (service_id, "unexpected top-level key")
+    assert list(data["services"]) == [service_id], (service_id, "service name mismatch")
+    service = data["services"][service_id]
+    assert service["image"] == PLACEHOLDER, (service_id, "image must be the approved placeholder")
+    assert source.count(PLACEHOLDER) == 1, (service_id, "exactly one image placeholder")
+    assert service["pull_policy"] == "missing", (service_id, "pull_policy must be missing")
+    assert "build" not in service, (service_id, "build context is forbidden")
+    assert not re.search(r"(?m)^\s+(?:build|context):", source), (service_id, "build/context key")
+    assert not re.search(r":latest\b|:HEAD\b|@sha256:", source), (service_id, "mutable image")
+    assert not re.search(SECRET.pattern, source), (service_id, "literal secret")
+    for name, value in (service.get("environment") or {}).items():
+        assert isinstance(value, str), (service_id, name, "environment value must be a string")
+        assert VARIABLE.match(value) or value in NON_SECRET_LITERALS, (
+            service_id, name, "literal must be a variable reference or a known non-secret")
+
+
 class ImageServiceTemplateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -69,25 +90,7 @@ class ImageServiceTemplateTests(unittest.TestCase):
         for row in self.rows:
             with self.subTest(service=row["id"]):
                 source = (ROOT / row["template"]).read_text(encoding="utf-8")
-                data = yaml.safe_load(source)
-                self.assertTrue({"services", "networks"} <= set(data))
-                self.assertLessEqual(set(data), {"services", "networks", "volumes"})
-                self.assertEqual(list(data["services"]), [row["id"]])
-                service = data["services"][row["id"]]
-                self.assertEqual(service["image"], PLACEHOLDER)
-                self.assertEqual(source.count(PLACEHOLDER), 1)
-                self.assertEqual(service["pull_policy"], "missing")
-                self.assertNotIn("build", service)
-                self.assertFalse(re.search(r"(?m)^\s+(?:build|context):", source))
-                self.assertNotRegex(source, r":latest\b|:HEAD\b|@sha256:")
-                self.assertNotRegex(source, SECRET.pattern)
-                for name, value in (service.get("environment") or {}).items():
-                    with self.subTest(service=row["id"], variable=name):
-                        self.assertIsInstance(value, str)
-                        self.assertTrue(
-                            VARIABLE.match(value) or value in NON_SECRET_LITERALS,
-                            (name, "literal must be a variable reference or a known non-secret"),
-                        )
+                assert_template_contract(row["id"], source)
 
     def test_render_substitutes_only_the_approved_image(self):
         digest = "sha256:" + "a" * 64
@@ -98,6 +101,51 @@ class ImageServiceTemplateTests(unittest.TestCase):
         self.assertEqual(rendered["services"]["playwright-mcp"]["pull_policy"], "missing")
         self.assertEqual(rendered["services"]["playwright-mcp"]["ports"],
                          ["127.0.0.1:18932:8932"])
+
+
+class NegativeTemplateRegressionTests(unittest.TestCase):
+    """Prove the template contract fails closed on unsafe mutations."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = (ROOT / "ops/coolify/playwright-mcp.compose.yaml").read_text(encoding="utf-8")
+
+    def mutated(self, old, new):
+        self.assertEqual(self.source.count(old), 1, old)
+        return self.source.replace(old, new, 1)
+
+    def test_rejects_mutable_image_reference(self):
+        source = self.mutated(
+            "image: '__APPROVED_IMAGE__'",
+            "image: '127.0.0.1:5000/harness-playwright-mcp:latest'",
+        )
+        with self.assertRaises(AssertionError):
+            assert_template_contract("playwright-mcp", source)
+
+    def test_rejects_build_context(self):
+        source = self.mutated("image: '__APPROVED_IMAGE__'", "build: .\n    image: '__APPROVED_IMAGE__'")
+        with self.assertRaises(AssertionError):
+            assert_template_contract("playwright-mcp", source)
+
+    def test_rejects_unpinned_pull_policy(self):
+        source = self.mutated("pull_policy: missing", "pull_policy: never")
+        with self.assertRaises(AssertionError):
+            assert_template_contract("playwright-mcp", source)
+
+    def test_rejects_literal_secret(self):
+        # Built at runtime so the repository never contains a scanner-shaped token.
+        fake = "ghp" + "_" + "not-a-real-token"
+        source = self.mutated(
+            "MCP_AUTH_TOKEN: '${PLAYWRIGHT_MCP_TOKEN:-}'",
+            "MCP_AUTH_TOKEN: '" + fake + "'",
+        )
+        with self.assertRaises(AssertionError):
+            assert_template_contract("playwright-mcp", source)
+
+    def test_rejects_unknown_environment_literal(self):
+        source = self.mutated("IDLE_SECONDS: '600'", "IDLE_SECONDS: '601'")
+        with self.assertRaises(AssertionError):
+            assert_template_contract("playwright-mcp", source)
 
 
 if __name__ == "__main__":

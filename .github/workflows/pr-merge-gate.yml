@@ -58,6 +58,15 @@ jobs:
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
           # Required PR baseline: fail closed on invalid per-service lane fixtures.
           python3 scripts/check-release-lanes.py --self-test
+      - name: Validate native Coolify image templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Required PR baseline: the image-only Coolify templates are the
+          # source of truth for the scoped COO promotion path. Pin PyYAML
+          # explicitly so the check is reproducible on the hosted runner.
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+          python3 -m unittest discover -s scripts -p test_coolify_image_templates.py -v
       - name: Build changed owned Dockerfile contexts before merge
         shell: bash
         run: |

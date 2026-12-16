@@ -51,21 +51,36 @@ digest, rollback identity. Missing evidence fails closed; do not start.
 
 1. Resolve the target UUID from `ops/release-lanes.json` and the template from
    `ops/coolify/image-services.json`. Do not promote an unrelated service.
-2. Read the current service: `GET /api/v1/services/{uuid}`. Save the previous
-   `docker_compose_raw` and running image digest as the rollback record.
+2. Read the current service: `GET /api/v1/services/{uuid}`. The existing scoped
+   COO credential has no `read:sensitive`, so this response can omit
+   `docker_compose_raw`. An omitted raw Compose is an expected credential
+   limitation, not an empty definition, and must never be patched over.
+   Record the visible live shape that the response does expose (service name,
+   current running image digest, `pull_policy`, networks, ports, published
+   environment reference names) and abort on any drift from the reviewed
+   template for that UUID. The rollback record is the prior actual running
+   image digest plus the versioned non-secret template from this repository
+   rendered with that digest.
 3. Replace `__APPROVED_IMAGE__` with the exact approved local-registry
    `image@sha256:...`. Never use a floating tag, `latest` or a GHCR reference
    the Coolify host cannot pull.
 4. `PATCH /api/v1/services/{uuid}` with the rendered `docker_compose_raw`.
-   Preserve all other settings, source type and environment references.
-5. Read back `GET /api/v1/services/{uuid}` and verify raw/rendered agreement:
-   same service name, image digest, `pull_policy: missing`, networks, volumes,
-   ports and environment reference names.
+   Preserve all other settings, source type and environment references. Send
+   only the reviewed template for the exact target.
+5. Read back `GET /api/v1/services/{uuid}` and compare the visible live shape
+   with the rendered template: same service name, image digest,
+   `pull_policy: missing`, networks, volumes, ports and environment reference
+   names. If the credential can read `docker_compose_raw`, verify raw/rendered
+   agreement too; otherwise record raw readback as NOT_VERIFIED and abort on
+   any visible mismatch.
 6. Only then start the native service and verify the actual running image
    digest, health and authenticated MCP positive/negative behavior. A green
    build or HTTP 200 alone is not acceptance.
-7. On any failure, restore the saved `docker_compose_raw` and previous image,
-   then verify real availability - not only Docker's health flag.
+7. On any failure, restore the rollback record: PATCH the versioned template
+   rendered with the previous running digest (the saved `docker_compose_raw`
+   is not available to this credential) and abort if the visible live shape
+   drifted instead of overwriting it. Then verify real availability - not only
+   Docker's health flag.
 
 Do not add a new token, controller, scheduler, workflow or blanket deployment
 for this path. The existing native Coolify API and the existing scoped COO
