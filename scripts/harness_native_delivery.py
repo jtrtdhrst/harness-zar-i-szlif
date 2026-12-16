@@ -1081,12 +1081,6 @@ def build_parser():
 
 
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
-    # Existing delivery entry point also dispatches the held Git-app release
-    # slice (ZARI-545) so post-approval automation has one native entrypoint.
-    if argv and argv[0] == "git-app-release":
-        import harness_git_app_release as git_app_release
-        return git_app_release.main(argv[1:])
     args = build_parser().parse_args(argv)
 
     host = Host()

@@ -6,36 +6,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      service:
-        description: 'Held git-app service (github-ops-mcp|multica-mcp); empty = validation only'
-        required: false
-        type: choice
-        default: ''
-        options:
-          - ''
-          - github-ops-mcp
-          - multica-mcp
-      source_sha:
-        description: 'Exact approved main SHA'
-        required: false
-        type: string
-      request_path:
-        description: 'Root-owned request artifact path on authorized runner'
-        required: false
-        type: string
-      grant_path:
-        description: 'Root-owned grant artifact path on authorized runner'
-        required: false
-        type: string
-      mode:
-        description: 'plan or deploy (deploy requires protected environment + scoped grant/credential)'
-        required: false
-        type: choice
-        default: plan
-        options:
-          - plan
-          - deploy
 
 concurrency:
   group: release-lanes-${{ github.ref }}
@@ -45,46 +15,6 @@ permissions:
   contents: read
 
 jobs:
-  git-app-release:
-    if: github.event_name == 'workflow_dispatch' && inputs.service != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: harness-native-release
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify exact ref and main-only context
-        shell: bash
-        env:
-          SERVICE: ${{ inputs.service }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          MODE: ${{ inputs.mode }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
-          test "$GITHUB_REF" = 'refs/heads/main'
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          [[ "$SERVICE" =~ ^(github-ops-mcp|multica-mcp)$ ]]
-          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$MODE" =~ ^(plan|deploy)$ ]]
-      - name: Bounded authenticated post-approval admission/deploy (fail-closed)
-        shell: bash
-        env:
-          SERVICE: ${{ inputs.service }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          REQUEST_PATH: ${{ inputs.request_path }}
-          GRANT_PATH: ${{ inputs.grant_path }}
-          MODE: ${{ inputs.mode }}
-        run: |
-          set -euo pipefail
-          # Fail closed: deploy requires root-owned request/grant artifacts and scoped host credential.
-          # No unguarded webhook, no self-issued grant, no HOLD bypass. Script enforces admission.
-          test -n "$REQUEST_PATH" && test -n "$GRANT_PATH"
-          python3 scripts/harness_native_delivery.py git-app-release --mode "$MODE" --manifest ops/release-lanes.json --service "$SERVICE" --source-sha "$SOURCE_SHA" --request "$REQUEST_PATH" --grant "$GRANT_PATH"
-
   validate-release-lanes:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
