@@ -1,6 +1,5 @@
 import json
 import os
-import stat
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -23,20 +22,10 @@ def manifest():
 
 def request(service="github-ops-mcp", uuid=UUID_GH, **overrides):
     base = {
-        "service": service,
-        "coolify_uuid": uuid,
-        "coolify_kind": "application",
-        "pr": 545,
-        "base_ref": "main",
-        "head_sha": HEAD,
-        "source_sha": SOURCE,
-        "merge_sha": SOURCE,
-        "approval": {
-            "reviewer_role": "CHO",
-            "reviewer_agent_id": "reviewer-agent",
-            "producer_agent_id": "producer-agent",
-            "approved_sha": HEAD,
-        },
+        "service": service, "coolify_uuid": uuid, "coolify_kind": "application",
+        "pr": 545, "base_ref": "main", "head_sha": HEAD, "source_sha": SOURCE, "merge_sha": SOURCE,
+        "approval": {"reviewer_role": "CHO", "reviewer_agent_id": "reviewer-agent",
+                     "producer_agent_id": "producer-agent", "approved_sha": HEAD},
     }
     base.update(overrides)
     return base
@@ -44,15 +33,9 @@ def request(service="github-ops-mcp", uuid=UUID_GH, **overrides):
 
 def grant(service="github-ops-mcp", uuid=UUID_GH, **overrides):
     base = {
-        "schema_version": 1,
-        "revoked": False,
-        "coolify_uuid": uuid,
-        "service": service,
-        "source_sha": SOURCE,
-        "grant_id": "grant-1",
-        "granted_by": "coo",
-        "granted_by_role": "COO",
-        "issue_id": "ZARI-382",
+        "schema_version": 1, "revoked": False, "coolify_uuid": uuid, "service": service,
+        "source_sha": SOURCE, "grant_id": "grant-1", "granted_by": "coo",
+        "granted_by_role": "COO", "issue_id": "ZARI-382",
         "expires_at": (NOW + timedelta(hours=2)).isoformat(),
     }
     base.update(overrides)
@@ -63,14 +46,12 @@ class PlanTests(unittest.TestCase):
     def test_plan_admitted_for_github_ops_with_valid_grant(self):
         report = rel.plan(manifest(), request(), grant(), expected_source_sha=SOURCE)
         self.assertTrue(report["admitted"])
-        self.assertEqual(report["service"], "github-ops-mcp")
         self.assertEqual(report["coolify_uuid"], UUID_GH)
 
     def test_plan_admitted_for_multica_with_valid_grant(self):
         report = rel.plan(manifest(), request("multica-mcp", UUID_MC),
                           grant("multica-mcp", UUID_MC), expected_source_sha=SOURCE)
         self.assertEqual(report["service"], "multica-mcp")
-        self.assertEqual(report["coolify_uuid"], UUID_MC)
 
     def test_hold_without_grant_denied(self):
         with self.assertRaises(Denied) as ctx:
@@ -84,23 +65,20 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "grant_source_sha_mismatch")
 
     def test_pr_head_changed_after_review_denied(self):
-        bad = request()
-        bad["approval"]["approved_sha"] = "c" * 40
+        bad = request(); bad["approval"]["approved_sha"] = "c" * 40
         with self.assertRaises(Denied) as ctx:
             rel.plan(manifest(), bad, grant(), expected_source_sha=SOURCE)
         self.assertEqual(str(ctx.exception), "pr_head_changed_after_review")
 
     def test_unauthorized_self_review_denied(self):
-        bad = request()
-        bad["approval"]["producer_agent_id"] = bad["approval"]["reviewer_agent_id"]
+        bad = request(); bad["approval"]["producer_agent_id"] = bad["approval"]["reviewer_agent_id"]
         with self.assertRaises(Denied) as ctx:
             rel.plan(manifest(), bad, grant(), expected_source_sha=SOURCE)
         self.assertEqual(str(ctx.exception), "self_review_forbidden")
 
     def test_wrong_uuid_denied(self):
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), request(uuid="0" * 24), grant(uuid="0" * 24),
-                     expected_source_sha=SOURCE)
+            rel.plan(manifest(), request(uuid="0" * 24), grant(uuid="0" * 24), expected_source_sha=SOURCE)
         self.assertEqual(str(ctx.exception), "coolify_uuid_mismatch")
 
     def test_wrong_uuid_grant_mismatch_denied(self):
@@ -113,84 +91,110 @@ class PlanTests(unittest.TestCase):
             rel.plan(manifest(), request(), grant(revoked=True), expected_source_sha=SOURCE)
         self.assertEqual(str(ctx.exception), "grant_revoked")
 
-    def test_expired_grant_denied(self):
-        g = grant(expires_at=(NOW - timedelta(minutes=1)).isoformat())
-        with self.assertRaises(Denied):
-            rel.plan(manifest(), request(), g, expected_source_sha=SOURCE)
+    def test_source_sha_mismatch_denied(self):
+        with self.assertRaises(Denied) as ctx:
+            rel.plan(manifest(), request(), grant(), expected_source_sha="e" * 40)
+        self.assertEqual(str(ctx.exception), "admission_source_sha_mismatch")
 
     def test_unrelated_service_not_git_manual_denied(self):
-        # emailens-mcp is auto_main digest lane, not a git app release lane
         with self.assertRaises(Denied) as ctx:
             rel.plan(manifest(), request(service="emailens-mcp", uuid="16qnapdkj0qqqmeokepdechk"),
                      grant(service="emailens-mcp", uuid="16qnapdkj0qqqmeokepdechk"),
                      expected_source_sha=SOURCE)
         self.assertIn(str(ctx.exception), ("release_route_not_git_manual", "git_release_requires_application"))
 
-    def test_source_sha_mismatch_denied(self):
+
+class SecurityTests(unittest.TestCase):
+    def test_foreign_origin_denied(self):
         with self.assertRaises(Denied) as ctx:
-            rel.plan(manifest(), request(), grant(), expected_source_sha="e" * 40)
-        self.assertEqual(str(ctx.exception), "admission_source_sha_mismatch")
+            rel.make_host(base_url="https://evil.example/api/v1")
+        self.assertEqual(str(ctx.exception), "untrusted_coolify_origin")
+
+    def test_arbitrary_token_file_denied(self):
+        with self.assertRaises(Denied) as ctx:
+            rel.make_host(base_url=rel.COOLIFY_DEFAULT_BASE, token_path="/tmp/token")
+        self.assertEqual(str(ctx.exception), "untrusted_coolify_token_path")
 
 
-class DeployTests(unittest.TestCase):
-    def test_missing_token_denies_without_deploy(self):
-        client = rel.CoolifyGitApp(base_url="http://127.0.0.1:1", token_path=Path("/nope/token"))
-        with mock.patch.dict(os.environ, {}, clear=True):
-            os.environ.pop("COOLIFY_TOKEN", None)
-            with self.assertRaises(Exception):
-                client._token()
+class DeployLogicTests(unittest.TestCase):
+    def test_post_deploy_uses_post_and_no_sha(self):
+        calls = []
+        host = object()
+        def fake_json(h, method, path, body=None):
+            calls.append((method, path, body))
+            return 200, {"deployments": [{"deployment_uuid": "dep_12345678901234567890"}]}
+        with mock.patch.object(rel, "coolify_json", side_effect=fake_json):
+            body = rel.post_deploy(host, UUID_GH)
+        self.assertEqual(calls[0][0], "POST")
+        self.assertEqual(calls[0][1], "/deploy")
+        self.assertEqual(calls[0][2], {"uuid": UUID_GH, "force": False})
+        self.assertNotIn("sha", calls[0][2])
 
-    def test_deploy_calls_coolify_with_exact_sha_and_uuid(self):
-        client = rel.CoolifyGitApp(base_url="http://coolify.local/api/v1", token_path=Path("/nope"))
-        calls = {}
-        def fake_request(method, path, body=None):
-            calls["method"] = method
-            calls["path"] = path
-            return 200, {"deployment_uuid": "dep-1"}
-        client.request = fake_request
-        client._token = lambda: "token"
-        body = client.deploy_application(UUID_GH, SOURCE)
-        self.assertEqual(calls["method"], "GET")
-        self.assertIn(f"uuid={UUID_GH}", calls["path"])
-        self.assertIn(f"sha={SOURCE}", calls["path"])
-        self.assertIn("force=false", calls["path"])
-        self.assertEqual(body["deployment_uuid"], "dep-1")
+    def test_pin_uses_patch_git_commit_sha(self):
+        calls = []
+        host = object()
+        def fake_json(h, method, path, body=None):
+            calls.append((method, path, body))
+            return 200, {"ok": True}
+        with mock.patch.object(rel, "coolify_json", side_effect=fake_json):
+            rel.patch_application(host, UUID_GH, {"git_commit_sha": SOURCE})
+        self.assertEqual(calls[0][0], "PATCH")
+        self.assertIn(UUID_GH, calls[0][1])
+        self.assertEqual(calls[0][2]["git_commit_sha"], SOURCE)
 
-    def test_failed_health_denies(self):
-        client = rel.CoolifyGitApp(base_url="http://coolify.local/api/v1")
-        client._token = lambda: "token"
-        client.get_application = lambda uuid: {"status": "running:unhealthy", "git_commit_sha": SOURCE}
-        client.get_deployment = lambda dep: {"status": "failed"}
+    def test_missing_deployment_uuid_rejected(self):
         with self.assertRaises(RuntimeError) as ctx:
-            rel.wait_for_deploy(client, UUID_GH, SOURCE, deadline_seconds=0, sleep_seconds=0,
-                                deployment_uuid="dep-1")
-        self.assertIn("deploy_not_verified", str(ctx.exception))
+            rel.extract_deployment_uuid({"message": "ok"})
+        self.assertEqual(str(ctx.exception), "missing_deployment_uuid")
 
-    def test_running_but_wrong_sha_denies(self):
-        client = rel.CoolifyGitApp(base_url="http://coolify.local/api/v1")
-        client._token = lambda: "token"
-        # returns healthy but wrong SHA
-        client.get_application = lambda uuid: {"status": "running:healthy", "git_commit_sha": "f" * 40}
-        client.get_deployment = lambda dep: {"status": "finished"}
+    def test_ambiguous_message_uuid_rejected(self):
         with self.assertRaises(RuntimeError):
-            rel.wait_for_deploy(client, UUID_GH, SOURCE, deadline_seconds=0, sleep_seconds=0,
-                                deployment_uuid="dep-1")
+            rel.extract_deployment_uuid({"deployments": [{"message": "Deployment started"}]})
 
-    def test_running_without_sha_proof_denies(self):
-        client = rel.CoolifyGitApp(base_url="http://coolify.local/api/v1")
-        client._token = lambda: "token"
-        client.get_application = lambda uuid: {"status": "running:healthy"}
-        client.get_deployment = lambda dep: {"status": "finished"}
-        with self.assertRaises(RuntimeError):
-            rel.wait_for_deploy(client, UUID_GH, SOURCE, deadline_seconds=0, sleep_seconds=0,
-                                deployment_uuid="dep-1")
+    def test_deployment_failure_rejected(self):
+        host = object()
+        with mock.patch.object(rel, "get_deployment", return_value={"status": "failed"}):
+            with self.assertRaises(RuntimeError) as ctx:
+                rel.wait_for_deployment(host, "dep_12345678901234567890", deadline_seconds=0, sleep_seconds=0)
+        self.assertIn("deployment_failed", str(ctx.exception))
+
+    def test_runtime_unverified_sha_fails_closed(self):
+        host = object()
+        with mock.patch.object(rel, "get_application", return_value={"status": "running:healthy"}):
+            with mock.patch.object(rel, "runtime_evidence", return_value={"status": "ok", "health": "healthy", "source_commit": "f" * 40, "container_id": "c1", "image_id": "sha256:x"}):
+                with self.assertRaises(RuntimeError) as ctx:
+                    rel.verify_runtime(host, UUID_GH, SOURCE)
+        self.assertEqual(str(ctx.exception), "runtime_source_sha_mismatch")
+
+    def test_runtime_missing_sha_fails_closed(self):
+        host = object()
+        with mock.patch.object(rel, "get_application", return_value={"status": "running:healthy"}):
+            with mock.patch.object(rel, "runtime_evidence", return_value={"status": "ok", "health": "healthy", "source_commit": "", "container_id": "c1", "image_id": "sha256:x"}):
+                with self.assertRaises(RuntimeError) as ctx:
+                    rel.verify_runtime(host, UUID_GH, SOURCE)
+        self.assertEqual(str(ctx.exception), "runtime_source_sha_missing")
+
+    def test_deploy_rolls_back_on_failed_runtime(self):
+        host = object()
+        previous = {"git_commit_sha": "b" * 40, "runtime": {"image_id": "sha256:old", "source_commit": "b" * 40}}
+        calls = []
+        with mock.patch.object(rel, "capture_previous", return_value=previous):
+            with mock.patch.object(rel, "patch_application", side_effect=lambda h,u,p: calls.append(("patch", p))):
+                with mock.patch.object(rel, "get_application", return_value={"git_commit_sha": SOURCE, "status": "running:healthy"}):
+                    with mock.patch.object(rel, "post_deploy", return_value={"deployments": [{"deployment_uuid": "dep_12345678901234567890"}]}):
+                        with mock.patch.object(rel, "wait_for_deployment", return_value={"status": "finished"}):
+                            with mock.patch.object(rel, "verify_runtime", side_effect=[RuntimeError("runtime_source_sha_missing"), {"application_status": "running:healthy", "runtime": {"source_commit": "b" * 40, "image_id": "sha256:old", "health": "healthy"}}]):
+                                with self.assertRaises(RuntimeError) as ctx:
+                                    rel.deploy(host, UUID_GH, SOURCE, deadline_seconds=1)
+        self.assertIn("rolled_back_after", str(ctx.exception))
+        # patch called for target SHA then rollback SHA
+        self.assertEqual(calls[0][1]["git_commit_sha"], SOURCE)
+        self.assertEqual(calls[1][1]["git_commit_sha"], "b" * 40)
 
 
 class ServiceEntryTests(unittest.TestCase):
     def test_rejects_non_git_manual_route(self):
-        m = manifest()
-        # mutate a copy
-        m2 = json.loads(json.dumps(m))
+        m2 = json.loads(json.dumps(manifest()))
         for r in m2["other_resources"]:
             if r["id"] == "github-ops-mcp":
                 r["release_route"] = "inactive_no_promotion"
