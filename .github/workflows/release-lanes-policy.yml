@@ -56,7 +56,7 @@ jobs:
   mcp-image-release:
     if: github.event_name == 'workflow_dispatch' && inputs.service != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     environment: harness-native-release
     permissions:
       contents: read
@@ -64,13 +64,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify exact main ref, selected service and source SHA
+      - name: Verify exact main ref, selected service and source SHA (gate)
         shell: bash
         env:
           SERVICE: ${{ inputs.service }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           BASE_SHA: ${{ inputs.base_sha }}
           MODE: ${{ inputs.mode }}
+          ARTIFACT_DIR: ${{ inputs.artifact_dir }}
+          ATTESTATION_KEY: ${{ inputs.attestation_key }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
@@ -80,22 +82,11 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$MODE" =~ ^(plan|deploy)$ ]]
-      - name: Bounded authenticated post-approval image release (fail-closed)
-        shell: bash
-        env:
-          SERVICE: ${{ inputs.service }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          BASE_SHA: ${{ inputs.base_sha }}
-          ARTIFACT_DIR: ${{ inputs.artifact_dir }}
-          ATTESTATION_KEY: ${{ inputs.attestation_key }}
-          MODE: ${{ inputs.mode }}
-        run: |
-          set -euo pipefail
-          # Fail closed: deploy requires root-owned artifacts/key and scoped host credential.
-          # No unguarded webhook, no self-issued grant, no HOLD bypass, no blanket auto-deploy.
-          # Script enforces admission: approved PR head/main SHA, review, CI, COO auth, UUID, HOLD, digest, health, rollback.
           test -n "$ARTIFACT_DIR" && test -n "$ATTESTATION_KEY"
-          python3 scripts/harness_native_delivery.py --mode "$MODE" --manifest ops/release-lanes.json --service "$SERVICE" --source-sha "$SOURCE_SHA" --base-sha "$BASE_SHA" --artifact-dir "$ARTIFACT_DIR" --attestation-key "$ATTESTATION_KEY"
+          # Fail closed: this GitHub-hosted gate only validates bounded inputs.
+          # Actual execution requires host-local Coolify/docker transport and root-owned
+          # artifacts/key; run the canonical command below as root on the authorized host.
+          printf 'CANONICAL_HOST_COMMAND=python3 scripts/harness_native_delivery.py --mode %q --manifest ops/release-lanes.json --service %q --source-sha %q --base-sha %q --artifact-dir %q --attestation-key %q\n' "$MODE" "$SERVICE" "$SOURCE_SHA" "$BASE_SHA" "$ARTIFACT_DIR" "$ATTESTATION_KEY"
 
   validate-release-lanes:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

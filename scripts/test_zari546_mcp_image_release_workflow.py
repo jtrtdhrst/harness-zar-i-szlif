@@ -23,11 +23,15 @@ class Zari546McpImageReleaseWorkflowContractTests(unittest.TestCase):
         # Deploy is selectable but never automatic; plan is default.
         self.assertIn('default: plan', wf)
         self.assertIn('- deploy', wf)
-        # Uses existing per-service admission-gated delivery entrypoint (no new daemon/timer).
-        self.assertIn('python3 scripts/harness_native_delivery.py --mode "$MODE"', wf)
-        self.assertIn('--service "$SERVICE"', wf)
-        self.assertIn('--source-sha "$SOURCE_SHA"', wf)
-        self.assertIn('--base-sha "$BASE_SHA"', wf)
+        # Emits canonical host command for existing per-service admission-gated delivery (no new daemon/timer).
+        self.assertIn('CANONICAL_HOST_COMMAND=python3 scripts/harness_native_delivery.py --mode', wf)
+        self.assertIn('--service', wf)
+        self.assertIn('--source-sha', wf)
+        self.assertIn('--base-sha', wf)
+        self.assertIn('--artifact-dir', wf)
+        self.assertIn('--attestation-key', wf)
+        # Split dispatch/gate from host execution: gate validates inputs only.
+        self.assertIn('this GitHub-hosted gate only validates bounded inputs', wf)
         # Fail-closed prerequisites.
         self.assertIn('test -n "$ARTIFACT_DIR" && test -n "$ATTESTATION_KEY"', wf)
         # No unguarded webhook / no push trigger for deploy job.
