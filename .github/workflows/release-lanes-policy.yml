@@ -6,6 +6,44 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      service:
+        description: 'Exact MCP image service to release (bounded allowlist)'
+        required: false
+        type: choice
+        default: ''
+        options:
+          - ''
+          - emailens-mcp
+          - mantic-mcp
+          - plasmic-mcp
+          - playwright-mcp
+          - supabase-mcp
+          - ubuntu-mcp
+      source_sha:
+        description: 'Exact approved main SHA to promote'
+        required: false
+        type: string
+      base_sha:
+        description: 'Previous delivered main SHA (exact range base)'
+        required: false
+        type: string
+      artifact_dir:
+        description: 'Root-owned release artifact dir (request/grant/attestation)'
+        required: false
+        type: string
+      attestation_key:
+        description: 'Root-owned attestation key path'
+        required: false
+        type: string
+      mode:
+        description: 'plan or deploy (deploy requires protected environment + scoped artifacts/key + host transport)'
+        required: false
+        type: choice
+        default: plan
+        options:
+          - plan
+          - deploy
 
 concurrency:
   group: release-lanes-${{ github.ref }}
@@ -15,6 +53,41 @@ permissions:
   contents: read
 
 jobs:
+  mcp-image-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.service != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: harness-native-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact main ref, selected service and source SHA (gate)
+        shell: bash
+        env:
+          SERVICE: ${{ inputs.service }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          MODE: ${{ inputs.mode }}
+          ARTIFACT_DIR: ${{ inputs.artifact_dir }}
+          ATTESTATION_KEY: ${{ inputs.attestation_key }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$SERVICE" =~ ^(emailens-mcp|mantic-mcp|plasmic-mcp|playwright-mcp|supabase-mcp|ubuntu-mcp)$ ]]
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$MODE" =~ ^(plan|deploy)$ ]]
+          test -n "$ARTIFACT_DIR" && test -n "$ATTESTATION_KEY"
+          # Fail closed: this GitHub-hosted gate only validates bounded inputs.
+          # Actual execution requires host-local Coolify/docker transport and root-owned
+          # artifacts/key; run the canonical command below as root on the authorized host.
+          printf 'CANONICAL_HOST_COMMAND=python3 scripts/harness_native_delivery.py --mode %q --manifest ops/release-lanes.json --service %q --source-sha %q --base-sha %q --artifact-dir %q --attestation-key %q\n' "$MODE" "$SERVICE" "$SOURCE_SHA" "$BASE_SHA" "$ARTIFACT_DIR" "$ATTESTATION_KEY"
+
   validate-release-lanes:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
