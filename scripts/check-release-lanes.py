@@ -219,7 +219,8 @@ if __name__ == "__main__":
         for pattern in ("test_harness_release_admission.py", "test_harness_local_ci_attest.py",
                         "test_harness_delivery_controller.py", "test_harness_native_delivery.py",
                         "test_harness_install_preflight.py", "test_harness_release_parity.py",
-                        "test_harness_git_app_release.py"):
+                        "test_harness_git_app_release.py",
+                        "test_release_lanes_workflow_contract.py"):
             suite.addTests(TestLoader().discover("scripts", pattern=pattern))
         result = TextTestRunner(verbosity=2).run(suite)
         if not result.wasSuccessful():
