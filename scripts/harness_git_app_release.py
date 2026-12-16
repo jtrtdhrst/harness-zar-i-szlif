@@ -258,53 +258,139 @@ def verify_runtime(host, uuid, source_sha):
     return {"application_status": app_status, "runtime": evidence}
 
 
+def get_rollback_images(host, uuid):
+    status, body = coolify_json(host, "GET", f"/applications/{urllib.parse.quote(uuid)}/rollback-images")
+    if status != 200:
+        raise RuntimeError(f"coolify_rollback_images_http_{status}")
+    return body
+
+
+def _pick_rollback_commit(rollback_images, previous_runtime_source_commit):
+    items = rollback_images if isinstance(rollback_images, list) else []
+    candidates = []
+    for item in items:
+        if isinstance(item, str) and SHA.fullmatch(item):
+            candidates.append(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        for key in ("commit", "git_commit_sha", "sha", "tag", "image_tag"):
+            value = item.get(key)
+            if isinstance(value, str) and SHA.fullmatch(value):
+                candidates.append(value)
+    # prefer the actual running source commit when it is available as a rollback tag
+    if isinstance(previous_runtime_source_commit, str) and SHA.fullmatch(previous_runtime_source_commit):
+        if previous_runtime_source_commit in candidates:
+            return previous_runtime_source_commit
+        # If API shape was unexpected but we know the running source SHA, keep it as last-resort
+        # rollback commit candidate; preflight still requires rollback evidence.
+        if not candidates:
+            return previous_runtime_source_commit
+    return candidates[0] if candidates else None
+
+
+def validate_live_target(app, entry):
+    expected_repo = entry.get("source_repository") or entry.get("repository")
+    expected_branch = entry.get("git_branch")
+    repo = app.get("git_repository")
+    branch = app.get("git_branch")
+    if expected_repo and repo and str(repo).rstrip('/').lower() != str(expected_repo).rstrip('/').lower():
+        # tolerate full URL forms
+        if not str(repo).lower().endswith(str(expected_repo).lower()):
+            raise RuntimeError("live_target_repo_mismatch")
+    if expected_branch and branch and branch != expected_branch:
+        raise RuntimeError("live_target_branch_mismatch")
+
+
 def capture_previous(host, uuid):
     app = get_application(host, uuid)
     prev = {
         "git_commit_sha": app.get("git_commit_sha"),
         "git_branch": app.get("git_branch"),
+        "git_repository": app.get("git_repository"),
         "docker_compose_raw": app.get("docker_compose_raw"),
         "status": app.get("status"),
     }
     prev["runtime"] = runtime_evidence(host, uuid)
+    try:
+        prev["rollback_images"] = get_rollback_images(host, uuid)
+    except Exception as exc:
+        prev["rollback_images_error"] = type(exc).__name__
+        prev["rollback_images"] = None
+    prev["rollback_commit"] = _pick_rollback_commit(prev.get("rollback_images"), (prev.get("runtime") or {}).get("source_commit"))
     return prev
 
 
-def rollback(host, uuid, previous, *, reason):
+def preflight_rollback(previous):
+    runtime = previous.get("runtime") or {}
     prev_sha = previous.get("git_commit_sha")
-    if not isinstance(prev_sha, str) or not SHA.fullmatch(prev_sha):
-        raise RuntimeError(f"rollback_missing_previous_sha:{reason}")
-    patch_application(host, uuid, {"git_commit_sha": prev_sha})
-    body = post_deploy(host, uuid)
-    dep_uuid = extract_deployment_uuid(body)
-    wait_for_deployment(host, dep_uuid)
-    observed = verify_runtime(host, uuid, prev_sha)
-    return {"rolled_back": True, "reason": reason, "deployment_uuid": dep_uuid, "observed": observed}
+    rollback_commit = previous.get("rollback_commit")
+    has_runtime_identity = isinstance(runtime.get("image_id"), str) and bool(runtime.get("image_id"))
+    has_sha_rollback = isinstance(prev_sha, str) and bool(SHA.fullmatch(prev_sha))
+    has_rollback_image = isinstance(rollback_commit, str) and bool(SHA.fullmatch(rollback_commit))
+    if not has_runtime_identity:
+        raise RuntimeError("rollback_preflight_missing_runtime_identity")
+    if not (has_sha_rollback or has_rollback_image):
+        raise RuntimeError("rollback_preflight_unavailable")
 
 
-def deploy(host, uuid, source_sha, *, deadline_seconds=None):
+def rollback(host, uuid, previous, *, reason, target_source_sha=None):
+    prev_config_sha = previous.get("git_commit_sha")
+    rollback_commit = previous.get("rollback_commit")
+    if isinstance(rollback_commit, str) and SHA.fullmatch(rollback_commit):
+        if target_source_sha and rollback_commit == target_source_sha:
+            rollback_commit = None
+    if isinstance(rollback_commit, str) and SHA.fullmatch(rollback_commit):
+        status, body = coolify_json(host, "POST", f"/applications/{urllib.parse.quote(uuid)}/rollback",
+                                    {"commit": rollback_commit})
+        if status not in (200, 201):
+            raise RuntimeError(f"coolify_rollback_http_{status}")
+        dep_uuid = extract_deployment_uuid(body)
+        wait_for_deployment(host, dep_uuid)
+        observed = verify_runtime(host, uuid, rollback_commit)
+        return {"rolled_back": True, "reason": reason, "deployment_uuid": dep_uuid,
+                "rollback_mode": "coolify_rollback_endpoint", "rollback_commit": rollback_commit,
+                "observed": observed}
+    if isinstance(prev_config_sha, str) and SHA.fullmatch(prev_config_sha):
+        patch_application(host, uuid, {"git_commit_sha": prev_config_sha})
+        body = post_deploy(host, uuid)
+        dep_uuid = extract_deployment_uuid(body)
+        wait_for_deployment(host, dep_uuid)
+        observed = verify_runtime(host, uuid, prev_config_sha)
+        return {"rolled_back": True, "reason": reason, "deployment_uuid": dep_uuid,
+                "rollback_mode": "git_commit_sha_redeploy", "rollback_commit": prev_config_sha,
+                "observed": observed}
+    raise RuntimeError(f"rollback_missing_previous_sha:{reason}")
+
+
+def deploy(host, uuid, source_sha, *, deadline_seconds=None, entry=None):
     previous = capture_previous(host, uuid)
-    patch_application(host, uuid, {"git_commit_sha": source_sha})
-    # confirm pinned
-    app = get_application(host, uuid)
-    if app.get("git_commit_sha") != source_sha:
-        raise RuntimeError("git_commit_sha_pin_failed")
-    body = post_deploy(host, uuid)
-    dep_uuid = extract_deployment_uuid(body)
+    if entry is not None:
+        # validate live target before mutation
+        app = get_application(host, uuid)
+        validate_live_target(app, entry)
+    preflight_rollback(previous)
     try:
+        patch_application(host, uuid, {"git_commit_sha": source_sha})
+        app = get_application(host, uuid)
+        if app.get("git_commit_sha") != source_sha:
+            raise RuntimeError("git_commit_sha_pin_failed")
+        body = post_deploy(host, uuid)
+        dep_uuid = extract_deployment_uuid(body)
         wait_for_deployment(host, dep_uuid, deadline_seconds=deadline_seconds)
         observed = verify_runtime(host, uuid, source_sha)
         return {"deployment_uuid": dep_uuid, "observed": observed, "previous": {
             "git_commit_sha": previous.get("git_commit_sha"),
             "image_id": (previous.get("runtime") or {}).get("image_id"),
             "source_commit": (previous.get("runtime") or {}).get("source_commit"),
+            "rollback_commit": previous.get("rollback_commit"),
         }}
     except Exception as exc:
         try:
-            rb = rollback(host, uuid, previous, reason=type(exc).__name__)
+            rb = rollback(host, uuid, previous, reason=type(exc).__name__, target_source_sha=source_sha)
         except Exception as rb_exc:
             raise RuntimeError(f"deploy_failed_and_rollback_failed:{type(exc).__name__}:{type(rb_exc).__name__}") from exc
-        raise RuntimeError(f"rolled_back_after:{type(exc).__name__}:{json.dumps(rb['observed']['runtime'], sort_keys=True)}") from exc
+        raise RuntimeError(f"rolled_back_after:{type(exc).__name__}:{json.dumps(rb.get('observed',{}).get('runtime',{}), sort_keys=True)}") from exc
 
 
 def plan(manifest, request, grant=None, *, expected_source_sha):
@@ -347,7 +433,8 @@ def main(argv=None):
     record = admit_release(manifest, request, grant, expected_source_sha=expected_source_sha)
     host = make_host(base_url=args.coolify_base, token_path=args.coolify_token_file)
     uuid = _service_entry(manifest, args.service)["coolify_uuid"]
-    result = deploy(host, uuid, record["source_sha"], deadline_seconds=args.health_deadline)
+    entry = _service_entry(manifest, args.service)
+    result = deploy(host, uuid, record["source_sha"], deadline_seconds=args.health_deadline, entry=entry)
     print(json.dumps({"admitted": True, "deployed": True, "service": args.service,
                       "coolify_uuid": uuid, "source_sha": record["source_sha"],
                       **result}, sort_keys=True))
