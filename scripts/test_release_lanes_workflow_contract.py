@@ -7,7 +7,8 @@ class ReleaseLanesWorkflowContractTests(unittest.TestCase):
         wf = Path('.github/workflows/release-lanes-policy.yml').read_text()
         # Existing native workflow contains the git-app release job.
         self.assertIn('git-app-release:', wf)
-        self.assertIn('environment: harness-native-release', wf)
+        # Environment must be provisioned by COO; do not claim protected when absent.
+        self.assertNotIn('environment: harness-native-release', wf)
         # Bounded to the two held apps only.
         self.assertIn('github-ops-mcp', wf)
         self.assertIn('multica-mcp', wf)

@@ -298,7 +298,14 @@ def get_rollback_images(host, uuid):
 
 
 def _pick_rollback_commit(rollback_images, previous_runtime_source_commit):
-    items = rollback_images if isinstance(rollback_images, list) else []
+    # Real Coolify shape: {"current": "<sha>", "images": [{"tag": "<sha>", ...}, ...]}
+    items = []
+    if isinstance(rollback_images, dict):
+        raw = rollback_images.get("images")
+        if isinstance(raw, list):
+            items = raw
+    elif isinstance(rollback_images, list):
+        items = rollback_images
     candidates = []
     for item in items:
         if isinstance(item, str) and SHA.fullmatch(item):
@@ -306,19 +313,16 @@ def _pick_rollback_commit(rollback_images, previous_runtime_source_commit):
             continue
         if not isinstance(item, dict):
             continue
-        for key in ("commit", "git_commit_sha", "sha", "tag", "image_tag"):
+        for key in ("tag", "commit", "git_commit_sha", "sha", "image_tag"):
             value = item.get(key)
             if isinstance(value, str) and SHA.fullmatch(value):
                 candidates.append(value)
-    # prefer the actual running source commit when it is available as a rollback tag
+                break
+    # Only return a candidate that is actually present in rollback images.
     if isinstance(previous_runtime_source_commit, str) and SHA.fullmatch(previous_runtime_source_commit):
         if previous_runtime_source_commit in candidates:
             return previous_runtime_source_commit
-        # If API shape was unexpected but we know the running source SHA, keep it as last-resort
-        # rollback commit candidate; preflight still requires rollback evidence.
-        if not candidates:
-            return previous_runtime_source_commit
-    return candidates[0] if candidates else None
+    return None
 
 
 def validate_live_target(app, entry):
@@ -366,6 +370,17 @@ def preflight_rollback(previous):
         raise RuntimeError("rollback_preflight_unavailable")
 
 
+def _restore_previous_config(host, uuid, previous):
+    prev_config_sha = previous.get("git_commit_sha")
+    if not isinstance(prev_config_sha, str) or not prev_config_sha:
+        raise RuntimeError("rollback_missing_previous_config")
+    patch_application(host, uuid, {"git_commit_sha": prev_config_sha})
+    app = get_application(host, uuid)
+    if app.get("git_commit_sha") != prev_config_sha:
+        raise RuntimeError("rollback_config_restore_failed")
+    return prev_config_sha
+
+
 def rollback(host, uuid, previous, *, reason, target_source_sha=None):
     prev_config_sha = previous.get("git_commit_sha")
     rollback_commit = previous.get("rollback_commit")
@@ -380,9 +395,10 @@ def rollback(host, uuid, previous, *, reason, target_source_sha=None):
         dep_uuid = extract_deployment_uuid(body)
         wait_for_deployment(host, dep_uuid)
         observed = verify_runtime(host, uuid, rollback_commit)
+        restored = _restore_previous_config(host, uuid, previous)
         return {"rolled_back": True, "reason": reason, "deployment_uuid": dep_uuid,
                 "rollback_mode": "coolify_rollback_endpoint", "rollback_commit": rollback_commit,
-                "observed": observed}
+                "restored_git_commit_sha": restored, "observed": observed}
     if isinstance(prev_config_sha, str) and SHA.fullmatch(prev_config_sha):
         patch_application(host, uuid, {"git_commit_sha": prev_config_sha})
         body = post_deploy(host, uuid)
@@ -391,11 +407,11 @@ def rollback(host, uuid, previous, *, reason, target_source_sha=None):
         observed = verify_runtime(host, uuid, prev_config_sha)
         return {"rolled_back": True, "reason": reason, "deployment_uuid": dep_uuid,
                 "rollback_mode": "git_commit_sha_redeploy", "rollback_commit": prev_config_sha,
-                "observed": observed}
+                "restored_git_commit_sha": prev_config_sha, "observed": observed}
     raise RuntimeError(f"rollback_missing_previous_sha:{reason}")
 
 
-def deploy(host, uuid, source_sha, *, deadline_seconds=None, entry=None):
+def deploy(host, uuid, source_sha, *, deadline_seconds=None, entry=None, smoke_url=None, smoke_token=None):
     previous = capture_previous(host, uuid)
     if entry is not None:
         # validate live target before mutation
@@ -410,7 +426,7 @@ def deploy(host, uuid, source_sha, *, deadline_seconds=None, entry=None):
         body = post_deploy(host, uuid)
         dep_uuid = extract_deployment_uuid(body)
         wait_for_deployment(host, dep_uuid, deadline_seconds=deadline_seconds)
-        observed = verify_runtime(host, uuid, source_sha)
+        observed = verify_runtime(host, uuid, source_sha, smoke_url=smoke_url, smoke_token=smoke_token)
         return {"deployment_uuid": dep_uuid, "observed": observed, "previous": {
             "git_commit_sha": previous.get("git_commit_sha"),
             "image_id": (previous.get("runtime") or {}).get("image_id"),
@@ -445,6 +461,8 @@ def main(argv=None):
     parser.add_argument("--coolify-token-file", default=str(COOLIFY_TOKEN_DEFAULT))
     parser.add_argument("--mode", choices=["plan", "deploy"], default="plan")
     parser.add_argument("--health-deadline", type=int, default=HEALTH_DEADLINE)
+    parser.add_argument("--smoke-url", default=os.environ.get("HARNESS_MCP_SMOKE_URL"))
+    parser.add_argument("--smoke-token-env", default="HARNESS_MCP_SMOKE_TOKEN")
     args = parser.parse_args(argv)
 
     manifest = load_gate_file(args.manifest, "manifest")
@@ -466,7 +484,9 @@ def main(argv=None):
     host = make_host(base_url=args.coolify_base, token_path=args.coolify_token_file)
     uuid = _service_entry(manifest, args.service)["coolify_uuid"]
     entry = _service_entry(manifest, args.service)
-    result = deploy(host, uuid, record["source_sha"], deadline_seconds=args.health_deadline, entry=entry)
+    smoke_token = os.environ.get(args.smoke_token_env) if args.smoke_url else None
+    result = deploy(host, uuid, record["source_sha"], deadline_seconds=args.health_deadline, entry=entry,
+                    smoke_url=args.smoke_url, smoke_token=smoke_token)
     print(json.dumps({"admitted": True, "deployed": True, "service": args.service,
                       "coolify_uuid": uuid, "source_sha": record["source_sha"],
                       **result}, sort_keys=True))

@@ -125,6 +125,37 @@ class SmokeTests(unittest.TestCase):
                 rel.mcp_functional_smoke("https://mcp.example/mcp")
 
 
+class RollbackImageTests(unittest.TestCase):
+    def test_real_rollback_images_shape(self):
+        body = {"current": "b" * 40, "images": [{"tag": "b" * 40}, {"tag": "c" * 40}]}
+        self.assertEqual(rel._pick_rollback_commit(body, "b" * 40), "b" * 40)
+
+    def test_foreign_or_missing_tag_not_selected(self):
+        body = {"current": "b" * 40, "images": [{"tag": "not-a-sha"}]}
+        self.assertIsNone(rel._pick_rollback_commit(body, "b" * 40))
+
+    def test_unavailable_rollback_images_fail_preflight(self):
+        previous = {"git_commit_sha": "HEAD", "runtime": {"image_id": "sha256:old", "source_commit": "b" * 40}, "rollback_commit": None}
+        with self.assertRaises(RuntimeError) as ctx:
+            rel.preflight_rollback(previous)
+        self.assertEqual(str(ctx.exception), "rollback_preflight_unavailable")
+
+    def test_rollback_restores_previous_config_after_native_rollback(self):
+        host = object()
+        previous = {"git_commit_sha": "HEAD", "runtime": {"image_id": "sha256:old", "source_commit": "b" * 40}, "rollback_commit": "b" * 40}
+        calls = []
+        def fake_patch(h, u, payload):
+            calls.append(payload)
+        with mock.patch.object(rel, "patch_application", side_effect=fake_patch):
+            with mock.patch.object(rel, "get_application", side_effect=[{"git_commit_sha": "HEAD"}]):
+                with mock.patch.object(rel, "coolify_json", return_value=(200, {"deployments":[{"deployment_uuid":"dep_12345678901234567890"}]})):
+                    with mock.patch.object(rel, "wait_for_deployment", return_value={"status": "finished"}):
+                        with mock.patch.object(rel, "verify_runtime", return_value={"application_status":"running:healthy","runtime":{"source_commit":"b"*40,"health":"healthy","image_id":"sha256:old"}}):
+                            out = rel.rollback(host, UUID_GH, previous, reason="test")
+        self.assertEqual(out["restored_git_commit_sha"], "HEAD")
+        self.assertEqual(calls[-1]["git_commit_sha"], "HEAD")
+
+
 class SecurityTests(unittest.TestCase):
     def test_foreign_origin_denied(self):
         with self.assertRaises(Denied) as ctx:
@@ -201,7 +232,7 @@ class DeployLogicTests(unittest.TestCase):
         calls = []
         with mock.patch.object(rel, "capture_previous", return_value=previous):
             with mock.patch.object(rel, "patch_application", side_effect=lambda h,u,p: calls.append(("patch", p))):
-                with mock.patch.object(rel, "get_application", return_value={"git_commit_sha": SOURCE, "status": "running:healthy"}):
+                with mock.patch.object(rel, "get_application", side_effect=[{"git_commit_sha": SOURCE, "status": "running:healthy"}, {"git_commit_sha": "b" * 40}]):
                     with mock.patch.object(rel, "post_deploy", return_value={"deployments": [{"deployment_uuid": "dep_12345678901234567890"}]}):
                         with mock.patch.object(rel, "wait_for_deployment", return_value={"status": "finished"}):
                             with mock.patch.object(rel, "verify_runtime", side_effect=[RuntimeError("runtime_source_sha_missing"), {"application_status": "running:healthy", "runtime": {"source_commit": "b" * 40, "image_id": "sha256:old", "health": "healthy"}}]):
@@ -209,15 +240,16 @@ class DeployLogicTests(unittest.TestCase):
                                     with self.assertRaises(RuntimeError) as ctx:
                                         rel.deploy(host, UUID_GH, SOURCE, deadline_seconds=1)
         self.assertIn("rolled_back_after", str(ctx.exception))
-        # patch called for target SHA; rollback used native rollback endpoint
+        # patch called for target SHA; rollback used native rollback endpoint then config restored
         self.assertEqual(calls[0][1]["git_commit_sha"], SOURCE)
+        self.assertEqual(calls[-1][1]["git_commit_sha"], "b" * 40)
 
     def test_rollback_works_when_previous_config_is_head(self):
         host = object()
         previous = {"git_commit_sha": "HEAD", "runtime": {"image_id": "sha256:old", "source_commit": "b" * 40}, "rollback_commit": "b" * 40}
-        with mock.patch.object(rel, "get_application", return_value={"git_commit_sha": SOURCE, "status": "running:healthy"}):
+        with mock.patch.object(rel, "get_application", side_effect=[{"git_commit_sha": SOURCE, "status": "running:healthy"}, {"git_commit_sha": "HEAD"}]):
             with mock.patch.object(rel, "capture_previous", return_value=previous):
-                with mock.patch.object(rel, "patch_application", return_value=None):
+                with mock.patch.object(rel, "patch_application", return_value=None) as pa:
                     with mock.patch.object(rel, "post_deploy", return_value={"deployments": [{"deployment_uuid": "dep_12345678901234567890"}]}):
                         with mock.patch.object(rel, "wait_for_deployment", return_value={"status": "finished"}):
                             with mock.patch.object(rel, "verify_runtime", side_effect=[RuntimeError("runtime_unhealthy:running:unknown:starting"), {"application_status": "running:healthy", "runtime": {"source_commit": "b" * 40, "image_id": "sha256:old", "health": "healthy"}}]):
@@ -227,6 +259,8 @@ class DeployLogicTests(unittest.TestCase):
         self.assertIn("rolled_back_after", str(ctx.exception))
         # rollback endpoint called with previous running commit
         self.assertTrue(any(c.args[1] == "POST" and "/rollback" in c.args[2] for c in cj.call_args_list))
+        # config restored to HEAD
+        self.assertTrue(any(c.args[2].get("git_commit_sha") == "HEAD" for c in pa.call_args_list))
 
     def test_pin_failure_triggers_rollback(self):
         host = object()
