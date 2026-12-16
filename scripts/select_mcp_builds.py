@@ -24,11 +24,16 @@ MCP_BUILD_CONTEXTS = {
     "supabase-mcp": "mcp/supabase-mcp",
     "ubuntu-mcp": "mcp/ubuntu-mcp",
 }
-# Selection-logic changes trigger a safe full build. The workflow file is not
-# selection logic; a workflow-only push must not fan out to unrelated MCP images.
-# First-push safety is preserved because main() seeds changed paths with this set.
+# Selection-logic and shared build-definition changes trigger a safe full build.
+# The shared MCP image workflow defines how every source-owned MCP image is
+# built/published (runner, Buildah auth, push targets, digest evidence), so a
+# change to it must rebuild all 10 source-owned consumers to recover or validate
+# the shared path. Ordinary source-root changes still select only affected
+# services; unrelated workflows/files select none. First-push safety is preserved
+# because main() seeds changed paths with this set.
 BUILD_CONFIG_PATHS = {
     "scripts/select_mcp_builds.py",
+    ".github/workflows/mcp-images-ghcr.yml",
 }
 EXPECTED_REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
 
