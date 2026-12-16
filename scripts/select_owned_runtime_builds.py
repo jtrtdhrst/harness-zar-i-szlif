@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select only four source-ready Harness runtime images not owned by MCP OCI lane.
+"""Select only the source-ready Harness runtime images still published as OCI.
 
 Publication of a digest is never authorization to deploy or clear HOLD.
 """
@@ -9,11 +9,18 @@ from pathlib import Path
 import subprocess
 
 REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
+# Git-backed Coolify applications build natively from their watched Git root.
+# They are deliberately NOT OCI-published here: the former
+# harness-github-ops-mcp / harness-multica-mcp publications had no live image
+# consumer (harness_native_delivery only promotes service kinds, and these are
+# applications). Their per-service PR tests and historic rollback pins stay.
+NATIVE_GIT_APPS = {
+    "github-ops-mcp": "mcp/github-mcp",
+    "multica-mcp": "mcp/multica-mcp",
+}
 SERVICE_ROOTS = {
-    "github-ops-mcp": ("mcp/github-mcp", "mcp/github-mcp/Dockerfile"),
     "hermes-gateway": ("integrations/hermes-paperclip/gateway",
                        "integrations/hermes-paperclip/gateway/Dockerfile"),
-    "multica-mcp": ("mcp/multica-mcp", "mcp/multica-mcp/Dockerfile"),
     "repowise-deployment-publisher-staging": (
         "ops/repowise", "ops/repowise/Dockerfile.publisher"),
 }

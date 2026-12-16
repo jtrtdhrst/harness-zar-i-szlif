@@ -1,9 +1,12 @@
-name: Owned Harness runtime OCI images - four source roots
+name: Owned Harness runtime OCI images - two source roots
+# github-ops-mcp and multica-mcp are Git-backed Coolify applications with
+# native Git builds; their redundant OCI publications were retired in ZARI-557
+# (no live image consumer). Their PR source tests and historic rollback/image
+# pins are preserved. Historic images stay in GHCR/local registries.
 on:
   pull_request:
     branches: [main]
     paths:
-      - 'mcp/github-mcp/**'
       - 'integrations/hermes-paperclip/gateway/**'
       - 'mcp/multica-mcp/**'
       - 'ops/repowise/**'
@@ -15,9 +18,7 @@ on:
     branches: [main]
     paths:
       - 'ops/service-build-roots.json'
-      - 'mcp/github-mcp/**'
       - 'integrations/hermes-paperclip/gateway/**'
-      - 'mcp/multica-mcp/**'
       - 'ops/repowise/**'
       - 'scripts/select_owned_runtime_builds.py'
       - '.github/workflows/owned-runtime-images-ghcr.yml'
@@ -29,9 +30,7 @@ on:
         default: all
         options:
           - all
-          - github-ops-mcp
           - hermes-gateway
-          - multica-mcp
           - repowise-deployment-publisher-staging
 
 permissions:
@@ -93,7 +92,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Select only four source-owned runtime roots
+      - name: Select only the remaining source-owned runtime roots
         id: select
         env:
           INPUT_SERVICE: ${{ inputs.service || 'all' }}

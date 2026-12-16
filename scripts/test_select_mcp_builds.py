@@ -74,29 +74,37 @@ class McpBuildSelectionTests(unittest.TestCase):
         self.assertEqual([item["service"] for item in second], ["playwright-mcp"])
         self.assertNotEqual(first, second)
 
-    def test_shared_build_workflow_change_rebuilds_all_source_owned_consumers(self):
-        # The MCP image workflow is the shared build/publish definition for all
+    def test_shared_recipe_change_rebuilds_all_source_owned_consumers(self):
+        # The build-and-push job is the shared build/publish definition for all
         # source-owned MCP images (runner, Buildah auth, push targets, digest
-        # evidence). A change to it must select all nine consumers so a fixed shared
-        # builder actually republishes the affected images; otherwise a merged fix
-        # can silently select nothing (ZARI-550 recovery).
-        self.assertIn(".github/workflows/mcp-images-ghcr.yml",
-                      images.BUILD_CONFIG_PATHS)
-        self.assertIn("scripts/select_mcp_builds.py", images.BUILD_CONFIG_PATHS)
+        # evidence). A real change to it must select all nine consumers so a
+        # fixed shared builder actually republishes the affected images;
+        # otherwise a merged fix can silently select nothing (ZARI-550).
         selected = images.select(
             [".github/workflows/mcp-images-ghcr.yml"],
-            event_name="push")
+            event_name="push", shared_recipe_changed=True)
         self.assertEqual({item["service"] for item in selected},
                          set(images.MCP_BUILD_CONTEXTS))
         self.assertEqual(len(selected), 9)
-        # A service-root change shipped alongside a shared-builder change still
+        # A service-root change shipped alongside a recipe change still
         # rebuilds the full safe set because the shared builder changed.
         selected_with_root = images.select(
             [".github/workflows/mcp-images-ghcr.yml",
              "mcp/playwright-mcp/idle-proxy.cjs"],
-            event_name="push")
+            event_name="push", shared_recipe_changed=True)
         self.assertEqual({item["service"] for item in selected_with_root},
                          set(images.MCP_BUILD_CONTEXTS))
+
+    def test_metadata_only_workflow_and_selector_changes_rebuild_nothing(self):
+        # ZARI-554 regression: editing only trigger paths/options or the
+        # selector launched nine unrelated publications and exhausted the
+        # self-hosted runner disk. Neither is a build input.
+        for path in (".github/workflows/mcp-images-ghcr.yml",
+                     "scripts/select_mcp_builds.py"):
+            with self.subTest(path=path):
+                self.assertEqual(images.select(
+                    [path], event_name="push",
+                    shared_recipe_changed=False), [])
 
     def test_unrelated_workflow_or_file_changes_do_not_fan_out(self):
         # Only the shared MCP build workflow/selector are build inputs; unrelated
@@ -108,14 +116,15 @@ class McpBuildSelectionTests(unittest.TestCase):
              "ops/release-lanes.json"],
             event_name="push"), [])
 
-    def test_selection_logic_change_builds_full_reviewed_set(self):
-        # First-push safety seeds changed paths with BUILD_CONFIG_PATHS; keep the
-        # selector conservative when selection logic itself changes.
-        selected = images.select(
-            ["scripts/select_mcp_builds.py"],
-            event_name="push")
-        self.assertEqual({x["service"] for x in selected},
-                         set(images.MCP_BUILD_CONTEXTS))
+    def test_selection_logic_change_alone_builds_nothing(self):
+        # Selector edits are validated by the PR baseline unit tests; they must
+        # not republish every image. A following source change still selects
+        # its affected service.
+        self.assertEqual(images.select(
+            ["scripts/select_mcp_builds.py"], event_name="push"), [])
+        self.assertEqual({x["service"] for x in images.select(
+            ["mcp/plasmic-mcp/src/index.ts"], event_name="push")},
+            {"plasmic-mcp"})
 
     def test_manual_dispatch_accepts_exact_allowlist(self):
         for service in images.MCP_BUILD_CONTEXTS:

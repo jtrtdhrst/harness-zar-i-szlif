@@ -12,12 +12,12 @@
 
 ## Current 12 source-owned MCPs
 
-Every row below is derived from `ops/coolify-service-registry.json` and `ops/service-build-roots.json` and enforced by `scripts/test_mcp_build_contract.py`. All paths are relative to this repository. `mcp-images-ghcr` publishes `ghcr.io/jtrtdhrst/harness-<service>:sha-<SHA>` plus the matching local-registry image for the nine MCPs in its selector; `owned-runtime-images-ghcr` uses that naming rule for GitHub Ops and Multica; `coolify-mcp-ci` is the single publisher of the live/rollback `ghcr.io/jtrtdhrst/coolify-mcp:sha-<SHA>` namespace and keeps its unique PR tests. Exactly one workflow publishes each service.
+Every row below is derived from `ops/coolify-service-registry.json` and `ops/service-build-roots.json` and enforced by `scripts/test_mcp_build_contract.py`. All paths are relative to this repository. `mcp-images-ghcr` publishes `ghcr.io/jtrtdhrst/harness-<service>:sha-<SHA>` plus the matching local-registry image for the nine MCPs in its selector; `owned-runtime-images-ghcr` uses that naming rule for Hermes Gateway and the RepoWise deployment publisher staging; `coolify-mcp-ci` is the single publisher of the live/rollback `ghcr.io/jtrtdhrst/coolify-mcp:sha-<SHA>` namespace and keeps its unique PR tests. GitHub Ops MCP and Multica MCP are Git-backed Coolify applications: Coolify builds them natively from their watched Git roots and the redundant GHCR publications were retired in ZARI-557. Exactly one publisher exists per service.
 
-| Coolify service | UUID | Build context | Dockerfile (inside context) | SHA-bound publisher |
+| Coolify service | UUID | Build context | Dockerfile (inside context) | Publisher / release lane |
 | --- | --- | --- | --- | --- |
-| github-ops-mcp | `t09dqe2eppn2eiqmhzlf8xzp` | `mcp/github-mcp` | `Dockerfile` | `owned-runtime-images-ghcr.yml` |
-| multica-mcp | `5o4edyfjo0wftfg08mtkknir` | `mcp/multica-mcp` | `Dockerfile` | `owned-runtime-images-ghcr.yml` |
+| github-ops-mcp | `t09dqe2eppn2eiqmhzlf8xzp` | `mcp/github-mcp` | `Dockerfile` | Coolify native Git build |
+| multica-mcp | `5o4edyfjo0wftfg08mtkknir` | `mcp/multica-mcp` | `Dockerfile` | Coolify native Git build |
 | coolify-mcp | `f7smgdueq8frlex9lfhp9iji` | `mcp/coolify-mcp` | `Dockerfile` | `coolify-mcp-ci.yml` |
 | comfy-mcp | `kkhfw0napmeaqewgdirwhc1h` | `mcp/comfy-mcp` | `Dockerfile` | `mcp-images-ghcr.yml` |
 | emailens-mcp | `16qnapdkj0qqqmeokepdechk` | `mcp/emailens-mcp` | `Dockerfile` | `mcp-images-ghcr.yml` |
@@ -54,10 +54,10 @@ python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py'
 python3 -m unittest discover -s scripts -p 'test_service_build_roots.py' -v
 ```
 
-`source-build-roots-pr.yml` validates declared real Docker contexts at PR SHA. Publishing workflows run only from trusted `main`; **no publishing workflow is allowed to bypass an independent release gate**. For runtime truth inspect Coolify UUID, exact running container image, OCI digest, revision label and authenticated MCP positive/negative E2E; update evidence separately and only from actual observations.
+The protected `pr-merge-gate.yml` PR baseline validates the declared source inventory, the MCP build contract and the owned RepoWise staging Compose, and builds only the changed owned Docker contexts selected by the trusted publisher selectors. The former duplicate all-root `source-build-roots-pr.yml` builder was retired in ZARI-557. Publishing workflows run only from trusted `main`; **no publishing workflow is allowed to bypass an independent release gate**. For runtime truth inspect Coolify UUID, exact running container image, OCI digest, revision label and authenticated MCP positive/negative E2E; update evidence separately and only from actual observations.
 
 Indexing: `ops/repowise/repowise_github_sync.sh` is the existing GitHub-to-RepoWise ingest path. After merging this document to `main`, sync, verify `indexed_commit == live_head == GitHub main`, and query this exact document; until then it is a PR proposal and not indexed authoritative truth.
 
-## All-14 source-owned root build canary — 2026-11-29
+## Retired all-root PR canary
 
-This documentation-only change deliberately triggers the existing native `source-build-roots-pr.yml` pull-request workflow. Its `verify-owned-source`, `detect-ready-roots`, and `build-all-15-owned-sources` jobs must test all **14** `source_build_ready` GitHub-owned Docker build roots from `ops/service-build-roots.json` with a source-revision label on GitHub-hosted runners. `apps/plasmic` is explicitly `source_build_ready=false` and must remain excluded. Any failed/skipped root is a failed source-build coverage claim, not proof of production delivery. Record exact PR head SHA, individual service/job conclusions, and artifact evidence in existing ZARI-298. The source compilation test is independent of, and cannot replace, protected merge, per-service native Coolify webhook, live digest, functional E2E, or retained rollback checks. Do not mutate vendor or product application sources, credentials, release HOLDS, or production deployments for this canary.
+The former `source-build-roots-pr.yml` workflow rebuilt all **14** `source_build_ready` roots on documentation and test changes, duplicating the targeted `PR baseline` matrix. It was retired in ZARI-557: the protected gate now owns the source inventory, MCP build contract and RepoWise staging Compose checks, while changed-root Docker builds come only from the trusted publisher selectors. `apps/plasmic` remains explicitly `source_build_ready=false`. Historical canary evidence stays on ZARI-298; it is not current workflow truth.

@@ -11,11 +11,15 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from select_mcp_builds import MCP_BUILD_CONTEXTS, select as select_mcp
-from select_owned_runtime_builds import SERVICE_ROOTS, select as select_owned
+from select_owned_runtime_builds import (NATIVE_GIT_APPS, SERVICE_ROOTS,
+                                        select as select_owned)
 
 KNOWN_MCP_ROOTS = (
     set(MCP_BUILD_CONTEXTS.values())
     | {root for root, _dockerfile in SERVICE_ROOTS.values() if root.startswith("mcp/")}
+    # Git-backed Coolify applications build natively; no OCI publisher selects
+    # them, but their source is classified rather than rejected.
+    | set(NATIVE_GIT_APPS.values())
     | {"mcp/qdrant-mcp"}  # Retired explicitly; never select an image.
     # Published by coolify-mcp-ci.yml in the live /coolify-mcp namespace, so
     # it is deliberately outside the shared mcp-images-ghcr selector. Known
@@ -36,8 +40,13 @@ def _changed_paths(paths):
     return normalized
 
 
-def select_pr_build_roots(changed_paths):
-    """Return the exact union of canonical MCP and owned-runtime selections."""
+def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False):
+    """Return the exact union of canonical MCP and owned-runtime selections.
+
+    ``shared_mcp_recipe_changed`` must come from an actual before/after
+    comparison of the MCP image workflow's build recipe; metadata-only edits
+    select no images.
+    """
     paths = _changed_paths(changed_paths)
     for path in paths:
         parts = path.split("/")
@@ -47,7 +56,8 @@ def select_pr_build_roots(changed_paths):
                 raise ValueError("unclassified_mcp_source_root:" + root)
 
     selected = (
-        select_mcp(paths, event_name="push")
+        select_mcp(paths, event_name="push",
+                   shared_recipe_changed=shared_mcp_recipe_changed)
         + select_owned(paths, event_name="push")
     )
     services = [row["service"] for row in selected]
