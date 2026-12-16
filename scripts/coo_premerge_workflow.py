@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Protected-base workflow adapter for the dormant COO publisher.
 
+No workflow currently invokes this adapter: the former workflow_run entrypoint
+was removed as redundant automation after producing only skipped runs. The
+shared evidence/publisher/grant modules remain for the native COO status path;
+wiring this adapter again requires a separately reviewed protected-base
+workflow with checks:write authority.
+
 A caller must execute this module from the protected default-branch checkout.
 The PR head is parsed as data only: this adapter never checks out or executes
 PR-controlled source. No grant, evidence bundle, token, or provider can be

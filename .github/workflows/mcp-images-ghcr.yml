@@ -3,12 +3,13 @@ name: MCP OCI images - trusted source builds
 # Artifact build only; Coolify promotion still requires signed independent gates.
 # The SHA-bearing tag is a lookup label, not an immutable identity. Consumers
 # must use the attested digest recorded in the release manifest.
+# coolify-mcp is deliberately absent: its live/rollback namespace
+# ghcr.io/jtrtdhrst/coolify-mcp is published and attested by coolify-mcp-ci.yml.
 on:
   push:
     branches: [main]
     paths:
       - 'mcp/comfy-mcp/**'
-      - 'mcp/coolify-mcp/**'
       - 'mcp/emailens-mcp/**'
       - 'mcp/mantic-mcp/**'
       - 'mcp/plasmic-mcp/**'
@@ -29,7 +30,6 @@ on:
         options:
           - all
           - comfy-mcp
-          - coolify-mcp
           - emailens-mcp
           - mantic-mcp
           - plasmic-mcp

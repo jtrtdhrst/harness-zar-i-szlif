@@ -1,4 +1,5 @@
 """Regression tests for main-only, source-scoped automatic MCP artifact builds."""
+from pathlib import Path
 import unittest
 import select_mcp_builds as images
 
@@ -31,18 +32,23 @@ class McpBuildSelectionTests(unittest.TestCase):
         self.assertEqual(images.EXPECTED_REPOSITORY,"jtrtdhrst/harness-zar-i-szlif")
 
     def test_independent_mcp_build_paths(self):
-        for name in ("hindsight-mcp", "opik-mcp", "coolify-mcp"):
+        for name in ("hindsight-mcp", "opik-mcp"):
             with self.subTest(service=name):
                 selected = images.select(["mcp/" + name + "/README.md"], event_name="push")
                 self.assertEqual([item["service"] for item in selected], [name])
 
-    def test_coolify_mcp_is_not_omitted_from_native_builds(self):
-        selected = images.select(
-            ["mcp/coolify-mcp/src/http.ts"], event_name="push")
-        self.assertEqual(selected, [
-            {"service": "coolify-mcp", "directory": "mcp/coolify-mcp",
-             "dockerfile": "Dockerfile"}])
-        self.assertIn("coolify-mcp", images.MCP_BUILD_CONTEXTS)
+    def test_coolify_mcp_has_exactly_one_publisher(self):
+        # The live Coolify service and rollback use the /coolify-mcp namespace
+        # owned by coolify-mcp-ci.yml. The shared workflow must not publish a
+        # second, differently named harness-coolify-mcp image.
+        self.assertNotIn("coolify-mcp", images.MCP_BUILD_CONTEXTS)
+        self.assertEqual(
+            images.select(["mcp/coolify-mcp/src/http.ts"], event_name="push"), [])
+        workflow = (Path(__file__).resolve().parent.parent /
+                    ".github" / "workflows" / "mcp-images-ghcr.yml"
+                    ).read_text(encoding="utf8")
+        self.assertNotIn("mcp/coolify-mcp/**", workflow)
+        self.assertNotIn("- coolify-mcp\n", workflow)
 
     def test_retired_qdrant_mcp_cannot_rebuild(self):
         self.assertNotIn("qdrant-mcp",images.MCP_BUILD_CONTEXTS)
@@ -71,7 +77,7 @@ class McpBuildSelectionTests(unittest.TestCase):
     def test_shared_build_workflow_change_rebuilds_all_source_owned_consumers(self):
         # The MCP image workflow is the shared build/publish definition for all
         # source-owned MCP images (runner, Buildah auth, push targets, digest
-        # evidence). A change to it must select all 10 consumers so a fixed shared
+        # evidence). A change to it must select all nine consumers so a fixed shared
         # builder actually republishes the affected images; otherwise a merged fix
         # can silently select nothing (ZARI-550 recovery).
         self.assertIn(".github/workflows/mcp-images-ghcr.yml",
@@ -82,7 +88,7 @@ class McpBuildSelectionTests(unittest.TestCase):
             event_name="push")
         self.assertEqual({item["service"] for item in selected},
                          set(images.MCP_BUILD_CONTEXTS))
-        self.assertEqual(len(selected), 10)
+        self.assertEqual(len(selected), 9)
         # A service-root change shipped alongside a shared-builder change still
         # rebuilds the full safe set because the shared builder changed.
         selected_with_root = images.select(
@@ -119,11 +125,11 @@ class McpBuildSelectionTests(unittest.TestCase):
                   "dockerfile": ("Dockerfile.http" if service == "mantic-mcp" else
                                  "backend/Dockerfile" if service == "opik-mcp" else "Dockerfile")}])
         self.assertEqual(len(images.select([], event_name="workflow_dispatch",
-                                           manual_service="all")), 10)
+                                           manual_service="all")), 9)
 
     def test_rejects_injected_service_and_untrusted_events(self):
         for candidate in ("../../etc", "ops", "mcp-all; touch /tmp/unsafe",
-                          "not-a-service", ""):
+                          "not-a-service", "coolify-mcp", ""):
             with self.subTest(service=candidate):
                 with self.assertRaisesRegex(ValueError,
                                             "invalid_manually_selected_service"):

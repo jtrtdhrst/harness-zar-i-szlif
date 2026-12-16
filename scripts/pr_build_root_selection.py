@@ -17,6 +17,10 @@ KNOWN_MCP_ROOTS = (
     set(MCP_BUILD_CONTEXTS.values())
     | {root for root, _dockerfile in SERVICE_ROOTS.values() if root.startswith("mcp/")}
     | {"mcp/qdrant-mcp"}  # Retired explicitly; never select an image.
+    # Published by coolify-mcp-ci.yml in the live /coolify-mcp namespace, so
+    # it is deliberately outside the shared mcp-images-ghcr selector. Known
+    # here so a PR touching it is classified rather than rejected.
+    | {"mcp/coolify-mcp"}
 )
 
 
