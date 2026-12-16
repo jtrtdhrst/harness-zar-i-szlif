@@ -17,6 +17,8 @@ GENERAL = runpy.run_path(str(ROOT / "scripts/select_mcp_builds.py"))["MCP_BUILD_
 RUNTIME = runpy.run_path(str(ROOT / "scripts/select_owned_runtime_builds.py"))["SERVICE_ROOTS"]
 GENERAL_FLOW = "mcp-images-ghcr.yml"
 RUNTIME_FLOW = "owned-runtime-images-ghcr.yml"
+# Coolify MCP keeps its own exact-main publisher in the live /coolify-mcp
+# namespace; the shared workflow must not publish a second image.
 COOLIFY_FLOW = "coolify-mcp-ci.yml"
 
 

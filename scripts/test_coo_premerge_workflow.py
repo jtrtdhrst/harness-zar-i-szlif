@@ -199,18 +199,20 @@ class ProtectedWorkflowEntrypointTests(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertIn('"reason":"premerge_publisher_not_armed"', stderr.getvalue())
 
-    def test_workflow_uses_only_protected_base_code_and_stays_disabled_by_default(self):
-        workflow_path = (Path(__file__).parents[1] / ".github" / "workflows"
-                         / "coo-premerge-publisher.yml")
-        source = workflow_path.read_text(encoding="utf-8")
-        self.assertIn("workflow_run:", source)
-        self.assertIn('workflows: ["PR Merge Gate"]', source)
-        self.assertIn("vars.COO_PREMERGE_PUBLISHER_ENABLED == 'true'", source)
-        self.assertIn("ref: ${{ github.sha }}", source)
-        self.assertIn("persist-credentials: false", source)
-        self.assertIn("python3 scripts/coo_premerge_workflow.py", source)
-        self.assertNotIn("workflow_run.head_sha", source)
-        self.assertNotRegex(source, r"(?m)^\s*checks:\s*write\s*$")
+    def test_no_workflow_wires_the_dormant_adapter_without_authority(self):
+        """The protected-base adapter stays inert until a reviewed workflow.
+
+        Its former workflow_run entrypoint accumulated only skipped runs and
+        was removed as redundant automation. Reintroducing a caller requires a
+        separate reviewed change, never a silent grant of checks:write.
+        """
+        workflows = Path(__file__).parents[1] / ".github" / "workflows"
+        for path in sorted(workflows.glob("*.yml")):
+            source = path.read_text(encoding="utf-8")
+            with self.subTest(workflow=path.name):
+                self.assertNotRegex(
+                    source, r"(?m)^\s*(?:python3?\s+)?scripts/coo_premerge_workflow\.py")
+                self.assertNotRegex(source, r"(?m)^\s*checks:\s*write\s*$")
 
     def test_missing_or_oversized_event_file_fails_before_runtime_creation(self):
         cases = (None, "x" * (workflow.MAX_EVENT_BYTES + 1))

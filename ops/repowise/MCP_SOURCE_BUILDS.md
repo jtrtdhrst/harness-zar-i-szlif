@@ -12,7 +12,7 @@
 
 ## Current 12 source-owned MCPs
 
-Every row below is derived from `ops/coolify-service-registry.json` and `ops/service-build-roots.json` and enforced by `scripts/test_mcp_build_contract.py`. All paths are relative to this repository. `mcp-images-ghcr` publishes `ghcr.io/jtrtdhrst/harness-<service>:sha-<SHA>`; `owned-runtime-images-ghcr` uses that naming rule for GitHub Ops and Multica; `coolify-mcp-ci` publishes `ghcr.io/jtrtdhrst/coolify-mcp:sha-<SHA>`.
+Every row below is derived from `ops/coolify-service-registry.json` and `ops/service-build-roots.json` and enforced by `scripts/test_mcp_build_contract.py`. All paths are relative to this repository. `mcp-images-ghcr` publishes `ghcr.io/jtrtdhrst/harness-<service>:sha-<SHA>` plus the matching local-registry image for the nine MCPs in its selector; `owned-runtime-images-ghcr` uses that naming rule for GitHub Ops and Multica; `coolify-mcp-ci` is the single publisher of the live/rollback `ghcr.io/jtrtdhrst/coolify-mcp:sha-<SHA>` namespace and keeps its unique PR tests. Exactly one workflow publishes each service.
 
 | Coolify service | UUID | Build context | Dockerfile (inside context) | SHA-bound publisher |
 | --- | --- | --- | --- | --- |

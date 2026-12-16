@@ -14,7 +14,6 @@ import sys
 # built from this repository. Keep this table deliberately explicit.
 MCP_BUILD_CONTEXTS = {
     "comfy-mcp": "mcp/comfy-mcp",
-    "coolify-mcp": "mcp/coolify-mcp",
     "emailens-mcp": "mcp/emailens-mcp",
     "mantic-mcp": "mcp/mantic-mcp",
     "plasmic-mcp": "mcp/plasmic-mcp",
@@ -27,10 +26,11 @@ MCP_BUILD_CONTEXTS = {
 # Selection-logic and shared build-definition changes trigger a safe full build.
 # The shared MCP image workflow defines how every source-owned MCP image is
 # built/published (runner, Buildah auth, push targets, digest evidence), so a
-# change to it must rebuild all 10 source-owned consumers to recover or validate
-# the shared path. Ordinary source-root changes still select only affected
-# services; unrelated workflows/files select none. First-push safety is preserved
-# because main() seeds changed paths with this set.
+# change to it must rebuild all nine consumers of this shared workflow to
+# recover or validate the shared path. coolify-mcp is not a consumer: its live
+# namespace is published by coolify-mcp-ci.yml. Ordinary source-root changes
+# still select only affected services; unrelated workflows/files select none.
+# First-push safety is preserved because main() seeds changed paths with this set.
 BUILD_CONFIG_PATHS = {
     "scripts/select_mcp_builds.py",
     ".github/workflows/mcp-images-ghcr.yml",
