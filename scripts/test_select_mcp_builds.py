@@ -16,6 +16,15 @@ class McpBuildSelectionTests(unittest.TestCase):
              "paperclip-mcp/Dockerfile", "comfy/engine/Dockerfile"],
             event_name="push"), [])
 
+    def test_rename_or_delete_paths_still_select_changed_service(self):
+        # --no-renames reports renames/deletes as path changes; prefix selection
+        # must still rebuild the affected service.
+        self.assertEqual(images.select(
+            ["mcp/playwright-mcp/old-name.mjs"],
+            event_name="push"),
+            [{"service": "playwright-mcp", "directory": "mcp/playwright-mcp",
+              "dockerfile": "Dockerfile"}])
+
     def test_comfy_mcp_canonical_source_is_independently_selected(self):
         selected = images.select(["mcp/comfy-mcp/output-image-refs.js"], event_name="push")
         self.assertEqual(selected, [{"service":"comfy-mcp","directory":"mcp/comfy-mcp","dockerfile":"Dockerfile"}])
@@ -59,9 +68,45 @@ class McpBuildSelectionTests(unittest.TestCase):
         self.assertEqual([item["service"] for item in second], ["playwright-mcp"])
         self.assertNotEqual(first, second)
 
-    def test_workflow_or_selection_change_builds_full_reviewed_set(self):
+    def test_shared_build_workflow_change_rebuilds_all_source_owned_consumers(self):
+        # The MCP image workflow is the shared build/publish definition for all
+        # source-owned MCP images (runner, Buildah auth, push targets, digest
+        # evidence). A change to it must select all 10 consumers so a fixed shared
+        # builder actually republishes the affected images; otherwise a merged fix
+        # can silently select nothing (ZARI-550 recovery).
+        self.assertIn(".github/workflows/mcp-images-ghcr.yml",
+                      images.BUILD_CONFIG_PATHS)
+        self.assertIn("scripts/select_mcp_builds.py", images.BUILD_CONFIG_PATHS)
         selected = images.select(
             [".github/workflows/mcp-images-ghcr.yml"],
+            event_name="push")
+        self.assertEqual({item["service"] for item in selected},
+                         set(images.MCP_BUILD_CONTEXTS))
+        self.assertEqual(len(selected), 10)
+        # A service-root change shipped alongside a shared-builder change still
+        # rebuilds the full safe set because the shared builder changed.
+        selected_with_root = images.select(
+            [".github/workflows/mcp-images-ghcr.yml",
+             "mcp/playwright-mcp/idle-proxy.cjs"],
+            event_name="push")
+        self.assertEqual({item["service"] for item in selected_with_root},
+                         set(images.MCP_BUILD_CONTEXTS))
+
+    def test_unrelated_workflow_or_file_changes_do_not_fan_out(self):
+        # Only the shared MCP build workflow/selector are build inputs; unrelated
+        # workflows and non-MCP files must not trigger MCP image builds.
+        self.assertEqual(images.select(
+            [".github/workflows/coolify-mcp-ci.yml",
+             ".github/workflows/hermes-gateway-image.yml",
+             "docs/README.md",
+             "ops/release-lanes.json"],
+            event_name="push"), [])
+
+    def test_selection_logic_change_builds_full_reviewed_set(self):
+        # First-push safety seeds changed paths with BUILD_CONFIG_PATHS; keep the
+        # selector conservative when selection logic itself changes.
+        selected = images.select(
+            ["scripts/select_mcp_builds.py"],
             event_name="push")
         self.assertEqual({x["service"] for x in selected},
                          set(images.MCP_BUILD_CONTEXTS))

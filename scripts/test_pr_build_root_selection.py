@@ -45,6 +45,9 @@ class PrBuildRootSelectionTests(unittest.TestCase):
     def test_shared_selector_and_inventory_controls_match_publisher_sets(self):
         fixtures = (
             ("scripts/select_mcp_builds.py", set(MCP_BUILD_CONTEXTS)),
+            # The shared MCP image workflow defines how all source-owned MCP images
+            # are built/published, so a change must fan out to the full MCP consumer
+            # set for PR validation (same as the trusted-main publisher selector).
             (".github/workflows/mcp-images-ghcr.yml", set(MCP_BUILD_CONTEXTS)),
             ("ops/service-build-roots.json", set(SERVICE_ROOTS)),
             ("scripts/select_owned_runtime_builds.py", set(SERVICE_ROOTS)),
@@ -77,6 +80,7 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         fixtures = (
             ["mcp/multica-mcp/Dockerfile"],
             ["scripts/select_mcp_builds.py"],
+            [".github/workflows/mcp-images-ghcr.yml"],
             ["ops/service-build-roots.json"],
             ["mcp/multica-mcp/Dockerfile", "mcp/github-mcp/Dockerfile"],
             ["docs/README.md", "ops/release-lanes.json"],
