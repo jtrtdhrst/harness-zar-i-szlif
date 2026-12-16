@@ -23,6 +23,33 @@ Reviewed commit SHA -> runner-built image digest -> immutable registry artifact 
 
 No unrelated source-only path change may trigger an image build, nor can an MCP-only change rebuild non-MCP sources. Tests may still run without building images.
 
+## Native image-only Coolify service promotion (ZARI-551)
+
+For image-only Coolify **service** resources, the runtime definition is the
+service's `docker_compose_raw`, not only the sub-application image field.
+Coolify 4.7.5 re-renders from that raw Compose on start. Patching only the
+image leaves raw stale, and a stale `pull_policy: never` prevents fetching the
+pinned image - the demonstrated production outage cause. The operator has
+reconciled the live configuration.
+
+Non-secret templates for the six existing services are in `ops/coolify/`,
+mapped by `ops/coolify/image-services.json` to their exact UUIDs (also in
+`ops/release-lanes.json`). The reviewed procedure is `ops/coolify/README.md`:
+resolve one authorized UUID, keep the previous raw Compose and running digest
+as rollback identity, render `__APPROVED_IMAGE__` with the exact approved
+`127.0.0.1:5000/harness-<service>@sha256:...`, PATCH `docker_compose_raw`,
+read back raw/rendered agreement (`pull_policy: missing`, image, networks,
+volumes, ports, environment reference names), and only then start and verify
+the running digest, health and authenticated MCP positive/negative behavior.
+Never commit secret values; environment entries stay Coolify variable
+references.
+
+This is the existing native release path, not a new controller: no new token,
+scheduler, workflow, migration or blanket deployment. A green OCI build, a
+successful PATCH or HTTP 200 is not release acceptance. The existing ZARI-382
+gate, per-target authorization, HOLDs, independent review and Production QA
+still apply, and unaffected services are not deployed.
+
 ## Observed local-image canary (2026-11-09)
 
 - Production `zar-i-szlif-web` (Coolify UUID `k0vwdsjazxguvgmh4qixjgxn`) still uses Dockerfile source mode. Git webhook auto-deploy was switched **off**; existing production remains on `98cd058155dbf4c268777246fc510324f98f7dc5`.

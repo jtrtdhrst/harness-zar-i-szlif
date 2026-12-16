@@ -1,0 +1,38 @@
+services:
+  playwright-mcp:
+    image: '__APPROVED_IMAGE__'
+    pull_policy: missing
+    restart: unless-stopped
+    environment:
+      MCP_AUTH_TOKEN: '${PLAYWRIGHT_MCP_TOKEN:-}'
+      IDLE_SECONDS: '600'
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      NODE_ENV: production
+      LISTEN_PORTS: '8932,8761'
+      HOME: /home/node
+    expose:
+      - '8932'
+      - '8761'
+    ports:
+      - '127.0.0.1:18932:8932'
+    networks:
+      coolify:
+        aliases:
+          - playwright-bridge
+          - playwright-mcp
+    mem_limit: 2g
+    mem_reservation: 512m
+    cpus: 2.0
+    pids_limit: 256
+    shm_size: 512m
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "node -e \"require('net').connect(8932,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
+networks:
+  coolify:
+    external: true

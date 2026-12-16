@@ -1,0 +1,22 @@
+services:
+  supabase-mcp:
+    image: '__APPROVED_IMAGE__'
+    pull_policy: missing
+    restart: unless-stopped
+    command: ["bun", "run", "dist/index.js", "--transport", "http", "--port", "3100", "--host", "0.0.0.0", "--url", "http://api-gw-r2gnunvpkqwmuew1tupbf7lx:8000"]
+    expose:
+      - "3100"
+    networks:
+      coolify:
+        aliases:
+          - yidngomz2psuj9qejmnavy1m-20261028T155103
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3100"
+      SUPABASE_URL: "${SUPABASE_URL}"
+      SUPABASE_ANON_KEY: "${SUPABASE_ANON_KEY}"
+      SUPABASE_SERVICE_ROLE_KEY: "${SUPABASE_SERVICE_ROLE_KEY}"
+      SUPABASE_AUTH_JWT_SECRET: "${SUPABASE_AUTH_JWT_SECRET}"
+networks:
+  coolify:
+    external: true

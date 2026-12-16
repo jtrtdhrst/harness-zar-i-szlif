@@ -46,6 +46,9 @@ try {
   }
   proxy.stderr.resume();
   assert.equal((await fetch(endpoint, { method: "POST" })).status, 401);
+  assert.equal((await fetch(endpoint, { method: "POST", headers: { authorization: "Bearer wrong-" + token } })).status, 401);
+  const health = await (await fetch("http://127.0.0.1:8932/healthz")).json();
+  assert.equal(health.backend, false);
   headers.authorization = "Bearer " + token;
   await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
   for (let i = 0; i < 8; i++) {
@@ -55,7 +58,7 @@ try {
   await rpc("tools/call", { name: "browser_navigate", arguments: { url: "http://127.0.0.1:" + page.address().port } });
   const snapshot = await rpc("tools/call", { name: "browser_snapshot", arguments: {} });
   assert.match(JSON.stringify(snapshot.content), /Browser smoke ready/);
-  console.log("401, 8 session calls, navigation and snapshot passed");
+  console.log("missing/incorrect bearer 401 before backend, 8 session calls, navigation and snapshot passed");
 } finally {
   proxy.kill();
   page.close();
