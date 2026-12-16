@@ -909,11 +909,11 @@ def _expected_agent_runtime_id():
                if isinstance(runtime, dict) and runtime.get("id") == expected_runtime_id and
                runtime.get("workspace_id") == AGENT_WORKSPACE_ID and
                runtime.get("owner_id") == AGENT_OWNER_ID and
-               runtime.get("provider") == "codex" and
+               runtime.get("provider") in ("codex", "opencode") and
                runtime.get("runtime_mode") == "local" and
                runtime.get("status") == "online"]
     if len(matches) != 1:
-        raise RuntimeError("Selected native Codex runtime is absent or untrusted")
+        raise RuntimeError("Selected native runtime is absent or untrusted")
     return expected_runtime_id
 
 

@@ -71,6 +71,8 @@ class NativeAgentSimulator:
         self.corrupt_runtime_agent = None
         self.runtime_id = NATIVE_RUNTIME_ID
         self.runtime_owner = m.AGENT_OWNER_ID
+        self.runtime_provider = "codex"
+        self.runtime_status = "online"
         self.fail_restore = False
 
     def __call__(self, *parts, stdin_json=None):
@@ -97,6 +99,8 @@ class NativeAgentSimulator:
             for runtime in records:
                 if runtime["id"] == self.runtime_id:
                     runtime["owner_id"] = self.runtime_owner
+                    runtime["provider"] = self.runtime_provider
+                    runtime["status"] = self.runtime_status
             return records
         assert parts[:1] == ("agent",)
         if parts[1] == "get":
@@ -301,6 +305,20 @@ class ScopedRotationTests(unittest.TestCase):
             with self.subTest(field=field), patch.object(m, "_native_agent_cli", side_effect=changed):
                 with self.assertRaisesRegex(RuntimeError,
                                             "identity/workspace/runtime|Selected agents disagree|Selected native"):
+                    m.project_scoped_agent_grants(self.grants)
+                self.assertEqual(self.native.calls, [])
+
+    def test_opencode_native_runtime_projects_scoped_grants(self):
+        self.native.runtime_provider = "opencode"
+        self.assertEqual(m._expected_agent_runtime_id(), NATIVE_RUNTIME_ID)
+        self.assertEqual(m.project_scoped_agent_grants(self.grants), 4)
+
+    def test_unknown_or_offline_runtime_denied_before_any_write(self):
+        for provider, status in (("unknown", "online"), ("opencode", "offline")):
+            with self.subTest(provider=provider, status=status):
+                self.native.runtime_provider = provider
+                self.native.runtime_status = status
+                with self.assertRaises(RuntimeError):
                     m.project_scoped_agent_grants(self.grants)
                 self.assertEqual(self.native.calls, [])
 
