@@ -45,7 +45,8 @@ class PrBuildRootSelectionTests(unittest.TestCase):
     def test_shared_selector_and_inventory_controls_match_publisher_sets(self):
         fixtures = (
             ("scripts/select_mcp_builds.py", set(MCP_BUILD_CONTEXTS)),
-            (".github/workflows/mcp-images-ghcr.yml", set(MCP_BUILD_CONTEXTS)),
+            # Workflow-only changes must not fan out to unrelated MCP image builds.
+            (".github/workflows/mcp-images-ghcr.yml", set()),
             ("ops/service-build-roots.json", set(SERVICE_ROOTS)),
             ("scripts/select_owned_runtime_builds.py", set(SERVICE_ROOTS)),
             (".github/workflows/owned-runtime-images-ghcr.yml", set(SERVICE_ROOTS)),
@@ -77,6 +78,7 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         fixtures = (
             ["mcp/multica-mcp/Dockerfile"],
             ["scripts/select_mcp_builds.py"],
+            [".github/workflows/mcp-images-ghcr.yml"],
             ["ops/service-build-roots.json"],
             ["mcp/multica-mcp/Dockerfile", "mcp/github-mcp/Dockerfile"],
             ["docs/README.md", "ops/release-lanes.json"],
