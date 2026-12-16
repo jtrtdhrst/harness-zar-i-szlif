@@ -307,6 +307,13 @@ def compliant(workflow_name, job):
             'test "$GITHUB_REF" = refs/heads/main',
             'test "$GITHUB_REPOSITORY" = jtrtdhrst/harness-zar-i-szlif',
             "local_registry_digest",
+            "export REGISTRY_AUTH_FILE=\"$RUNNER_TEMP/buildah-auth-",
+            "trap cleanup EXIT",
+            'rm -f -- "$REGISTRY_AUTH_FILE"',
+            "--iidfile",
+            "image_id=$(tr -d '\\n' < \"$iidfile\")",
+            'buildah push --digestfile "$ghcr_digest_file" "$image_id" "docker://$ghcr_ref"',
+            'buildah push --tls-verify=false --digestfile "$local_digest_file" "$image_id" "docker://$local_ref"',
             "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
             "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
         )
@@ -470,6 +477,11 @@ class NonMcpBuildGuardTests(unittest.TestCase):
         self.assertEqual(text.count("runs-on: ubuntu-latest"), 1)
         self.assertIn("runs-on: [self-hosted, linux, x64, local-build]", text)
         self.assertIn("rootless Buildah", text)
+        self.assertIn('REGISTRY_AUTH_FILE="$RUNNER_TEMP/buildah-auth-', text)
+        self.assertIn("trap cleanup EXIT", text)
+        self.assertIn('rm -f -- "$REGISTRY_AUTH_FILE"', text)
+        self.assertIn("--iidfile", text)
+        self.assertIn('"$image_id" "docker://$ghcr_ref"', text)
         self.assertIn("github.ref == 'refs/heads/main'", text)
         self.assertIn("      packages: write", text)
         self.assertIn("scripts/select_mcp_builds.py", text)
@@ -497,6 +509,11 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             ("${{ github.sha }}", "latest"),
             ("${{ matrix.directory }}", "."),
             ("${{ matrix.dockerfile }}", "Dockerfile.missing"),
+            ('export REGISTRY_AUTH_FILE="$RUNNER_TEMP/buildah-auth-', 'export REGISTRY_AUTH_FILE="$HOME/.config/containers/auth.json #'),
+            ("trap cleanup EXIT", "# no trap"),
+            ('rm -f -- "$REGISTRY_AUTH_FILE"', '# no cleanup'),
+            ("--iidfile", "--no-iidfile"),
+            ('"$image_id" "docker://$ghcr_ref"', '"$ghcr_ref" "docker://$ghcr_ref"'),
         ):
             self.assertIn(original, job)
             self.assertFalse(compliant("mcp-images-ghcr.yml", job.replace(original, replacement)),
