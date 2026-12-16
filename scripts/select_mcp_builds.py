@@ -24,8 +24,10 @@ MCP_BUILD_CONTEXTS = {
     "supabase-mcp": "mcp/supabase-mcp",
     "ubuntu-mcp": "mcp/ubuntu-mcp",
 }
+# Selection-logic changes trigger a safe full build. The workflow file is not
+# selection logic; a workflow-only push must not fan out to unrelated MCP images.
+# First-push safety is preserved because main() seeds changed paths with this set.
 BUILD_CONFIG_PATHS = {
-    ".github/workflows/mcp-images-ghcr.yml",
     "scripts/select_mcp_builds.py",
 }
 EXPECTED_REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
