@@ -22,6 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Full history lets the path-scoped Multica build below compare the
+          # pushed range without a second credential-bearing fetch.
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify exact event ref and source SHA
         shell: bash
@@ -74,3 +77,32 @@ jobs:
         env:
           MULTICA_MCP_HOME: ${{ runner.temp }}/multica-mcp-ci-home
         run: npm test
+      # The native Coolify push trigger is disabled while both Git-backed
+      # applications stay on HOLD, so main needs a non-publishing Docker build
+      # of the Multica MCP source root. It is path-scoped to that root only and
+      # has no registry or release permission.
+      - name: Select relevant Multica MCP source changes
+        id: multica-source
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != push ]]; then
+            echo changed=true >> "$GITHUB_OUTPUT"
+          elif [[ ! "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$BEFORE_SHA" =~ ^0+$ ]] \
+               || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            # Unknown pushed range (new or force-pushed ref): build rather than skip.
+            echo changed=true >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- mcp/multica-mcp; then
+            echo changed=false >> "$GITHUB_OUTPUT"
+          else
+            echo changed=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Multica MCP image on relevant main changes (no publish)
+        if: steps.multica-source.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          docker build --pull -f mcp/multica-mcp/Dockerfile -t multica-mcp:ci ./mcp/multica-mcp

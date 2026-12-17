@@ -30,6 +30,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("coolify-mcp-ci.yml", "publish"),
     ("owned-runtime-images-ghcr.yml", "source-regressions"),
     ("owned-runtime-images-ghcr.yml", "publish"),
+    ("release-lanes-policy.yml", "validate-release-lanes"),
     ("vendor-repowise-source.yml", "verify-immutable-source-and-build"),
     ("vendor-repowise-source.yml", "publish-reviewed-main-image"),
 }
@@ -248,6 +249,29 @@ def compliant(workflow_name, job):
                 and set(actual_builds) == expected_builds)
     if workflow_name in AUTO_MCP_IMAGE_WORKFLOWS:
         return True
+    if workflow_name == "release-lanes-policy.yml":
+        # Path-scoped, non-publishing Multica MCP Docker build on trusted main.
+        # The native Coolify push trigger is disabled while the target is held,
+        # so this is the only automatic main build of that source root. It must
+        # never publish, deploy or receive release credentials.
+        forbidden = (
+            "self-hosted", "secrets.", "github.token", "github_token",
+            "packages: write", "id-token: write", "attestations: write",
+            "/var/run/docker.sock", "/api/v1/deploy", "coolify deploy",
+            "docker push", "docker/build-push-action@", "buildah bud",
+            "--privileged", "--network host",
+        )
+        if any(item.lower() in job.lower() for item in forbidden):
+            return False
+        required = (
+            "    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+            "    runs-on: ubuntu-latest",
+            "          fetch-depth: 0",
+            "        id: multica-source",
+            "        if: steps.multica-source.outputs.changed == 'true'",
+            "docker build --pull -f mcp/multica-mcp/Dockerfile -t multica-mcp:ci ./mcp/multica-mcp",
+        )
+        return all(value in job for value in required)
     if workflow_name == "owned-runtime-images-ghcr.yml":
         # Explicit review of the new OWNED path. PR Docker smoke is isolated
         # on a disposable GitHub-hosted runner with zero release permissions.
@@ -399,6 +423,31 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                                 f"{workflow.name}/{job_name} can build outside local manual release")
         self.assertEqual(observed, EXPECTED_DOCKER_BUILD_JOBS,
                          "Docker build workflow inventory changed without explicit review")
+
+    def test_release_lanes_multica_build_is_path_scoped_and_nonpublishing(self):
+        workflow = (WORKFLOWS / "release-lanes-policy.yml").read_text(encoding="utf8")
+        jobs = dict(image_build_jobs(workflow))
+        self.assertEqual(set(jobs), {"validate-release-lanes"})
+        job = jobs["validate-release-lanes"]
+        self.assertTrue(compliant("release-lanes-policy.yml", job))
+        for injected in (
+            "docker push ghcr.io/example:latest",
+            "packages: write",
+            "id-token: write",
+            "secrets.RELEASE_TOKEN",
+            "/var/run/docker.sock",
+            "curl -X POST https://host/api/v1/deploy",
+            "--privileged",
+        ):
+            self.assertFalse(compliant("release-lanes-policy.yml", job + "\n" + injected))
+        for original, replacement in (
+            ("        if: steps.multica-source.outputs.changed == 'true'", "        if: true"),
+            ("./mcp/multica-mcp", "."),
+            ("          fetch-depth: 0", "          fetch-depth: 1"),
+        ):
+            self.assertIn(original, job)
+            self.assertFalse(compliant("release-lanes-policy.yml",
+                                       job.replace(original, replacement, 1)))
 
     def test_native_coolify_health_pr_builder_is_mcp_only_and_unprivileged(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")

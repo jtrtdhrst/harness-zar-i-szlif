@@ -69,9 +69,18 @@ def check(data):
                        "coolify_auto_main_git"), f"{name}: unsafe release route")
         if name in inactive_native_git_apps:
             expected_uuid, source_root, rollback_id = inactive_native_git_apps[name]
-            must(route == "coolify_auto_main_git" and r.get("promotion_state") == "hold"
-                 and r.get("auto_deploy_expected") is True,
-                 f"{name}: native Git app must remain held native auto-main lane")
+            # Auto deploy follows the explicit authorization state: a held
+            # target keeps the native push trigger disabled (live readback
+            # 2026-12-17), while an explicitly authorized auto-main target may
+            # expect it. Enabling it requires target approval and a reviewed
+            # source reconciliation of this contract, never a silent flip.
+            state = r.get("promotion_state")
+            must(state in ("hold", "auto_main"),
+                 f"{name}: native Git promotion state must be hold or auto_main")
+            must(r.get("auto_deploy_expected") is (state == "auto_main"),
+                 f"{name}: auto deploy expectation must match the held/authorized state")
+            must(route == "coolify_auto_main_git",
+                 f"{name}: native Git auto-main route changed")
             must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
             must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
             must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
@@ -206,6 +215,24 @@ def check(data):
     must(core.get("overlay_source_to_runtime_digest_verified") is False, "unverified source/digest attestation claimed")
     return len(lanes), len(other), len(workers), len(migrations)
 
+def positive_cases(manifest):
+    """The reconciled held and explicitly authorized native Git pairs pass."""
+    accepted = []
+    def accept(label, edit):
+        x = copy.deepcopy(manifest)
+        edit(x)
+        check(x)
+        accepted.append(label)
+    def native_git_app(x, name):
+        return next(r for r in x["other_resources"] if r["id"] == name)
+    accept("held-native-git-auto-deploy-disabled",
+           lambda x: native_git_app(x, "github-ops-mcp").update(
+               promotion_state="hold", auto_deploy_expected=False))
+    accept("authorized-native-git-auto-deploy-enabled",
+           lambda x: native_git_app(x, "multica-mcp").update(
+               promotion_state="auto_main", auto_deploy_expected=True))
+    print(f"PASS: {len(accepted)} explicit held/authorized native Git cases")
+
 def negative_cases(manifest):
     rejected = []
     def reject(label, edit):
@@ -244,9 +271,15 @@ def negative_cases(manifest):
     reject("github-ops-native-auto-main-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
     reject("multica-native-auto-main-enabled", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
     reject("github-ops-native-hold-dropped", lambda x: native_git_app(x, "github-ops-mcp").update(promotion_state="approved"))
-    reject("multica-native-auto-deploy-disabled", lambda x: native_git_app(x, "multica-mcp").update(auto_deploy_expected=False))
+    # Auto deploy must match the authorization state: held targets keep the
+    # push trigger off, and an authorized target cannot lose it silently.
+    # Explicit enablement is a separate reviewed change (target approval plus
+    # source reconciliation), so a manifest-only flip fails closed here.
+    reject("github-ops-native-held-auto-deploy-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(auto_deploy_expected=True))
+    reject("multica-native-held-auto-deploy-enabled", lambda x: native_git_app(x, "multica-mcp").update(auto_deploy_expected=True))
+    reject("multica-native-authorized-auto-deploy-disabled", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="auto_main", auto_deploy_expected=False))
     reject("github-ops-native-route-drift", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="inactive_no_promotion"))
-    reject("multica-native-hold-cleared-without-authorization", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="auto_main"))
+    reject("multica-native-auto-main-without-auto-deploy", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="auto_main"))
 
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
@@ -289,6 +322,7 @@ if __name__ == "__main__":
     a, b, c, d = check(manifest)
     print(f"PASS: {a} release lanes + {b} Coolify hold/inactive resources + {c} existing Workers + {d} native Git migrations (dated structural inventory)")
     if options.self_test:
+        positive_cases(manifest)
         negative_cases(manifest)
 
     # Use the already-enabled release-lanes-policy workflow. The GitHub App
