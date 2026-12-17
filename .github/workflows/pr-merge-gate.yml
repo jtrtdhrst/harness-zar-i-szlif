@@ -149,6 +149,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The selectors classify workflow edits with the pinned YAML parser.
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
           python3 -m unittest discover -s scripts -p 'test_select_mcp_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_pr_build_root_selection.py' -q

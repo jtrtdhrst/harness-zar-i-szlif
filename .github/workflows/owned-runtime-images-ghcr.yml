@@ -50,6 +50,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Verify bounded own-root selection and deny unrelated changes
         run: python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -v
       - name: Select only changed PR runtime tests
@@ -105,6 +107,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Select only the remaining source-owned runtime roots
         id: select
         env:
