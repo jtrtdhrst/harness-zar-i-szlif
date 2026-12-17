@@ -174,40 +174,45 @@ them in the required PR baseline. They are configuration-contract regressions,
 not live authenticated E2E; the latter remains part of the COO cutover and
 independent production QA.
 
-## Pending native Git migration of Coolify MCP (ZARI-577)
+## Native Git cutover of Coolify MCP (ZARI-577)
 
 The owner authorized on 2026-12-17 moving `coolify-mcp` from its image-only
 Coolify service `f7smgdueq8frlex9lfhp9iji` to the existing Git-backed Coolify
-candidate `gmhjl0et6iq9jqcwyatpmbbb` on `jtrtdhrst/harness-zar-i-szlif@main`.
-`ops/release-lanes.json` records it under `native_git_pending_migrations`, not
-as a completed cutover: the exact source root `mcp/coolify-mcp`, its Dockerfile
-and the `mcp/coolify-mcp/**` watch path, with `state:
-authorized_pending_cutover`, `promotion_state: hold`, auto deploy expected off
-and no source SHA, runtime image, deployment or acceptance evidence.
+application `gmhjl0et6iq9jqcwyatpmbbb` on
+`jtrtdhrst/harness-zar-i-szlif@main`. The cutover was executed by the operator
+and accepted by the COO on 2026-12-17; `ops/release-lanes.json` records it as
+one `native_git_migrations` row: production `gmhjl0et6iq9jqcwyatpmbbb`,
+rollback `f7smgdueq8frlex9lfhp9iji`, exact source root, Dockerfile and watch
+path, `state: cutover_complete`, `promotion_state: auto_main`,
+`auto_deploy_expected: true` and `auto_main_authorized: true`. The operator
+enables the native main trigger only after this contract merges.
 
-`check-release-lanes.py` rejects a missing or duplicated pending record, a
-remapped or colliding candidate, a candidate equal to current production, a
-widened watch path, a source/branch drift, a cleared hold or enabled trigger,
-an invented `auto_main_authorized` flag and every fabricated cutover field.
-The existing image service keeps its single-digest ZARI-355 lane and stays
-production; the candidate receives no production traffic, credential, OAuth
-`/data` state or Cloudflare ingress before an independent review of the exact
-head, required CI, a COO decision and a verified rollback.
+Evidence provenance is explicit. Independently verified: the deployed runtime
+source equals the reviewed source (the `mcp/coolify-mcp` delta is README
+only), public health/OAuth metadata/anonymous and invalid 401, the candidate
+`running:healthy` and old service `exited` (COO Coolify readback), and the
+rollback image digest. Owner-attested, not independently read back:
+deployment `vf0igwz1h5ptj815gr0mzubt`, running digest `sha256:a4c975f4…`, the
+authenticated PKCE positive, `/data` equality, principal scopes and ingress.
+The row therefore pins `authenticated_positive: pass_owner_attested`; it never
+claims an independently reproduced authenticated E2E.
 
-Cutover evidence must still show the exact source head, build, health, the
-preserved `coolify-mcp-oauth` `/data` state, exact runtime and rollback
-identities, the existing OAuth/headless machine-principal scopes, Cloudflare
-ingress and unchanged credential references - with an authorized read-only MCP
-positive, a denied/foreign negative, a changed-path positive and an
-unrelated-path negative. No new grant is created.
+The old image service is now `rollback_only`, held with auto deploy off and
+its real rollback image
+`127.0.0.1:5000/harness-coolify-mcp@sha256:46c9b8d6…`. No non-secret Compose
+template was captured for it, so `preserved_template` is null and the live
+configuration plus OAuth `/data` stay in Coolify and the operator snapshot.
+`check-release-lanes.py` pins every value and rejects a retargeted
+production/rollback pair, stale SHA/digest/deployment, a broadened
+owner-attested positive, a dropped COO/QA acceptance, a promotion mismatch or a
+reactivated rollback lane.
 
-The candidate's native webhook failed on 2026-12-16 because the Coolify host
-disk was exhausted; the last successful candidate deployment was manual. That
-is operator-owned host capacity, not a source defect, and this record does not
-claim it is repaired. Until the cutover is verified, `coolify-mcp-ci.yml`
-remains the rollback image source; after it, the duplicate GHCR publication is
-removed in a reviewed change so Coolify's native Git build is the only
-publisher.
+`coolify-mcp-ci.yml` no longer publishes automatically on main: the native Git
+application builds from the same source, so the OCI publisher is explicit
+`workflow_dispatch` only for rollback recovery. Credentials, OAuth state,
+machine-principal scopes and Cloudflare ingress are unchanged; no new grant is
+created.
+
 ## Native auto-main migration of Hermes Gateway (ZARI-578)
 
 The owner authorized on 2026-12-17 moving the existing production Hermes

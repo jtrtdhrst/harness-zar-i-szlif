@@ -294,7 +294,8 @@ class AdmissionTests(unittest.TestCase):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
         migrated = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
-                    "playwright-mcp", "supabase-mcp", "ubuntu-mcp"}
+                    "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
+                    "coolify-mcp"}
         authorized_auto_main_git = {"github-ops-mcp", "multica-mcp"}
         mcp = migrated | {"paperclip-mcp"} | authorized_auto_main_git
         self.assertTrue(mcp.issubset(entries), "MCP services must stay in the release manifest")
@@ -347,7 +348,7 @@ class AdmissionTests(unittest.TestCase):
         entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
         rollback = sorted(name for name, entry in entries.items()
                           if entry.get("post_cutover_role") == "rollback_only")
-        self.assertEqual(len(rollback), 6)
+        self.assertEqual(len(rollback), 7)
         for service in rollback:
             entry = entries[service]
             scoped_request = request(service=service, coolify_uuid=entry["coolify_uuid"],

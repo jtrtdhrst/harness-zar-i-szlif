@@ -31,8 +31,12 @@ SERVICE_SUITES = {
 
 
 def migrations():
+    """Only the six image-service migrations carry a service-local suite."""
     data = json.loads(LANES.read_text(encoding="utf-8"))
-    return {row["service"]: row for row in data["native_git_migrations"]}
+    image_services = {row["id"] for row in json.loads(
+        (ROOT / "ops/coolify/image-services.json").read_text(encoding="utf-8"))["services"]}
+    return {row["service"]: row for row in data["native_git_migrations"]
+            if row["service"] in image_services}
 
 
 class McpServiceStartupAuthTests(unittest.TestCase):
