@@ -32,6 +32,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # test_mcp_build_contract imports select_mcp_builds -> mcp_build_recipe,
+      # which loads the workflows with the repository-pinned YAML parser. The
+      # hosted 3.12 toolchain does not ship PyYAML, so install the exact pin.
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Validate release contract, every root disposition and regressions
         run: python scripts/check-release-lanes.py --self-test
       - name: Verify 31 owned-source Harness build roots
