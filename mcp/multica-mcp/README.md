@@ -4,7 +4,7 @@
 > Kod jest w tym folderze; bieżąca produkcyjna wersja musi być potwierdzona digestem i pozytywnym E2E.
 
 
-Independent, stateless MCP adapter for the installed Multica **v0.8.1** CLI at commit `b1ea927def6490c43bedff537b6f4ed9a47fa828`. It does not patch or deploy Multica Core. The Dockerfile copies the pinned CLI from the public `ghcr.io/multica-ai/multica-backend:v0.8.1` image; each tool invocation delegates to it with the caller’s token, so Multica remains the authorization authority.
+Independent, stateless MCP adapter for the official Multica **v0.15.1** CLI at commit `ad2c3d2f2bed6d0e07b7bb53973fab090d00680e`. It does not patch or deploy Multica Core. The Dockerfile copies the pinned CLI from `ghcr.io/multica-ai/multica-backend:v0.15.1@sha256:5d1c662f72aa31ebd8df60149c022cb1c271ee406a64d838d7cb8df3b9e32411`; each tool invocation delegates to it with the caller’s token, so Multica remains the authorization authority.
 
 ## Transports and identity
 
@@ -21,9 +21,10 @@ Independent, stateless MCP adapter for the installed Multica **v0.8.1** CLI at c
 
 ## Catalog and compatibility
 
-At startup, the adapter discovers leaf commands and argument types from the pinned CLI’s own `--help` output. `tools/list` exposes every native, non-host-local operation as an individual fixed tool. It never accepts a command string, shell fragment, arbitrary URL, or arbitrary HTTP path. Unknown flags/arguments are rejected, subprocesses run with `shell:false`, and credentials are excluded from logs and redacted from returned output.
+The capability-selection tests run identical natural-language fixtures against the hash-pinned pre-change catalog snapshot and current advertised cards, then report measured tool/argument accuracy, context size, selector-call deltas, and safe no-mutation behavior. The selector ranks tool names, descriptions, and schema fields; fixture oracle paths are used only for scoring, never to choose a tool. It never accepts a command string, shell fragment, arbitrary URL, or arbitrary HTTP path. Unknown flags/arguments are rejected, subprocesses run with `shell:false`, and credentials are excluded from logs and redacted from returned output.
+At startup, the adapter discovers leaf commands and argument types from the pinned CLI’s own `--help` output. The catalog is startup-only and advertises `tools.listChanged=false`; after upgrading/restarting this server, reconnect the MCP client and call `tools/list` again to refresh cached tool descriptions and schemas. Clients must not assume an already-connected session receives a catalog-change notification. `tools/list` exposes native issue dependency/queue controls (`--blocked-by`, `--remove-blocked-by`, `issue.list --blocked`, and active/sibling run filters) plus native Workspace Docs tools. The adapter delegates queueing and dependency decisions to Multica; it does not schedule or retry runs itself. A failed agent run does not release a blocker unless the predecessor issue becomes done/closed/cancelled or the blocker is removed; backlog still suppresses auto-start.
 
-The complete machine-readable catalog is available as the MCP resource `multica://capabilities/v0.8.1.json` and can be regenerated with `npm run catalog` (requires the pinned CLI at `MULTICA_CLI`). It includes every discovered CLI leaf, typed flag schema, filtered host-local flags, and one status:
+The complete machine-readable catalog is available as the MCP resource `multica://capabilities/v0.15.1.json` and can be regenerated with `npm run catalog` (requires the pinned CLI at `MULTICA_CLI`). It includes every discovered CLI leaf, typed flag schema, semantic guidance, filtered host-local flags, and one status:
 
 - `PASS_NATIVE`: fixed operation delegated to the pinned CLI with caller identity.
 - `BLOCKED`: depends on a file/path in the CLI container that is not the caller’s filesystem.
@@ -34,7 +35,29 @@ The complete machine-readable catalog is available as the MCP resource `multica:
 
 The read-only Paperclip snapshot in `docs/paperclip-tool-baseline.json` contains all 200 observed Paperclip tool names. Its parity matrix labels every direct Paperclip operation `ARCHITECTURALLY_INCOMPATIBLE`: this service is for Multica and never calls or modifies Paperclip. Conceptual similarities are not represented as semantic parity.
 
-Destructive native commands require `confirm: true` in the MCP call in addition to Multica’s own permission checks. Host-local file/path flags are not exposed. The process is bounded to 120 seconds and 2 MiB of output.
+Destructive, mutating, and run-creating native commands require `confirm: true` in the MCP call in addition to Multica’s own permission checks. This includes dispatch-sensitive operations such as `issue.update`, `issue.assign`, `issue.status`, `issue.comment.add`, `issue.wakeup.create`, and `issue.wakeup.update`; no confirmation is forwarded to the CLI. Host-local file/path flags are not exposed. The process is bounded to 120 seconds and 2 MiB of output.
+
+## Native queue and Workspace Docs
+
+- Issue create/update/list and run inspection expose only flags present in the pinned CLI. Multica remains authoritative for blocker cycles, terminal predecessor states, backlog suppression, role assignment, queue capacity, retries and wakeups; the adapter adds no scheduler, continuation loop or duplicate-run logic. A failed run alone does not close an issue; terminal done or closed/cancelled predecessor status, or removing the blocker, releases a dependency. Backlog status continues to suppress auto-start. Self/cyclic dependencies are native denials, not adapter-side scheduling rules.
+- Workspace docs are visible to non-guest members; private docs are visible only to their owner and agent runs triggered by that person. `doc.list/search` preserve the caller's native scope, and `get`/`edit`/`update`/history/restore/move/comments/folders keep native workspace and private-document ACLs. The adapter neither widens scope nor copies private results into shared issues/docs. Cross-scope visibility changes are human-only and remain native permission denials. Tool arguments carry inline content with a 64 KiB UTF-8 limit; host-local `*-file` and `*-stdin` flags are omitted.
+- `doc.update` and `doc.restore` require the caller-supplied `base-revision` returned by `doc.get`; no revision cache/autofill exists in this server. Multica is the sole optimistic-concurrency authority and returns stale-revision or merge-conflict errors unchanged. Prefer `doc.edit` with a unique quoted old string for targeted edits.
+- The official CLI has no permanent `doc.delete`. Use native `doc.move` to an existing Archive folder for reversible archival; permanent deletion remains unsupported here and must not be emulated through privileged APIs.
+- This MCP endpoint serves clients configured to connect to it with their own bearer token. It does not register itself as a native Hermes/agent tool; agent-side `multica doc` CLI access is a distinct surface and is not evidence that a client-facing adapter binding exists.
+- `tools.listChanged=false`: an existing ChatGPT `$mt` connection may retain its old schema. Verify the installed app id and endpoint, then explicitly refresh/re-discover its tool schema in the ChatGPT UI or reconnect the same app; a server deployment alone is not proof that the current chat sees the new tools.
+
+Example native calls (MCP callers use the corresponding fixed `multica__doc__*` tools):
+
+```sh
+multica doc search 'release runbook'
+multica doc get DOC_ID --output json
+multica doc edit DOC_ID --old 'exact text from get' --new 'replacement' --message 'Clarify the runbook'
+multica doc history DOC_ID
+multica doc update DOC_ID --base-revision REVISION_FROM_GET --content '# Updated runbook'
+multica doc move DOC_ID --folder EXISTING_ARCHIVE_FOLDER_ID
+```
+
+Before production acceptance, the connected ChatGPT app's exact initialize/tools/list transport must prove the existing app id, tool inventory and typed schemas; authenticated calls must prove caller identity and positive/negative workspace and private-owner ACL behavior. The live dependency matrix must cover A→B release after A is done/cancelled or blocker removal, failed-run/timeout non-release while A remains open, backlog suppression, one correct-agent B run, duplicate-free recovery, and self/cyclic rejection. The live Docs matrix must run create→get→search→edit→history→restore→move-to-Archive, stale-revision denial, and caller ACL denials. These are post-deploy live gates; local mock/protocol tests do not simulate Multica scheduling, ACLs or ChatGPT schema refresh.
 
 ## Build and test
 
@@ -47,11 +70,11 @@ docker build -t local/multica-mcp-control-plane:0.2.0 .
 
 `MULTICA_MCP_HOME` overrides the CLI runtime working directory (default `/tmp/multica-mcp-home`), which lets the suite run where that path is not writable by the current user.
 
-The Docker image fails closed unless the copied CLI reports v0.8.1 and commit prefix `b1ea927de`. No npm packages or database are required. `npm run catalog` additionally requires `MULTICA_CLI` to point at that binary.
+The Docker image fails closed unless the copied CLI reports v0.15.1 and commit prefix `ad2c3d2f2`. PR CI downloads the official Linux CLI release asset, verifies SHA-256 `5382dd62b7ac39fd614d867bab963f8c2ddb9042ef889fd6c8e479be2fbb1b6e`, and runs catalog, protocol and negative-path tests on Node 24. No npm packages or database are required. `npm run catalog` additionally requires `MULTICA_CLI` to point at that binary.
 
 ## Coolify deployment
 
-Production is a Coolify Git-backed application from this folder (`base_directory=/multica-mcp`, `Dockerfile=/Dockerfile`, watch path `multica-mcp/**`). Coolify builds on every push to `main`; no local image or host build context is used. The dedicated Cloudflare Tunnel connector is a separate Coolify service and routes `mcp-multifca.zariszlif.pl` to `http://multica-mcp:3000` over the `coolify` network alias. Keep `TUNNEL_TOKEN` in Coolify’s secret environment variables, never in Git or Compose source.
+Production is a Coolify Git-backed application from this folder (`base_directory=/mcp/multica-mcp`, `Dockerfile=/Dockerfile`, watch path `mcp/multica-mcp/**`). Coolify builds on every push to `main`; no local image or host build context is used. The dedicated Cloudflare Tunnel connector is a separate Coolify service and routes `mcp-multifca.zariszlif.pl` to `http://multica-mcp:3000` over the `coolify` network alias. Keep `TUNNEL_TOKEN` in Coolify’s secret environment variables, never in Git or Compose source.
 
 The local `docker-compose.yml` is for development only. It publishes port 3000 and does not include the tunnel connector.
 
@@ -63,10 +86,10 @@ Keep the adapter in this repository and commit every release. To upgrade, pin th
 
 ## Known limits
 
-- No generic OAuth server, OAuth discovery, or token broker exists in Multica v0.8.1; OAuth clients requiring that contract are blocked until Multica provides an authorization-server integration.
+- This adapter does not implement generic OAuth discovery or token exchange; OAuth clients requiring that contract are blocked until an authorization-server integration is provided.
 - Local daemon/config/login commands and CLI-host file transfers are not exposed as remote capabilities.
 - The Paperclip 200-tool inventory is a read-only differential baseline, not a promise to implement Paperclip behavior in Multica.
-- This adapter does not implement Core scheduling, queueing, workflow, permissions, PR completion, or task cancellation; these remain native Multica behavior.
+- This adapter does not implement Core scheduling, queueing, workflow, permissions, PR completion, or task cancellation; these remain native Multica behavior. Synthetic issue lifecycle, role-specific at-most-once recovery, private/workspace ACL, and production deployment smoke tests require a real isolated test workspace and are not proven by local mock tests alone.
 
 GitOps: every push to `main` under `multica-mcp/` triggers a Coolify rebuild of the application; the container is not built on the host.
 
