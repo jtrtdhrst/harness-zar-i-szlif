@@ -10,6 +10,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from mcp_build_recipe import WORKFLOW as MCP_IMAGES_WORKFLOW, recipe_changed
+
 # Only source-owned Dockerfiles; externally managed or unpinned images are not
 # built from this repository. Keep this table deliberately explicit.
 MCP_BUILD_CONTEXTS = {
@@ -23,22 +25,22 @@ MCP_BUILD_CONTEXTS = {
     "supabase-mcp": "mcp/supabase-mcp",
     "ubuntu-mcp": "mcp/ubuntu-mcp",
 }
-# Selection-logic and shared build-definition changes trigger a safe full build.
-# The shared MCP image workflow defines how every source-owned MCP image is
-# built/published (runner, Buildah auth, push targets, digest evidence), so a
-# change to it must rebuild all nine consumers of this shared workflow to
-# recover or validate the shared path. coolify-mcp is not a consumer: its live
-# namespace is published by coolify-mcp-ci.yml. Ordinary source-root changes
-# still select only affected services; unrelated workflows/files select none.
-# First-push safety is preserved because main() seeds changed paths with this set.
-BUILD_CONFIG_PATHS = {
+# A real change to the shared build recipe (the build-and-push job of the MCP
+# image workflow) must rebuild all nine consumers to recover or validate the
+# shared path. Metadata-only workflow edits and selector edits must not: the
+# ZARI-554 regression published nine unrelated images from exactly that and
+# exhausted the runner disk. `mcp_build_recipe.recipe_changed` performs the
+# classification from the before/after workflow text; this selector receives
+# only its boolean result.
+FIRST_PUSH_PATHS = {
     "scripts/select_mcp_builds.py",
-    ".github/workflows/mcp-images-ghcr.yml",
+    MCP_IMAGES_WORKFLOW,
 }
 EXPECTED_REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
 
 
-def select(changed_paths, *, event_name, manual_service="all"):
+def select(changed_paths, *, event_name, manual_service="all",
+           shared_recipe_changed=False):
     if event_name == "workflow_dispatch":
         if manual_service == "all":
             selected = set(MCP_BUILD_CONTEXTS)
@@ -48,7 +50,7 @@ def select(changed_paths, *, event_name, manual_service="all"):
             raise ValueError("invalid_manually_selected_service")
     elif event_name == "push":
         changed_paths = set(changed_paths)
-        if changed_paths & BUILD_CONFIG_PATHS:
+        if shared_recipe_changed:
             selected = set(MCP_BUILD_CONTEXTS)
         else:
             selected = {
@@ -63,6 +65,18 @@ def select(changed_paths, *, event_name, manual_service="all"):
             for service in sorted(selected)]
 
 
+def _shared_recipe_changed(before, after):
+    """Compare the recipe job across the exact pushed commits."""
+    try:
+        old = subprocess.check_output(
+            ["git", "show", f"{before}:{MCP_IMAGES_WORKFLOW}"], text=True)
+        new = subprocess.check_output(
+            ["git", "show", f"{after}:{MCP_IMAGES_WORKFLOW}"], text=True)
+    except subprocess.CalledProcessError:
+        return True  # absent/unreadable history keeps the safe rebuild
+    return recipe_changed(old, new)
+
+
 def main():
     if (os.environ.get("GITHUB_REF") != "refs/heads/main"
             or os.environ.get("GITHUB_REPOSITORY") != EXPECTED_REPOSITORY):
@@ -73,6 +87,7 @@ def main():
     if actual != sha:
         raise SystemExit("checkout_source_sha_mismatch")
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    shared_recipe_changed = False
     if event_name == "push":
         before = event.get("before", "")
         if before and before != "0" * 40:
@@ -80,12 +95,16 @@ def main():
             changed = subprocess.check_output(
                 ["git", "diff", "--name-only", "--no-renames", before, sha],
                 text=True).splitlines()
+            if MCP_IMAGES_WORKFLOW in changed:
+                shared_recipe_changed = _shared_recipe_changed(before, sha)
         else:
-            changed = list(BUILD_CONFIG_PATHS)  # first push: safe full build
+            changed = list(FIRST_PUSH_PATHS)  # first push: safe full build
+            shared_recipe_changed = True
     else:
         changed = []
     selected = select(changed, event_name=event_name,
-                      manual_service=os.environ.get("INPUT_SERVICE", "all"))
+                      manual_service=os.environ.get("INPUT_SERVICE", "all"),
+                      shared_recipe_changed=shared_recipe_changed)
     for item in selected:
         folder = Path(item["directory"])
         if not (folder / item["dockerfile"]).is_file():

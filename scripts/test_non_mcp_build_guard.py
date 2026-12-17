@@ -29,8 +29,6 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("coolify-mcp-ci.yml", "publish"),
     ("owned-runtime-images-ghcr.yml", "source-regressions"),
     ("owned-runtime-images-ghcr.yml", "publish"),
-    ("source-build-roots-pr.yml", "verify-owned-source"),
-    ("source-build-roots-pr.yml", "build-all-15-owned-sources"),
     ("vendor-repowise-source.yml", "verify-immutable-source-and-build"),
     ("vendor-repowise-source.yml", "publish-reviewed-main-image"),
 }
@@ -249,21 +247,6 @@ def compliant(workflow_name, job):
                 and set(actual_builds) == expected_builds)
     if workflow_name in AUTO_MCP_IMAGE_WORKFLOWS:
         return True
-    if workflow_name == "source-build-roots-pr.yml":
-        # Premerge source verification is disposable GitHub-hosted, read-only
-        # to packages, and builds declared owned contexts only.
-        if "    runs-on: ubuntu-latest" not in job:
-            return False
-        if any(token in job for token in (
-                "docker push ", "packages: write", "/api/v1/deploy",
-                "curl -X PATCH", "coolify deploy", "/var/run/docker.sock")):
-            return False
-        if "docker build --pull -f ops/repowise/Dockerfile.publisher" in job:
-            return "ops/repowise" in job
-        return ('-f "$ROOT/$DOCKERFILE" "$ROOT"' in job
-                and 'test "$ROOT" != "."' in job
-                and 'test "$ROOT" != "/"' in job
-                and 'test "$(git rev-parse HEAD)" = "$SOURCE_SHA"' in job)
     if workflow_name == "owned-runtime-images-ghcr.yml":
         # Explicit review of the new OWNED path. PR Docker smoke is isolated
         # on a disposable GitHub-hosted runner with zero release permissions.
@@ -577,15 +560,14 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             self.assertNotEqual(valid_proc.returncode, 0)
             self.assertIn("not logged into", valid_combined.lower())
 
-    def test_premerge_owned_root_builds_are_hosted_and_bounded(self):
-        workflow = (WORKFLOWS / "source-build-roots-pr.yml").read_text(encoding="utf8")
-        jobs = dict(image_build_jobs(workflow))
-        self.assertEqual(set(jobs), {"verify-owned-source", "build-all-15-owned-sources"})
-        for job in jobs.values():
-            self.assertTrue(compliant("source-build-roots-pr.yml", job))
-            self.assertFalse(compliant("source-build-roots-pr.yml", job.replace(
-                "runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]")))
-            self.assertFalse(compliant("source-build-roots-pr.yml", job + "\n      - run: docker push ghcr.io/something"))
+    def test_duplicate_all_root_pr_builder_stays_retired(self):
+        # The all-14-root PR rebuild duplicated the targeted PR baseline and
+        # rebuilt every owned image on documentation/test changes.
+        self.assertFalse((WORKFLOWS / "source-build-roots-pr.yml").exists())
+        gate = (WORKFLOWS / "pr-merge-gate.yml").read_text(encoding="utf8")
+        self.assertIn(
+            "docker compose -f ops/repowise/compose.publisher.owned.yaml config --quiet",
+            gate)
 
     def test_owned_runtime_main_build_is_narrowly_allowed(self):
         workflow = (WORKFLOWS / "owned-runtime-images-ghcr.yml").read_text(encoding="utf8")

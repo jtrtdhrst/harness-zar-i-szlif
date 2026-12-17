@@ -164,7 +164,11 @@ class ProductSquashTests(unittest.TestCase):
         self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',workflow)
         self.assertIn("  contents: read",workflow)
         self.assertIn("persist-credentials: false",workflow)
-        self.assertIn("test_product_squash_release.py -v",workflow)
+        # The product squash controller's own suite is no longer part of this
+        # workflow; it now validates the surviving Paperclip native release gate.
+        self.assertNotIn("test_product_squash_release.py -v",workflow)
+        self.assertIn("test_paperclip_native_release_gate.py -v",workflow)
+        self.assertIn("py_compile scripts/paperclip_native_release_gate.py",workflow)
         self.assertNotIn("  pull_request:",workflow)
         self.assertNotIn("  pull_request_target:",workflow)
 

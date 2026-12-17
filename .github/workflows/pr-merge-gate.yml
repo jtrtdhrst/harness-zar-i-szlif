@@ -82,9 +82,16 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - name: Check changed files on isolated hosted runner
+        id: changed
         shell: bash
         run: |
           set -euo pipefail
+          changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+          if printf '%s\n' "$changed" | grep -Eq '^(ops/repowise/|ops/service-build-roots\.json$|scripts/test_service_build_roots\.py$|\.github/workflows/pr-merge-gate\.yml$)'; then
+            echo "repowise_staging=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "repowise_staging=false" >> "$GITHUB_OUTPUT"
+          fi
           # Vendor source is byte-pinned to a reviewed upstream Git tree.
           # Do NOT rewrite the vendor's native whitespace or silently skip validation:
           # validate its complete immutable source tree, then lint all authored paths.
@@ -116,6 +123,7 @@ jobs:
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
           python3 -m unittest discover -s scripts -p test_merge_gate_workflow.py -v
           python3 -m unittest discover -s scripts -p test_pr_review_freshness.py -v
+          python3 -m unittest discover -s scripts -p test_mcp_build_recipe.py -v
           # Required PR baseline: fail closed on invalid per-service lane fixtures.
           python3 scripts/check-release-lanes.py --self-test
       - name: Validate native Coolify image templates
@@ -127,6 +135,13 @@ jobs:
           # explicitly so the check is reproducible on the hosted runner.
           python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
           python3 -m unittest discover -s scripts -p test_coolify_image_templates.py -v
+      # Retired duplicate source-build workflow's one unique check: the owned
+      # staging Compose must stay valid when its context or inventory changes.
+      # Changed-root Docker builds are already owned by the PR build matrix below.
+      - name: Validate owned RepoWise staging Compose on relevant changes
+        if: steps.changed.outputs.repowise_staging == 'true'
+        shell: bash
+        run: docker compose -f ops/repowise/compose.publisher.owned.yaml config --quiet
       - name: Build changed owned Dockerfile contexts before merge
         shell: bash
         run: |
@@ -145,7 +160,17 @@ jobs:
           changed=set(subprocess.check_output(
               ['git','diff','--name-only','--no-renames','HEAD^1','HEAD'],text=True
           ).splitlines())
-          matrix=select_pr_build_roots(changed)
+          from mcp_build_recipe import WORKFLOW as MCP_IMAGES_WORKFLOW, recipe_changed
+          shared_recipe_changed=False
+          if MCP_IMAGES_WORKFLOW in changed:
+              try:
+                  before=subprocess.check_output(
+                      ['git','show','HEAD^1:'+MCP_IMAGES_WORKFLOW],text=True)
+              except subprocess.CalledProcessError:
+                  before=None
+              shared_recipe_changed=recipe_changed(
+                  before, pathlib.Path(MCP_IMAGES_WORKFLOW).read_text())
+          matrix=select_pr_build_roots(changed, shared_mcp_recipe_changed=shared_recipe_changed)
           if not matrix:
               print('PASS: no source-owned runtime image requires a PR build')
           for item in matrix:
