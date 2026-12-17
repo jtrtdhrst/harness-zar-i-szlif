@@ -341,6 +341,41 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 with self.assertRaises((ValueError, KeyError, TypeError)):
                     checker.check(mutated)
 
+    def test_pending_native_git_migration_is_held_and_has_no_cutover_evidence(self):
+        """Owner-authorized but uncut Coolify MCP: mapping only, held, no receipt."""
+        pending = self.manifest.get("native_git_pending_migrations")
+        self.assertIsInstance(pending, list)
+        self.assertEqual(len(pending), 1)
+        migration = pending[0]
+        self.assertEqual(migration["service"], "coolify-mcp")
+        lane = self.entries["coolify-mcp"]
+        self.assertEqual(migration["from_coolify_uuid"], lane["coolify_uuid"])
+        self.assertEqual(migration["from_coolify_uuid"], "f7smgdueq8frlex9lfhp9iji")
+        self.assertEqual(migration["to_coolify_uuid"], "gmhjl0et6iq9jqcwyatpmbbb")
+        self.assertNotEqual(migration["to_coolify_uuid"], migration["from_coolify_uuid"])
+        self.assertNotIn(migration["to_coolify_uuid"], self.by_uuid)
+        cutover_production = {m["production_coolify_uuid"]
+                              for m in self.manifest["native_git_migrations"]}
+        self.assertNotIn(migration["to_coolify_uuid"], cutover_production)
+        row = self.roots["coolify-mcp"]
+        self.assertEqual(migration["source_root"], row["source_root"])
+        self.assertEqual(migration["build_dockerfile"], row["build_dockerfile"])
+        self.assertEqual(migration["watch_paths"], [row["source_root"] + "/**"])
+        self.assertEqual(migration["state"], "authorized_pending_cutover")
+        self.assertEqual(migration["promotion_state"], "hold")
+        self.assertIs(migration["auto_deploy_expected"], False)
+        self.assertIsNot(migration.get("auto_main_authorized"), True)
+        # The existing production image service keeps its single-digest lane
+        # until an authorized cutover; the candidate is not a release target.
+        self.assertEqual(lane.get("release_route"), "coolify_reviewed_digest_manual")
+        for invented in ("source_sha", "runtime_image_id", "deployment_id",
+                         "rollback_image_id", "authenticated_positive",
+                         "anonymous_negative", "coo_acceptance", "qa_acceptance"):
+            self.assertNotIn(invented, migration)
+        # The GHCR publisher remains the rollback image source until cutover;
+        # removing it is a post-cutover reviewed change, not part of the mapping.
+        self.assertIn("  publish:", self.workflow("coolify-mcp-ci.yml"))
+
     def test_transport_models_only_real_or_recorded_retired_sources(self):
         for service, spec in delivery.SERVICES.items():
             with self.subTest(service=service):

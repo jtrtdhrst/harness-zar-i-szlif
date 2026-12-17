@@ -764,6 +764,24 @@
       "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17"
     }
   ],
+  "native_git_pending_migrations": [
+    {
+      "service": "coolify-mcp",
+      "from_coolify_uuid": "f7smgdueq8frlex9lfhp9iji",
+      "to_coolify_uuid": "gmhjl0et6iq9jqcwyatpmbbb",
+      "to_coolify_kind": "application",
+      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
+      "git_branch": "main",
+      "source_root": "mcp/coolify-mcp",
+      "build_dockerfile": "mcp/coolify-mcp/Dockerfile",
+      "watch_paths": ["mcp/coolify-mcp/**"],
+      "state": "authorized_pending_cutover",
+      "promotion_state": "hold",
+      "auto_deploy_expected": false,
+      "mapping_evidence": "owner_authorization_2026-12-17",
+      "hold_reason": "Cutover is not authorized yet: it needs independent review of the exact source head, required CI, a COO decision and a verified rollback. The existing image service f7smgdueq8frlex9lfhp9iji stays production and the Git-backed candidate gmhjl0et6iq9jqcwyatpmbbb must not receive production traffic, credentials or the OAuth /data state before that decision."
+    }
+  ],
   "scope_snapshot": {
     "observed_at": "2026-11-30",
     "coolify_applications": 7,

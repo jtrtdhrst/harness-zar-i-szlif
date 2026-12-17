@@ -136,6 +136,41 @@ them in the required PR baseline. They are configuration-contract regressions,
 not live authenticated E2E; the latter remains part of the COO cutover and
 independent production QA.
 
+## Pending native Git migration of Coolify MCP (ZARI-577)
+
+The owner authorized on 2026-12-17 moving `coolify-mcp` from its image-only
+Coolify service `f7smgdueq8frlex9lfhp9iji` to the existing Git-backed Coolify
+candidate `gmhjl0et6iq9jqcwyatpmbbb` on `jtrtdhrst/harness-zar-i-szlif@main`.
+`ops/release-lanes.json` records it under `native_git_pending_migrations`, not
+as a completed cutover: the exact source root `mcp/coolify-mcp`, its Dockerfile
+and the `mcp/coolify-mcp/**` watch path, with `state:
+authorized_pending_cutover`, `promotion_state: hold`, auto deploy expected off
+and no source SHA, runtime image, deployment or acceptance evidence.
+
+`check-release-lanes.py` rejects a missing or duplicated pending record, a
+remapped or colliding candidate, a candidate equal to current production, a
+widened watch path, a source/branch drift, a cleared hold or enabled trigger,
+an invented `auto_main_authorized` flag and every fabricated cutover field.
+The existing image service keeps its single-digest ZARI-355 lane and stays
+production; the candidate receives no production traffic, credential, OAuth
+`/data` state or Cloudflare ingress before an independent review of the exact
+head, required CI, a COO decision and a verified rollback.
+
+Cutover evidence must still show the exact source head, build, health, the
+preserved `coolify-mcp-oauth` `/data` state, exact runtime and rollback
+identities, the existing OAuth/headless machine-principal scopes, Cloudflare
+ingress and unchanged credential references - with an authorized read-only MCP
+positive, a denied/foreign negative, a changed-path positive and an
+unrelated-path negative. No new grant is created.
+
+The candidate's native webhook failed on 2026-12-16 because the Coolify host
+disk was exhausted; the last successful candidate deployment was manual. That
+is operator-owned host capacity, not a source defect, and this record does not
+claim it is repaired. Until the cutover is verified, `coolify-mcp-ci.yml`
+remains the rollback image source; after it, the duplicate GHCR publication is
+removed in a reviewed change so Coolify's native Git build is the only
+publisher.
+
 ## Observed local-image canary (2026-11-09)
 
 - Production `zar-i-szlif-web` (Coolify UUID `k0vwdsjazxguvgmh4qixjgxn`) still uses Dockerfile source mode. Git webhook auto-deploy was switched **off**; existing production remains on `98cd058155dbf4c268777246fc510324f98f7dc5`.

@@ -1,7 +1,7 @@
 # coolify-mcp
 
-> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `f7smgdueq8frlex9lfhp9iji`; katalog `mcp/coolify-mcp/`; Dockerfile `mcp/coolify-mcp/Dockerfile (PR #221 scalony)`; implementacja: `src/ (PR #221 scalony)`.
-> Kod pełnego serwera jest jeszcze w istniejącym PR #221, nie w main.
+> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `f7smgdueq8frlex9lfhp9iji`; katalog `mcp/coolify-mcp/`; Dockerfile `mcp/coolify-mcp/Dockerfile`; implementacja: `src/`.
+> Pełny kod serwera jest w `main` od scalenia PR #221. Produkcja nadal działa na przypiętym obrazie GHCR z `ops/release-lanes.json`; kandydat Git-backed `gmhjl0et6iq9jqcwyatpmbbb` czeka na autoryzowany cutover (ZARI-577) i nie ma jeszcze ruchu produkcyjnego.
 
 
 Coolify project/service folder. Runtime data volumes are owned by this
