@@ -208,6 +208,35 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertGreater(len(row.get("release_reason", "")), 30,
                                    f"{name}: disposition needs a precise reason")
 
+    def test_native_git_migration_inventory_pairs_each_image_service(self):
+        """The owner-authorized migration maps production to a distinct candidate."""
+        migrations = self.manifest.get("native_git_migrations")
+        self.assertEqual(len(migrations), len(self.image_ids))
+        self.assertEqual({m["service"] for m in migrations}, self.image_ids)
+        known_uuids = set(self.by_uuid)
+        candidates = set()
+        for migration in migrations:
+            name = migration["service"]
+            with self.subTest(service=name):
+                self.assertEqual(migration["from_coolify_uuid"], self.image_uuids[name])
+                self.assertEqual(migration["to_coolify_kind"], "application")
+                self.assertRegex(migration["to_coolify_uuid"], r"^[a-z0-9]{20,32}$")
+                self.assertNotIn(migration["to_coolify_uuid"], known_uuids)
+                self.assertNotIn(migration["to_coolify_uuid"], candidates)
+                candidates.add(migration["to_coolify_uuid"])
+                row = self.roots[name]
+                self.assertEqual(migration["source_root"], row["source_root"])
+                self.assertEqual(migration["build_dockerfile"], row["build_dockerfile"])
+                self.assertEqual(migration["watch_paths"], [row["source_root"] + "/**"])
+                image_row = next(r for r in self.image_rows if r["id"] == name)
+                self.assertEqual(migration["preserved_template"], image_row["template"])
+                self.assertEqual(migration["source_repository"],
+                                 "jtrtdhrst/harness-zar-i-szlif")
+                self.assertEqual(migration["git_branch"], "main")
+                self.assertEqual(migration["state"], "authorized_pending_cutover")
+                # Cutover needs COO approval and QA; the candidate stays held.
+                self.assertEqual(migration["promotion_state"], "hold")
+
     def test_transport_models_only_real_or_recorded_retired_sources(self):
         for service, spec in delivery.SERVICES.items():
             with self.subTest(service=service):

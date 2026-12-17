@@ -124,6 +124,54 @@ def check(data):
     qdrant = next((x for x in other if x.get("id") == "qdrant"), None)
     must(qdrant is not None and qdrant.get("coolify_uuid") == "eciprwgeyol4znmdd0dpu3xc" and qdrant.get("promotion_state") == "hold" and qdrant.get("auto_deploy_expected") is False, "retained Qdrant DB missing or improperly promoted")
     must(not any(x.get("id") == "qdrant-mcp" for x in other), "retired Qdrant MCP must remain absent")
+
+    # Native Git migration records: the owner-authorized move of the six
+    # image-only services to their named Git-backed candidates. The existing
+    # production service stays the rollback target and every candidate stays
+    # held until the COO approves that exact cutover.
+    migrations = data.get("native_git_migrations")
+    must(isinstance(migrations, list) and len(migrations) == len(auto_main_services),
+         "native Git migration inventory incomplete")
+    by_id = {entry["id"]: entry for entry in list(lanes) + list(other)}
+    seen_services, seen_candidates = set(), set()
+    for migration in migrations:
+        must(isinstance(migration, dict), "native Git migration malformed")
+        service = migration.get("service")
+        must(service in auto_main_services and service not in seen_services,
+             f"native Git migration service invalid: {service}")
+        seen_services.add(service)
+        must(migration.get("from_coolify_uuid") == by_id[service].get("coolify_uuid"),
+             f"{service}: migration source UUID mismatch")
+        candidate = migration.get("to_coolify_uuid")
+        must(isinstance(candidate, str) and re.fullmatch(r"[a-z0-9]{20,32}", candidate) is not None,
+             f"{service}: invalid candidate UUID")
+        must(candidate not in uuids and candidate not in seen_candidates,
+             f"{service}: candidate UUID collides")
+        seen_candidates.add(candidate)
+        must(migration.get("to_coolify_kind") == "application",
+             f"{service}: candidate must be a Coolify application")
+        must(migration.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif",
+             f"{service}: untrusted migration source")
+        must(migration.get("git_branch") == "main", f"{service}: migration must track main")
+        root = migration.get("source_root")
+        must(root == "mcp/" + service, f"{service}: migration source root mismatch")
+        dockerfile = migration.get("build_dockerfile")
+        must(isinstance(dockerfile, str) and dockerfile.startswith(root + "/")
+             and ".." not in dockerfile, f"{service}: migration Dockerfile outside root")
+        must(migration.get("watch_paths") == [root + "/**"],
+             f"{service}: watch paths must be the exact service root")
+        must(migration.get("preserved_template") == f"ops/coolify/{service}.compose.yaml",
+             f"{service}: preserved configuration template mismatch")
+        must(migration.get("state") == "authorized_pending_cutover",
+             f"{service}: migration state not authorized_pending_cutover")
+        must(migration.get("promotion_state") == "hold",
+             f"{service}: candidate must stay held until COO cutover approval")
+        must(isinstance(migration.get("mapping_evidence"), str)
+             and migration["mapping_evidence"].startswith("owner_authorization_2026-12-17"),
+             f"{service}: migration mapping evidence missing")
+    must(seen_services == auto_main_services,
+         "native Git migrations must cover exactly the auto-main image services")
+
     must(counts == {"application": snap["coolify_applications"], "service": snap["coolify_services"]}, f"Coolify coverage: {counts}")
     must(len(uuids) == snap["coolify_total"], "Coolify UUID coverage")
     names = set()
@@ -144,15 +192,17 @@ def check(data):
     must(re.fullmatch(r"sha256:[0-9a-f]{64}", str(core.get("runtime_image_id", ""))) is not None, "missing immutable Core runtime image digest")
     must(str(core.get("artifact_source_ref", "")).startswith("local/paperclip-core-h03-candidate:"), "Paperclip Core runtime source reference incorrect")
     must(core.get("overlay_source_to_runtime_digest_verified") is False, "unverified source/digest attestation claimed")
-    return len(lanes), len(other), len(workers)
+    return len(lanes), len(other), len(workers), len(migrations)
 
 def negative_cases(manifest):
+    rejected = []
     def reject(label, edit):
         x = copy.deepcopy(manifest)
         edit(x)
         try:
             check(x)
         except (ValueError, KeyError, TypeError):
+            rejected.append(label)
             return
         raise RuntimeError(f"FAIL OPEN: {label} incorrectly accepted")
     reject("missing-Coolify-service", lambda x: x["other_resources"].pop())
@@ -199,15 +249,30 @@ def negative_cases(manifest):
     reject("wrong-product-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(reviewer_role="CHO"))
     reject("wrong-harness-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-mcp").update(reviewer_role="CTO"))
     reject("duplicate-reviewers-for-manual-MCP", lambda x: next(a for a in x["other_resources"] if a["id"] == "opik-mcp").update(release_contract="CHO + CTO approved digest"))
-    print("PASS: 23 fail-closed structural regressions (not live deploy/rollback tests)")
+    def migration(x, service="emailens-mcp"):
+        return next(m for m in x["native_git_migrations"] if m["service"] == service)
+    reject("native-git-migration-missing", lambda x: x["native_git_migrations"].pop())
+    reject("native-git-candidate-duplicated", lambda x: migration(x).update(to_coolify_uuid=migration(x, "plasmic-mcp")["to_coolify_uuid"]))
+    reject("native-git-candidate-is-production", lambda x: migration(x).update(to_coolify_uuid=migration(x)["from_coolify_uuid"]))
+    reject("native-git-migration-source-uuid-drift", lambda x: migration(x).update(from_coolify_uuid="wronguuidwronguuidwrong"))
+    reject("native-git-migration-root-drift", lambda x: migration(x).update(source_root="mcp/other"))
+    reject("native-git-migration-watch-widened", lambda x: migration(x).update(watch_paths=["mcp/**"]))
+    reject("native-git-migration-template-drift", lambda x: migration(x).update(preserved_template="ops/coolify/other.compose.yaml"))
+    reject("native-git-migration-hold-cleared", lambda x: migration(x).update(promotion_state="auto_main"))
+    reject("native-git-migration-state-invented", lambda x: migration(x).update(state="cutover"))
+    reject("native-git-migration-branch-drift", lambda x: migration(x).update(git_branch="feature"))
+    reject("native-git-migration-repository-drift", lambda x: migration(x).update(source_repository="other/repo"))
+    reject("native-git-migration-dockerfile-outside-root", lambda x: migration(x).update(build_dockerfile="/etc/passwd"))
+    reject("native-git-migration-evidence-missing", lambda x: migration(x).pop("mapping_evidence"))
+    print(f"PASS: {len(rejected)} fail-closed structural regressions (not live deploy/rollback tests)")
 
 if __name__ == "__main__":
     arg = argparse.ArgumentParser()
     arg.add_argument("--self-test", action="store_true")
     options = arg.parse_args()
     manifest = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
-    a, b, c = check(manifest)
-    print(f"PASS: {a} release lanes + {b} Coolify hold/inactive resources + {c} existing Workers (dated structural inventory)")
+    a, b, c, d = check(manifest)
+    print(f"PASS: {a} release lanes + {b} Coolify hold/inactive resources + {c} existing Workers + {d} native Git migrations (dated structural inventory)")
     if options.self_test:
         negative_cases(manifest)
 

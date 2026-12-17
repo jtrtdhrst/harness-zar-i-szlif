@@ -50,6 +50,28 @@ successful PATCH or HTTP 200 is not release acceptance. The existing ZARI-382
 gate, per-target authorization, HOLDs, independent review and Production QA
 still apply, and unaffected services are not deployed.
 
+## Authorized native Git migration of the six image-only MCP services (ZARI-562)
+
+Owner authorization on 2026-12-17 approves moving the six image-only MCP
+services to their named native Git-backed Coolify candidates on canonical
+`jtrtdhrst/harness-zar-i-szlif@main`. `ops/release-lanes.json` records exactly
+one `native_git_migrations` row per service with the production UUID that
+remains the rollback target, the candidate application UUID, the exact source
+root, Dockerfile and watch path, and the reviewed non-secret template that
+records the per-service configuration, volumes, ingress and authentication
+references to preserve. `check-release-lanes.py` refuses a missing or
+duplicated candidate, a candidate colliding with any managed UUID, source or
+branch drift, widened watch paths, a cleared HOLD or an invented migration
+state.
+
+The record is a contract, not a cutover: every candidate remains
+`promotion_state: hold` and `authorized_pending_cutover` until the COO approves
+that exact service cutover and independent production QA passes authenticated
+positive and anonymous-negative E2E. The existing production services, their
+configuration, volumes, ingress, authentication and rollback identity stay
+unchanged meanwhile. No token is created or moved; Coolify's native GitHub
+integration and the per-service watch path are the execution path.
+
 ## Observed local-image canary (2026-11-09)
 
 - Production `zar-i-szlif-web` (Coolify UUID `k0vwdsjazxguvgmh4qixjgxn`) still uses Dockerfile source mode. Git webhook auto-deploy was switched **off**; existing production remains on `98cd058155dbf4c268777246fc510324f98f7dc5`.
