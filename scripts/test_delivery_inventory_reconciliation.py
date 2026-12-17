@@ -118,6 +118,29 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
         assert_image_routes(self.image_uuids, self.entries, self.ghcr_services)
         assert_native_routes(self.entries, NATIVE_GIT_APPS)
 
+    def test_hermes_gateway_is_scoped_native_git_main_with_preserved_rollback(self):
+        """The owner-authorized auto-main target is one exact, evidence-bound app."""
+        lane = self.entries["hermes-gateway"]
+        roots = self.roots["hermes-gateway"]
+        self.assertEqual(lane["mode"], "git_main")
+        self.assertEqual(lane["coolify_uuid"], "2sganhxhhnioiqh4an9g2f4k")
+        self.assertEqual(lane["repository"], "jtrtdhrst/harness-zar-i-szlif")
+        self.assertEqual(lane["git_branch"], "main")
+        self.assertEqual(lane["source_root"], roots["source_root"])
+        self.assertEqual(lane["build_dockerfile"], roots["build_dockerfile"])
+        self.assertEqual(lane["watch_paths"], [roots["source_root"] + "/**"])
+        self.assertEqual(lane["ci_workflow"], ".github/workflows/hermes-gateway-image.yml")
+        self.assertEqual(lane["promotion_state"], "auto_main")
+        self.assertIs(lane["auto_deploy_expected"], True)
+        self.assertIs(lane["runtime_source_verified"], False)
+        self.assertRegex(lane["runtime_image_id"], r"^sha256:[0-9a-f]{64}$")
+        self.assertRegex(lane["rollback_image_id"], r"^sha256:[0-9a-f]{64}$")
+        self.assertNotEqual(lane["runtime_image_id"], lane["rollback_image_id"])
+        self.assertEqual(lane["runtime_volume"],
+                         "2sganhxhhnioiqh4an9g2f4k-hermes-gateway-poc-v2-data:/opt/data")
+        self.assertEqual(lane["release_ticket"], "ZARI-578")
+        self.assertEqual(lane["reviewer_role"], "CHO")
+
     def test_route_reconciliation_rejects_mutations(self):
         """Prove the reconciliation is not vacuous for any owned route field."""
 
