@@ -320,8 +320,52 @@ class AdmissionTests(unittest.TestCase):
                 gate.evaluate(data, request(service=service, coolify_uuid=entry["coolify_uuid"],
                                             coolify_kind=entry["coolify_kind"]),
                               attestation=attestation(service=service), now=NOW, expected_source_sha=SOURCE)
-            reason = "release_lane_inactive" if entry.get("release_route") == "inactive_no_promotion" else "release_lane_on_hold"
+            # A migrated image service is a rollback identity: the dedicated
+            # guard denies it before ordinary held/inactive lane semantics.
+            reason = ("rollback_only_target" if service in migrated else
+                      "release_lane_inactive"
+                      if entry.get("release_route") == "inactive_no_promotion"
+                      else "release_lane_on_hold")
             self.assertEqual(str(caught.exception), reason)
+
+    def test_rollback_only_identity_is_never_admitted_even_with_valid_evidence(self):
+        """A preserved rollback service is not a release target, grant or not."""
+        data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
+        entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
+        rollback = sorted(name for name, entry in entries.items()
+                          if entry.get("post_cutover_role") == "rollback_only")
+        self.assertEqual(len(rollback), 6)
+        for service in rollback:
+            entry = entries[service]
+            scoped_request = request(service=service, coolify_uuid=entry["coolify_uuid"],
+                                     coolify_kind=entry["coolify_kind"])
+            scoped_grant = grant(service=service, coolify_uuid=entry["coolify_uuid"])
+            with self.subTest(service=service, path="build"):
+                with self.assertRaises(gate.Denied) as caught:
+                    gate.evaluate_build(data, scoped_request, grant=scoped_grant,
+                                        now=NOW, expected_source_sha=SOURCE)
+                self.assertEqual(str(caught.exception), "rollback_only_target")
+            with self.subTest(service=service, path="deploy"):
+                with self.assertRaises(gate.Denied) as caught:
+                    gate.evaluate(data, scoped_request, grant=scoped_grant,
+                                  attestation=attestation(service=service),
+                                  now=NOW, expected_source_sha=SOURCE)
+                self.assertEqual(str(caught.exception), "rollback_only_target")
+
+    def test_rollback_only_denial_is_independent_of_manifest_state(self):
+        """Even a manifest edit to auto_main cannot re-admit the rollback UUID."""
+        data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
+        entry = next(e for e in data["other_resources"]
+                     if e.get("post_cutover_role") == "rollback_only")
+        entry["promotion_state"] = "auto_main"
+        entry["auto_deploy_expected"] = True
+        with self.assertRaises(gate.Denied) as caught:
+            gate.evaluate_build(
+                data, request(service=entry["id"], coolify_uuid=entry["coolify_uuid"],
+                              coolify_kind=entry["coolify_kind"]),
+                grant=grant(service=entry["id"], coolify_uuid=entry["coolify_uuid"]),
+                now=NOW, expected_source_sha=SOURCE)
+        self.assertEqual(str(caught.exception), "rollback_only_target")
 
     def test_denial_returns_no_admission_record(self):
         with self.assertRaises(gate.Denied):
