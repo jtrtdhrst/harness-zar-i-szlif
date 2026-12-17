@@ -7,10 +7,10 @@ class SourceLayoutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows=json.loads((ROOT/"ops/coolify-service-registry.json").read_text())["resources"]
-    def test_all_59_managed_coolify_resources_have_distinct_uuids(self):
-        self.assertEqual(len(self.rows),59)
-        self.assertEqual(len({x["uuid"] for x in self.rows}),59)
-        self.assertEqual(sum(x["type"]=="application" for x in self.rows),29)
+    def test_all_60_identified_coolify_resources_have_distinct_uuids(self):
+        self.assertEqual(len(self.rows),60)
+        self.assertEqual(len({x["uuid"] for x in self.rows}),60)
+        self.assertEqual(sum(x["type"]=="application" for x in self.rows),30)
         self.assertEqual(sum(x["type"]=="service" for x in self.rows),30)
         duplicate_names={name for name in {x["name"] for x in self.rows}
                          if sum(x["name"]==name for x in self.rows)>1}
@@ -24,7 +24,8 @@ class SourceLayoutTests(unittest.TestCase):
 
     def test_source_owner_is_real_not_a_dummy_directory(self):
         no_root={"vendor-image","upstream-git","local-image-unknown-source","other-repository",
-                 "owned-image","retired-runtime","unverified-candidate","unverified-external"}
+                 "owned-image","retired-runtime","unverified-candidate","unverified-external",
+                 "production-git-app"}
         for x in self.rows:
             with self.subTest(name=x["name"]):
                 if x["source"] in no_root:
@@ -39,13 +40,27 @@ class SourceLayoutTests(unittest.TestCase):
             self.assertFalse((ROOT/removed).exists(),removed)
     def test_unverified_inventory_rows_remain_nonpromotable(self):
         unverified=[x for x in self.rows if x["source"] in {"unverified-candidate","unverified-external"}]
-        self.assertEqual(len(unverified),16)
+        self.assertEqual(len(unverified),11)
         for x in unverified:
             with self.subTest(uuid=x["uuid"]):
                 self.assertNotIn("root",x)
                 self.assertNotIn("dockerfile",x)
                 self.assertFalse(x.get("source_build_ready",False))
                 self.assertFalse(x.get("release_eligible",False))
+    def test_production_git_apps_are_classified_without_claiming_a_build_or_release(self):
+        production=[x for x in self.rows if x["source"]=="production-git-app"]
+        self.assertEqual(len(production),6)
+        self.assertEqual({x["canonical_source_uuid"] for x in production},{
+            "16qnapdkj0qqqmeokepdechk","a6ci2beifbinzckfnneiqnjd",
+            "tjit4c8m0kjh8brkmdhyvkde","lcnjb3vreec7saihkhan6akh",
+            "bioufw4uxwuhmr51ueyahf0u","9e4fzsodixl4qzzap4zg0ntp"})
+        for x in production:
+            with self.subTest(uuid=x["uuid"]):
+                self.assertNotIn("root",x)
+                self.assertNotIn("dockerfile",x)
+                self.assertFalse(x.get("source_build_ready",False))
+                self.assertFalse(x.get("release_eligible",False))
+                self.assertTrue(x.get("release_lane"))
     def test_github_ops_canaries_reuse_owned_source_without_phantom_root(self):
         canaries = [x for x in self.rows if x["source"] == "owned-image"]
         self.assertEqual({x["name"] for x in canaries}, {

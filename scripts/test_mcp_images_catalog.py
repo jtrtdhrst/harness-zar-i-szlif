@@ -15,7 +15,7 @@ class ImageCatalogTests(unittest.TestCase):
     def test_complete_unique_coolify_mcp_coverage(self):
         expected={x["uuid"] for x in self.registry["resources"]
                   if ("mcp" in x["name"].lower() or x["name"]=="hermes-gateway")
-                  and x.get("source") not in ("owned-image","retired-runtime","unverified-candidate","unverified-external")}
+                  and x.get("source") not in ("owned-image","retired-runtime","unverified-candidate","unverified-external","production-git-app")}
         actual=[x["coolify_uuid"] for x in self.catalog["items"]]
         self.assertEqual(set(actual),expected)
         self.assertEqual(len(actual),len(set(actual)))
@@ -26,6 +26,13 @@ class ImageCatalogTests(unittest.TestCase):
         actual={x["coolify_uuid"] for x in self.catalog["items"]}
         self.assertTrue(unverified)
         self.assertTrue(unverified.isdisjoint(actual))
+    def test_native_git_production_apps_are_not_image_catalog_entries(self):
+        native={x["uuid"] for x in self.registry["resources"]
+                if x.get("source")=="production-git-app"}
+        actual={x["coolify_uuid"] for x in self.catalog["items"]}
+        self.assertEqual(len(native),6)
+        self.assertIn("too8t4yimvuyue1gsuffqfay",native)
+        self.assertTrue(native.isdisjoint(actual))
 
     def test_unknown_proxy_is_recorded_without_claiming_source_or_release(self):
         rows=[x for x in self.catalog["items"]
