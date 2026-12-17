@@ -8,22 +8,15 @@
     "observed_at": "2026-12-17",
     "counts": {
       "applications": 30,
-      "services": 30
+      "services": 31
     },
     "owner_declared_counts": {
       "observed_at": "2026-12-17",
-      "source": "ZARI-474 current owner request",
+      "source": "Owner post-merge readback (comment 01a2852c) corroborated by COO triage (comment 01a28532)",
       "applications": 30,
       "services": 31,
       "total": 61
     },
-    "unresolved_live_resources": [
-      {
-        "kind": "service",
-        "count": 1,
-        "reason": "The owner readback declares 31 live services but supplies no UUID for the remaining service, and this task has no Coolify read permission. It is never synthesized: a fresh operator readback must add the exact UUID and remove this declaration before exact 61-resource coverage can be claimed."
-      }
-    ],
     "image_pin_basis": "Public registry linux/amd64 manifests resolved anonymously on 2026-11-23, or immutable digest already present in Coolify config. Inventory only; not proof of running digest, source-to-image provenance, or release authorization.",
     "resources": [
       {
@@ -778,7 +771,8 @@
       {"id":"metube","uuid":"ajnzjiuxhbkdhxv5vxjwof3l","name":"metube","type":"service","source":"local-image-unknown-source","provenance_kind":"unknown-local-image","configured_images":["ghcr.io/alexta69/metube:2026.11.24"],"source_build_ready":false,"release_eligible":false,"provenance_note":"Configured image observed; source provenance unknown."},
       {"id":"cli-proxy-api","uuid":"uogo6putwxkzzudg3nexcqtn","name":"cli-proxy-api","type":"service","source":"local-image-unknown-source","provenance_kind":"unknown-local-image","configured_images":["eceasy/cli-proxy-api:latest"],"source_build_ready":false,"release_eligible":false,"provenance_note":"Configured image observed; source provenance unknown."},
       {"id":"alpha-moves-codex-asr","uuid":"igmdjielzry2w57yzobfskle","name":"alpha-moves-codex-asr","type":"service","source":"local-image-unknown-source","provenance_kind":"unknown-local-image","configured_images":["ghcr.io/wangnov/codex-asr@sha256:cfe3497c38454388ad4b45dbbcde65faee907f9c5ec3918d333de9520a85d690"],"source_build_ready":false,"release_eligible":false,"provenance_note":"Configured image observed; digest is not a running-image attestation or source provenance."},
-      {"id":"hermes-openpost-mcp-proxy","uuid":"coptyslkstj2g2s9rttshkoi","name":"hermes-openpost-mcp-proxy","type":"service","source":"local-image-unknown-source","provenance_kind":"unknown-local-image","configured_images":["node:24-alpine"],"source_build_ready":false,"release_eligible":false,"provenance_note":"Configured image observed; source provenance unknown."}
+      {"id":"hermes-openpost-mcp-proxy","uuid":"coptyslkstj2g2s9rttshkoi","name":"hermes-openpost-mcp-proxy","type":"service","source":"local-image-unknown-source","provenance_kind":"unknown-local-image","configured_images":["node:24-alpine"],"source_build_ready":false,"release_eligible":false,"provenance_note":"Configured image observed; source provenance unknown."},
+      {"id":"multica-opik-otel","uuid":"rx47jgk75jsv6rkawnodjwhz","name":"multica-opik-otel","type":"service","source":"vendor-image","provenance_kind":"vendor-image","configured_images":["otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"],"pinned_images":[{"configured_ref":"otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0","pinned_ref":"otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0","platform":"linux/amd64"}],"source_build_ready":false,"release_eligible":false,"provenance_note":"External OpenTelemetry collector image pin read back by the owner; no Harness build root, no production source provenance and no release eligibility."}
     ]
   },
   "resources": [

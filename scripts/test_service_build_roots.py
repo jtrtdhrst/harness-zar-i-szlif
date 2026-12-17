@@ -145,12 +145,12 @@ MANAGED_COOLIFY_UUIDS = {
     "vd8p9vvwbmlbf2drqtfmwczt", "o7l8u5avvcqqjcxpspcojkww",
     "ajnzjiuxhbkdhxv5vxjwof3l", "uogo6putwxkzzudg3nexcqtn",
     "igmdjielzry2w57yzobfskle", "coptyslkstj2g2s9rttshkoi",
-    "too8t4yimvuyue1gsuffqfay",
+    "too8t4yimvuyue1gsuffqfay", "rx47jgk75jsv6rkawnodjwhz",
 }
-# The owner-declared 2026-12-17 set is 30 applications + 31 services = 61.
-# Only 60 UUIDs are identified; the missing service has no authoritative UUID
-# readback and must stay explicit, never guessed.
+# The owner post-merge 2026-12-17 readback is 30 applications + 31 services = 61.
 OWNER_DECLARED_COUNTS = {"applications": 30, "services": 31, "total": 61}
+EXTERNAL_OTEL_UUID = "rx47jgk75jsv6rkawnodjwhz"
+OTEL_PIN = "otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
 PRODUCTION_GIT_APPS = {
     "b9kopl6rohgzvt4xe2n1nb2g": "16qnapdkj0qqqmeokepdechk",
     "tsuax1haqlunwut2nsw8oou5": "a6ci2beifbinzckfnneiqnjd",
@@ -170,31 +170,26 @@ def inventory_errors(data, registry, root):
     ids = [row.get("uuid") for row in entries]
     expected = {row["uuid"]: row for row in registry["resources"]}
     source_roots = {row["uuid"]: row for row in data.get("resources", [])}
-    if len(entries) != 60 or len(set(ids)) != 60 or set(ids) != MANAGED_COOLIFY_UUIDS:
+    if len(entries) != 61 or len(set(ids)) != 61 or set(ids) != MANAGED_COOLIFY_UUIDS:
         errors.append("live_uuid_coverage_mismatch")
     if set(ids) != set(expected):
         errors.append("registry_uuid_coverage_mismatch")
-    # The owner declared 61 live resources. Exactly one service has no UUID
-    # readback: keep it explicit and make any silent drop or invented row fail.
+    # The owner post-merge readback identifies every live resource. No
+    # unresolved placeholder may survive, and no row may be silently dropped.
     declared = inventory.get("owner_declared_counts") or {}
-    unresolved = inventory.get("unresolved_live_resources") or []
+    if inventory.get("unresolved_live_resources"):
+        errors.append("stale_unresolved_live_resource")
     if (declared.get("applications") != OWNER_DECLARED_COUNTS["applications"] or
             declared.get("services") != OWNER_DECLARED_COUNTS["services"] or
             declared.get("total") != OWNER_DECLARED_COUNTS["total"]):
         errors.append("owner_declared_count_mismatch")
-    unresolved_services = 0
-    for item in unresolved:
-        if (item.get("kind") != "service" or item.get("count") != 1 or
-                "uuid" in item or len(item.get("reason", "")) < 60):
-            errors.append("unresolved_live_resource_invalid")
-        unresolved_services += item.get("count", 0)
     entry_apps = sum(row.get("type") == "application" for row in entries)
     entry_services = sum(row.get("type") == "service" for row in entries)
     if entry_apps != declared.get("applications"):
         errors.append("application_count_mismatch")
-    if entry_services + unresolved_services != declared.get("services"):
+    if entry_services != declared.get("services"):
         errors.append("service_count_mismatch")
-    if len(entries) + unresolved_services != declared.get("total"):
+    if len(entries) != declared.get("total"):
         errors.append("total_count_mismatch")
     lanes = json.loads((root / "ops" / "release-lanes.json").read_text(encoding="utf-8"))
     native = {row.get("service"): row for row in lanes.get("native_git_migrations", [])}
@@ -334,32 +329,66 @@ class FullCoolifyInventoryTests(unittest.TestCase):
         cls.data = json.loads(MANIFEST.read_text(encoding="utf-8"))
         cls.registry = json.loads((ROOT / "ops" / "coolify-service-registry.json").read_text(encoding="utf-8"))
 
-    def test_all_60_identified_application_and_service_uuids_are_classified(self):
+    def test_all_61_live_application_and_service_uuids_are_classified(self):
         rows = self.data["coolify_inventory"]["resources"]
-        self.assertEqual(len(rows), 60)
-        self.assertEqual(len({row["uuid"] for row in rows}), 60)
+        self.assertEqual(len(rows), 61)
+        self.assertEqual(len({row["uuid"] for row in rows}), 61)
         self.assertEqual({row["uuid"] for row in rows}, MANAGED_COOLIFY_UUIDS)
         self.assertEqual(sum(row["type"] == "application" for row in rows), 30)
-        self.assertEqual(sum(row["type"] == "service" for row in rows), 30)
+        self.assertEqual(sum(row["type"] == "service" for row in rows), 31)
         self.assertEqual(self.data["coolify_inventory"]["counts"],
-                         {"applications": 30, "services": 30})
+                         {"applications": 30, "services": 31})
         self.assertEqual(inventory_errors(self.data, self.registry, ROOT), [])
 
-    def test_owner_declared_61_keeps_one_service_explicitly_unresolved(self):
+    def test_owner_declared_61_is_exactly_identified_without_placeholder(self):
         inventory = self.data["coolify_inventory"]
-        self.assertEqual(inventory["owner_declared_counts"],
-                         {"observed_at": "2026-12-17",
-                          "source": "ZARI-474 current owner request",
-                          **OWNER_DECLARED_COUNTS})
-        unresolved = inventory["unresolved_live_resources"]
-        self.assertEqual(len(unresolved), 1)
-        self.assertEqual(unresolved[0]["kind"], "service")
-        self.assertEqual(unresolved[0]["count"], 1)
-        self.assertNotIn("uuid", unresolved[0])
+        self.assertEqual(inventory["owner_declared_counts"]["applications"], 30)
+        self.assertEqual(inventory["owner_declared_counts"]["services"], 31)
+        self.assertEqual(inventory["owner_declared_counts"]["total"], 61)
+        self.assertNotIn("unresolved_live_resources", inventory)
         broken = json.loads(json.dumps(self.data))
-        broken["coolify_inventory"]["unresolved_live_resources"] = []
-        self.assertIn("service_count_mismatch", inventory_errors(broken, self.registry, ROOT))
-        self.assertIn("total_count_mismatch", inventory_errors(broken, self.registry, ROOT))
+        broken["coolify_inventory"]["unresolved_live_resources"] = [
+            {"kind": "service", "count": 1, "reason": "stale placeholder"}]
+        self.assertIn("stale_unresolved_live_resource",
+                      inventory_errors(broken, self.registry, ROOT))
+        broken = json.loads(json.dumps(self.data))
+        broken["coolify_inventory"]["resources"] = [
+            row for row in broken["coolify_inventory"]["resources"]
+            if row["uuid"] != EXTERNAL_OTEL_UUID]
+        errors = inventory_errors(broken, self.registry, ROOT)
+        self.assertIn("live_uuid_coverage_mismatch", errors)
+        self.assertIn("service_count_mismatch", errors)
+
+    def test_external_otel_service_is_pinned_and_never_buildable_or_releasable(self):
+        rows = {row["uuid"]: row for row in self.data["coolify_inventory"]["resources"]}
+        row = rows[EXTERNAL_OTEL_UUID]
+        self.assertEqual(row["name"], "multica-opik-otel")
+        self.assertEqual(row["type"], "service")
+        self.assertEqual(row["provenance_kind"], "vendor-image")
+        self.assertEqual(row["configured_images"], [OTEL_PIN])
+        self.assertEqual([pin["pinned_ref"] for pin in row["pinned_images"]], [OTEL_PIN])
+        self.assertFalse(row["source_build_ready"])
+        self.assertFalse(row["release_eligible"])
+        self.assertNotIn("source_root", row)
+        self.assertNotIn("build_dockerfile", row)
+        self.assertNotIn(EXTERNAL_OTEL_UUID,
+                         {source["uuid"] for source in self.data["resources"]})
+        for label, mutate, prefix in (
+            ("build-ready", lambda r: r.update(source_build_ready=True),
+             "vendor_image_misclassified:"),
+            ("release-eligible", lambda r: r.update(release_eligible=True),
+             "inventory_release_not_authorized:"),
+            ("unpinned", lambda r: r.update(configured_images=["otel/opentelemetry-collector-contrib:latest"],
+                                            pinned_images=[]),
+             "vendor_image_missing_digest_pin:"),
+        ):
+            with self.subTest(mutation=label):
+                broken = json.loads(json.dumps(self.data))
+                target = next(r for r in broken["coolify_inventory"]["resources"]
+                              if r["uuid"] == EXTERNAL_OTEL_UUID)
+                mutate(target)
+                errors = inventory_errors(broken, self.registry, ROOT)
+                self.assertTrue(any(e.startswith(prefix) for e in errors), errors)
 
     def test_six_production_git_apps_are_distinct_from_rollback_sources(self):
         rows = {row["uuid"]: row for row in self.data["coolify_inventory"]["resources"]}
