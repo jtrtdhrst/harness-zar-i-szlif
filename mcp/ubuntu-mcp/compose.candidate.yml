@@ -7,7 +7,9 @@
 # Non-secret contract only: every credential is a runtime reference resolved
 # inside the intended Coolify resource. Never commit a token, key or password.
 services:
-  ubuntu-mcp:
+  # Docker Compose registers the service name as a network alias on the shared
+  # network, so the candidate service must never carry a production name.
+  ubuntu-mcp-candidate:
     build:
       context: .
       dockerfile: Dockerfile
@@ -17,8 +19,11 @@ services:
     networks:
       coolify:
         aliases:
-          # Isolated candidate alias by default; never the production alias.
+          # Both names are candidate-only by default. An authorized cutover
+          # restores the production names through Coolify's native environment
+          # configuration; the held candidate never answers on them.
           - '${UBUNTU_MCP_NETWORK_ALIAS:-ubuntu-mcp-bridge-mq7dlbs5kdrytj81tmqth984}'
+          - '${UBUNTU_MCP_SERVICE_ALIAS:-ubuntu-mcp-candidate}'
     volumes:
       # Read-only host configuration: bridge bearer token, URL key, known_hosts.
       - '/home/opencode/server/config/ubuntu-mcp:/bridge-config:ro'

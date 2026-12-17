@@ -80,11 +80,16 @@ integration and the per-service watch path are the execution path.
 service-local `Dockerfile`, preserves the read-only host bind
 `/home/opencode/server/config/ubuntu-mcp:/bridge-config` (bridge bearer token,
 URL key, known_hosts), the existing external `ubuntu-mcp-audit` volume and the
-same runtime variable names as the production template. Its network alias
-defaults to the isolated candidate name
-`ubuntu-mcp-bridge-mq7dlbs5kdrytj81tmqth984` and never the production alias.
-The existing production service `lcnjb3vreec7saihkhan6akh` and its rollback
-stay intact; the file contains no credential and performs no deployment.
+same runtime variable names as the production template. Docker Compose
+registers the service name as a network alias, so the candidate service is
+named `ubuntu-mcp-candidate`, never `ubuntu-mcp`, and both explicit aliases are
+configurable with candidate-only defaults: `UBUNTU_MCP_NETWORK_ALIAS`
+(`ubuntu-mcp-bridge-mq7dlbs5kdrytj81tmqth984`) and
+`UBUNTU_MCP_SERVICE_ALIAS` (`ubuntu-mcp-candidate`). An authorized cutover may
+restore the production names through Coolify's native environment
+configuration; the held candidate never answers on them by default. The
+existing production service `lcnjb3vreec7saihkhan6akh` and its rollback stay
+intact; the file contains no credential and performs no deployment.
 
 ### Service-local startup/auth regression suites (ZARI-564)
 
