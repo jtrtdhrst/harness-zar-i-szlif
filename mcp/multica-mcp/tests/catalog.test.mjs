@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCatalog, isHostLocalFlag, isLocalOnly, parseFlags, parsePositionals, parseSubcommands } from '../catalog.mjs';
+import { buildCatalog, isHostLocalFlag, isLocalOnly, isPinnedMulticaCli, parseFlags, parsePositionals, parseSubcommands } from '../catalog.mjs';
 
 test('reads Cobra command and flag metadata without losing repeated values', () => {
   assert.deepEqual(parseSubcommands('COMMANDS\n  create: Create one\n  get: Read one\n\nFLAGS\n'), ['create', 'get']);
@@ -115,4 +115,17 @@ test('all exposed mutators carry a confirmation guard while read-only commands d
   for (const path of ['autopilot.trigger-list', 'issue.list', 'doc.get']) {
     assert.equal(byPath.get(path)?.destructive, false, `${path} is read-only`);
   }
+});
+
+test('accepts the real full pinned CLI version and rejects foreign commits', () => {
+  // Actual release-image output: the full 40-hex commit followed by ", built:".
+  const full = 'multica 0.15.1 (commit: ad2c3d2f2bed6d0e07b7bb53973fab090d00680e, built: unknown)\ngo: go1.27.5, os/arch: linux/amd64';
+  assert.equal(isPinnedMulticaCli(full), true);
+  // Local builds print the short commit; it stays an unambiguous pinned prefix.
+  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: ad2c3d2f2, built: 2026-12-14T10:21:57Z)'), true);
+  // A longer hex string that merely shares the leading characters is foreign.
+  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: ad2c3d2f2deadbeefdeadbeefdeadbeefdeadbeef, built: unknown)'), false);
+  assert.equal(isPinnedMulticaCli('multica 0.15.0 (commit: ad2c3d2f2bed6d0e07b7bb53973fab090d00680e, built: unknown)'), false);
+  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: deadbeef, built: unknown)'), false);
+  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: ad2c3d2f)'), false);
 });

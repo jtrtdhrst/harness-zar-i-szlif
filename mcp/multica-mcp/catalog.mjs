@@ -161,13 +161,23 @@ function classification(path, flags) {
   return { status: 'PASS_NATIVE', reason: `Invoked through the pinned Multica v${PINNED_MULTICA_VERSION} CLI using the caller’s bearer token; Multica remains the authorization authority.` };
 }
 
+// The CLI may print the short commit (local builds) or the full 40-hex commit
+// (release images). Accept any unambiguous prefix of the pinned commit, but
+// never a different commit that merely shares its leading characters.
+export function isPinnedMulticaCli(versionText) {
+  const version = PINNED_MULTICA_VERSION.replaceAll('.', '\\.');
+  const match = new RegExp(`^multica v?${version} \\(commit: ([0-9a-f]{9,40})(?![0-9a-f])`)
+    .exec(String(versionText || '').trim());
+  return Boolean(match) && PINNED_MULTICA_COMMIT.startsWith(match[1]);
+}
+
 export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/multica') {
   const versionRun = spawnSync(cli, ['--version'], {
     encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024,
     env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp/multica-catalog' },
   });
   const versionText = `${versionRun.stdout || ''}${versionRun.stderr || ''}`.trim();
-  if (versionRun.status !== 0 || !/^multica v?0\.15\.1 \(commit: ad2c3d2f2\b/.test(versionText)) {
+  if (versionRun.status !== 0 || !isPinnedMulticaCli(versionText)) {
     throw new Error(`Pinned Multica CLI mismatch; expected v${PINNED_MULTICA_VERSION} commit ${PINNED_MULTICA_COMMIT.slice(0, 9)}.`);
   }
 
