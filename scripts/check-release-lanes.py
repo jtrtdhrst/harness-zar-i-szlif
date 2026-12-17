@@ -67,6 +67,20 @@ NATIVE_GIT_CUTOVERS = {
     },
 }
 
+# Exact operator-read target evidence for the owner-authorized Hermes Gateway
+# auto-main migration (ZARI-578, 2026-12-17). The running image and its rollback
+# were read back live; source-to-image provenance is NOT attested, so the
+# manifest may not claim it. A manifest-only edit cannot retarget the lane.
+HERMES_GATEWAY_AUTO_MAIN = {
+    "uuid": "2sganhxhhnioiqh4an9g2f4k",
+    "source_root": "integrations/hermes-paperclip/gateway",
+    "ci_workflow": ".github/workflows/hermes-gateway-image.yml",
+    "runtime_image_id": "sha256:67e3bd539c684ee5306c7d672218aed81897e4cc006ea9faf189c17bf495a0b1",
+    "rollback_image_id": "sha256:73d618590367d0cce8e37f86dbdcd441ddd1807dddbfedee573985a8c49d53dd",
+    "runtime_volume": "2sganhxhhnioiqh4an9g2f4k-hermes-gateway-poc-v2-data:/opt/data",
+    "release_ticket": "ZARI-578",
+}
+
 def check(data):
     def must(ok, message):
         if not ok:
@@ -96,10 +110,36 @@ def check(data):
         must(lane.get("reviewer_role") == expected_reviewer, f"{name}: wrong review owner")
         must(bool(lane.get("observed_baseline")), f"{name}: missing observed baseline")
         if lane["mode"] == "git_main":
-            must(name == "product-panel" and lane["repository"] == "jtrtdhrst/zar-i-szlif" and uuid == "k0vwdsjazxguvgmh4qixjgxn", f"{name}: wrong native Product target")
             must(lane["environment"] == "production" and kind == "application", f"{name}: wrong native Git deployment target")
-            must(lane.get("integration_ref") == "main" and lane.get("git_branch") == "main" and "release_ref" not in lane, f"{name}: separate promotion ref is retired")
-            must(lane.get("auto_deploy_expected") is True and bool(lane.get("ci_workflow")) and bool(lane.get("production_readback")), f"{name}: incomplete native Git release observation")
+            must(lane.get("git_branch") == "main" and "release_ref" not in lane, f"{name}: separate promotion ref is retired")
+            if name == "product-panel":
+                must(lane["repository"] == "jtrtdhrst/zar-i-szlif" and uuid == "k0vwdsjazxguvgmh4qixjgxn", f"{name}: wrong native Product target")
+                must(lane.get("integration_ref") == "main", f"{name}: native Product target must track main")
+                must(lane.get("auto_deploy_expected") is True and bool(lane.get("ci_workflow")) and bool(lane.get("production_readback")), f"{name}: incomplete native Git release observation")
+            elif name == "hermes-gateway":
+                target = HERMES_GATEWAY_AUTO_MAIN
+                must(lane["repository"] == "jtrtdhrst/harness-zar-i-szlif" and uuid == target["uuid"], f"{name}: wrong native Harness target")
+                must(lane.get("integration_ref") == "main", f"{name}: native Harness target must track main")
+                state = lane.get("promotion_state")
+                must(state in ("hold", "auto_main"), f"{name}: invalid native Git promotion state")
+                must(lane.get("auto_deploy_expected") is (state == "auto_main"), f"{name}: auto deploy expectation must match the authorized state")
+                must(lane.get("source_root") == target["source_root"], f"{name}: build root mismatch")
+                must(lane.get("build_dockerfile") == target["source_root"] + "/Dockerfile", f"{name}: Dockerfile outside the gateway root")
+                must(lane.get("watch_paths") == [target["source_root"] + "/**"], f"{name}: watch paths must be the exact gateway root")
+                must(lane.get("ci_workflow") == target["ci_workflow"], f"{name}: wrong gateway CI workflow")
+                must(lane.get("runtime_image_id") == target["runtime_image_id"], f"{name}: running image drift")
+                must(lane.get("runtime_source_verified") is False, f"{name}: unattested source-to-image claim")
+                must(lane.get("rollback_image_id") == target["rollback_image_id"], f"{name}: rollback image drift")
+                must(lane.get("runtime_volume") == target["runtime_volume"], f"{name}: persistent volume identity drift")
+                must(lane.get("release_ticket") == target["release_ticket"], f"{name}: missing release ticket")
+                contract = str(lane.get("release_contract", "")).lower()
+                must("auto-main" in contract and "protected main" in contract
+                     and "required ci" in contract and "coo" in contract
+                     and "rollback" in contract and "no unguarded webhook" in contract
+                     and "no custom controller" in contract,
+                     f"{name}: missing gated native Git auto-main release boundary")
+            else:
+                must(False, f"{name}: unexpected native Git main lane")
         elif lane["mode"] == "git_canary_manual":
             must(lane["environment"] == "canary" and lane.get("auto_deploy_expected") is False and bool(lane.get("candidate_ref")), f"{name}: unsafe canary")
         elif lane["mode"] == "git_canary_auto":
@@ -419,6 +459,11 @@ def positive_cases(manifest):
     accept("authorized-migration-returned-to-hold",
            lambda x: migration(x, "emailens-mcp").update(
                promotion_state="hold", auto_deploy_expected=False))
+    def hermes_lane(x):
+        return next(a for a in x["lanes"] if a["id"] == "hermes-gateway")
+    accept("hermes-gateway-authorized-auto-main-returned-to-hold",
+           lambda x: hermes_lane(x).update(
+               promotion_state="hold", auto_deploy_expected=False))
     print(f"PASS: {len(accepted)} explicit held/authorized native Git and migration cases")
 
 def negative_cases(manifest):
@@ -481,6 +526,28 @@ def negative_cases(manifest):
     reject("wrong-product-git-branch", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(git_branch="feature"))
     reject("wrong-product-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(reviewer_role="CHO"))
     reject("wrong-harness-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-mcp").update(reviewer_role="CTO"))
+    # The Hermes Gateway auto-main lane is one exact target. A manifest-only
+    # edit cannot retarget it, widen the watched path, claim unattested
+    # source-to-image provenance or desynchronize the hold from the trigger.
+    def hermes(x):
+        return next(a for a in x["lanes"] if a["id"] == "hermes-gateway")
+    reject("hermes-gateway-uuid-drift", lambda x: hermes(x).update(coolify_uuid="anotheruuidanotheruuid"))
+    reject("hermes-gateway-source-root-drift", lambda x: hermes(x).update(source_root="integrations/other"))
+    reject("hermes-gateway-watch-widened", lambda x: hermes(x).update(watch_paths=["integrations/**"]))
+    reject("hermes-gateway-dockerfile-outside-root", lambda x: hermes(x).update(build_dockerfile="/etc/passwd"))
+    reject("hermes-gateway-branch-drift", lambda x: hermes(x).update(git_branch="feature"))
+    reject("hermes-gateway-release-ref-invented", lambda x: hermes(x).update(release_ref="ci-approved"))
+    reject("hermes-gateway-ci-workflow-drift", lambda x: hermes(x).update(ci_workflow=".github/workflows/other.yml"))
+    reject("hermes-gateway-runtime-image-drift", lambda x: hermes(x).update(runtime_image_id="sha256:" + "0" * 64))
+    reject("hermes-gateway-rollback-image-drift", lambda x: hermes(x).update(rollback_image_id="sha256:" + "0" * 64))
+    reject("hermes-gateway-volume-drift", lambda x: hermes(x).update(runtime_volume="other-volume:/opt/data"))
+    reject("hermes-gateway-source-attestation-invented", lambda x: hermes(x).update(runtime_source_verified=True))
+    reject("hermes-gateway-hold-with-auto-deploy", lambda x: hermes(x).update(promotion_state="hold"))
+    reject("hermes-gateway-auto-main-without-auto-deploy", lambda x: hermes(x).update(auto_deploy_expected=False))
+    reject("hermes-gateway-release-ticket-missing", lambda x: hermes(x).pop("release_ticket"))
+    reject("hermes-gateway-contract-dropped", lambda x: hermes(x).pop("release_contract"))
+    reject("hermes-gateway-mode-regressed", lambda x: hermes(x).update(mode="manual_pinned"))
+    reject("unexpected-git-main-lane", lambda x: next(a for a in x["lanes"] if a["id"] == "hermes-gateway-canary").update(mode="git_main"))
     reject("duplicate-reviewers-for-manual-MCP", lambda x: next(a for a in x["other_resources"] if a["id"] == "opik-mcp").update(release_contract="CHO + CTO approved digest"))
     def migration(x, service="emailens-mcp"):
         return next(m for m in x["native_git_migrations"] if m["service"] == service)
