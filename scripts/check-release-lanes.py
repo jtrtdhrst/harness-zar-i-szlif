@@ -151,6 +151,15 @@ def check(data):
     must(isinstance(migrations, list) and len(migrations) == len(auto_main_services),
          "native Git migration inventory incomplete")
     by_id = {entry["id"]: entry for entry in list(lanes) + list(other)}
+    comment_id = re.compile(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+
+    def complete_enablement_evidence(value):
+        return (isinstance(value, dict)
+                and all(isinstance(value.get(key), str)
+                        and comment_id.fullmatch(value.get(key)) is not None
+                        for key in ("owner_direction", "coo_decision", "qa_receipt")))
+
     seen_services, seen_candidates = set(), set()
     for migration in migrations:
         must(isinstance(migration, dict), "native Git migration malformed")
@@ -204,20 +213,19 @@ def check(data):
              f"{service}: migration promotion state must be hold or auto_main")
         must(migration.get("auto_deploy_expected") is (promotion == "auto_main"),
              f"{service}: auto deploy expectation must match the migration state")
-        approval = migration.get("approval")
+        evidence = migration.get("enablement_evidence")
         if promotion == "auto_main":
             must(state == "cutover_accepted",
                  f"{service}: auto_main requires an accepted cutover")
-            must(isinstance(approval, dict)
-                 and all(isinstance(approval.get(key), str)
-                         and re.fullmatch(
-                             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                             approval.get(key)) is not None
-                         for key in ("owner_direction", "coo_decision", "qa_receipt")),
-                 f"{service}: auto_main requires owner/COO/QA approval evidence")
+            must(complete_enablement_evidence(evidence),
+                 f"{service}: auto_main requires owner/COO/QA enablement evidence")
         else:
-            must(approval is None,
-                 f"{service}: held migration must not claim approval")
+            # Eligibility may be recorded while the target stays held for the
+            # COO's per-target decision, but never before the cutover is
+            # accepted and never as a partial claim.
+            must(evidence is None or (state == "cutover_accepted"
+                                     and complete_enablement_evidence(evidence)),
+                 f"{service}: enablement evidence requires an accepted cutover")
         must(isinstance(migration.get("mapping_evidence"), str)
              and migration["mapping_evidence"].startswith("owner_authorization_2026-12-17"),
              f"{service}: migration mapping evidence missing")
@@ -268,17 +276,24 @@ def positive_cases(manifest):
            lambda x: migration(x, "supabase-mcp").update(
                state="cutover_live_pending_qa", promotion_state="hold",
                auto_deploy_expected=False, approval=None))
+    accept("migration-evidence-recorded-while-held",
+           lambda x: migration(x, "emailens-mcp").update(
+               state="cutover_accepted", promotion_state="hold",
+               auto_deploy_expected=False,
+               enablement_evidence={"owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
+                                    "coo_decision": "01a28496-3fa9-7cb5-a39c-5676c02707c2",
+                                    "qa_receipt": "01a2849a-1b17-75c9-b828-f2157bd2cff5"}))
     accept("migration-approved-target-accepted",
            lambda x: migration(x, "supabase-mcp").update(
                state="cutover_accepted", promotion_state="auto_main",
                auto_deploy_expected=True,
-               approval={"owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
-                         "coo_decision": "01a28496-3fa9-7cb5-a39c-5676c02707c2",
-                         "qa_receipt": "01a2849a-1b17-75c9-b828-f2157bd2cff5"}))
-    accept("migration-approved-target-returned-to-hold",
+               enablement_evidence={"owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
+                                    "coo_decision": "01a28496-3fa9-7cb5-a39c-5676c02707c2",
+                                    "qa_receipt": "01a2849a-1b17-75c9-b828-f2157bd2cff5"}))
+    accept("migration-eligible-target-returned-to-pending",
            lambda x: migration(x, "emailens-mcp").update(
                state="cutover_live_pending_qa", promotion_state="hold",
-               auto_deploy_expected=False, approval=None))
+               auto_deploy_expected=False, enablement_evidence=None))
     print(f"PASS: {len(accepted)} explicit held/authorized native Git and migration cases")
 
 def negative_cases(manifest):
@@ -344,7 +359,7 @@ def negative_cases(manifest):
     reject("duplicate-reviewers-for-manual-MCP", lambda x: next(a for a in x["other_resources"] if a["id"] == "opik-mcp").update(release_contract="CHO + CTO approved digest"))
     def migration(x, service="emailens-mcp"):
         return next(m for m in x["native_git_migrations"] if m["service"] == service)
-    complete_approval = {"owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
+    complete_evidence = {"owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
                          "coo_decision": "01a28496-3fa9-7cb5-a39c-5676c02707c2",
                          "qa_receipt": "01a2849a-1b17-75c9-b828-f2157bd2cff5"}
     reject("native-git-migration-missing", lambda x: x["native_git_migrations"].pop())
@@ -357,13 +372,14 @@ def negative_cases(manifest):
     reject("native-git-migration-template-drift", lambda x: migration(x).update(preserved_template="ops/coolify/other.compose.yaml"))
     reject("native-git-migration-hold-cleared", lambda x: migration(x, "supabase-mcp").update(promotion_state="auto_main", auto_deploy_expected=True))
     reject("native-git-migration-auto-deploy-without-hold-clear", lambda x: migration(x, "supabase-mcp").update(auto_deploy_expected=True))
-    reject("native-git-migration-auto-without-approval", lambda x: migration(x, "supabase-mcp").update(
-        state="cutover_accepted", promotion_state="auto_main", auto_deploy_expected=True, approval=None))
+    reject("native-git-migration-auto-without-evidence", lambda x: migration(x, "supabase-mcp").update(
+        state="cutover_accepted", promotion_state="auto_main", auto_deploy_expected=True, enablement_evidence=None))
     reject("native-git-migration-auto-before-qa", lambda x: migration(x, "supabase-mcp").update(
-        promotion_state="auto_main", auto_deploy_expected=True, approval=complete_approval))
-    reject("native-git-migration-incomplete-approval", lambda x: migration(x).update(
-        approval={"owner_direction": complete_approval["owner_direction"], "coo_decision": "x"}))
-    reject("native-git-migration-held-claims-approval", lambda x: migration(x, "supabase-mcp").update(approval=complete_approval))
+        promotion_state="auto_main", auto_deploy_expected=True, enablement_evidence=complete_evidence))
+    reject("native-git-migration-incomplete-evidence", lambda x: migration(x).update(
+        enablement_evidence={"owner_direction": complete_evidence["owner_direction"], "coo_decision": "x"}))
+    reject("native-git-migration-evidence-before-qa", lambda x: migration(x, "supabase-mcp").update(
+        enablement_evidence=complete_evidence))
     reject("native-git-rollback-service-not-held", lambda x: next(r for r in x["other_resources"] if r["id"] == "emailens-mcp").update(promotion_state="auto_main", auto_deploy_expected=True))
     reject("native-git-migration-state-invented", lambda x: migration(x).update(state="cutover"))
     reject("native-git-migration-branch-drift", lambda x: migration(x).update(git_branch="feature"))

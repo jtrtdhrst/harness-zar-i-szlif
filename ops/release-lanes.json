@@ -621,14 +621,14 @@
       ],
       "preserved_template": "ops/coolify/emailens-mcp.compose.yaml",
       "state": "cutover_accepted",
-      "promotion_state": "auto_main",
-      "auto_deploy_expected": true,
-      "approval": {
+      "promotion_state": "hold",
+      "auto_deploy_expected": false,
+      "mapping_evidence": "owner_authorization_2026-12-17+repo_evidence_2026-11-28",
+      "enablement_evidence": {
         "owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
         "coo_decision": "01a28496-3fa9-7cb5-a39c-5676c02707c2",
         "qa_receipt": "01a2849a-1b17-75c9-b828-f2157bd2cff5"
-      },
-      "mapping_evidence": "owner_authorization_2026-12-17+repo_evidence_2026-11-28"
+      }
     },
     {
       "service": "plasmic-mcp",
@@ -645,14 +645,14 @@
       ],
       "preserved_template": "ops/coolify/plasmic-mcp.compose.yaml",
       "state": "cutover_accepted",
-      "promotion_state": "auto_main",
-      "auto_deploy_expected": true,
-      "approval": {
+      "promotion_state": "hold",
+      "auto_deploy_expected": false,
+      "mapping_evidence": "owner_authorization_2026-12-17",
+      "enablement_evidence": {
         "owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
         "coo_decision": "01a28496-3fa9-7cb5-a39c-5676c02707c2",
         "qa_receipt": "01a2849a-1b17-75c9-b828-f2157bd2cff5"
-      },
-      "mapping_evidence": "owner_authorization_2026-12-17"
+      }
     },
     {
       "service": "supabase-mcp",
@@ -671,8 +671,8 @@
       "state": "cutover_live_pending_qa",
       "promotion_state": "hold",
       "auto_deploy_expected": false,
-      "approval": null,
-      "mapping_evidence": "owner_authorization_2026-12-17+repo_evidence_2026-11-28"
+      "mapping_evidence": "owner_authorization_2026-12-17+repo_evidence_2026-11-28",
+      "enablement_evidence": null
     },
     {
       "service": "ubuntu-mcp",
@@ -692,8 +692,8 @@
       "state": "cutover_live_pending_qa",
       "promotion_state": "hold",
       "auto_deploy_expected": false,
-      "approval": null,
-      "mapping_evidence": "owner_authorization_2026-12-17+repo_evidence_2026-11-28"
+      "mapping_evidence": "owner_authorization_2026-12-17+repo_evidence_2026-11-28",
+      "enablement_evidence": null
     },
     {
       "service": "mantic-mcp",
@@ -712,8 +712,8 @@
       "state": "cutover_live_pending_qa",
       "promotion_state": "hold",
       "auto_deploy_expected": false,
-      "approval": null,
-      "mapping_evidence": "owner_authorization_2026-12-17"
+      "mapping_evidence": "owner_authorization_2026-12-17",
+      "enablement_evidence": null
     },
     {
       "service": "playwright-mcp",
@@ -730,14 +730,14 @@
       ],
       "preserved_template": "ops/coolify/playwright-mcp.compose.yaml",
       "state": "cutover_accepted",
-      "promotion_state": "auto_main",
-      "auto_deploy_expected": true,
-      "approval": {
+      "promotion_state": "hold",
+      "auto_deploy_expected": false,
+      "mapping_evidence": "owner_authorization_2026-12-17",
+      "enablement_evidence": {
         "owner_direction": "01a2849b-3587-7677-909a-907391d0737e",
         "coo_decision": "01a28496-3fa9-7cb5-a39c-5676c02707c2",
         "qa_receipt": "01a2849a-1b17-75c9-b828-f2157bd2cff5"
-      },
-      "mapping_evidence": "owner_authorization_2026-12-17"
+      }
     }
   ],
   "scope_snapshot": {

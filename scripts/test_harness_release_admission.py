@@ -308,11 +308,10 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(migration["rollback_coolify_uuid"], entry["coolify_uuid"])
                 self.assertIs(migration["auto_deploy_expected"],
                               migration["promotion_state"] == "auto_main", service)
-                if migration["promotion_state"] == "auto_main":
+                evidence = migration["enablement_evidence"]
+                if evidence is not None:
                     self.assertEqual(migration["state"], "cutover_accepted")
-                    self.assertTrue(all(migration["approval"].values()))
-                else:
-                    self.assertIsNone(migration["approval"])
+                    self.assertTrue(all(evidence.values()))
             else:
                 self.assertEqual(entry.get("promotion_state", "hold"), "hold",
                                  service + " must stay on hold in ops/release-lanes.json")

@@ -285,11 +285,15 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 # cutover is accepted and owner/COO/QA evidence is recorded.
                 self.assertIs(migration["auto_deploy_expected"],
                               migration["promotion_state"] == "auto_main")
+                evidence = migration["enablement_evidence"]
+                if evidence is not None:
+                    # Eligibility evidence is only valid after an accepted
+                    # cutover, and the COO still owns the per-target decision.
+                    self.assertEqual(migration["state"], "cutover_accepted")
+                    self.assertTrue(all(evidence.values()))
                 if migration["promotion_state"] == "auto_main":
                     self.assertEqual(migration["state"], "cutover_accepted")
-                    self.assertTrue(all(migration["approval"].values()))
-                else:
-                    self.assertIsNone(migration["approval"])
+                    self.assertTrue(all(evidence.values()))
 
     def test_transport_models_only_real_or_recorded_retired_sources(self):
         for service, spec in delivery.SERVICES.items():
