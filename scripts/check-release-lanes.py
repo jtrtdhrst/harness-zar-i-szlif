@@ -95,6 +95,24 @@ NATIVE_GIT_CUTOVERS = {
         "preserved_template": None,
         "authenticated_positive": "pass_owner_attested",
     },
+    # ZARI-575: COO-accepted cutover of the ComfyUI MCP to its native Git-backed
+    # application. The candidate runs reviewed main with auto-deploy disabled;
+    # the old service is the rollback identity. No non-secret Compose template
+    # was captured, so the rollback raw stays live in Coolify.
+    "comfy-mcp": {
+        "production_uuid": "5mumw6f62yi5dc9sfap52bvc",
+        "rollback_uuid": "kkhfw0napmeaqewgdirwhc1h",
+        "source_sha": "93365b0aae2c44c86aeaa946537edd751edf770a",
+        "runtime_image_id": "sha256:4851d7ea6033c1c2d465e03187e9e7f2bf246c3dc52daa967531560cc8f6e66c",
+        "deployment_id": "1vvtcx2dn6ohihcvlaicr648",
+        "deployment_trigger": "manual",
+        "post_activation_webhook_verified": False,
+        "runtime_observed_at": "2026-12-17T19:41Z",
+        "rollback_image_id": "sha256:b50bb75a2a1aafb806d76653fa28262f337be02724907a600152be0a4a709cfd",
+        "auto_main_authorized": True,
+        "preserved_template": None,
+        "authenticated_positive": "pass_owner_attested",
+    },
 }
 
 # Exact operator-read target evidence for the owner-authorized Hermes Gateway
@@ -292,7 +310,7 @@ def check(data):
     # may act on after independent review and protected merge; it is not a
     # trigger enablement and never clears `promotion_state: hold` in source.
     migrations = data.get("native_git_migrations")
-    migration_services = auto_main_services | {"coolify-mcp"}
+    migration_services = auto_main_services | {"coolify-mcp", "comfy-mcp"}
     must(isinstance(migrations, list) and len(migrations) == len(migration_services),
          "native Git migration inventory incomplete")
     by_id = {entry["id"]: entry for entry in list(lanes) + list(other)}

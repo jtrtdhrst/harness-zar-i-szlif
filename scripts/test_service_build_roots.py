@@ -158,6 +158,7 @@ PRODUCTION_GIT_APPS = {
     "mq7dlbs5kdrytj81tmqth984": "lcnjb3vreec7saihkhan6akh",
     "oolcak2xzdboybjcm6fv2egk": "bioufw4uxwuhmr51ueyahf0u",
     "too8t4yimvuyue1gsuffqfay": "9e4fzsodixl4qzzap4zg0ntp",
+    "5mumw6f62yi5dc9sfap52bvc": "kkhfw0napmeaqewgdirwhc1h",
 }
 PIN_RE = re.compile(r"^[^@\s]+@sha256:[a-f0-9]{64}$")
 COMMIT_RE = re.compile(r"^[a-f0-9]{40}$")
@@ -390,7 +391,7 @@ class FullCoolifyInventoryTests(unittest.TestCase):
                 errors = inventory_errors(broken, self.registry, ROOT)
                 self.assertTrue(any(e.startswith(prefix) for e in errors), errors)
 
-    def test_six_production_git_apps_are_distinct_from_rollback_sources(self):
+    def test_seven_production_git_apps_are_distinct_from_rollback_sources(self):
         rows = {row["uuid"]: row for row in self.data["coolify_inventory"]["resources"]}
         lanes = json.loads((ROOT / "ops" / "release-lanes.json").read_text(encoding="utf-8"))
         migrations = {row["service"]: row for row in lanes["native_git_migrations"]}
@@ -398,6 +399,7 @@ class FullCoolifyInventoryTests(unittest.TestCase):
             "b9kopl6rohgzvt4xe2n1nb2g", "tsuax1haqlunwut2nsw8oou5",
             "j2cgtpvno54pjdchn9jvmte0", "mq7dlbs5kdrytj81tmqth984",
             "oolcak2xzdboybjcm6fv2egk", "too8t4yimvuyue1gsuffqfay",
+            "5mumw6f62yi5dc9sfap52bvc",
         })
         for uuid, canonical in PRODUCTION_GIT_APPS.items():
             with self.subTest(uuid=uuid):
