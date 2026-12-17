@@ -21,9 +21,10 @@ KNOWN_MCP_ROOTS = (
     # them, but their source is classified rather than rejected.
     | set(NATIVE_GIT_APPS.values())
     | {"mcp/qdrant-mcp"}  # Retired explicitly; never select an image.
-    # Published by coolify-mcp-ci.yml in the live /coolify-mcp namespace, so
-    # it is deliberately outside the shared mcp-images-ghcr selector. Known
-    # here so a PR touching it is classified rather than rejected.
+    # Published by coolify-mcp-ci.yml in the live /coolify-mcp namespace
+    # (explicit dispatch only after the ZARI-577 native Git cutover), so it is
+    # deliberately outside the shared mcp-images-ghcr selector. Known here so
+    # a PR touching it is classified rather than rejected.
     | {"mcp/coolify-mcp"}
 )
 

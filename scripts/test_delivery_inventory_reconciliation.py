@@ -268,17 +268,20 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertGreater(len(row.get("release_reason", "")), 30,
                                    f"{name}: disposition needs a precise reason")
 
-    def test_native_git_migration_inventory_pairs_each_image_service(self):
+    def test_native_git_migration_inventory_pairs_each_managed_service(self):
         """The live cutover maps the original service to rollback, Git app to production."""
         migrations = self.manifest.get("native_git_migrations")
-        self.assertEqual(len(migrations), len(self.image_ids))
-        self.assertEqual({m["service"] for m in migrations}, self.image_ids)
+        self.assertEqual(len(migrations), len(self.image_ids) + 1)
+        self.assertEqual({m["service"] for m in migrations},
+                         self.image_ids | {"coolify-mcp"})
         known_uuids = set(self.by_uuid)
         production = set()
         for migration in migrations:
             name = migration["service"]
             with self.subTest(service=name):
-                self.assertEqual(migration["rollback_coolify_uuid"], self.image_uuids[name])
+                rollback_uuid = (self.image_uuids[name] if name in self.image_uuids
+                                 else self.entries[name]["coolify_uuid"])
+                self.assertEqual(migration["rollback_coolify_uuid"], rollback_uuid)
                 self.assertEqual(migration["production_coolify_kind"], "application")
                 self.assertRegex(migration["production_coolify_uuid"], r"^[a-z0-9]{20,32}$")
                 self.assertNotEqual(migration["production_coolify_uuid"],
@@ -290,8 +293,13 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["source_root"], row["source_root"])
                 self.assertEqual(migration["build_dockerfile"], row["build_dockerfile"])
                 self.assertEqual(migration["watch_paths"], [row["source_root"] + "/**"])
-                image_row = next(r for r in self.image_rows if r["id"] == name)
-                self.assertEqual(migration["preserved_template"], image_row["template"])
+                image_row = next((r for r in self.image_rows if r["id"] == name), None)
+                if image_row is None:
+                    # No non-secret Compose template was captured for the
+                    # source-owned Coolify MCP rollback service.
+                    self.assertIsNone(migration["preserved_template"])
+                else:
+                    self.assertEqual(migration["preserved_template"], image_row["template"])
                 if name == "ubuntu-mcp":
                     # Ubuntu is delivered as native Git-backed Docker Compose;
                     # the candidate file stays inside the service watch path.
@@ -311,7 +319,8 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["cutover_observed_at"], "2026-12-17")
                 self.assertRegex(migration["runtime_image_id"], r"^sha256:[0-9a-f]{64}$")
                 self.assertRegex(migration["deployment_id"], r"^[a-z0-9]{20,32}$")
-                self.assertIn(migration["authenticated_positive"], ("pass", "pass_synthetic_jwt"))
+                self.assertIn(migration["authenticated_positive"],
+                              ("pass", "pass_synthetic_jwt", "pass_owner_attested"))
                 self.assertEqual(migration["anonymous_negative"], "pass")
 
     def test_native_git_cutover_auto_main_authorization_is_explicit(self):
@@ -325,8 +334,10 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertIs(migration["auto_deploy_expected"], True)
                 self.assertEqual(migration["coo_acceptance"], "accepted")
                 self.assertEqual(migration["qa_acceptance"], "eligible")
-                expected_positive = ("pass_synthetic_jwt" if name == "supabase-mcp"
-                                     else "pass")
+                expected_positive = (
+                    "pass_synthetic_jwt" if name == "supabase-mcp"
+                    else "pass_owner_attested" if name == "coolify-mcp"
+                    else "pass")
                 self.assertEqual(migration["authenticated_positive"], expected_positive)
                 self.assertIsNotNone(migration["source_sha"])
                 self.assertIsNotNone(migration["rollback_image_id"])
@@ -357,6 +368,8 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
             "trigger-disabled": lambda x: migration(x, "playwright-mcp").update(auto_deploy_expected=False),
             "hold-with-auto-deploy": lambda x: migration(x, "ubuntu-mcp").update(promotion_state="hold"),
             "watch-widened": lambda x: migration(x).update(watch_paths=["mcp/**"]),
+            "coolify-owner-attested-broadened": lambda x: migration(x, "coolify-mcp").update(authenticated_positive="pass"),
+            "coolify-rollback-lane-promoted": lambda x: next(r for r in x["other_resources"] if r["id"] == "coolify-mcp").update(promotion_state="approved"),
         }.items():
             with self.subTest(mutation=label):
                 mutated = copy.deepcopy(self.manifest)
@@ -364,39 +377,33 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 with self.assertRaises((ValueError, KeyError, TypeError)):
                     checker.check(mutated)
 
-    def test_pending_native_git_migration_is_held_and_has_no_cutover_evidence(self):
-        """Owner-authorized but uncut Coolify MCP: mapping only, held, no receipt."""
-        pending = self.manifest.get("native_git_pending_migrations")
-        self.assertIsInstance(pending, list)
-        self.assertEqual(len(pending), 1)
-        migration = pending[0]
-        self.assertEqual(migration["service"], "coolify-mcp")
+    def test_coolify_mcp_cutover_is_recorded_as_the_accepted_migration(self):
+        """ZARI-577: the Git app is production, the old service is rollback only."""
+        migration = next(m for m in self.manifest["native_git_migrations"]
+                         if m["service"] == "coolify-mcp")
         lane = self.entries["coolify-mcp"]
-        self.assertEqual(migration["from_coolify_uuid"], lane["coolify_uuid"])
-        self.assertEqual(migration["from_coolify_uuid"], "f7smgdueq8frlex9lfhp9iji")
-        self.assertEqual(migration["to_coolify_uuid"], "gmhjl0et6iq9jqcwyatpmbbb")
-        self.assertNotEqual(migration["to_coolify_uuid"], migration["from_coolify_uuid"])
-        self.assertNotIn(migration["to_coolify_uuid"], self.by_uuid)
-        cutover_production = {m["production_coolify_uuid"]
-                              for m in self.manifest["native_git_migrations"]}
-        self.assertNotIn(migration["to_coolify_uuid"], cutover_production)
-        row = self.roots["coolify-mcp"]
-        self.assertEqual(migration["source_root"], row["source_root"])
-        self.assertEqual(migration["build_dockerfile"], row["build_dockerfile"])
-        self.assertEqual(migration["watch_paths"], [row["source_root"] + "/**"])
-        self.assertEqual(migration["state"], "authorized_pending_cutover")
-        self.assertEqual(migration["promotion_state"], "hold")
-        self.assertIs(migration["auto_deploy_expected"], False)
-        self.assertIsNot(migration.get("auto_main_authorized"), True)
-        # The existing production image service keeps its single-digest lane
-        # until an authorized cutover; the candidate is not a release target.
-        self.assertEqual(lane.get("release_route"), "coolify_reviewed_digest_manual")
-        for invented in ("source_sha", "runtime_image_id", "deployment_id",
-                         "rollback_image_id", "authenticated_positive",
-                         "anonymous_negative", "coo_acceptance", "qa_acceptance"):
-            self.assertNotIn(invented, migration)
-        # The GHCR publisher remains the rollback image source until cutover;
-        # removing it is a post-cutover reviewed change, not part of the mapping.
+        self.assertEqual(migration["production_coolify_uuid"],
+                         "gmhjl0et6iq9jqcwyatpmbbb")
+        self.assertEqual(migration["rollback_coolify_uuid"], lane["coolify_uuid"])
+        self.assertEqual(lane["coolify_uuid"], "f7smgdueq8frlex9lfhp9iji")
+        self.assertEqual(lane["post_cutover_role"], "rollback_only")
+        self.assertEqual(lane["promotion_state"], "hold")
+        self.assertIs(lane["auto_deploy_expected"], False)
+        self.assertEqual(
+            lane["rollback_image_ref"],
+            "127.0.0.1:5000/harness-coolify-mcp@sha256:46c9b8d6bdfdded4df1337cfc179c5c2a5bc0938fb4029f3f376afeed0e3ffd6")
+        self.assertEqual(migration["state"], "cutover_complete")
+        self.assertEqual(migration["promotion_state"], "auto_main")
+        self.assertIs(migration["auto_deploy_expected"], True)
+        self.assertIs(migration["auto_main_authorized"], True)
+        self.assertEqual(migration["coo_acceptance"], "accepted")
+        self.assertEqual(migration["qa_acceptance"], "eligible")
+        # Owner-attested facts stay labelled; the public negative is independent.
+        self.assertEqual(migration["authenticated_positive"], "pass_owner_attested")
+        self.assertEqual(migration["anonymous_negative"], "pass")
+        self.assertIsNone(migration["preserved_template"])
+        # The preserved rollback record commits no credential value.
+        self.assertNotIn("token", json.dumps(migration).lower())
         self.assertIn("  publish:", self.workflow("coolify-mcp-ci.yml"))
 
     def test_transport_models_only_real_or_recorded_retired_sources(self):
