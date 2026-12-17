@@ -14,9 +14,11 @@ NATIVE_GIT_CUTOVERS = {
     "emailens-mcp": {
         "production_uuid": "b9kopl6rohgzvt4xe2n1nb2g",
         "rollback_uuid": "16qnapdkj0qqqmeokepdechk",
-        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
-        "runtime_image_id": "sha256:8ac97c2f4b8beae708fc8c977949e73fa816b417c914d2cd9bd586ea76bd7dd8",
-        "deployment_id": "f6p09jk63ojbpnerlp8tbdxw",
+        "source_sha": "1462d09c11ef3718a751a891a10392eae64707ff",
+        "runtime_image_id": "sha256:26b653de3f956fe5e14b63c885adecd4d85045d3aa304c81fc1053df5aa7f4e2",
+        "deployment_id": "zzoxngonoofuh3h8nkclngsz",
+        "deployment_trigger": "manual",
+        "post_activation_webhook_verified": False,
         "rollback_image_id": "sha256:c835c9c5886cc50184d631f56115543c036476d74bb478ff48e755007502de1e",
         "auto_main_authorized": True,
     },
@@ -26,6 +28,8 @@ NATIVE_GIT_CUTOVERS = {
         "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
         "runtime_image_id": "sha256:f73de3b645c62590994987c55de54d3fb8b4dbab2fb133b9cb385616e6ee49e4",
         "deployment_id": "oyidqprtwtxwwcmqz8v7j9cu",
+        "deployment_trigger": "pre_activation",
+        "post_activation_webhook_verified": False,
         "rollback_image_id": "sha256:d5a633c8653b51a9729938fc65ae4c878a741d7067cd58922c27e7eeb40e9574",
         "auto_main_authorized": True,
     },
@@ -35,24 +39,30 @@ NATIVE_GIT_CUTOVERS = {
         "source_sha": "6448f9913a1e25bda070c1bc392d295f2051ce10",
         "runtime_image_id": "sha256:b74323fb75d7701a980d583f8c2537b8806750a22b7cf3ed7fd9bf25160f3b81",
         "deployment_id": "hyhcuhpdwe3hjco0y8jdyswt",
+        "deployment_trigger": "pre_activation",
+        "post_activation_webhook_verified": False,
         "rollback_image_id": "sha256:7479c75f55348913d34ed59062841547ac464d2afbce79140cc08d61f4599ccc",
         "auto_main_authorized": True,
     },
     "ubuntu-mcp": {
         "production_uuid": "mq7dlbs5kdrytj81tmqth984",
         "rollback_uuid": "lcnjb3vreec7saihkhan6akh",
-        "source_sha": "f8cbd0d807806865575a31a730d8c49815b5337f",
-        "runtime_image_id": "sha256:5aeec641984a7a37bef2ba2446f8970eee76d00758d6f0c6583c0fe8a2f99293",
-        "deployment_id": "ucvpmsuzkimsgwqbdlbsoor9",
+        "source_sha": "1462d09c11ef3718a751a891a10392eae64707ff",
+        "runtime_image_id": "sha256:402f8101abecda101a1898167fde33a3c3097a9c9a584123e5d294fb30cf5235",
+        "deployment_id": "2r9ilq2glxzxbsivckge07bl",
+        "deployment_trigger": "manual",
+        "post_activation_webhook_verified": False,
         "rollback_image_id": "sha256:2e77fb4ebb59ea882b60c863afd653d4f0a69a1aef231868172c30d5e208e2a3",
         "auto_main_authorized": True,
     },
     "mantic-mcp": {
         "production_uuid": "oolcak2xzdboybjcm6fv2egk",
         "rollback_uuid": "bioufw4uxwuhmr51ueyahf0u",
-        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
-        "runtime_image_id": "sha256:d21a9f16b0511f3345b22ef6ca7cc976627f68dbd3b7f62a30390d9531b937ec",
-        "deployment_id": "n30vk5cxwnpsexwvikcqcju1",
+        "source_sha": "00ea5071f382d882dca5bac8844199a439197495",
+        "runtime_image_id": "sha256:f41095ef927c758797411b165599dddf8f636cb186b38b9d00505d8a8cf63021",
+        "deployment_id": "phdj9oqryvhmwxz3hrnmrlyk",
+        "deployment_trigger": "webhook",
+        "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:a902447beb41cefa82f4f3cc9fcf99fc27fdd356fc8451193c37c34066b6de1d",
         "auto_main_authorized": True,
     },
@@ -62,6 +72,8 @@ NATIVE_GIT_CUTOVERS = {
         "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
         "runtime_image_id": "sha256:35724984446b14155182ad548590ea87542c9f872bba06348c7f0c79ca1a99df",
         "deployment_id": "zgzuvs8hykdfox13e3iuu6gh",
+        "deployment_trigger": "pre_activation",
+        "post_activation_webhook_verified": False,
         "rollback_image_id": "sha256:98bca6ddfd29cc106e0b64bea7b1463675d77deec560cb4e5ed342cd300acc3b",
         "auto_main_authorized": True,
     },
@@ -319,9 +331,16 @@ def check(data):
                  f"{service}: auto_main activation requires the COO authorization")
         must(migration.get("cutover_observed_at") == "2026-12-17",
              f"{service}: cutover evidence is not the verified observation")
-        for field in ("source_sha", "runtime_image_id", "deployment_id", "rollback_image_id"):
+        for field in ("source_sha", "runtime_image_id", "deployment_id",
+                      "rollback_image_id", "deployment_trigger",
+                      "post_activation_webhook_verified"):
             must(migration.get(field) == expected[field],
                  f"{service}: {field} does not match the verified cutover evidence")
+        must(migration.get("runtime_observed_at") == "2026-12-17T19:36Z",
+             f"{service}: runtime identity observation is not the verified readback")
+        must(not migration.get("post_activation_webhook_verified")
+             or migration.get("deployment_trigger") == "webhook",
+             f"{service}: webhook proof requires a webhook deployment")
         must(migration.get("anonymous_negative") == "pass",
              f"{service}: anonymous/invalid negative not verified")
         positive = migration.get("authenticated_positive")

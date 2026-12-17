@@ -637,15 +637,18 @@
       "auto_deploy_expected": true,
       "auto_main_authorized": true,
       "cutover_observed_at": "2026-12-17",
-      "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
-      "runtime_image_id": "sha256:8ac97c2f4b8beae708fc8c977949e73fa816b417c914d2cd9bd586ea76bd7dd8",
-      "deployment_id": "f6p09jk63ojbpnerlp8tbdxw",
+      "source_sha": "1462d09c11ef3718a751a891a10392eae64707ff",
+      "runtime_image_id": "sha256:26b653de3f956fe5e14b63c885adecd4d85045d3aa304c81fc1053df5aa7f4e2",
+      "deployment_id": "zzoxngonoofuh3h8nkclngsz",
       "rollback_image_id": "sha256:c835c9c5886cc50184d631f56115543c036476d74bb478ff48e755007502de1e",
       "authenticated_positive": "pass",
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "eligible",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17"
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17+operator_runtime_readback_2026-12-17",
+      "runtime_observed_at": "2026-12-17T19:36Z",
+      "deployment_trigger": "manual",
+      "post_activation_webhook_verified": false
     },
     {
       "service": "plasmic-mcp",
@@ -671,7 +674,10 @@
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "eligible",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17"
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17",
+      "runtime_observed_at": "2026-12-17T19:36Z",
+      "deployment_trigger": "pre_activation",
+      "post_activation_webhook_verified": false
     },
     {
       "service": "supabase-mcp",
@@ -697,7 +703,10 @@
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "eligible",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_middleware_contract_eligible_2026-12-17"
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_middleware_contract_eligible_2026-12-17",
+      "runtime_observed_at": "2026-12-17T19:36Z",
+      "deployment_trigger": "pre_activation",
+      "post_activation_webhook_verified": false
     },
     {
       "service": "ubuntu-mcp",
@@ -716,15 +725,18 @@
       "auto_deploy_expected": true,
       "auto_main_authorized": true,
       "cutover_observed_at": "2026-12-17",
-      "source_sha": "f8cbd0d807806865575a31a730d8c49815b5337f",
-      "runtime_image_id": "sha256:5aeec641984a7a37bef2ba2446f8970eee76d00758d6f0c6583c0fe8a2f99293",
-      "deployment_id": "ucvpmsuzkimsgwqbdlbsoor9",
+      "source_sha": "1462d09c11ef3718a751a891a10392eae64707ff",
+      "runtime_image_id": "sha256:402f8101abecda101a1898167fde33a3c3097a9c9a584123e5d294fb30cf5235",
+      "deployment_id": "2r9ilq2glxzxbsivckge07bl",
       "rollback_image_id": "sha256:2e77fb4ebb59ea882b60c863afd653d4f0a69a1aef231868172c30d5e208e2a3",
       "authenticated_positive": "pass",
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "eligible",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17"
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17+operator_runtime_readback_2026-12-17",
+      "runtime_observed_at": "2026-12-17T19:36Z",
+      "deployment_trigger": "manual",
+      "post_activation_webhook_verified": false
     },
     {
       "service": "mantic-mcp",
@@ -742,15 +754,18 @@
       "auto_deploy_expected": true,
       "auto_main_authorized": true,
       "cutover_observed_at": "2026-12-17",
-      "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
-      "runtime_image_id": "sha256:d21a9f16b0511f3345b22ef6ca7cc976627f68dbd3b7f62a30390d9531b937ec",
-      "deployment_id": "n30vk5cxwnpsexwvikcqcju1",
+      "source_sha": "00ea5071f382d882dca5bac8844199a439197495",
+      "runtime_image_id": "sha256:f41095ef927c758797411b165599dddf8f636cb186b38b9d00505d8a8cf63021",
+      "deployment_id": "phdj9oqryvhmwxz3hrnmrlyk",
       "rollback_image_id": "sha256:a902447beb41cefa82f4f3cc9fcf99fc27fdd356fc8451193c37c34066b6de1d",
       "authenticated_positive": "pass",
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "eligible",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17+ingress_restored"
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17+ingress_restored+operator_runtime_readback_2026-12-17",
+      "runtime_observed_at": "2026-12-17T19:36Z",
+      "deployment_trigger": "webhook",
+      "post_activation_webhook_verified": true
     },
     {
       "service": "playwright-mcp",
@@ -776,7 +791,10 @@
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "eligible",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17"
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_acceptance_2026-12-17+qa_eligibility_2026-12-17",
+      "runtime_observed_at": "2026-12-17T19:36Z",
+      "deployment_trigger": "pre_activation",
+      "post_activation_webhook_verified": false
     }
   ],
   "native_git_pending_migrations": [
