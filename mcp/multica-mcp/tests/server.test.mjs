@@ -8,7 +8,7 @@ const dir = mkdtempSync(join(process.cwd(), '.multica-mcp-test-'));
 const fakeCli = join(dir, 'fake-multica.mjs');
 writeFileSync(fakeCli, `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === '--version') { console.log('multica 0.15.1 (commit: ad2c3d2f2, built test)'); process.exit(0); }
+if (args[0] === '--version') { console.log('multica 0.15.1 (commit: ad2c3d2f2bed6d0e07b7bb53973fab090d00680e, built test)'); process.exit(0); }
 const help = args.at(-1) === '--help';
 const command = args.filter((x) => x !== '--server-url' && x !== '--workspace-id');
 const path = command.filter((x) => !x.startsWith('--') && x !== 'https://multica.zariszlif.pl');
