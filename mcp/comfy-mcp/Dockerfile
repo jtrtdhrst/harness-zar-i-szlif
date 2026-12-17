@@ -20,4 +20,4 @@ ENV LOG_LEVEL=info COMFYUI_URL=http://comfyui:8188 COMFYUI_PUBLIC_URL=https://co
 EXPOSE 9100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["node", "/usr/local/bin/comfy-mcp-healthcheck.mjs"]
-CMD ["comfyui-mcp", "--http", "--host", "0.0.0.0", "--port", "9100", "--comfyui-url", "http://comfyui:8188", "--allow-unauthenticated-non-loopback"]
+CMD ["comfyui-mcp", "--http", "--host", "0.0.0.0", "--port", "9100", "--allow-unauthenticated-non-loopback"]

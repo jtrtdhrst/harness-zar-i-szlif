@@ -19,7 +19,7 @@ services:
     networks: [coolify]
     depends_on: [comfyui]
     environment:
-      - COMFYUI_URL=http://comfyui:8188
+      - COMFYUI_URL=${COMFYUI_URL:-http://comfyui:8188}
     healthcheck:
       # The upstream MCP server has no HTTP health endpoint and the slim
       # image has no curl/wget: probe the MCP port over TCP with Node.
