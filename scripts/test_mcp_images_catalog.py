@@ -30,8 +30,9 @@ class ImageCatalogTests(unittest.TestCase):
         native={x["uuid"] for x in self.registry["resources"]
                 if x.get("source")=="production-git-app"}
         actual={x["coolify_uuid"] for x in self.catalog["items"]}
-        self.assertEqual(len(native),6)
+        self.assertEqual(len(native),7)
         self.assertIn("too8t4yimvuyue1gsuffqfay",native)
+        self.assertIn("5mumw6f62yi5dc9sfap52bvc",native)
         self.assertTrue(native.isdisjoint(actual))
 
     def test_external_otel_service_is_not_an_mcp_image_catalog_entry(self):

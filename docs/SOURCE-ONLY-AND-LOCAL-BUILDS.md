@@ -122,6 +122,23 @@ therefore excludes them from automatic main publication (including the shared
 recipe fan-out); explicit `workflow_dispatch` remains available for rollback
 recovery, and the required PR baseline still builds changed source roots.
 
+### ComfyUI MCP native Git cutover (ZARI-575)
+
+The ComfyUI MCP was cut over on 2026-12-17 from its image-only service
+`kkhfw0napmeaqewgdirwhc1h` to the native Git-backed Coolify application
+`5mumw6f62yi5dc9sfap52bvc` on `jtrtdhrst/harness-zar-i-szlif@main`, watch path
+`mcp/comfy-mcp/**`. The candidate runs reviewed main `93365b0a…`, image
+`sha256:4851d7ea…`, and the COO accepted the cutover and an exercised rollback
+to the stopped service image `sha256:b50bb75a…`. The old service is recorded as
+`rollback_only`, held, with auto-deploy off. The native main trigger remains
+**disabled**: the deployment was manual, so there is no post-enable webhook
+proof, and the operator enables the trigger only after the release contract is
+reviewed and merged. No non-secret Compose raw was captured for the rollback
+service; it stays live in Coolify. The upstream ComfyUI outage is an external
+dependency of the `comfy` engine service, not a ZARI-575 regression, and the
+existing public anonymous MCP authentication model and rollback identity are
+preserved.
+
 ### Ubuntu native Git-backed Docker Compose candidate (ZARI-564)
 
 `ubuntu-mcp` is delivered as a native Git-backed Docker Compose candidate in

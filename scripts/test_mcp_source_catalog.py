@@ -40,7 +40,7 @@ class SourceLayoutTests(unittest.TestCase):
             self.assertFalse((ROOT/removed).exists(),removed)
     def test_unverified_inventory_rows_remain_nonpromotable(self):
         unverified=[x for x in self.rows if x["source"] in {"unverified-candidate","unverified-external"}]
-        self.assertEqual(len(unverified),11)
+        self.assertEqual(len(unverified),10)
         for x in unverified:
             with self.subTest(uuid=x["uuid"]):
                 self.assertNotIn("root",x)
@@ -49,11 +49,12 @@ class SourceLayoutTests(unittest.TestCase):
                 self.assertFalse(x.get("release_eligible",False))
     def test_production_git_apps_are_classified_without_claiming_a_build_or_release(self):
         production=[x for x in self.rows if x["source"]=="production-git-app"]
-        self.assertEqual(len(production),6)
+        self.assertEqual(len(production),7)
         self.assertEqual({x["canonical_source_uuid"] for x in production},{
             "16qnapdkj0qqqmeokepdechk","a6ci2beifbinzckfnneiqnjd",
             "tjit4c8m0kjh8brkmdhyvkde","lcnjb3vreec7saihkhan6akh",
-            "bioufw4uxwuhmr51ueyahf0u","9e4fzsodixl4qzzap4zg0ntp"})
+            "bioufw4uxwuhmr51ueyahf0u","9e4fzsodixl4qzzap4zg0ntp",
+            "kkhfw0napmeaqewgdirwhc1h"})
         for x in production:
             with self.subTest(uuid=x["uuid"]):
                 self.assertNotIn("root",x)
