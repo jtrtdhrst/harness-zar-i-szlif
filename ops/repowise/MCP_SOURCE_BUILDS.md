@@ -29,7 +29,7 @@ Every row below is derived from `ops/coolify-service-registry.json` and `ops/ser
 | supabase-mcp | `tjit4c8m0kjh8brkmdhyvkde` | `mcp/supabase-mcp` | `Dockerfile` | `mcp-images-ghcr.yml` |
 | ubuntu-mcp | `lcnjb3vreec7saihkhan6akh` | `mcp/ubuntu-mcp` | `Dockerfile` | `mcp-images-ghcr.yml` |
 
-Additional owned non-MCP runtime image roots (Hermes Gateway and RepoWise deployment publisher staging) use `owned-runtime-images-ghcr.yml`; this table excludes them because their service identifiers are not MCPs.
+Additional owned non-MCP runtime image roots (Hermes Gateway and RepoWise deployment publisher staging) use `owned-runtime-images-ghcr.yml`; this table excludes them because their service identifiers are not MCPs. Its selector republishes only changed source roots (deletions and renames included), changed root/Dockerfile inventory mappings or a changed shared publish recipe; metadata-only workflow, selector, test, documentation and inventory edits publish nothing, and PR source checks stay scoped per service.
 
 
 ## Exceptions, not evidence of source ownership

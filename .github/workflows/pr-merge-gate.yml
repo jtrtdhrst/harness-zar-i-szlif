@@ -164,6 +164,7 @@ jobs:
               ['git','diff','--name-only','--no-renames','HEAD^1','HEAD'],text=True
           ).splitlines())
           from mcp_build_recipe import WORKFLOW as MCP_IMAGES_WORKFLOW, recipe_changed
+          from select_owned_runtime_builds import comparison_evidence
           shared_recipe_changed=False
           if MCP_IMAGES_WORKFLOW in changed:
               try:
@@ -173,7 +174,13 @@ jobs:
                   before=None
               shared_recipe_changed=recipe_changed(
                   before, pathlib.Path(MCP_IMAGES_WORKFLOW).read_text())
-          matrix=select_pr_build_roots(changed, shared_mcp_recipe_changed=shared_recipe_changed)
+          shared_owned_recipe_changed, owned_inventory_services_changed = (
+              comparison_evidence('HEAD^1', changed))
+          matrix=select_pr_build_roots(
+              changed,
+              shared_mcp_recipe_changed=shared_recipe_changed,
+              shared_owned_recipe_changed=shared_owned_recipe_changed,
+              owned_inventory_services_changed=owned_inventory_services_changed)
           if not matrix:
               print('PASS: no source-owned runtime image requires a PR build')
           for item in matrix:
