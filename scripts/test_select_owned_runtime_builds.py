@@ -263,6 +263,46 @@ class PublishRecipeEvidenceTests(unittest.TestCase):
         self.assertFalse(selector.publish_recipe_changed(
             WORKFLOW_TEXT, WORKFLOW_TEXT))
 
+    def test_inline_and_unrecognized_setting_shapes_fail_closed(self):
+        block = "\npermissions:\n  contents: read\n"
+        cases = (
+            # Inline scalar changed.
+            ("permissions: write-all", "permissions: read-all"),
+            # Flow mappings changed.
+            ("env: {FOO: a}", "env: {FOO: b}"),
+            ("concurrency: {group: a}", "concurrency: {group: b}"),
+            ("defaults: {run: {shell: bash}}", "defaults: {run: {shell: sh}}"),
+            # A key line with an inline comment still carries its block.
+            ("permissions:  # note\n  contents: read",
+             "permissions:  # note\n  contents: write"),
+            # Removing an inline setting is a change, not metadata.
+            ("permissions: write-all", ""),
+            # Block-to-inline shape change.
+            ("permissions:\n  contents: read", "permissions: read"),
+            # Explicit-key YAML the parser cannot attribute fails closed.
+            ("? permissions\n: write-all", "? permissions\n: read-all"),
+        )
+        for before_value, after_value in cases:
+            with self.subTest(before=before_value, after=after_value):
+                before = WORKFLOW_TEXT.replace(block, "\n" + before_value + "\n", 1)
+                after = WORKFLOW_TEXT.replace(block, "\n" + after_value + "\n", 1)
+                self.assertNotEqual(before, after)
+                self.assertTrue(selector.publish_recipe_changed(before, after))
+
+    def test_merge_key_cannot_hide_publish_settings(self):
+        block = "\npermissions:\n  contents: read\n"
+        merged = WORKFLOW_TEXT.replace(
+            block, "\nx-base: &base\n  permissions: write-all\n<<: *base\n", 1)
+        self.assertNotEqual(merged, WORKFLOW_TEXT)
+        self.assertTrue(selector.publish_recipe_changed(WORKFLOW_TEXT, merged))
+
+    def test_inline_comment_on_setting_key_is_metadata(self):
+        edited = WORKFLOW_TEXT.replace(
+            "permissions:\n  contents: read\n",
+            "permissions:  # note\n  contents: read\n", 1)
+        self.assertNotEqual(edited, WORKFLOW_TEXT)
+        self.assertFalse(selector.publish_recipe_changed(WORKFLOW_TEXT, edited))
+
 
 class InventoryEvidenceTests(unittest.TestCase):
     def test_metadata_only_inventory_edit_changes_no_mapping(self):

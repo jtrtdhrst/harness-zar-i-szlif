@@ -60,18 +60,69 @@ def _without_comment_lines(text):
                     if not line.lstrip().startswith("#"))
 
 
+_TOP_LEVEL_KEY = re.compile(r"""^["']?([A-Za-z0-9_-]+)["']?\s*:\s*(.*)$""")
+_EXPLICIT_KEY = re.compile(r"^\?\s*(.*)$")
+
+
+def _inline_value(remainder):
+    """Strip a trailing YAML comment while keeping quoted/flow content."""
+    quote = None
+    for index, character in enumerate(remainder):
+        if quote:
+            if character == quote:
+                quote = None
+        elif character in "\"'":
+            quote = character
+        elif character == "#" and (index == 0 or remainder[index - 1].isspace()):
+            return remainder[:index].rstrip()
+    return remainder.strip()
+
+
 def _top_level_publish_settings(workflow_text):
-    """Return the top-level stanzas that can affect the publish job."""
+    """Return every top-level publish setting in any YAML shape.
+
+    Block values, inline scalars, flow mappings and a key line with an inline
+    comment are all kept. A duplicate key or an unattributable explicit key
+    raises so the caller fails closed instead of silently ignoring a setting.
+    """
     if not isinstance(workflow_text, str) or not workflow_text:
         raise ValueError("workflow_unavailable")
     header = ("\n" + workflow_text).split("\njobs:\n", 1)[0]
-    settings = {}
-    for key in PUBLISH_SETTINGS:
-        match = re.search(
-            rf"(?ms)^{re.escape(key)}:\n(.*?)(?=^[A-Za-z0-9_-]+:\n|\Z)", header)
+    settings = {key: None for key in PUBLISH_SETTINGS}
+    current = None
+    for line in header.splitlines():
+        if line.startswith((" ", "\t")):
+            if current is not None:
+                settings[current].append(line)
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = _TOP_LEVEL_KEY.match(line)
         if match:
-            settings[key] = match.group(1).strip("\n")
-    return settings
+            key, remainder = match.group(1), match.group(2)
+            if key in settings:
+                if settings[key] is not None:
+                    raise ValueError("duplicate_publish_setting:" + key)
+                settings[key] = [_inline_value(remainder)]
+                current = key
+            else:
+                current = None
+            continue
+        # An explicit or otherwise exotic top-level key we cannot attribute
+        # must not silently hide a publish setting.
+        explicit = _EXPLICIT_KEY.match(stripped)
+        candidate = explicit.group(1) if explicit else stripped
+        if stripped.startswith("<<"):
+            # A merge key can inject settings from an anchor we do not resolve.
+            raise ValueError("unrecognized_publish_setting")
+        if any(re.search(rf"(?<![\w-]){re.escape(key)}(?![\w-])", candidate)
+               for key in PUBLISH_SETTINGS):
+            raise ValueError("unrecognized_publish_setting")
+        if current is not None:
+            settings[current].append(line)
+    return {key: None if value is None else tuple(value)
+            for key, value in settings.items()}
 
 
 def publish_recipe_changed(before, after):
