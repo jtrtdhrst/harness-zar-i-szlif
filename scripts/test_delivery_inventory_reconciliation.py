@@ -116,7 +116,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
 
     def test_image_and_native_routes_are_reconciled(self):
         assert_image_routes(self.image_uuids, self.entries, self.ghcr_services)
-        assert_native_routes(self.entries, NATIVE_GIT_APPS, promotion_state="auto_main")
+        assert_native_routes(self.entries, NATIVE_GIT_APPS)
 
     def test_route_reconciliation_rejects_mutations(self):
         """Prove the reconciliation is not vacuous for any owned route field."""
@@ -163,37 +163,39 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
 
         for label, mutate in {
             "watch-path-drift": lambda e: e["multica-mcp"].update(watch_paths=["other/**"]),
-            "hold-restored-with-auto-deploy": lambda e: e["github-ops-mcp"].update(promotion_state="hold"),
-            "authorized-auto-deploy-disabled": lambda e: e["multica-mcp"].update(auto_deploy_expected=False),
+            "hold-cleared": lambda e: e["github-ops-mcp"].update(promotion_state="auto_main"),
+            "native-held-auto-deploy-enabled": lambda e: e["multica-mcp"].update(auto_deploy_expected=True),
             "native-repo-drift": lambda e: e["github-ops-mcp"].update(source_repository="other/repo"),
         }.items():
             with self.subTest(mutation=label):
                 entries = copy.deepcopy(self.entries)
                 mutate(entries)
                 with self.assertRaises(AssertionError):
-                    assert_native_routes(entries, NATIVE_GIT_APPS, promotion_state="auto_main")
+                    assert_native_routes(entries, NATIVE_GIT_APPS)
 
     def test_native_git_auto_deploy_matches_explicit_authorization(self):
         """Held targets expect auto deploy off; an authorized target on."""
-        assert_native_routes(self.entries, NATIVE_GIT_APPS, promotion_state="auto_main")
+        assert_native_routes(self.entries, NATIVE_GIT_APPS)
+        for name in NATIVE_GIT_APPS:
+            with self.subTest(service=name, case="held-enabled"):
+                entries = copy.deepcopy(self.entries)
+                entries[name]["auto_deploy_expected"] = True
+                with self.assertRaises(AssertionError):
+                    assert_native_routes(entries, NATIVE_GIT_APPS)
+
+        authorized = copy.deepcopy(self.entries)
+        for name in NATIVE_GIT_APPS:
+            authorized[name].update(promotion_state="auto_main",
+                                    auto_deploy_expected=True)
+        assert_native_routes(authorized, NATIVE_GIT_APPS,
+                             promotion_state="auto_main")
         for name in NATIVE_GIT_APPS:
             with self.subTest(service=name, case="authorized-disabled"):
-                entries = copy.deepcopy(self.entries)
+                entries = copy.deepcopy(authorized)
                 entries[name]["auto_deploy_expected"] = False
                 with self.assertRaises(AssertionError):
                     assert_native_routes(entries, NATIVE_GIT_APPS,
                                          promotion_state="auto_main")
-
-        held = copy.deepcopy(self.entries)
-        for name in NATIVE_GIT_APPS:
-            held[name].update(promotion_state="hold", auto_deploy_expected=False)
-        assert_native_routes(held, NATIVE_GIT_APPS)
-        for name in NATIVE_GIT_APPS:
-            with self.subTest(service=name, case="held-enabled"):
-                entries = copy.deepcopy(held)
-                entries[name]["auto_deploy_expected"] = True
-                with self.assertRaises(AssertionError):
-                    assert_native_routes(entries, NATIVE_GIT_APPS)
 
     def test_image_services_keep_exact_uuid_template_and_publisher(self):
         publisher = self.workflow("mcp-images-ghcr.yml")

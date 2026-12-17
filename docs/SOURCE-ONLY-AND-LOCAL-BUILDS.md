@@ -87,18 +87,14 @@ configuration, volumes, ingress, authentication and rollback identity stay
 preserved. No token is created or moved; Coolify's native GitHub integration
 and the per-service watch path are the execution path.
 
-### Owner-authorized auto-main for the existing Git-backed applications
+### Existing Git-backed applications outside this authorization
 
-The existing Git-backed Coolify applications `github-ops-mcp`
-(`t09dqe2eppn2eiqmhzlf8xzp`) and `multica-mcp`
-(`5o4edyfjo0wftfg08mtkknir`) are separately owner-authorized for auto-main in
-`ops/release-lanes.json` (`auto_main_authorized: true`, `promotion_state:
-auto_main`, `auto_deploy_expected: true`, exact source root and watch path).
-The last live readback while they were held showed both native push triggers
-disabled; source authorization is not live enablement. The COO must verify the
-exact running image and preserved rollback identity for each target before the
-operator enables those two native triggers. All other HOLDs remain, and the
-independent ZARI-213 security HOLD is unaffected.
+`github-ops-mcp` (`t09dqe2eppn2eiqmhzlf8xzp`) and `multica-mcp`
+(`5o4edyfjo0wftfg08mtkknir`) are not part of this authorization. Both stay on
+their existing HOLD with `promotion_state: hold` and
+`auto_deploy_expected: false`; the owner's current approval covers only the six
+migrated services, so no activation or authorization change applies to them.
+The independent ZARI-213 security HOLD is unaffected.
 
 Once the native Git applications own production, the shared OCI publisher has
 no active main-push consumer for these six services. `select_mcp_builds.py`
