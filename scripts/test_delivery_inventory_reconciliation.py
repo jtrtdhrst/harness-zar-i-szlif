@@ -72,7 +72,10 @@ def assert_native_routes(entries, native_apps):
         assert entry.get("coolify_kind") == "application", name
         assert entry.get("release_route") == "coolify_auto_main_git", name
         assert entry.get("promotion_state") == "hold", name
-        assert entry.get("auto_deploy_expected") is True, name
+        # A held target keeps the native push trigger off. The live Coolify
+        # auto-deploy readback was reconciled to false on 2026-12-17; flipping
+        # this needs explicit target approval, not just a manifest edit.
+        assert entry.get("auto_deploy_expected") is False, name
         assert entry.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif", name
         assert entry.get("git_branch") == "main", name
         assert entry.get("source_root") == root, name
@@ -151,7 +154,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
         for label, mutate in {
             "watch-path-drift": lambda e: e["multica-mcp"].update(watch_paths=["other/**"]),
             "hold-cleared": lambda e: e["github-ops-mcp"].update(promotion_state="auto_main"),
-            "native-auto-deploy-disabled": lambda e: e["multica-mcp"].update(auto_deploy_expected=False),
+            "native-held-auto-deploy-enabled": lambda e: e["multica-mcp"].update(auto_deploy_expected=True),
             "native-repo-drift": lambda e: e["github-ops-mcp"].update(source_repository="other/repo"),
         }.items():
             with self.subTest(mutation=label):

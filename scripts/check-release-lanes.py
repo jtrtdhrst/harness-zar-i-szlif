@@ -69,9 +69,14 @@ def check(data):
                        "coolify_auto_main_git"), f"{name}: unsafe release route")
         if name in inactive_native_git_apps:
             expected_uuid, source_root, rollback_id = inactive_native_git_apps[name]
+            # A held Git-backed application keeps its native push trigger
+            # disabled: the reconciled live Coolify auto-deploy readback is
+            # false. Enabling it requires explicit target approval and a
+            # reviewed source reconciliation of this contract, never a silent
+            # manifest flip.
             must(route == "coolify_auto_main_git" and r.get("promotion_state") == "hold"
-                 and r.get("auto_deploy_expected") is True,
-                 f"{name}: native Git app must remain held native auto-main lane")
+                 and r.get("auto_deploy_expected") is False,
+                 f"{name}: held native Git app must not expect auto deploy")
             must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
             must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
             must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
@@ -244,7 +249,11 @@ def negative_cases(manifest):
     reject("github-ops-native-auto-main-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
     reject("multica-native-auto-main-enabled", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
     reject("github-ops-native-hold-dropped", lambda x: native_git_app(x, "github-ops-mcp").update(promotion_state="approved"))
-    reject("multica-native-auto-deploy-disabled", lambda x: native_git_app(x, "multica-mcp").update(auto_deploy_expected=False))
+    # A held native Git application must not expect its push trigger to be
+    # live. Explicit enablement is a separate reviewed change (target approval
+    # plus source reconciliation), so a manifest-only flip fails closed here.
+    reject("github-ops-native-held-auto-deploy-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(auto_deploy_expected=True))
+    reject("multica-native-held-auto-deploy-enabled", lambda x: native_git_app(x, "multica-mcp").update(auto_deploy_expected=True))
     reject("github-ops-native-route-drift", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="inactive_no_promotion"))
     reject("multica-native-hold-cleared-without-authorization", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="auto_main"))
 

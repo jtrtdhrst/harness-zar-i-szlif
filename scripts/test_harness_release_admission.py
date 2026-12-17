@@ -128,7 +128,7 @@ class AdmissionTests(unittest.TestCase):
                 entry = next(e for e in data["other_resources"] if e["id"] == service)
                 self.assertEqual(entry["release_route"], "coolify_auto_main_git")
                 self.assertEqual(entry["promotion_state"], "hold")
-                self.assertIs(entry["auto_deploy_expected"], True)
+                self.assertIs(entry["auto_deploy_expected"], False)
                 self.assertEqual(entry["source_repository"], "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(entry["git_branch"], "main")
                 self.assertEqual(entry["coolify_uuid"], uuid)
@@ -304,9 +304,9 @@ class AdmissionTests(unittest.TestCase):
                              service + " must stay on hold in ops/release-lanes.json")
             if service in held_auto_main_git:
                 self.assertEqual(entry.get("release_route"), "coolify_auto_main_git", service)
-                self.assertIs(entry.get("auto_deploy_expected"), True, service)
-            else:
-                self.assertIs(entry.get("auto_deploy_expected"), False, service)
+            # No service outside the explicit auto_main set may expect a live
+            # push trigger; held targets reconcile to auto_deploy_expected=false.
+            self.assertIs(entry.get("auto_deploy_expected"), False, service)
             with self.assertRaises(gate.Denied) as caught:
                 gate.evaluate(data, request(service=service, coolify_uuid=entry["coolify_uuid"],
                                             coolify_kind=entry["coolify_kind"]),
