@@ -1,0 +1,8 @@
+{
+  "name": "ubuntu-mcp-bridge-image",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "mcp-ssh-manager": "3.8.6"
+  }
+}

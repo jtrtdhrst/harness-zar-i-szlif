@@ -75,15 +75,26 @@ The original image services are now held as `rollback_only` with
 lane can never promote onto the rollback identity. The migration row is the
 single record of the active Git target: `auto_main_authorized` records the
 COO's per-target authorization and `promotion_state` is the activation state.
-It stays `hold` until the COO's reviewed-merge enablement decision; the checker
-also accepts `auto_main` with `auto_deploy_expected: true` once that decision
-is recorded (positive regression), so no permanent contradictory hold remains.
 The 2026-12-17 per-target QA evidence review marks all six targets eligible
 (Supabase accepted on the independently confirmed HS256 middleware contract;
-Playwright internal-only), so all six are authorized. The original production
-services, their configuration, volumes, ingress, authentication and rollback
-identity stay preserved. No token is created or moved; Coolify's native GitHub
-integration and the per-service watch path are the execution path.
+Playwright internal-only), so all six are authorized. After the operator
+enabled each native push trigger through the native Coolify API and read back
+`true` for all six (container identities unchanged), the six rows are
+reconciled to `auto_main` / `auto_deploy_expected: true`; the checker still
+accepts a return to `hold` with the trigger expectation off, so a safe
+rollback is never rejected. The original production services, their
+configuration, volumes, ingress, authentication and rollback identity stay
+preserved. No token is created or moved; Coolify's native GitHub integration
+and the per-service watch path are the execution path.
+
+### Existing Git-backed applications outside this authorization
+
+`github-ops-mcp` (`t09dqe2eppn2eiqmhzlf8xzp`) and `multica-mcp`
+(`5o4edyfjo0wftfg08mtkknir`) are not part of this authorization. Both stay on
+their existing HOLD with `promotion_state: hold` and
+`auto_deploy_expected: false`; the owner's current approval covers only the six
+migrated services, so no activation or authorization change applies to them.
+The independent ZARI-213 security HOLD is unaffected.
 
 Once the native Git applications own production, the shared OCI publisher has
 no active main-push consumer for these six services. `select_mcp_builds.py`

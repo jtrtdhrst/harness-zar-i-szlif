@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@emailens/mcp": "latest",
-    "@modelcontextprotocol/sdk": "latest",
+    "@emailens/mcp": "0.16.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "express": "4.21.2"
   }
 }
