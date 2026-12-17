@@ -1,0 +1,116 @@
+# Native Git-backed Coolify Docker Compose source for opik-mcp.
+#
+# Coolify service (production target, still on HOLD): egasedqaofxnzcqppuxi805h.
+# This file is source only: it deploys nothing, clears no HOLD and authorizes no
+# release. The held image-based definition stays in compose.candidate.yml as the
+# rollback identity until an authorized cutover.
+#
+# Every component is built from this repository - no prebuilt local image:
+#   opik-mcp-candidate     <- backend/Dockerfile       (Opik MCP backend)
+#   access-guard-candidate <- access-guard/Dockerfile  (Cloudflare Access JWT)
+#   proxy-candidate        <- proxy/Dockerfile         (private Nginx origin)
+#
+# The legacy unconfigured duplicate backend `mcp` is deliberately NOT
+# reproduced: it has no environment, no documented consumer and would be a
+# second backend reachable without the Access/JWT boundary. Any real consumer
+# must be routed through the guarded proxy instead.
+#
+# Candidate networking: Docker Compose registers every service name as a
+# network alias. The shared edge network is therefore joined under
+# candidate-only names; production names are restored only through Coolify
+# environment configuration at an authorized cutover. The private origin
+# network carries the same stack in isolation.
+#
+# Non-secret contract only: every credential and identity value is a runtime
+# reference resolved inside the intended Coolify resource.
+services:
+  proxy-candidate:
+    build:
+      context: ./proxy
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      opik-mcp-candidate:
+        condition: service_healthy
+      access-guard-candidate:
+        condition: service_healthy
+    ports:
+      # Candidate-only loopback port. The production service publishes 18082;
+      # an authorized cutover restores it through Coolify configuration.
+      - '127.0.0.1:${OPIK_MCP_PUBLISHED_PORT:-18083}:8080'
+    networks:
+      edge:
+        aliases:
+          # Candidate-only by default. A cutover sets this to the existing
+          # Caddy upstream name (proxy-egasedqaofxnzcqppuxi805h) instead of
+          # rewriting the live Caddy route.
+          - '${OPIK_MCP_PROXY_ALIAS:-opik-mcp-proxy-candidate}'
+      internal:
+    healthcheck:
+      # The Nginx image is not a Python image; it ships busybox nc.
+      test: ['CMD-SHELL', 'nc -z 127.0.0.1 8080']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+  opik-mcp-candidate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    expose:
+      - '8080'
+    environment:
+      OPIK_MCP_HOST: '${OPIK_MCP_HOST:?OPIK_MCP_HOST is required}'
+      OPIK_MCP_PORT: '${OPIK_MCP_PORT:-8080}'
+      OPIK_MCP_ALLOWED_HOSTS: '${OPIK_MCP_ALLOWED_HOSTS:?OPIK_MCP_ALLOWED_HOSTS is required}'
+      OPIK_MCP_LOG_LEVEL: '${OPIK_MCP_LOG_LEVEL:-INFO}'
+      OPIK_URL: '${OPIK_URL:?OPIK_URL is required}'
+      OPIK_MCP_TRANSPORT: '${OPIK_MCP_TRANSPORT:-http}'
+      OPIK_MCP_ALLOWED_ORIGINS: '${OPIK_MCP_ALLOWED_ORIGINS:?OPIK_MCP_ALLOWED_ORIGINS is required}'
+    networks:
+      # `edge` is only for the Opik API upstream (OPIK_URL); the service name
+      # stays candidate-only there. `internal` isolates the MCP origin.
+      - internal
+      - edge
+    healthcheck:
+      # Python image: use Python, never curl/wget (absent from the slim image).
+      test:
+        - CMD
+        - python
+        - '-c'
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${OPIK_MCP_PORT:-8080}/health', timeout=3)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+  access-guard-candidate:
+    build:
+      context: ./access-guard
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    expose:
+      - '8088'
+    environment:
+      # Cloudflare Access issuer/audience are runtime values, never literals.
+      CF_ACCESS_ISSUER: '${CF_ACCESS_ISSUER:?CF_ACCESS_ISSUER is required}'
+      CF_ACCESS_AUD: '${CF_ACCESS_AUD:?CF_ACCESS_AUD is required}'
+    networks:
+      - internal
+    healthcheck:
+      # Python image: use Python, never curl/wget (absent from the slim image).
+      test:
+        - CMD
+        - python
+        - '-c'
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/healthz', timeout=3)"
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
+networks:
+  internal:
+    name: '${OPIK_MCP_INTERNAL_NETWORK:-opik-mcp-candidate-internal}'
+  edge:
+    external: true
+    name: '${OPIK_MCP_EDGE_NETWORK:-coolify}'
