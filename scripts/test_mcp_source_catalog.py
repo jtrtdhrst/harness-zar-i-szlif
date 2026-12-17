@@ -7,11 +7,11 @@ class SourceLayoutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows=json.loads((ROOT/"ops/coolify-service-registry.json").read_text())["resources"]
-    def test_all_60_identified_coolify_resources_have_distinct_uuids(self):
-        self.assertEqual(len(self.rows),60)
-        self.assertEqual(len({x["uuid"] for x in self.rows}),60)
+    def test_all_61_live_coolify_resources_have_distinct_uuids(self):
+        self.assertEqual(len(self.rows),61)
+        self.assertEqual(len({x["uuid"] for x in self.rows}),61)
         self.assertEqual(sum(x["type"]=="application" for x in self.rows),30)
-        self.assertEqual(sum(x["type"]=="service" for x in self.rows),30)
+        self.assertEqual(sum(x["type"]=="service" for x in self.rows),31)
         duplicate_names={name for name in {x["name"] for x in self.rows}
                          if sum(x["name"]==name for x in self.rows)>1}
         self.assertEqual(duplicate_names,{"opik-mcp-git-main-candidate"})

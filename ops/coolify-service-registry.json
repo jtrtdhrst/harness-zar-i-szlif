@@ -2,7 +2,7 @@
   "schema_version": 1,
   "repository": "jtrtdhrst/harness-zar-i-szlif",
   "inventory_date": "2026-12-17",
-  "purpose": "Managed source/provenance inventory of the 60 identified live Coolify UUIDs (30 applications, 30 services) from an owner-declared 61-resource set; one service is explicitly unresolved, never synthesized. Distinguishes native Git production targets, rollback-only image services, private candidates, external resources and unknown images without claiming production provenance or release eligibility.",
+  "purpose": "Managed source/provenance inventory of the 61 live Coolify UUIDs (30 applications, 31 services) reconciled against the owner post-merge readback. Distinguishes native Git production targets, rollback-only image services, private candidates, external resources and unknown images without claiming production provenance or release eligibility.",
   "resources": [
     {
       "name": "github-ops-mcp",
@@ -294,6 +294,7 @@
     {"name":"metube","uuid":"ajnzjiuxhbkdhxv5vxjwof3l","type":"service","source":"local-image-unknown-source","observed_images":["ghcr.io/alexta69/metube:2026.11.24"],"source_build_ready":false,"release_eligible":false},
     {"name":"cli-proxy-api","uuid":"uogo6putwxkzzudg3nexcqtn","type":"service","source":"local-image-unknown-source","observed_images":["eceasy/cli-proxy-api:latest"],"source_build_ready":false,"release_eligible":false},
     {"name":"alpha-moves-codex-asr","uuid":"igmdjielzry2w57yzobfskle","type":"service","source":"local-image-unknown-source","observed_images":["ghcr.io/wangnov/codex-asr@sha256:cfe3497c38454388ad4b45dbbcde65faee907f9c5ec3918d333de9520a85d690"],"source_build_ready":false,"release_eligible":false},
-    {"name":"hermes-openpost-mcp-proxy","uuid":"coptyslkstj2g2s9rttshkoi","type":"service","source":"local-image-unknown-source","observed_images":["node:24-alpine"],"source_build_ready":false,"release_eligible":false}
+    {"name":"hermes-openpost-mcp-proxy","uuid":"coptyslkstj2g2s9rttshkoi","type":"service","source":"local-image-unknown-source","observed_images":["node:24-alpine"],"source_build_ready":false,"release_eligible":false},
+    {"name":"multica-opik-otel","uuid":"rx47jgk75jsv6rkawnodjwhz","type":"service","source":"vendor-image","note":"External OpenTelemetry collector image pin; no Harness build root and no release eligibility."}
   ]
 }

@@ -34,6 +34,13 @@ class ImageCatalogTests(unittest.TestCase):
         self.assertIn("too8t4yimvuyue1gsuffqfay",native)
         self.assertTrue(native.isdisjoint(actual))
 
+    def test_external_otel_service_is_not_an_mcp_image_catalog_entry(self):
+        row=next(x for x in self.registry["resources"]
+                 if x["uuid"]=="rx47jgk75jsv6rkawnodjwhz")
+        self.assertEqual(row["name"],"multica-opik-otel")
+        self.assertEqual(row["source"],"vendor-image")
+        self.assertNotIn(row["uuid"],{x["coolify_uuid"] for x in self.catalog["items"]})
+
     def test_unknown_proxy_is_recorded_without_claiming_source_or_release(self):
         rows=[x for x in self.catalog["items"]
               if x["coolify_uuid"]=="coptyslkstj2g2s9rttshkoi"]
