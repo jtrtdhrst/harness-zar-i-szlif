@@ -170,6 +170,37 @@ claim it is repaired. Until the cutover is verified, `coolify-mcp-ci.yml`
 remains the rollback image source; after it, the duplicate GHCR publication is
 removed in a reviewed change so Coolify's native Git build is the only
 publisher.
+## Native auto-main migration of Hermes Gateway (ZARI-578)
+
+The owner authorized on 2026-12-17 moving the existing production Hermes
+Gateway application `2sganhxhhnioiqh4an9g2f4k` to a native
+`jtrtdhrst/harness-zar-i-szlif@main` auto-deploy contract. The application was
+already Git-backed with the exact gateway source root
+`integrations/hermes-paperclip/gateway`, Dockerfile
+`integrations/hermes-paperclip/gateway/Dockerfile` and the scoped
+`integrations/hermes-paperclip/gateway/**` watch, but native auto-deploy was
+disabled. The operator preflight read back the running healthy image
+`sha256:67e3bd539c684ee5306c7d672218aed81897e4cc006ea9faf189c17bf495a0b1`, the
+preserved rollback image
+`sha256:73d618590367d0cce8e37f86dbdcd441ddd1807dddbfedee573985a8c49d53dd`
+and the persistent volume
+`2sganhxhhnioiqh4an9g2f4k-hermes-gateway-poc-v2-data` mounted at `/opt/data`.
+
+`ops/release-lanes.json` records the lane as `git_main` with
+`promotion_state: auto_main`, the exact source and watch path, the gateway CI
+workflow and the running/rollback/volume evidence. The running image's source
+revision is NOT attested (`runtime_source_verified: false`); a source merge
+does not enable the live trigger. `check-release-lanes.py` rejects UUID, source
+root, watch path, branch, promotion-ref, CI workflow, running image, rollback
+image or volume drift, an invented source-to-image attestation, a hold/trigger
+mismatch and a missing release ticket or gated contract.
+
+After independent current-head review, required CI and COO authorization of a
+protected main merge, the operator enables the native push trigger only for
+this UUID and verifies readback, runtime/volume, scoped gateway path behavior,
+authorized QA and rollback. `/opt/data`, profiles, API auth, health, network and
+the rollback image stay preserved. No new credential, permission, privilege,
+unrelated hold change or Paperclip activation is part of this migration.
 
 ## Observed local-image canary (2026-11-09)
 
