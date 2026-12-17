@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,8 +30,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("coolify-mcp-ci.yml", "publish"),
     ("owned-runtime-images-ghcr.yml", "source-regressions"),
     ("owned-runtime-images-ghcr.yml", "publish"),
-    ("source-build-roots-pr.yml", "verify-owned-source"),
-    ("source-build-roots-pr.yml", "build-all-15-owned-sources"),
+    ("release-lanes-policy.yml", "validate-release-lanes"),
     ("vendor-repowise-source.yml", "verify-immutable-source-and-build"),
     ("vendor-repowise-source.yml", "publish-reviewed-main-image"),
 }
@@ -249,21 +249,29 @@ def compliant(workflow_name, job):
                 and set(actual_builds) == expected_builds)
     if workflow_name in AUTO_MCP_IMAGE_WORKFLOWS:
         return True
-    if workflow_name == "source-build-roots-pr.yml":
-        # Premerge source verification is disposable GitHub-hosted, read-only
-        # to packages, and builds declared owned contexts only.
-        if "    runs-on: ubuntu-latest" not in job:
+    if workflow_name == "release-lanes-policy.yml":
+        # Path-scoped, non-publishing Multica MCP Docker build on trusted main.
+        # The native Coolify push trigger is disabled while the target is held,
+        # so this is the only automatic main build of that source root. It must
+        # never publish, deploy or receive release credentials.
+        forbidden = (
+            "self-hosted", "secrets.", "github.token", "github_token",
+            "packages: write", "id-token: write", "attestations: write",
+            "/var/run/docker.sock", "/api/v1/deploy", "coolify deploy",
+            "docker push", "docker/build-push-action@", "buildah bud",
+            "--privileged", "--network host",
+        )
+        if any(item.lower() in job.lower() for item in forbidden):
             return False
-        if any(token in job for token in (
-                "docker push ", "packages: write", "/api/v1/deploy",
-                "curl -X PATCH", "coolify deploy", "/var/run/docker.sock")):
-            return False
-        if "docker build --pull -f ops/repowise/Dockerfile.publisher" in job:
-            return "ops/repowise" in job
-        return ('-f "$ROOT/$DOCKERFILE" "$ROOT"' in job
-                and 'test "$ROOT" != "."' in job
-                and 'test "$ROOT" != "/"' in job
-                and 'test "$(git rev-parse HEAD)" = "$SOURCE_SHA"' in job)
+        required = (
+            "    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+            "    runs-on: ubuntu-latest",
+            "          fetch-depth: 0",
+            "        id: multica-source",
+            "        if: steps.multica-source.outputs.changed == 'true'",
+            "docker build --pull -f mcp/multica-mcp/Dockerfile -t multica-mcp:ci ./mcp/multica-mcp",
+        )
+        return all(value in job for value in required)
     if workflow_name == "owned-runtime-images-ghcr.yml":
         # Explicit review of the new OWNED path. PR Docker smoke is isolated
         # on a disposable GitHub-hosted runner with zero release permissions.
@@ -316,6 +324,12 @@ def compliant(workflow_name, job):
             'rm -f -- "$REGISTRY_AUTH_FILE"',
             "printf '{\"auths\":{}}\\n' > \"$REGISTRY_AUTH_FILE\"",
             "chmod 600 \"$REGISTRY_AUTH_FILE\"",
+            'build_ref="$GHCR_IMAGE:job-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"',
+            '--tag "$build_ref"',
+            'buildah rmi "$build_ref"',
+            'buildah rmi "$image_id"',
+            "      group: mcp-image-${{ matrix.service }}",
+            "      cancel-in-progress: false",
             "--iidfile",
             "image_id=$(tr -d '\\n' < \"$iidfile\")",
             'buildah push --digestfile "$ghcr_digest_file" "$image_id" "docker://$ghcr_ref"',
@@ -332,12 +346,17 @@ def compliant(workflow_name, job):
             "--privileged", "--network host", "continue-on-error: true",
             "ghp_", "github_pat_", "ghs_", ":latest",
             ": > \"$REGISTRY_AUTH_FILE\"",
+            # Cleanup must stay exact and non-destructive: no global prune,
+            # no forced removal of an image another job may still reference.
+            "buildah prune", "buildah system prune", "buildah image prune",
+            "buildah rmi --force", "buildah rmi --all",
         )
         return (all(value in job for value in required)
                 and 'test -z "${DOCKER_HOST:-}"' in job
                 and not any(value.lower() in job.lower() for value in forbidden)
                 and job.count("buildah bud ") == 1
                 and job.count("buildah push ") == 2
+                and job.count("buildah rmi ") == 2
                 and "push: true" not in job)
     return (re.search(r"(?m)^    if: .*workflow_dispatch.*refs/heads/main", job) is not None
             and re.search(r"(?m)^    runs-on: \[self-hosted,.*local-build.*\]", job) is not None)
@@ -404,6 +423,31 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                                 f"{workflow.name}/{job_name} can build outside local manual release")
         self.assertEqual(observed, EXPECTED_DOCKER_BUILD_JOBS,
                          "Docker build workflow inventory changed without explicit review")
+
+    def test_release_lanes_multica_build_is_path_scoped_and_nonpublishing(self):
+        workflow = (WORKFLOWS / "release-lanes-policy.yml").read_text(encoding="utf8")
+        jobs = dict(image_build_jobs(workflow))
+        self.assertEqual(set(jobs), {"validate-release-lanes"})
+        job = jobs["validate-release-lanes"]
+        self.assertTrue(compliant("release-lanes-policy.yml", job))
+        for injected in (
+            "docker push ghcr.io/example:latest",
+            "packages: write",
+            "id-token: write",
+            "secrets.RELEASE_TOKEN",
+            "/var/run/docker.sock",
+            "curl -X POST https://host/api/v1/deploy",
+            "--privileged",
+        ):
+            self.assertFalse(compliant("release-lanes-policy.yml", job + "\n" + injected))
+        for original, replacement in (
+            ("        if: steps.multica-source.outputs.changed == 'true'", "        if: true"),
+            ("./mcp/multica-mcp", "."),
+            ("          fetch-depth: 0", "          fetch-depth: 1"),
+        ):
+            self.assertIn(original, job)
+            self.assertFalse(compliant("release-lanes-policy.yml",
+                                       job.replace(original, replacement, 1)))
 
     def test_native_coolify_health_pr_builder_is_mcp_only_and_unprivileged(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
@@ -495,7 +539,13 @@ class NonMcpBuildGuardTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", text)
         self.assertIn("      packages: write", text)
         self.assertIn("scripts/select_mcp_builds.py", text)
-        self.assertNotIn("\nconcurrency:", text)
+        # No workflow-level group (a newer push must never replace a pending
+        # build for another MCP), but one job-level group per service so
+        # post-publication cleanup cannot race an active build of that image.
+        self.assertNotRegex(text, r"(?m)^concurrency:")
+        self.assertIn("    concurrency:\n", text)
+        self.assertIn("      group: mcp-image-${{ matrix.service }}\n", text)
+        self.assertIn("      cancel-in-progress: false", text)
         self.assertNotIn("/var/run/docker.sock", text)
         for action, commit in {
             "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
@@ -526,16 +576,83 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             ("chmod 600 \"$REGISTRY_AUTH_FILE\"", "# no chmod"),
             ("--iidfile", "--no-iidfile"),
             ('"$image_id" "docker://$ghcr_ref"', '"$ghcr_ref" "docker://$ghcr_ref"'),
+            # Cleanup must name the private build ref and the exact image ID,
+            # never the published tag or a broad selector.
+            ('--tag "$build_ref"', '--tag "$ghcr_ref"'),
+            ('buildah rmi "$build_ref"', 'buildah rmi --force "$build_ref"'),
+            ('buildah rmi "$image_id"', 'buildah prune -a'),
+            ('buildah rmi "$image_id"', 'buildah rmi --all'),
+            ("      group: mcp-image-${{ matrix.service }}",
+             "      group: mcp-image"),
         ):
             self.assertIn(original, job)
             self.assertFalse(compliant("mcp-images-ghcr.yml", job.replace(original, replacement)),
                              f"unsafe local publisher mutation accepted: {original}")
+        # Removal is only in the EXIT trap, so every push and digest capture
+        # above completes (or the job fails first) before local cleanup runs.
+        self.assertIn("trap cleanup EXIT", job)
+        self.assertEqual(job.count('buildah rmi "$build_ref"'), 1)
+        self.assertEqual(job.count('buildah rmi "$image_id"'), 1)
         for injected in ("curl -X POST /api/v1/deploy", "docker push :latest",
                          "--privileged", "/var/run/docker.sock",
                          "continue-on-error: true", "github_pat_EXAMPLE"):
             self.assertFalse(compliant("mcp-images-ghcr.yml", job + "\n" + injected))
         self.assertNotIn("curl -X PATCH", text)
         self.assertNotIn("/api/v1/deploy", text.lower())
+
+    def test_mcp_image_cleanup_is_exact_for_success_failure_and_concurrent_jobs(self):
+        """Behavioral regression for the disk-exhaustion cleanup contract.
+
+        Runs the workflow's own ``cleanup`` function against a stub Buildah:
+        the exact private ref and image ID are attempted, a refused removal is
+        tolerated, the auth file is always removed, and a concurrent job's
+        ref/image is never touched.
+        """
+        text = (WORKFLOWS / "mcp-images-ghcr.yml").read_text(encoding="utf8")
+        match = re.search(r"(?ms)^          cleanup\(\) \{\n(.*?)^          \}\n", text)
+        self.assertIsNotNone(match, "cleanup function missing from publish step")
+        function = textwrap.dedent(
+            "cleanup() {\n" + textwrap.dedent(match.group(1)) + "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binary = tmp / "bin"
+            binary.mkdir()
+            log = tmp / "calls.log"
+            stub = binary / "buildah"
+            stub.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$*" >> "$CALL_LOG"\n'
+                'case "$1:$CLEANUP_MODE" in rmi:fail) exit 125 ;; esac\n'
+                "exit 0\n", encoding="utf8")
+            stub.chmod(0o755)
+            auth = tmp / "auth.json"
+            one, two = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+            script = function + textwrap.dedent(f"""
+            REGISTRY_AUTH_FILE='{auth}'
+            build_ref='registry.example/harness-one:job-1-1'
+            image_id='{one}'
+            cleanup
+            build_ref='registry.example/harness-two:job-2-1'
+            image_id='{two}'
+            cleanup
+            """)
+            for mode in ("ok", "fail"):
+                with self.subTest(mode=mode):
+                    log.write_text("", encoding="utf8")
+                    auth.write_text("{}", encoding="utf8")
+                    subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", script], check=True,
+                        env={**os.environ, "PATH": f"{binary}:{os.environ['PATH']}",
+                             "CALL_LOG": str(log), "CLEANUP_MODE": mode})
+                    calls = log.read_text(encoding="utf8").splitlines()
+                    self.assertEqual(calls, [
+                        "rmi registry.example/harness-one:job-1-1", f"rmi {one}",
+                        "rmi registry.example/harness-two:job-2-1", f"rmi {two}",
+                    ], "cleanup must touch only its own private refs and exact image IDs")
+                    self.assertFalse(auth.exists(), "auth file must always be removed")
+                    self.assertFalse(any(
+                        token in call for call in calls
+                        for token in ("--force", "--all", "prune")), calls)
 
     def test_mcp_image_buildah_auth_file_is_valid_json_before_login(self):
         """Regression: empty REGISTRY_AUTH_FILE breaks Buildah auth parsing (ZARI-550)."""
@@ -577,15 +694,14 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             self.assertNotEqual(valid_proc.returncode, 0)
             self.assertIn("not logged into", valid_combined.lower())
 
-    def test_premerge_owned_root_builds_are_hosted_and_bounded(self):
-        workflow = (WORKFLOWS / "source-build-roots-pr.yml").read_text(encoding="utf8")
-        jobs = dict(image_build_jobs(workflow))
-        self.assertEqual(set(jobs), {"verify-owned-source", "build-all-15-owned-sources"})
-        for job in jobs.values():
-            self.assertTrue(compliant("source-build-roots-pr.yml", job))
-            self.assertFalse(compliant("source-build-roots-pr.yml", job.replace(
-                "runs-on: ubuntu-latest", "runs-on: [self-hosted, linux]")))
-            self.assertFalse(compliant("source-build-roots-pr.yml", job + "\n      - run: docker push ghcr.io/something"))
+    def test_duplicate_all_root_pr_builder_stays_retired(self):
+        # The all-14-root PR rebuild duplicated the targeted PR baseline and
+        # rebuilt every owned image on documentation/test changes.
+        self.assertFalse((WORKFLOWS / "source-build-roots-pr.yml").exists())
+        gate = (WORKFLOWS / "pr-merge-gate.yml").read_text(encoding="utf8")
+        self.assertIn(
+            "docker compose -f ops/repowise/compose.publisher.owned.yaml config --quiet",
+            gate)
 
     def test_owned_runtime_main_build_is_narrowly_allowed(self):
         workflow = (WORKFLOWS / "owned-runtime-images-ghcr.yml").read_text(encoding="utf8")

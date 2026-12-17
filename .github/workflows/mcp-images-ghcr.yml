@@ -3,12 +3,19 @@ name: MCP OCI images - trusted source builds
 # Artifact build only; Coolify promotion still requires signed independent gates.
 # The SHA-bearing tag is a lookup label, not an immutable identity. Consumers
 # must use the attested digest recorded in the release manifest.
+# coolify-mcp is deliberately absent: its live/rollback namespace
+# ghcr.io/jtrtdhrst/coolify-mcp is published and attested by coolify-mcp-ci.yml.
+# The six services migrated to native Git-backed Coolify applications are
+# listed below only so their source remains classified and dispatchable; the
+# selector (scripts/select_mcp_builds.py) excludes them from automatic main
+# publication because Coolify now builds them from the same source. Explicit
+# workflow_dispatch can still rebuild one for rollback recovery, and PR
+# validation still builds changed roots.
 on:
   push:
     branches: [main]
     paths:
       - 'mcp/comfy-mcp/**'
-      - 'mcp/coolify-mcp/**'
       - 'mcp/emailens-mcp/**'
       - 'mcp/mantic-mcp/**'
       - 'mcp/plasmic-mcp/**'
@@ -29,7 +36,6 @@ on:
         options:
           - all
           - comfy-mcp
-          - coolify-mcp
           - emailens-mcp
           - mantic-mcp
           - plasmic-mcp
@@ -58,6 +64,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Verify trusted commit and select source-owned MCP roots
         id: detect
         env:
@@ -87,6 +95,12 @@ jobs:
       max-parallel: 3
       matrix:
         include: ${{ fromJSON(needs.select.outputs.matrix) }}
+    concurrency:
+      # Serialize builds of one service across runs so post-publication cleanup
+      # can never race another active build of the same image. Different
+      # services keep distinct groups and stay parallel.
+      group: mcp-image-${{ matrix.service }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # pinned v4
         with:
@@ -128,7 +142,21 @@ jobs:
           buildah version
           export REGISTRY_AUTH_FILE="$RUNNER_TEMP/buildah-auth-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${SERVICE}.json"
           umask 077
-          cleanup() { rm -f -- "$REGISTRY_AUTH_FILE"; }
+          # Job-private local name. The published identity is the registry
+          # digest, never a local tag, so concurrent runs never share it.
+          build_ref="$GHCR_IMAGE:job-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          image_id=""
+          cleanup() {
+            # Remove only this job's private name, then the exact image when no
+            # other tag or active build references it. Without --force Buildah
+            # refuses while a reference exists, preserving shared bases,
+            # concurrent jobs, registry artifacts and rollback images.
+            buildah rmi "$build_ref" >/dev/null 2>&1 || true
+            if [ -n "$image_id" ]; then
+              buildah rmi "$image_id" >/dev/null 2>&1 || true
+            fi
+            rm -f -- "$REGISTRY_AUTH_FILE"
+          }
           trap cleanup EXIT
           mkdir -p "$(dirname "$REGISTRY_AUTH_FILE")"
           printf '{"auths":{}}\n' > "$REGISTRY_AUTH_FILE"
@@ -141,8 +169,7 @@ jobs:
           buildah bud --pull=newer \
             --iidfile "$iidfile" \
             --file "$BUILD_ROOT/$DOCKERFILE" \
-            --tag "$ghcr_ref" \
-            --tag "$local_ref" \
+            --tag "$build_ref" \
             --label "org.opencontainers.image.source=https://github.com/$SOURCE_REPO" \
             --label "org.opencontainers.image.revision=$SOURCE_SHA" \
             "$BUILD_ROOT"

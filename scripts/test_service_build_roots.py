@@ -134,6 +134,30 @@ MANAGED_COOLIFY_UUIDS = {
     "9e4fzsodixl4qzzap4zg0ntp", "6ihjnudsifbcvklz5hqxdldc",
     "vwe5lv4bniosxug34uhyf0ag", "lecwi3emh9hjxir7gphmalie",
     "eciprwgeyol4znmdd0dpu3xc",
+    "5mumw6f62yi5dc9sfap52bvc", "gmhjl0et6iq9jqcwyatpmbbb",
+    "b9kopl6rohgzvt4xe2n1nb2g", "dnyp0dbldofwwrqpmabkkm2i",
+    "oolcak2xzdboybjcm6fv2egk", "3kevwusafarwlt1iezkrqrej",
+    "hpezz8jvsjqfwm6u4s3swohu", "mpmmvldtd18vko7ipxyapb6g",
+    "tsuax1haqlunwut2nsw8oou5", "1rv74bqb5vsttoaa47yvp2v7",
+    "j2cgtpvno54pjdchn9jvmte0", "mq7dlbs5kdrytj81tmqth984",
+    "06rcwr3t8tmhhmelsoif5vxa", "dbavqyzvq0gdphef6lxkln5b",
+    "ggddhuhsy4t4jvpapp11fsxa", "9tdz15eqmvskyv1fechj1ijy",
+    "vd8p9vvwbmlbf2drqtfmwczt", "o7l8u5avvcqqjcxpspcojkww",
+    "ajnzjiuxhbkdhxv5vxjwof3l", "uogo6putwxkzzudg3nexcqtn",
+    "igmdjielzry2w57yzobfskle", "coptyslkstj2g2s9rttshkoi",
+    "too8t4yimvuyue1gsuffqfay", "rx47jgk75jsv6rkawnodjwhz",
+}
+# The owner post-merge 2026-12-17 readback is 30 applications + 31 services = 61.
+OWNER_DECLARED_COUNTS = {"applications": 30, "services": 31, "total": 61}
+EXTERNAL_OTEL_UUID = "rx47jgk75jsv6rkawnodjwhz"
+OTEL_PIN = "otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
+PRODUCTION_GIT_APPS = {
+    "b9kopl6rohgzvt4xe2n1nb2g": "16qnapdkj0qqqmeokepdechk",
+    "tsuax1haqlunwut2nsw8oou5": "a6ci2beifbinzckfnneiqnjd",
+    "j2cgtpvno54pjdchn9jvmte0": "tjit4c8m0kjh8brkmdhyvkde",
+    "mq7dlbs5kdrytj81tmqth984": "lcnjb3vreec7saihkhan6akh",
+    "oolcak2xzdboybjcm6fv2egk": "bioufw4uxwuhmr51ueyahf0u",
+    "too8t4yimvuyue1gsuffqfay": "9e4fzsodixl4qzzap4zg0ntp",
 }
 PIN_RE = re.compile(r"^[^@\s]+@sha256:[a-f0-9]{64}$")
 COMMIT_RE = re.compile(r"^[a-f0-9]{40}$")
@@ -146,10 +170,30 @@ def inventory_errors(data, registry, root):
     ids = [row.get("uuid") for row in entries]
     expected = {row["uuid"]: row for row in registry["resources"]}
     source_roots = {row["uuid"]: row for row in data.get("resources", [])}
-    if len(entries) != 37 or len(set(ids)) != 37 or set(ids) != MANAGED_COOLIFY_UUIDS:
+    if len(entries) != 61 or len(set(ids)) != 61 or set(ids) != MANAGED_COOLIFY_UUIDS:
         errors.append("live_uuid_coverage_mismatch")
     if set(ids) != set(expected):
         errors.append("registry_uuid_coverage_mismatch")
+    # The owner post-merge readback identifies every live resource. No
+    # unresolved placeholder may survive, and no row may be silently dropped.
+    declared = inventory.get("owner_declared_counts") or {}
+    if inventory.get("unresolved_live_resources"):
+        errors.append("stale_unresolved_live_resource")
+    if (declared.get("applications") != OWNER_DECLARED_COUNTS["applications"] or
+            declared.get("services") != OWNER_DECLARED_COUNTS["services"] or
+            declared.get("total") != OWNER_DECLARED_COUNTS["total"]):
+        errors.append("owner_declared_count_mismatch")
+    entry_apps = sum(row.get("type") == "application" for row in entries)
+    entry_services = sum(row.get("type") == "service" for row in entries)
+    if entry_apps != declared.get("applications"):
+        errors.append("application_count_mismatch")
+    if entry_services != declared.get("services"):
+        errors.append("service_count_mismatch")
+    if len(entries) != declared.get("total"):
+        errors.append("total_count_mismatch")
+    lanes = json.loads((root / "ops" / "release-lanes.json").read_text(encoding="utf-8"))
+    native = {row.get("service"): row for row in lanes.get("native_git_migrations", [])}
+    production_seen = set()
     for row in entries:
         reference = expected.get(row.get("uuid"))
         if not reference:
@@ -212,6 +256,53 @@ def inventory_errors(data, registry, root):
                     row.get("release_eligible") is not False or
                     row.get("source_root") or row.get("build_dockerfile")):
                 errors.append("unknown_local_image_must_not_build_or_release:" + row["uuid"])
+        elif kind == "unverified-candidate":
+            if (reference["source"] != "unverified-candidate" or
+                    row.get("source_build_ready") is not False or
+                    row.get("release_eligible") is not False or
+                    row.get("source_root") or row.get("build_dockerfile")):
+                errors.append("unverified_candidate_must_not_build_or_release:" + row["uuid"])
+        elif kind == "unverified-external":
+            if (reference["source"] != "unverified-external" or
+                    row.get("source_build_ready") is not False or
+                    row.get("release_eligible") is not False or
+                    row.get("source_root") or row.get("build_dockerfile")):
+                errors.append("unverified_external_must_not_build_or_release:" + row["uuid"])
+        elif kind == "production-git-app":
+            production_seen.add(row["uuid"])
+            lane = native.get(row.get("release_lane"))
+            canonical = source_roots.get(row.get("canonical_source_uuid"))
+            if (reference["source"] != "production-git-app" or
+                    reference.get("canonical_source_uuid") != row.get("canonical_source_uuid") or
+                    reference.get("release_lane") != row.get("release_lane")):
+                errors.append("production_git_app_registry_mismatch:" + row["uuid"])
+            if (row.get("source_build_ready") is not False or
+                    row.get("release_eligible") is not False or
+                    row.get("source_root") or row.get("build_dockerfile")):
+                errors.append("production_git_app_must_not_build_or_release:" + row["uuid"])
+            if not lane or lane.get("production_coolify_uuid") != row["uuid"]:
+                errors.append("production_git_app_not_release_lane_target:" + row["uuid"])
+            elif lane.get("rollback_coolify_uuid") != row.get("canonical_source_uuid"):
+                errors.append("production_git_app_canonical_source_mismatch:" + row["uuid"])
+            if not canonical:
+                errors.append("production_git_app_missing_canonical_root:" + row["uuid"])
+            else:
+                observed = row.get("observed") or {}
+                root_path = canonical.get("source_root", "")
+                expected_dockerfile = canonical.get("build_dockerfile", "")
+                prefix = root_path + "/"
+                if not expected_dockerfile.startswith(prefix):
+                    errors.append("canonical_dockerfile_outside_root:" + row["uuid"])
+                else:
+                    relative = expected_dockerfile[len(prefix):]
+                    if (observed.get("repo") != "jtrtdhrst/harness-zar-i-szlif" or
+                            observed.get("branch") != "main" or
+                            observed.get("base") != "/" + root_path or
+                            observed.get("dockerfile") != "/" + relative or
+                            observed.get("watch_paths") != root_path + "/**"):
+                        errors.append("production_git_app_observed_root_drift:" + row["uuid"])
+                if canonical.get("source_build_ready") is not True or not canonical.get("uuid"):
+                    errors.append("production_git_app_canonical_not_ready:" + row["uuid"])
         elif kind == "owned-image-pin":
             pins = row.get("pinned_images", [])
             origin = row.get("origin_root")
@@ -225,6 +316,10 @@ def inventory_errors(data, registry, root):
             errors.append("unknown_provenance_kind:" + str(row.get("uuid")))
         if row.get("release_eligible") is not False:
             errors.append("inventory_release_not_authorized:" + row["uuid"])
+    if production_seen != set(PRODUCTION_GIT_APPS):
+        errors.append("production_git_app_set_mismatch")
+    if production_seen & {row.get("uuid") for row in data.get("resources", [])}:
+        errors.append("production_git_app_duplicates_build_root")
     return errors
 
 
@@ -234,14 +329,113 @@ class FullCoolifyInventoryTests(unittest.TestCase):
         cls.data = json.loads(MANIFEST.read_text(encoding="utf-8"))
         cls.registry = json.loads((ROOT / "ops" / "coolify-service-registry.json").read_text(encoding="utf-8"))
 
-    def test_all_37_managed_application_and_service_uuids_are_classified(self):
+    def test_all_61_live_application_and_service_uuids_are_classified(self):
         rows = self.data["coolify_inventory"]["resources"]
-        self.assertEqual(len(rows), 37)
-        self.assertEqual(len({row["uuid"] for row in rows}), 37)
+        self.assertEqual(len(rows), 61)
+        self.assertEqual(len({row["uuid"] for row in rows}), 61)
         self.assertEqual({row["uuid"] for row in rows}, MANAGED_COOLIFY_UUIDS)
-        self.assertEqual(sum(row["type"] == "application" for row in rows), 13)
-        self.assertEqual(sum(row["type"] == "service" for row in rows), 24)
+        self.assertEqual(sum(row["type"] == "application" for row in rows), 30)
+        self.assertEqual(sum(row["type"] == "service" for row in rows), 31)
+        self.assertEqual(self.data["coolify_inventory"]["counts"],
+                         {"applications": 30, "services": 31})
         self.assertEqual(inventory_errors(self.data, self.registry, ROOT), [])
+
+    def test_owner_declared_61_is_exactly_identified_without_placeholder(self):
+        inventory = self.data["coolify_inventory"]
+        self.assertEqual(inventory["owner_declared_counts"]["applications"], 30)
+        self.assertEqual(inventory["owner_declared_counts"]["services"], 31)
+        self.assertEqual(inventory["owner_declared_counts"]["total"], 61)
+        self.assertNotIn("unresolved_live_resources", inventory)
+        broken = json.loads(json.dumps(self.data))
+        broken["coolify_inventory"]["unresolved_live_resources"] = [
+            {"kind": "service", "count": 1, "reason": "stale placeholder"}]
+        self.assertIn("stale_unresolved_live_resource",
+                      inventory_errors(broken, self.registry, ROOT))
+        broken = json.loads(json.dumps(self.data))
+        broken["coolify_inventory"]["resources"] = [
+            row for row in broken["coolify_inventory"]["resources"]
+            if row["uuid"] != EXTERNAL_OTEL_UUID]
+        errors = inventory_errors(broken, self.registry, ROOT)
+        self.assertIn("live_uuid_coverage_mismatch", errors)
+        self.assertIn("service_count_mismatch", errors)
+
+    def test_external_otel_service_is_pinned_and_never_buildable_or_releasable(self):
+        rows = {row["uuid"]: row for row in self.data["coolify_inventory"]["resources"]}
+        row = rows[EXTERNAL_OTEL_UUID]
+        self.assertEqual(row["name"], "multica-opik-otel")
+        self.assertEqual(row["type"], "service")
+        self.assertEqual(row["provenance_kind"], "vendor-image")
+        self.assertEqual(row["configured_images"], [OTEL_PIN])
+        self.assertEqual([pin["pinned_ref"] for pin in row["pinned_images"]], [OTEL_PIN])
+        self.assertFalse(row["source_build_ready"])
+        self.assertFalse(row["release_eligible"])
+        self.assertNotIn("source_root", row)
+        self.assertNotIn("build_dockerfile", row)
+        self.assertNotIn(EXTERNAL_OTEL_UUID,
+                         {source["uuid"] for source in self.data["resources"]})
+        for label, mutate, prefix in (
+            ("build-ready", lambda r: r.update(source_build_ready=True),
+             "vendor_image_misclassified:"),
+            ("release-eligible", lambda r: r.update(release_eligible=True),
+             "inventory_release_not_authorized:"),
+            ("unpinned", lambda r: r.update(configured_images=["otel/opentelemetry-collector-contrib:latest"],
+                                            pinned_images=[]),
+             "vendor_image_missing_digest_pin:"),
+        ):
+            with self.subTest(mutation=label):
+                broken = json.loads(json.dumps(self.data))
+                target = next(r for r in broken["coolify_inventory"]["resources"]
+                              if r["uuid"] == EXTERNAL_OTEL_UUID)
+                mutate(target)
+                errors = inventory_errors(broken, self.registry, ROOT)
+                self.assertTrue(any(e.startswith(prefix) for e in errors), errors)
+
+    def test_six_production_git_apps_are_distinct_from_rollback_sources(self):
+        rows = {row["uuid"]: row for row in self.data["coolify_inventory"]["resources"]}
+        lanes = json.loads((ROOT / "ops" / "release-lanes.json").read_text(encoding="utf-8"))
+        migrations = {row["service"]: row for row in lanes["native_git_migrations"]}
+        self.assertEqual(set(PRODUCTION_GIT_APPS), {
+            "b9kopl6rohgzvt4xe2n1nb2g", "tsuax1haqlunwut2nsw8oou5",
+            "j2cgtpvno54pjdchn9jvmte0", "mq7dlbs5kdrytj81tmqth984",
+            "oolcak2xzdboybjcm6fv2egk", "too8t4yimvuyue1gsuffqfay",
+        })
+        for uuid, canonical in PRODUCTION_GIT_APPS.items():
+            with self.subTest(uuid=uuid):
+                row = rows[uuid]
+                self.assertEqual(row["provenance_kind"], "production-git-app")
+                self.assertEqual(row["canonical_source_uuid"], canonical)
+                self.assertEqual(migrations[row["release_lane"]]["production_coolify_uuid"], uuid)
+                self.assertEqual(migrations[row["release_lane"]]["rollback_coolify_uuid"], canonical)
+                self.assertFalse(row["source_build_ready"])
+                self.assertFalse(row["release_eligible"])
+                self.assertNotIn("source_root", row)
+                self.assertNotIn("build_dockerfile", row)
+                # The rollback source remains the one canonical build entry.
+                canonical_rows = [r for r in self.data["resources"] if r["uuid"] == canonical]
+                self.assertEqual(len(canonical_rows), 1)
+
+    def test_production_git_app_mutations_fail_closed(self):
+        rows = self.data["coolify_inventory"]["resources"]
+        target = next(r for r in rows if r["provenance_kind"] == "production-git-app")
+        for label, mutate, prefix in (
+            ("build-ready", lambda r: r.update(source_build_ready=True),
+             "production_git_app_must_not_build_or_release:"),
+            ("release-eligible", lambda r: r.update(release_eligible=True),
+             "production_git_app_must_not_build_or_release:"),
+            ("duplicate-root", lambda r: r.update(source_root="mcp/emailens-mcp"),
+             "production_git_app_must_not_build_or_release:"),
+            ("remapped-canonical", lambda r: r.update(canonical_source_uuid="mq7dlbs5kdrytj81tmqth984"),
+             "production_git_app_canonical_source_mismatch:"),
+            ("wrong-lane", lambda r: r.update(release_lane="ubuntu-mcp"),
+             "production_git_app_not_release_lane_target:"),
+        ):
+            with self.subTest(mutation=label):
+                broken = json.loads(json.dumps(self.data))
+                row = next(r for r in broken["coolify_inventory"]["resources"]
+                           if r["uuid"] == target["uuid"])
+                mutate(row)
+                errors = inventory_errors(broken, self.registry, ROOT)
+                self.assertTrue(any(e.startswith(prefix) for e in errors), errors)
 
     def test_qdrant_database_is_inventory_only_and_retired_mcp_is_absent(self):
         rows = self.data["coolify_inventory"]["resources"]
@@ -287,6 +481,19 @@ class FullCoolifyInventoryTests(unittest.TestCase):
         unknown["release_eligible"] = True
         self.assertTrue(any(error.startswith("unknown_local_image_must_not_build_or_release:")
                             for error in inventory_errors(broken, self.registry, ROOT)))
+
+    def test_unverified_candidates_and_external_apps_are_not_promotable(self):
+        for kind in ("unverified-candidate", "unverified-external"):
+            with self.subTest(kind=kind):
+                broken = json.loads(json.dumps(self.data))
+                row = next(r for r in broken["coolify_inventory"]["resources"]
+                           if r["provenance_kind"] == kind)
+                row["source_build_ready"] = True
+                row["release_eligible"] = True
+                errors = inventory_errors(broken, self.registry, ROOT)
+                prefix = ("unverified_candidate_must_not_build_or_release:" if kind == "unverified-candidate"
+                          else "unverified_external_must_not_build_or_release:")
+                self.assertTrue(any(error.startswith(prefix) for error in errors))
 
 
 if __name__ == "__main__":

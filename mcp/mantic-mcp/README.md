@@ -31,9 +31,12 @@ docker build -f Dockerfile.http -t mantic-mcp-http:local .
 # stdio
 docker run --rm -i --env-file .env mantic-mcp:local
 
-# HTTP bridge
+# HTTP bridge (BRIDGE_TOKEN is required; the bridge refuses to start without it)
 docker run --rm -p 8090:8090 --env-file .env mantic-mcp-http:local
-curl -s http://127.0.0.1:8090/mcp   # JSON-RPC initialize
+curl -s http://127.0.0.1:8090/health   # public health probe
+curl -s -X POST http://127.0.0.1:8090/mcp \
+  -H "Authorization: Bearer $BRIDGE_TOKEN" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 ```
 
 ## Env

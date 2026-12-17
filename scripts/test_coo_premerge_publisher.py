@@ -174,7 +174,7 @@ class WatchedUUIDTests(unittest.TestCase):
                                             now="2026-12-11T22:00:00Z")
 
     def test_publisher_and_hold_policy_files_cannot_self_authorize(self):
-        for path in (".github/workflows/coo-premerge-publisher.yml",
+        for path in (".github/workflows/mcp-images-ghcr.yml",
                      "ops/harness/release/security-hold.json",
                      "ops/release-lanes.json", "scripts/coo_premerge_publisher.py"):
             with self.subTest(path=path), self.assertRaisesRegex(Denied, "protected_policy_change"):

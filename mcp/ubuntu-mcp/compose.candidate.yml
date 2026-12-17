@@ -1,0 +1,60 @@
+# Native Git-backed Coolify Docker Compose candidate for ubuntu-mcp.
+#
+# Coolify application: mq7dlbs5kdrytj81tmqth984 (candidate). The existing
+# production service lcnjb3vreec7saihkhan6akh and its rollback stay untouched.
+# Coolify builds this service from the source Dockerfile in this directory.
+#
+# Non-secret contract only: every credential is a runtime reference resolved
+# inside the intended Coolify resource. Never commit a token, key or password.
+services:
+  # Docker Compose registers the service name as a network alias on the shared
+  # network, so the candidate service must never carry a production name.
+  ubuntu-mcp-candidate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    expose:
+      - '8765'
+    networks:
+      coolify:
+        aliases:
+          # Both names are candidate-only by default. An authorized cutover
+          # restores the production names through Coolify's native environment
+          # configuration; the held candidate never answers on them.
+          - '${UBUNTU_MCP_NETWORK_ALIAS:-ubuntu-mcp-bridge-mq7dlbs5kdrytj81tmqth984}'
+          - '${UBUNTU_MCP_SERVICE_ALIAS:-ubuntu-mcp-candidate}'
+    volumes:
+      # Read-only host configuration: bridge bearer token, URL key, known_hosts.
+      - '/home/opencode/server/config/ubuntu-mcp:/bridge-config:ro'
+      - 'ubuntu-mcp-audit:/audit'
+    environment:
+      BRIDGE_PORT: '${BRIDGE_PORT:-8765}'
+      BRIDGE_TOKEN_FILE: '${BRIDGE_TOKEN_FILE:-/bridge-config/bridge-bearer-token}'
+      BRIDGE_URL_KEY_FILE: '${BRIDGE_URL_KEY_FILE:-/bridge-config/bridge-url-key}'
+      BRIDGE_CHILD_ARGS: '${BRIDGE_CHILD_ARGS:-/opt/node_modules/mcp-ssh-manager/src/index.js}'
+      BRIDGE_AUDIT_FILE: '${BRIDGE_AUDIT_FILE:-/audit/ubuntu-mcp-audit.jsonl}'
+      BRIDGE_PUBLIC_URL: '${BRIDGE_PUBLIC_URL}'
+      SSH_MANAGER_KNOWN_HOSTS: '${SSH_MANAGER_KNOWN_HOSTS:-/bridge-config/known_hosts}'
+      SSH_SERVER_UBUNTU_HOST: '${SSH_SERVER_UBUNTU_HOST}'
+      SSH_SERVER_UBUNTU_PORT: '${SSH_SERVER_UBUNTU_PORT}'
+      SSH_SERVER_UBUNTU_USER: '${SSH_SERVER_UBUNTU_USER}'
+      SSH_SERVER_UBUNTU_KEYPATH: '${SSH_SERVER_UBUNTU_KEYPATH}'
+      SSH_SERVER_UBUNTU_MODE: '${SSH_SERVER_UBUNTU_MODE}'
+      SSH_SERVER_UBUNTU_AUDIT_LOG: '${SSH_SERVER_UBUNTU_AUDIT_LOG}'
+      SSH_LOG_LEVEL: '${SSH_LOG_LEVEL}'
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "node -e \"require('net').connect(8765,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  ubuntu-mcp-audit:
+    external: true
+    name: ubuntu-mcp-audit
+networks:
+  coolify:
+    external: true

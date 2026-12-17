@@ -1,0 +1,42 @@
+services:
+  plasmic-mcp:
+    labels:
+    image: '__APPROVED_IMAGE__'
+    pull_policy: missing
+    restart: unless-stopped
+    command:
+    - node
+    - services/plasmic-mcp/server.ts
+    expose:
+    - '8091'
+    networks:
+      coolify:
+        aliases:
+        - plasmic-mcp-kvsa99pcfxazehetoih8nbtc
+    volumes:
+    - type: volume
+      source: plasmic-mcp-state
+      target: /state
+    environment:
+      MCP_HTTP_PORT: ${MCP_HTTP_PORT}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN}
+      PLASMIC_EMAIL: ${PLASMIC_EMAIL}
+      PLASMIC_PASSWORD: ${PLASMIC_PASSWORD}
+      PLASMIC_BASE_URL: ${PLASMIC_BASE_URL}
+      PLASMIC_STATE_DIR: ${PLASMIC_STATE_DIR}
+      PLASMIC_MODEL_SCHEMA_HASH: "-706852506"
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - node -e "require('net').connect(8091,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
+volumes:
+  plasmic-mcp-state:
+    external: true
+    name: plasmic-mcp-state
+networks:
+  coolify:
+    external: true

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "owner": "COO",
+  "contract": "Native image-only Coolify service promotion: PATCH docker_compose_raw for one exact UUID from an approved local-registry image@sha256. Templates are non-secret; environment values stay Coolify variable references.",
+  "image_placeholder": "__APPROVED_IMAGE__",
+  "pull_policy": "missing",
+  "services": [
+    {
+      "id": "emailens-mcp",
+      "coolify_uuid": "16qnapdkj0qqqmeokepdechk",
+      "template": "ops/coolify/emailens-mcp.compose.yaml"
+    },
+    {
+      "id": "plasmic-mcp",
+      "coolify_uuid": "a6ci2beifbinzckfnneiqnjd",
+      "template": "ops/coolify/plasmic-mcp.compose.yaml"
+    },
+    {
+      "id": "supabase-mcp",
+      "coolify_uuid": "tjit4c8m0kjh8brkmdhyvkde",
+      "template": "ops/coolify/supabase-mcp.compose.yaml"
+    },
+    {
+      "id": "ubuntu-mcp",
+      "coolify_uuid": "lcnjb3vreec7saihkhan6akh",
+      "template": "ops/coolify/ubuntu-mcp.compose.yaml"
+    },
+    {
+      "id": "mantic-mcp",
+      "coolify_uuid": "bioufw4uxwuhmr51ueyahf0u",
+      "template": "ops/coolify/mantic-mcp.compose.yaml"
+    },
+    {
+      "id": "playwright-mcp",
+      "coolify_uuid": "9e4fzsodixl4qzzap4zg0ntp",
+      "template": "ops/coolify/playwright-mcp.compose.yaml"
+    }
+  ]
+}

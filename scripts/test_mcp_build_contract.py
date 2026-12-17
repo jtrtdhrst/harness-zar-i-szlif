@@ -14,9 +14,20 @@ REGISTRY = ROOT / "ops/coolify-service-registry.json"
 ROOTS = ROOT / "ops/service-build-roots.json"
 WORKFLOWS = ROOT / ".github/workflows"
 GENERAL = runpy.run_path(str(ROOT / "scripts/select_mcp_builds.py"))["MCP_BUILD_CONTEXTS"]
-RUNTIME = runpy.run_path(str(ROOT / "scripts/select_owned_runtime_builds.py"))["SERVICE_ROOTS"]
+OWNED_SELECTOR = runpy.run_path(str(ROOT / "scripts/select_owned_runtime_builds.py"))
+RUNTIME = OWNED_SELECTOR["SERVICE_ROOTS"]
+NATIVE_GIT_APPS = OWNED_SELECTOR["NATIVE_GIT_APPS"]
+NATIVE_LANE = "Coolify native Git build"
+# Native Git applications keep their existing PR source tests even though no
+# OCI publication exists in this repository.
+NATIVE_PR_TESTS = {
+    "github-ops-mcp": ("github-ops-mcp-ci.yml", "'mcp/github-mcp/**'"),
+    "multica-mcp": ("owned-runtime-images-ghcr.yml", "'mcp/multica-mcp/**'"),
+}
 GENERAL_FLOW = "mcp-images-ghcr.yml"
 RUNTIME_FLOW = "owned-runtime-images-ghcr.yml"
+# Coolify MCP keeps its own exact-main publisher in the live /coolify-mcp
+# namespace; the shared workflow must not publish a second image.
 COOLIFY_FLOW = "coolify-mcp-ci.yml"
 
 
@@ -81,7 +92,8 @@ class McpSourceBuildContract(unittest.TestCase):
         roots = build_roots()
         self.assertEqual(len(services), 12, "Review the fleet change and update this known baseline")
         self.assertEqual(set(services), set(GENERAL) |
-                         (set(RUNTIME) & set(services)) | {"coolify-mcp"})
+                         (set(RUNTIME) & set(services)) | set(NATIVE_GIT_APPS) |
+                         {"coolify-mcp"})
         for name, row in services.items():
             with self.subTest(name=name):
                 self.assertIn(name, roots)
@@ -97,6 +109,25 @@ class McpSourceBuildContract(unittest.TestCase):
                 self.assertTrue((ROOT / dockerfile).is_file())
                 self.assertTrue((ROOT / dockerfile).resolve().is_relative_to(
                     (ROOT / context).resolve()))
+                if name in NATIVE_GIT_APPS:
+                    # Git-backed Coolify application: exactly one native Git
+                    # lane, never a second OCI publisher in this repository.
+                    self.assertEqual(NATIVE_GIT_APPS[name], context)
+                    self.assertNotIn(name, GENERAL)
+                    self.assertNotIn(name, RUNTIME)
+                    runtime_yaml = (WORKFLOWS / RUNTIME_FLOW).read_text()
+                    push_block = runtime_yaml.split("  push:\n", 1)[1].split(
+                        "  workflow_dispatch:", 1)[0]
+                    self.assertNotIn(f"'{context}/**'", push_block,
+                                     f"{name}: retired OCI push path returned")
+                    # The per-service PR source test path is preserved.
+                    pr_workflow, pr_path = NATIVE_PR_TESTS[name]
+                    self.assertIn(
+                        pr_path,
+                        (WORKFLOWS / pr_workflow).read_text().split(
+                            "  pull_request:\n", 1)[1].split("\n  push:", 1)[0],
+                        f"{name}: per-service PR source test path lost")
+                    continue
                 if name == "coolify-mcp":
                     flow = COOLIFY_FLOW
                 elif name in GENERAL:
@@ -138,8 +169,11 @@ class McpSourceBuildContract(unittest.TestCase):
                 publisher = COOLIFY_FLOW
             elif name in GENERAL:
                 publisher = GENERAL_FLOW
-            else:
+            elif name in RUNTIME:
                 publisher = RUNTIME_FLOW
+            else:
+                self.assertIn(name, NATIVE_GIT_APPS)
+                publisher = NATIVE_LANE
             root = row["root"]
             full_dockerfile = row["dockerfile"]
             self.assertTrue(full_dockerfile.startswith(root + "/"))
@@ -148,7 +182,7 @@ class McpSourceBuildContract(unittest.TestCase):
                 f"{bt}{row['uuid']}{bt}",
                 f"{bt}{root}{bt}",
                 f"{bt}{full_dockerfile[len(root) + 1:]}{bt}",
-                f"{bt}{publisher}{bt}",
+                f"{bt}{publisher}{bt}" if publisher.endswith(".yml") else publisher,
             ]
             self.assertEqual(cells, expected, f"Incorrect UUID/root/Dockerfile/publisher: {name}")
             seen.add(name)
@@ -298,11 +332,12 @@ class McpSourceBuildContract(unittest.TestCase):
                 self.assertNotIn("root", rows[name])
 
     def test_reviewed_pr_validates_the_contract_and_documentation(self):
-        flow = (WORKFLOWS / "source-build-roots-pr.yml").read_text()
-        self.assertIn("scripts/test_mcp_build_contract.py", flow)
-        self.assertIn("ops/repowise/MCP_SOURCE_BUILDS.md", flow)
-        self.assertIn("test_mcp_build_contract.py' -v", flow)
+        flow = (WORKFLOWS / "pr-merge-gate.yml").read_text()
+        self.assertIn("test_mcp_build_contract.py -v", flow)
+        self.assertIn("test_service_build_roots.py -v", flow)
         self.assertTrue((ROOT / "ops/repowise/MCP_SOURCE_BUILDS.md").is_file())
+        self.assertFalse((WORKFLOWS / "source-build-roots-pr.yml").exists(),
+                         "duplicate all-root PR build workflow must stay retired")
 
 
 if __name__ == "__main__":

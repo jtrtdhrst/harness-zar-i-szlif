@@ -16,10 +16,13 @@ class PrBuildRootSelectionTests(unittest.TestCase):
     def services(rows):
         return [row["service"] for row in rows]
 
-    def test_multica_source_selects_only_its_owned_runtime_image(self):
-        selected = select_pr_build_roots(["mcp/multica-mcp/Dockerfile"])
-        self.assertEqual(self.services(selected), ["multica-mcp"])
-        self.assertEqual(selected[0]["directory"], "mcp/multica-mcp")
+    def test_native_git_application_source_selects_no_oci_build(self):
+        # github-ops-mcp and multica-mcp are Coolify Git-backed applications;
+        # their OCI publications were retired (ZARI-557) and their own CI owns
+        # the PR source tests.
+        for path in ("mcp/multica-mcp/Dockerfile", "mcp/github-mcp/server.mjs"):
+            with self.subTest(path=path):
+                self.assertEqual(select_pr_build_roots([path]), [])
 
     def test_unknown_mcp_source_root_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "unclassified_mcp_source_root"):
@@ -27,6 +30,16 @@ class PrBuildRootSelectionTests(unittest.TestCase):
 
     def test_retired_qdrant_mcp_source_stays_non_building(self):
         self.assertEqual(select_pr_build_roots(["mcp/qdrant-mcp/server.py"]), [])
+
+    def test_coolify_mcp_source_is_known_but_not_shared_built(self):
+        # coolify-mcp-ci.yml owns this service's live /coolify-mcp image.
+        # Touching its source or docs must not be rejected as unclassified and
+        # must not select the shared harness-coolify-mcp build.
+        self.assertNotIn("coolify-mcp", MCP_BUILD_CONTEXTS)
+        self.assertEqual(select_pr_build_roots([
+            "mcp/coolify-mcp/BUILD_DELIVERY_E2E.md",
+            "mcp/coolify-mcp/src/http.ts",
+        ]), [])
 
     def test_unrelated_and_owned_markdown_only_changes_select_no_images(self):
         self.assertEqual(select_pr_build_roots([
@@ -36,26 +49,50 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         ]), [])
 
     def test_renamed_source_paths_select_both_old_and_new_roots(self):
+        # --no-renames reports a rename/delete as old+new path changes, so both
+        # affected source roots must still be built.
         selected = select_pr_build_roots([
-            "mcp/multica-mcp/Dockerfile",
-            "mcp/github-mcp/Dockerfile",
+            "mcp/plasmic-mcp/src/old-index.ts",
+            "mcp/playwright-mcp/idle-proxy.cjs",
         ])
-        self.assertEqual(self.services(selected), ["github-ops-mcp", "multica-mcp"])
+        self.assertEqual(self.services(selected), ["plasmic-mcp", "playwright-mcp"])
 
     def test_shared_selector_and_inventory_controls_match_publisher_sets(self):
         fixtures = (
-            ("scripts/select_mcp_builds.py", set(MCP_BUILD_CONTEXTS)),
-            # The shared MCP image workflow defines how all source-owned MCP images
-            # are built/published, so a change must fan out to the full MCP consumer
-            # set for PR validation (same as the trusted-main publisher selector).
-            (".github/workflows/mcp-images-ghcr.yml", set(MCP_BUILD_CONTEXTS)),
+            # Selector edits and metadata-only workflow edits are not build
+            # inputs; only an actual recipe diff fans out (tested separately).
+            ("scripts/select_mcp_builds.py", set()),
+            (".github/workflows/mcp-images-ghcr.yml", set()),
+            # Missing owned comparison evidence keeps the full-rebuild direction.
             ("ops/service-build-roots.json", set(SERVICE_ROOTS)),
-            ("scripts/select_owned_runtime_builds.py", set(SERVICE_ROOTS)),
+            ("scripts/select_owned_runtime_builds.py", set()),
             (".github/workflows/owned-runtime-images-ghcr.yml", set(SERVICE_ROOTS)),
         )
         for path, expected in fixtures:
             with self.subTest(path=path):
                 self.assertEqual(set(self.services(select_pr_build_roots([path]))), expected)
+
+    def test_owned_metadata_changes_select_nothing_with_comparison_evidence(self):
+        workflow = ".github/workflows/owned-runtime-images-ghcr.yml"
+        self.assertEqual(select_pr_build_roots(
+            [workflow], shared_owned_recipe_changed=False,
+            owned_inventory_services_changed=set()), [])
+        self.assertEqual(set(self.services(select_pr_build_roots(
+            [workflow], shared_owned_recipe_changed=True))), set(SERVICE_ROOTS))
+        self.assertEqual(select_pr_build_roots(
+            ["ops/service-build-roots.json"],
+            owned_inventory_services_changed=set()), [])
+        self.assertEqual(self.services(select_pr_build_roots(
+            ["ops/service-build-roots.json"],
+            owned_inventory_services_changed={"hermes-gateway"})),
+            ["hermes-gateway"])
+
+    def test_mcp_recipe_change_fans_out_only_when_recipe_really_changed(self):
+        workflow = ".github/workflows/mcp-images-ghcr.yml"
+        self.assertEqual(set(self.services(select_pr_build_roots(
+            [workflow], shared_mcp_recipe_changed=True))), set(MCP_BUILD_CONTEXTS))
+        self.assertEqual(select_pr_build_roots(
+            [workflow], shared_mcp_recipe_changed=False), [])
 
     def test_policy_and_host_consumer_changes_do_not_build_oci_images(self):
         paths = [
@@ -74,7 +111,12 @@ class PrBuildRootSelectionTests(unittest.TestCase):
     def test_required_pr_matrix_calls_the_canonical_shared_selector(self):
         workflow = (ROOT / ".github/workflows/pr-merge-gate.yml").read_text(encoding="utf-8")
         self.assertIn("from pr_build_root_selection import select_pr_build_roots", workflow)
-        self.assertIn("matrix=select_pr_build_roots(changed)", workflow)
+        self.assertIn("matrix=select_pr_build_roots(", workflow)
+        self.assertIn("shared_mcp_recipe_changed=shared_recipe_changed", workflow)
+        self.assertIn("shared_owned_recipe_changed=shared_owned_recipe_changed", workflow)
+        self.assertIn("owned_inventory_services_changed=owned_inventory_services_changed", workflow)
+        self.assertIn("from mcp_build_recipe import WORKFLOW as MCP_IMAGES_WORKFLOW, recipe_changed", workflow)
+        self.assertIn("comparison_evidence('HEAD^1', changed)", workflow)
 
     def test_pr_matrix_is_exact_union_of_trusted_publisher_selectors(self):
         fixtures = (

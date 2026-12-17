@@ -19,6 +19,9 @@ docker run --rm -p 3100:3100 --env-file .env selfhosted-supabase-mcp:local
 ```
 
 The server speaks MCP Streamable HTTP on `:3100/mcp` (transport `http`).
+The image default is authenticated HTTP on `0.0.0.0:3100`; an explicit
+`--transport stdio` (or a Compose `command:`) still selects stdio for trusted
+local clients.
 
 ## Deploy
 

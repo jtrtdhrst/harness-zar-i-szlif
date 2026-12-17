@@ -6,6 +6,81 @@ import json
 import re
 from pathlib import Path
 
+# Exact per-target cutover evidence from the ZARI-562 operator/COO/QA receipts
+# (2026-12-17). The manifest records it; these pins make a manifest-only edit
+# unable to retarget a service, reuse a stale SHA/digest/deployment or invent
+# an authorization. Updating any value is a reviewed source change.
+NATIVE_GIT_CUTOVERS = {
+    "emailens-mcp": {
+        "production_uuid": "b9kopl6rohgzvt4xe2n1nb2g",
+        "rollback_uuid": "16qnapdkj0qqqmeokepdechk",
+        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
+        "runtime_image_id": "sha256:8ac97c2f4b8beae708fc8c977949e73fa816b417c914d2cd9bd586ea76bd7dd8",
+        "deployment_id": "f6p09jk63ojbpnerlp8tbdxw",
+        "rollback_image_id": "sha256:c835c9c5886cc50184d631f56115543c036476d74bb478ff48e755007502de1e",
+        "auto_main_authorized": True,
+    },
+    "plasmic-mcp": {
+        "production_uuid": "tsuax1haqlunwut2nsw8oou5",
+        "rollback_uuid": "a6ci2beifbinzckfnneiqnjd",
+        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
+        "runtime_image_id": "sha256:f73de3b645c62590994987c55de54d3fb8b4dbab2fb133b9cb385616e6ee49e4",
+        "deployment_id": "oyidqprtwtxwwcmqz8v7j9cu",
+        "rollback_image_id": "sha256:d5a633c8653b51a9729938fc65ae4c878a741d7067cd58922c27e7eeb40e9574",
+        "auto_main_authorized": True,
+    },
+    "supabase-mcp": {
+        "production_uuid": "j2cgtpvno54pjdchn9jvmte0",
+        "rollback_uuid": "tjit4c8m0kjh8brkmdhyvkde",
+        "source_sha": "6448f9913a1e25bda070c1bc392d295f2051ce10",
+        "runtime_image_id": "sha256:b74323fb75d7701a980d583f8c2537b8806750a22b7cf3ed7fd9bf25160f3b81",
+        "deployment_id": "hyhcuhpdwe3hjco0y8jdyswt",
+        "rollback_image_id": "sha256:7479c75f55348913d34ed59062841547ac464d2afbce79140cc08d61f4599ccc",
+        "auto_main_authorized": True,
+    },
+    "ubuntu-mcp": {
+        "production_uuid": "mq7dlbs5kdrytj81tmqth984",
+        "rollback_uuid": "lcnjb3vreec7saihkhan6akh",
+        "source_sha": "f8cbd0d807806865575a31a730d8c49815b5337f",
+        "runtime_image_id": "sha256:5aeec641984a7a37bef2ba2446f8970eee76d00758d6f0c6583c0fe8a2f99293",
+        "deployment_id": "ucvpmsuzkimsgwqbdlbsoor9",
+        "rollback_image_id": "sha256:2e77fb4ebb59ea882b60c863afd653d4f0a69a1aef231868172c30d5e208e2a3",
+        "auto_main_authorized": True,
+    },
+    "mantic-mcp": {
+        "production_uuid": "oolcak2xzdboybjcm6fv2egk",
+        "rollback_uuid": "bioufw4uxwuhmr51ueyahf0u",
+        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
+        "runtime_image_id": "sha256:d21a9f16b0511f3345b22ef6ca7cc976627f68dbd3b7f62a30390d9531b937ec",
+        "deployment_id": "n30vk5cxwnpsexwvikcqcju1",
+        "rollback_image_id": "sha256:a902447beb41cefa82f4f3cc9fcf99fc27fdd356fc8451193c37c34066b6de1d",
+        "auto_main_authorized": True,
+    },
+    "playwright-mcp": {
+        "production_uuid": "too8t4yimvuyue1gsuffqfay",
+        "rollback_uuid": "9e4fzsodixl4qzzap4zg0ntp",
+        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
+        "runtime_image_id": "sha256:35724984446b14155182ad548590ea87542c9f872bba06348c7f0c79ca1a99df",
+        "deployment_id": "zgzuvs8hykdfox13e3iuu6gh",
+        "rollback_image_id": "sha256:98bca6ddfd29cc106e0b64bea7b1463675d77deec560cb4e5ed342cd300acc3b",
+        "auto_main_authorized": True,
+    },
+}
+
+# Exact operator-read target evidence for the owner-authorized Hermes Gateway
+# auto-main migration (ZARI-578, 2026-12-17). The running image and its rollback
+# were read back live; source-to-image provenance is NOT attested, so the
+# manifest may not claim it. A manifest-only edit cannot retarget the lane.
+HERMES_GATEWAY_AUTO_MAIN = {
+    "uuid": "2sganhxhhnioiqh4an9g2f4k",
+    "source_root": "integrations/hermes-paperclip/gateway",
+    "ci_workflow": ".github/workflows/hermes-gateway-image.yml",
+    "runtime_image_id": "sha256:67e3bd539c684ee5306c7d672218aed81897e4cc006ea9faf189c17bf495a0b1",
+    "rollback_image_id": "sha256:73d618590367d0cce8e37f86dbdcd441ddd1807dddbfedee573985a8c49d53dd",
+    "runtime_volume": "2sganhxhhnioiqh4an9g2f4k-hermes-gateway-poc-v2-data:/opt/data",
+    "release_ticket": "ZARI-578",
+}
+
 def check(data):
     def must(ok, message):
         if not ok:
@@ -35,10 +110,36 @@ def check(data):
         must(lane.get("reviewer_role") == expected_reviewer, f"{name}: wrong review owner")
         must(bool(lane.get("observed_baseline")), f"{name}: missing observed baseline")
         if lane["mode"] == "git_main":
-            must(name == "product-panel" and lane["repository"] == "jtrtdhrst/zar-i-szlif" and uuid == "k0vwdsjazxguvgmh4qixjgxn", f"{name}: wrong native Product target")
             must(lane["environment"] == "production" and kind == "application", f"{name}: wrong native Git deployment target")
-            must(lane.get("integration_ref") == "main" and lane.get("git_branch") == "main" and "release_ref" not in lane, f"{name}: separate promotion ref is retired")
-            must(lane.get("auto_deploy_expected") is True and bool(lane.get("ci_workflow")) and bool(lane.get("production_readback")), f"{name}: incomplete native Git release observation")
+            must(lane.get("git_branch") == "main" and "release_ref" not in lane, f"{name}: separate promotion ref is retired")
+            if name == "product-panel":
+                must(lane["repository"] == "jtrtdhrst/zar-i-szlif" and uuid == "k0vwdsjazxguvgmh4qixjgxn", f"{name}: wrong native Product target")
+                must(lane.get("integration_ref") == "main", f"{name}: native Product target must track main")
+                must(lane.get("auto_deploy_expected") is True and bool(lane.get("ci_workflow")) and bool(lane.get("production_readback")), f"{name}: incomplete native Git release observation")
+            elif name == "hermes-gateway":
+                target = HERMES_GATEWAY_AUTO_MAIN
+                must(lane["repository"] == "jtrtdhrst/harness-zar-i-szlif" and uuid == target["uuid"], f"{name}: wrong native Harness target")
+                must(lane.get("integration_ref") == "main", f"{name}: native Harness target must track main")
+                state = lane.get("promotion_state")
+                must(state in ("hold", "auto_main"), f"{name}: invalid native Git promotion state")
+                must(lane.get("auto_deploy_expected") is (state == "auto_main"), f"{name}: auto deploy expectation must match the authorized state")
+                must(lane.get("source_root") == target["source_root"], f"{name}: build root mismatch")
+                must(lane.get("build_dockerfile") == target["source_root"] + "/Dockerfile", f"{name}: Dockerfile outside the gateway root")
+                must(lane.get("watch_paths") == [target["source_root"] + "/**"], f"{name}: watch paths must be the exact gateway root")
+                must(lane.get("ci_workflow") == target["ci_workflow"], f"{name}: wrong gateway CI workflow")
+                must(lane.get("runtime_image_id") == target["runtime_image_id"], f"{name}: running image drift")
+                must(lane.get("runtime_source_verified") is False, f"{name}: unattested source-to-image claim")
+                must(lane.get("rollback_image_id") == target["rollback_image_id"], f"{name}: rollback image drift")
+                must(lane.get("runtime_volume") == target["runtime_volume"], f"{name}: persistent volume identity drift")
+                must(lane.get("release_ticket") == target["release_ticket"], f"{name}: missing release ticket")
+                contract = str(lane.get("release_contract", "")).lower()
+                must("auto-main" in contract and "protected main" in contract
+                     and "required ci" in contract and "coo" in contract
+                     and "rollback" in contract and "no unguarded webhook" in contract
+                     and "no custom controller" in contract,
+                     f"{name}: missing gated native Git auto-main release boundary")
+            else:
+                must(False, f"{name}: unexpected native Git main lane")
         elif lane["mode"] == "git_canary_manual":
             must(lane["environment"] == "canary" and lane.get("auto_deploy_expected") is False and bool(lane.get("candidate_ref")), f"{name}: unsafe canary")
         elif lane["mode"] == "git_canary_auto":
@@ -53,11 +154,15 @@ def check(data):
     }
     # Live Git-backed applications remain inventory-only until trusted per-UUID
     # admission is enforced. Source-build inventory stays release_eligible=false.
+    # Rollback identities are the operator-preserved 2026-12-17 images
+    # (ZARI-580 preflight: the historical IDs were gone from the host, so the
+    # healthy running images were tagged rollback-before-auto-* with verified
+    # OCI archives). They are owner-supplied evidence, not remeasured here.
     inactive_native_git_apps = {
         "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
-            "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5"),
+            "sha256:143dbd0d52827483dfac212b11ee7adadce1eec79cd94c1f8292c3b85f9151c3"),
         "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
-            "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865"),
+            "sha256:83dfd0283ee2351a0e5e37771ebfef96df2663bcb4ac0493256fd4161fd325b1"),
     }
     for r in other:
         name, uuid, kind = r.get("id"), r.get("coolify_uuid"), r.get("coolify_kind")
@@ -69,9 +174,20 @@ def check(data):
                        "coolify_auto_main_git"), f"{name}: unsafe release route")
         if name in inactive_native_git_apps:
             expected_uuid, source_root, rollback_id = inactive_native_git_apps[name]
-            must(route == "coolify_auto_main_git" and r.get("promotion_state") == "hold"
-                 and r.get("auto_deploy_expected") is True,
-                 f"{name}: native Git app must remain held native auto-main lane")
+            # Auto deploy follows the explicit authorization state: a held
+            # target keeps the native push trigger disabled (live readback
+            # 2026-12-17), while an explicitly authorized auto-main target may
+            # expect it. The owner authorization is recorded separately from
+            # the activation state, so a manifest-only flip without it fails.
+            state = r.get("promotion_state")
+            must(state in ("hold", "auto_main"),
+                 f"{name}: native Git promotion state must be hold or auto_main")
+            must(r.get("auto_main_authorized") is True,
+                 f"{name}: native Git auto-main authorization missing")
+            must(r.get("auto_deploy_expected") is (state == "auto_main"),
+                 f"{name}: auto deploy expectation must match the held/authorized state")
+            must(route == "coolify_auto_main_git",
+                 f"{name}: native Git auto-main route changed")
             must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
             must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
             must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
@@ -92,8 +208,16 @@ def check(data):
             # Explicit, reviewed automatic lane: merge to trusted main is the
             # release authorization; exact source/digest/health/rollback remain.
             must(name in auto_main_services, f"{name}: auto lane not allowlisted")
-            must(r.get("promotion_state") == "auto_main", f"{name}: auto lane not declared")
-            must(r.get("auto_deploy_expected") is True, f"{name}: auto lane not automatic")
+            if r.get("post_cutover_role") is not None:
+                # After the native Git cutover the image service is the
+                # preserved rollback identity, never the active target.
+                must(r.get("post_cutover_role") == "rollback_only"
+                     and r.get("promotion_state") == "hold"
+                     and r.get("auto_deploy_expected") is False,
+                     f"{name}: migrated service must stay held for rollback only")
+            else:
+                must(r.get("promotion_state") == "auto_main", f"{name}: auto lane not declared")
+                must(r.get("auto_deploy_expected") is True, f"{name}: auto lane not automatic")
             must(r.get("review_required") is True, f"{name}: auto lane lost review policy")
             must(r.get("reviewer_role") == "CHO" and "CHO + CTO" not in str(r.get("release_contract", "")), f"{name}: duplicate/wrong Harness review")
             must(r.get("exact_image_digest_required") is True and r.get("source_commit_required_when_source_built") is True, f"{name}: source/digest mismatch unguarded")
@@ -124,6 +248,171 @@ def check(data):
     qdrant = next((x for x in other if x.get("id") == "qdrant"), None)
     must(qdrant is not None and qdrant.get("coolify_uuid") == "eciprwgeyol4znmdd0dpu3xc" and qdrant.get("promotion_state") == "hold" and qdrant.get("auto_deploy_expected") is False, "retained Qdrant DB missing or improperly promoted")
     must(not any(x.get("id") == "qdrant-mcp" for x in other), "retired Qdrant MCP must remain absent")
+
+    # Native Git migration records: the owner-authorized move of the six
+    # image-only services to their named Git-backed Coolify applications. All
+    # six cutovers are verified live (2026-12-17): the Git-backed application
+    # is production and the original image service is preserved as rollback.
+    # Every lane stays held with its native push trigger unchanged.
+    # `auto_main_authorized` is the explicit per-target authorization the COO
+    # may act on after independent review and protected merge; it is not a
+    # trigger enablement and never clears `promotion_state: hold` in source.
+    migrations = data.get("native_git_migrations")
+    must(isinstance(migrations, list) and len(migrations) == len(auto_main_services),
+         "native Git migration inventory incomplete")
+    by_id = {entry["id"]: entry for entry in list(lanes) + list(other)}
+    seen_services, seen_production = set(), set()
+    for migration in migrations:
+        must(isinstance(migration, dict), "native Git migration malformed")
+        service = migration.get("service")
+        must(service in auto_main_services and service not in seen_services,
+             f"native Git migration service invalid: {service}")
+        seen_services.add(service)
+        expected = NATIVE_GIT_CUTOVERS[service]
+        rollback = migration.get("rollback_coolify_uuid")
+        must(rollback == by_id[service].get("coolify_uuid") == expected["rollback_uuid"],
+             f"{service}: rollback UUID must be the preserved original service")
+        production = migration.get("production_coolify_uuid")
+        must(production == expected["production_uuid"],
+             f"{service}: active Git-backed production UUID mismatch")
+        must(production != rollback and production not in uuids and production not in seen_production,
+             f"{service}: production UUID collides")
+        seen_production.add(production)
+        must(migration.get("production_coolify_kind") == "application",
+             f"{service}: production must be a Coolify application")
+        must(migration.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif",
+             f"{service}: untrusted migration source")
+        must(migration.get("git_branch") == "main", f"{service}: migration must track main")
+        root = migration.get("source_root")
+        must(root == "mcp/" + service, f"{service}: migration source root mismatch")
+        dockerfile = migration.get("build_dockerfile")
+        must(isinstance(dockerfile, str) and dockerfile.startswith(root + "/")
+             and ".." not in dockerfile, f"{service}: migration Dockerfile outside root")
+        must(migration.get("watch_paths") == [root + "/**"],
+             f"{service}: watch paths must be the exact service root")
+        must(migration.get("preserved_template") == f"ops/coolify/{service}.compose.yaml",
+             f"{service}: preserved configuration template mismatch")
+        # Ubuntu is delivered as a native Git-backed Docker Compose application;
+        # the Compose file must stay inside the service root (and therefore the
+        # watch path) and every other service must not invent one.
+        compose_candidate = migration.get("native_compose_candidate")
+        if service == "ubuntu-mcp":
+            must(compose_candidate == root + "/compose.candidate.yml",
+                 f"{service}: native Compose candidate missing or outside the service root")
+            must(Path(compose_candidate).is_file(),
+                 f"{service}: native Compose candidate file does not exist")
+        else:
+            must(compose_candidate is None,
+                 f"{service}: unexpected native Compose candidate")
+        must(migration.get("state") == "cutover_complete",
+             f"{service}: migration state not cutover_complete")
+        promotion = migration.get("promotion_state")
+        must(promotion in ("hold", "auto_main"),
+             f"{service}: migration promotion state must be hold or auto_main")
+        must(migration.get("auto_deploy_expected") is (promotion == "auto_main"),
+             f"{service}: auto deploy expectation must match the activation state")
+        authorized = migration.get("auto_main_authorized")
+        must(isinstance(authorized, bool) and authorized is expected["auto_main_authorized"],
+             f"{service}: auto_main authorization does not match the reviewed evidence")
+        if promotion == "auto_main":
+            must(authorized is True,
+                 f"{service}: auto_main activation requires the COO authorization")
+        must(migration.get("cutover_observed_at") == "2026-12-17",
+             f"{service}: cutover evidence is not the verified observation")
+        for field in ("source_sha", "runtime_image_id", "deployment_id", "rollback_image_id"):
+            must(migration.get(field) == expected[field],
+                 f"{service}: {field} does not match the verified cutover evidence")
+        must(migration.get("anonymous_negative") == "pass",
+             f"{service}: anonymous/invalid negative not verified")
+        positive = migration.get("authenticated_positive")
+        must(positive == ("pass_synthetic_jwt" if service == "supabase-mcp" else "pass"),
+             f"{service}: authenticated positive evidence mismatch")
+        must(migration.get("coo_acceptance") in ("accepted", "open"),
+             f"{service}: invalid COO acceptance state")
+        must(migration.get("qa_acceptance") in ("accepted", "eligible", "pending", "open"),
+             f"{service}: invalid QA acceptance state")
+        if authorized:
+            must(migration.get("source_sha") is not None
+                 and migration.get("rollback_image_id") is not None,
+                 f"{service}: auto_main authorization lacks exact positive evidence")
+            must(migration.get("coo_acceptance") == "accepted"
+                 and migration.get("qa_acceptance") in ("accepted", "eligible"),
+                 f"{service}: auto_main authorization lacks COO/QA acceptance")
+            must(migration.get("hold_reason") is None,
+                 f"{service}: authorized target still records a hold reason")
+        else:
+            must(promotion == "hold",
+                 f"{service}: unauthorized target cannot be activated")
+            must(isinstance(migration.get("hold_reason"), str)
+                 and len(migration["hold_reason"]) >= 40,
+                 f"{service}: unverified target must record why it stays held")
+        must(isinstance(migration.get("mapping_evidence"), str)
+             and migration["mapping_evidence"].startswith("owner_authorization_2026-12-17"),
+             f"{service}: migration mapping evidence missing")
+    must(seen_services == auto_main_services,
+         "native Git migrations must cover exactly the auto-main image services")
+
+    # Pending native Git migrations: owner-authorized moves that are NOT cut
+    # over yet. They record only the mapping from the existing production
+    # service to its named Git-backed candidate and stay held with the push
+    # trigger off. A verified cutover moves the service into
+    # `native_git_migrations` with exact runtime evidence in one reviewed
+    # change; this record must never carry cutover evidence by itself.
+    pending = data.get("native_git_pending_migrations")
+    must(isinstance(pending, list) and len(pending) == 1,
+         "pending native Git migration inventory incomplete")
+    pending_services = {"coolify-mcp"}
+    seen_pending_services, seen_pending_targets = set(), set()
+    for migration in pending:
+        must(isinstance(migration, dict), "pending native Git migration malformed")
+        service = migration.get("service")
+        must(service in pending_services and service not in seen_pending_services,
+             f"pending native Git migration service invalid: {service}")
+        seen_pending_services.add(service)
+        lane = by_id.get(service, {})
+        source_uuid = migration.get("from_coolify_uuid")
+        must(source_uuid == lane.get("coolify_uuid") == "f7smgdueq8frlex9lfhp9iji",
+             f"{service}: pending migration must start from its existing production service")
+        candidate = migration.get("to_coolify_uuid")
+        must(migration.get("to_coolify_kind") == "application",
+             f"{service}: pending migration target must be a Coolify application")
+        must(candidate == "gmhjl0et6iq9jqcwyatpmbbb",
+             f"{service}: pending migration candidate UUID mismatch")
+        must(source_uuid != candidate and candidate not in uuids
+             and candidate not in seen_production and candidate not in seen_pending_targets,
+             f"{service}: pending migration candidate collides")
+        seen_pending_targets.add(candidate)
+        must(migration.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif",
+             f"{service}: pending migration source repository mismatch")
+        must(migration.get("git_branch") == "main",
+             f"{service}: pending migration must track main")
+        root = "mcp/" + service
+        must(migration.get("source_root") == root,
+             f"{service}: pending migration source root mismatch")
+        must(migration.get("build_dockerfile") == root + "/Dockerfile",
+             f"{service}: pending migration Dockerfile mismatch")
+        must(migration.get("watch_paths") == [root + "/**"],
+             f"{service}: pending migration watch paths must be the exact service root")
+        must(migration.get("state") == "authorized_pending_cutover",
+             f"{service}: pending migration state must stay authorized_pending_cutover")
+        must(migration.get("promotion_state") == "hold"
+             and migration.get("auto_deploy_expected") is False,
+             f"{service}: pending migration must stay held with auto deploy off")
+        must(migration.get("auto_main_authorized") is not True,
+             f"{service}: pending migration cannot be authorized before cutover")
+        for field in ("source_sha", "runtime_image_id", "deployment_id",
+                      "rollback_image_id", "cutover_observed_at",
+                      "authenticated_positive", "anonymous_negative",
+                      "coo_acceptance", "qa_acceptance"):
+            must(field not in migration,
+                 f"{service}: pending migration must not claim cutover evidence ({field})")
+        must(isinstance(migration.get("hold_reason"), str)
+             and len(migration["hold_reason"]) >= 40,
+             f"{service}: pending migration must record why it stays held")
+        must(str(migration.get("mapping_evidence", "")).startswith(
+                 "owner_authorization_2026-12-17"),
+             f"{service}: pending migration mapping evidence missing")
+
     must(counts == {"application": snap["coolify_applications"], "service": snap["coolify_services"]}, f"Coolify coverage: {counts}")
     must(len(uuids) == snap["coolify_total"], "Coolify UUID coverage")
     names = set()
@@ -144,15 +433,59 @@ def check(data):
     must(re.fullmatch(r"sha256:[0-9a-f]{64}", str(core.get("runtime_image_id", ""))) is not None, "missing immutable Core runtime image digest")
     must(str(core.get("artifact_source_ref", "")).startswith("local/paperclip-core-h03-candidate:"), "Paperclip Core runtime source reference incorrect")
     must(core.get("overlay_source_to_runtime_digest_verified") is False, "unverified source/digest attestation claimed")
-    return len(lanes), len(other), len(workers)
+    return len(lanes), len(other), len(workers), len(migrations), len(pending)
+
+def positive_cases(manifest):
+    """The observed and explicitly authorized held/auto-main states pass."""
+    accepted = []
+    def accept(label, edit, prepare=None):
+        x = copy.deepcopy(manifest)
+        if prepare is not None:
+            prepare(x)
+        edit(x)
+        check(x)
+        accepted.append(label)
+    def native_git_app(x, name):
+        return next(r for r in x["other_resources"] if r["id"] == name)
+    def hold_native_git_apps(x):
+        for name in ("github-ops-mcp", "multica-mcp"):
+            native_git_app(x, name).update(promotion_state="hold",
+                                          auto_deploy_expected=False)
+    accept("held-native-git-auto-deploy-disabled",
+           lambda x: native_git_app(x, "github-ops-mcp").update(
+               promotion_state="hold", auto_deploy_expected=False))
+    accept("authorized-native-git-auto-deploy-enabled",
+           lambda x: native_git_app(x, "multica-mcp").update(
+               promotion_state="auto_main", auto_deploy_expected=True),
+           prepare=hold_native_git_apps)
+    def migration(x, name):
+        return next(m for m in x["native_git_migrations"] if m["service"] == name)
+    def hold_migrations(x):
+        for m in x["native_git_migrations"]:
+            m.update(promotion_state="hold", auto_deploy_expected=False)
+    accept("authorized-migration-activation",
+           lambda x: migration(x, "emailens-mcp").update(
+               promotion_state="auto_main", auto_deploy_expected=True),
+           prepare=hold_migrations)
+    accept("authorized-migration-returned-to-hold",
+           lambda x: migration(x, "emailens-mcp").update(
+               promotion_state="hold", auto_deploy_expected=False))
+    def hermes_lane(x):
+        return next(a for a in x["lanes"] if a["id"] == "hermes-gateway")
+    accept("hermes-gateway-authorized-auto-main-returned-to-hold",
+           lambda x: hermes_lane(x).update(
+               promotion_state="hold", auto_deploy_expected=False))
+    print(f"PASS: {len(accepted)} explicit held/authorized native Git and migration cases")
 
 def negative_cases(manifest):
+    rejected = []
     def reject(label, edit):
         x = copy.deepcopy(manifest)
         edit(x)
         try:
             check(x)
         except (ValueError, KeyError, TypeError):
+            rejected.append(label)
             return
         raise RuntimeError(f"FAIL OPEN: {label} incorrectly accepted")
     reject("missing-Coolify-service", lambda x: x["other_resources"].pop())
@@ -179,12 +512,17 @@ def negative_cases(manifest):
     reject("github-ops-rollback-forged", lambda x: native_git_app(x, "github-ops-mcp").update(rollback_image_id="sha256:" + "0" * 64))
     reject("multica-native-review-dropped", lambda x: native_git_app(x, "multica-mcp").update(review_required=False))
     reject("github-ops-native-authorization-missing", lambda x: native_git_app(x, "github-ops-mcp").pop("release_ticket"))
-    reject("github-ops-native-auto-main-enabled", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
-    reject("multica-native-auto-main-enabled", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
+    reject("github-ops-native-auto-main-authorization-dropped", lambda x: native_git_app(x, "github-ops-mcp").update(auto_main_authorized=False))
+    reject("multica-native-auto-main-authorization-dropped", lambda x: native_git_app(x, "multica-mcp").pop("auto_main_authorized"))
+    reject("github-ops-native-route-retargeted", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
+    reject("multica-native-route-retargeted", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
     reject("github-ops-native-hold-dropped", lambda x: native_git_app(x, "github-ops-mcp").update(promotion_state="approved"))
-    reject("multica-native-auto-deploy-disabled", lambda x: native_git_app(x, "multica-mcp").update(auto_deploy_expected=False))
+    # Auto deploy must match the authorization state: held targets keep the
+    # push trigger off, and an authorized target cannot lose it silently.
+    reject("github-ops-native-held-with-auto-deploy", lambda x: native_git_app(x, "github-ops-mcp").update(promotion_state="hold"))
+    reject("multica-native-held-with-auto-deploy", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="hold"))
+    reject("multica-native-authorized-auto-deploy-disabled", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="auto_main", auto_deploy_expected=False))
     reject("github-ops-native-route-drift", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="inactive_no_promotion"))
-    reject("multica-native-hold-cleared-without-authorization", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="auto_main"))
 
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))
@@ -198,17 +536,95 @@ def negative_cases(manifest):
     reject("wrong-product-git-branch", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(git_branch="feature"))
     reject("wrong-product-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "product-panel").update(reviewer_role="CHO"))
     reject("wrong-harness-reviewer", lambda x: next(a for a in x["lanes"] if a["id"] == "paperclip-mcp").update(reviewer_role="CTO"))
+    # The Hermes Gateway auto-main lane is one exact target. A manifest-only
+    # edit cannot retarget it, widen the watched path, claim unattested
+    # source-to-image provenance or desynchronize the hold from the trigger.
+    def hermes(x):
+        return next(a for a in x["lanes"] if a["id"] == "hermes-gateway")
+    reject("hermes-gateway-uuid-drift", lambda x: hermes(x).update(coolify_uuid="anotheruuidanotheruuid"))
+    reject("hermes-gateway-source-root-drift", lambda x: hermes(x).update(source_root="integrations/other"))
+    reject("hermes-gateway-watch-widened", lambda x: hermes(x).update(watch_paths=["integrations/**"]))
+    reject("hermes-gateway-dockerfile-outside-root", lambda x: hermes(x).update(build_dockerfile="/etc/passwd"))
+    reject("hermes-gateway-branch-drift", lambda x: hermes(x).update(git_branch="feature"))
+    reject("hermes-gateway-release-ref-invented", lambda x: hermes(x).update(release_ref="ci-approved"))
+    reject("hermes-gateway-ci-workflow-drift", lambda x: hermes(x).update(ci_workflow=".github/workflows/other.yml"))
+    reject("hermes-gateway-runtime-image-drift", lambda x: hermes(x).update(runtime_image_id="sha256:" + "0" * 64))
+    reject("hermes-gateway-rollback-image-drift", lambda x: hermes(x).update(rollback_image_id="sha256:" + "0" * 64))
+    reject("hermes-gateway-volume-drift", lambda x: hermes(x).update(runtime_volume="other-volume:/opt/data"))
+    reject("hermes-gateway-source-attestation-invented", lambda x: hermes(x).update(runtime_source_verified=True))
+    reject("hermes-gateway-hold-with-auto-deploy", lambda x: hermes(x).update(promotion_state="hold"))
+    reject("hermes-gateway-auto-main-without-auto-deploy", lambda x: hermes(x).update(auto_deploy_expected=False))
+    reject("hermes-gateway-release-ticket-missing", lambda x: hermes(x).pop("release_ticket"))
+    reject("hermes-gateway-contract-dropped", lambda x: hermes(x).pop("release_contract"))
+    reject("hermes-gateway-mode-regressed", lambda x: hermes(x).update(mode="manual_pinned"))
+    reject("unexpected-git-main-lane", lambda x: next(a for a in x["lanes"] if a["id"] == "hermes-gateway-canary").update(mode="git_main"))
     reject("duplicate-reviewers-for-manual-MCP", lambda x: next(a for a in x["other_resources"] if a["id"] == "opik-mcp").update(release_contract="CHO + CTO approved digest"))
-    print("PASS: 23 fail-closed structural regressions (not live deploy/rollback tests)")
+    def migration(x, service="emailens-mcp"):
+        return next(m for m in x["native_git_migrations"] if m["service"] == service)
+    reject("native-git-migration-missing", lambda x: x["native_git_migrations"].pop())
+    reject("native-git-production-uuid-remapped", lambda x: migration(x).update(production_coolify_uuid=migration(x, "plasmic-mcp")["production_coolify_uuid"]))
+    reject("native-git-production-is-rollback", lambda x: migration(x).update(production_coolify_uuid=migration(x)["rollback_coolify_uuid"]))
+    reject("native-git-rollback-uuid-drift", lambda x: migration(x).update(rollback_coolify_uuid="wronguuidwronguuidwrong"))
+    reject("native-git-migration-root-drift", lambda x: migration(x).update(source_root="mcp/other"))
+    reject("native-git-migration-watch-widened", lambda x: migration(x).update(watch_paths=["mcp/**"]))
+    reject("native-git-migration-template-drift", lambda x: migration(x).update(preserved_template="ops/coolify/other.compose.yaml"))
+    reject("native-git-migration-hold-with-auto-deploy", lambda x: migration(x).update(promotion_state="hold"))
+    reject("native-git-migration-auto-deploy-disabled", lambda x: migration(x).update(auto_deploy_expected=False))
+    reject("native-git-migration-activation-without-authorization", lambda x: migration(x).update(
+        auto_main_authorized=False, promotion_state="auto_main", auto_deploy_expected=True))
+    reject("native-git-migration-state-invented", lambda x: migration(x).update(state="cutover"))
+    reject("native-git-migration-state-regressed", lambda x: migration(x).update(state="authorized_pending_cutover"))
+    reject("native-git-migration-branch-drift", lambda x: migration(x).update(git_branch="feature"))
+    reject("native-git-migration-repository-drift", lambda x: migration(x).update(source_repository="other/repo"))
+    reject("native-git-migration-dockerfile-outside-root", lambda x: migration(x).update(build_dockerfile="/etc/passwd"))
+    reject("native-git-migration-evidence-missing", lambda x: migration(x).pop("mapping_evidence"))
+    reject("native-git-runtime-digest-drift", lambda x: migration(x).update(runtime_image_id="sha256:" + "0" * 64))
+    reject("native-git-source-sha-stale", lambda x: migration(x).update(source_sha="cbe496160029b75beef0efa7cbe30884da8063d2"))
+    reject("native-git-deployment-drift", lambda x: migration(x).update(deployment_id="wrongdeploymentidwrong"))
+    reject("native-git-rollback-image-drift", lambda x: migration(x).update(rollback_image_id="sha256:" + "0" * 64))
+    reject("native-git-evidence-date-stale", lambda x: migration(x).update(cutover_observed_at="2026-12-16"))
+    reject("native-git-unapproved-auto-main-authorization", lambda x: migration(x).update(auto_main_authorized=False))
+    reject("native-git-authorized-evidence-missing", lambda x: migration(x).update(source_sha=None))
+    reject("native-git-authorized-qa-dropped", lambda x: migration(x).update(qa_acceptance="open"))
+    reject("native-git-synthetic-jwt-broadened", lambda x: migration(x).update(authenticated_positive="pass_synthetic_jwt"))
+    reject("native-git-hold-reason-invented", lambda x: migration(x).update(hold_reason="held after all"))
+    reject("native-git-ubuntu-compose-dropped", lambda x: migration(x, "ubuntu-mcp").pop("native_compose_candidate"))
+    reject("native-git-ubuntu-compose-outside-root", lambda x: migration(x, "ubuntu-mcp").update(native_compose_candidate="mcp/other/compose.candidate.yml"))
+    reject("native-git-compose-invented", lambda x: migration(x, "emailens-mcp").update(native_compose_candidate="mcp/emailens-mcp/compose.candidate.yml"))
+    # A pending migration is a mapping plus a hold, never a cutover receipt.
+    def pending(x):
+        return x["native_git_pending_migrations"][0]
+    reject("pending-native-migration-missing", lambda x: x["native_git_pending_migrations"].pop())
+    reject("pending-native-migration-duplicated", lambda x: x["native_git_pending_migrations"].append(copy.deepcopy(pending(x))))
+    reject("pending-native-service-retargeted", lambda x: pending(x).update(service="opik-mcp"))
+    reject("pending-native-from-uuid-drift", lambda x: pending(x).update(from_coolify_uuid="wronguuidwronguuidwrong"))
+    reject("pending-native-candidate-remapped", lambda x: pending(x).update(to_coolify_uuid="anothercandidateuuid1234"))
+    reject("pending-native-candidate-is-current-production", lambda x: pending(x).update(to_coolify_uuid=pending(x)["from_coolify_uuid"]))
+    reject("pending-native-candidate-collides-with-managed", lambda x: pending(x).update(to_coolify_uuid=x["other_resources"][0]["coolify_uuid"]))
+    reject("pending-native-candidate-collides-with-cutover", lambda x: pending(x).update(to_coolify_uuid=x["native_git_migrations"][0]["production_coolify_uuid"]))
+    reject("pending-native-kind-invented", lambda x: pending(x).update(to_coolify_kind="service"))
+    reject("pending-native-state-invented", lambda x: pending(x).update(state="cutover_complete"))
+    reject("pending-native-hold-cleared", lambda x: pending(x).update(promotion_state="auto_main"))
+    reject("pending-native-auto-deploy-flip", lambda x: pending(x).update(auto_deploy_expected=True))
+    reject("pending-native-authorization-invented", lambda x: pending(x).update(auto_main_authorized=True))
+    reject("pending-native-cutover-evidence-invented", lambda x: pending(x).update(source_sha="0" * 40))
+    reject("pending-native-acceptance-invented", lambda x: pending(x).update(coo_acceptance="accepted"))
+    reject("pending-native-watch-widened", lambda x: pending(x).update(watch_paths=["mcp/**"]))
+    reject("pending-native-root-drift", lambda x: pending(x).update(source_root="mcp/other"))
+    reject("pending-native-branch-drift", lambda x: pending(x).update(git_branch="feature"))
+    reject("pending-native-mapping-evidence-missing", lambda x: pending(x).pop("mapping_evidence"))
+    reject("pending-native-hold-reason-missing", lambda x: pending(x).pop("hold_reason"))
+    print(f"PASS: {len(rejected)} fail-closed structural regressions (not live deploy/rollback tests)")
 
 if __name__ == "__main__":
     arg = argparse.ArgumentParser()
     arg.add_argument("--self-test", action="store_true")
     options = arg.parse_args()
     manifest = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
-    a, b, c = check(manifest)
-    print(f"PASS: {a} release lanes + {b} Coolify hold/inactive resources + {c} existing Workers (dated structural inventory)")
+    a, b, c, d, e = check(manifest)
+    print(f"PASS: {a} release lanes + {b} Coolify hold/inactive resources + {c} existing Workers + {d} native Git migrations + {e} pending native Git migration (dated structural inventory)")
     if options.self_test:
+        positive_cases(manifest)
         negative_cases(manifest)
 
     # Use the already-enabled release-lanes-policy workflow. The GitHub App
