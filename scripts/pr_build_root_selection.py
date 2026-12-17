@@ -60,7 +60,11 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
                 raise ValueError("unclassified_mcp_source_root:" + root)
 
     selected = (
-        select_mcp(paths, event_name="push",
+        # PR validation still builds every changed source root, including the
+        # services whose Coolify target migrated to native Git: the merge gate
+        # proves the Dockerfile before merge even though main no longer
+        # publishes them automatically.
+        select_mcp(paths, event_name="push", include_migrated=True,
                    shared_recipe_changed=shared_mcp_recipe_changed)
         + select_owned(paths, event_name="push",
                        shared_recipe_changed=shared_owned_recipe_changed,

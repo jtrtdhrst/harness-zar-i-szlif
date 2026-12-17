@@ -32,6 +32,15 @@ MCP_BUILD_CONTEXTS = {
 # exhausted the runner disk. `mcp_build_recipe.recipe_changed` performs the
 # classification from the before/after workflow text; this selector receives
 # only its boolean result.
+# Services whose Coolify target migrated to its native Git-backed application.
+# Coolify now builds these from the same main source, so the shared OCI
+# publisher has no active main-push consumer for them. They stay buildable by
+# explicit workflow_dispatch (rollback recovery) and by PR validation
+# (include_migrated=True), but never automatically from a main push.
+NATIVE_GIT_MIGRATED = frozenset({
+    "emailens-mcp", "mantic-mcp", "plasmic-mcp",
+    "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
+})
 FIRST_PUSH_PATHS = {
     "scripts/select_mcp_builds.py",
     MCP_IMAGES_WORKFLOW,
@@ -40,7 +49,7 @@ EXPECTED_REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
 
 
 def select(changed_paths, *, event_name, manual_service="all",
-           shared_recipe_changed=False):
+           shared_recipe_changed=False, include_migrated=False):
     if event_name == "workflow_dispatch":
         if manual_service == "all":
             selected = set(MCP_BUILD_CONTEXTS)
@@ -57,6 +66,8 @@ def select(changed_paths, *, event_name, manual_service="all",
                 service for service, root in MCP_BUILD_CONTEXTS.items()
                 if any(path.startswith(root + "/") for path in changed_paths)
             }
+        if not include_migrated:
+            selected -= NATIVE_GIT_MIGRATED
     else:
         raise ValueError("untrusted_event")
     return [{"service": service, "directory": MCP_BUILD_CONTEXTS[service],
