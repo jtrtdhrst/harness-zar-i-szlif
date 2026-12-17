@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -299,6 +300,12 @@ def compliant(workflow_name, job):
             'rm -f -- "$REGISTRY_AUTH_FILE"',
             "printf '{\"auths\":{}}\\n' > \"$REGISTRY_AUTH_FILE\"",
             "chmod 600 \"$REGISTRY_AUTH_FILE\"",
+            'build_ref="$GHCR_IMAGE:job-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"',
+            '--tag "$build_ref"',
+            'buildah rmi "$build_ref"',
+            'buildah rmi "$image_id"',
+            "      group: mcp-image-${{ matrix.service }}",
+            "      cancel-in-progress: false",
             "--iidfile",
             "image_id=$(tr -d '\\n' < \"$iidfile\")",
             'buildah push --digestfile "$ghcr_digest_file" "$image_id" "docker://$ghcr_ref"',
@@ -315,12 +322,17 @@ def compliant(workflow_name, job):
             "--privileged", "--network host", "continue-on-error: true",
             "ghp_", "github_pat_", "ghs_", ":latest",
             ": > \"$REGISTRY_AUTH_FILE\"",
+            # Cleanup must stay exact and non-destructive: no global prune,
+            # no forced removal of an image another job may still reference.
+            "buildah prune", "buildah system prune", "buildah image prune",
+            "buildah rmi --force", "buildah rmi --all",
         )
         return (all(value in job for value in required)
                 and 'test -z "${DOCKER_HOST:-}"' in job
                 and not any(value.lower() in job.lower() for value in forbidden)
                 and job.count("buildah bud ") == 1
                 and job.count("buildah push ") == 2
+                and job.count("buildah rmi ") == 2
                 and "push: true" not in job)
     return (re.search(r"(?m)^    if: .*workflow_dispatch.*refs/heads/main", job) is not None
             and re.search(r"(?m)^    runs-on: \[self-hosted,.*local-build.*\]", job) is not None)
@@ -478,7 +490,13 @@ class NonMcpBuildGuardTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", text)
         self.assertIn("      packages: write", text)
         self.assertIn("scripts/select_mcp_builds.py", text)
-        self.assertNotIn("\nconcurrency:", text)
+        # No workflow-level group (a newer push must never replace a pending
+        # build for another MCP), but one job-level group per service so
+        # post-publication cleanup cannot race an active build of that image.
+        self.assertNotRegex(text, r"(?m)^concurrency:")
+        self.assertIn("    concurrency:\n", text)
+        self.assertIn("      group: mcp-image-${{ matrix.service }}\n", text)
+        self.assertIn("      cancel-in-progress: false", text)
         self.assertNotIn("/var/run/docker.sock", text)
         for action, commit in {
             "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
@@ -509,16 +527,83 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             ("chmod 600 \"$REGISTRY_AUTH_FILE\"", "# no chmod"),
             ("--iidfile", "--no-iidfile"),
             ('"$image_id" "docker://$ghcr_ref"', '"$ghcr_ref" "docker://$ghcr_ref"'),
+            # Cleanup must name the private build ref and the exact image ID,
+            # never the published tag or a broad selector.
+            ('--tag "$build_ref"', '--tag "$ghcr_ref"'),
+            ('buildah rmi "$build_ref"', 'buildah rmi --force "$build_ref"'),
+            ('buildah rmi "$image_id"', 'buildah prune -a'),
+            ('buildah rmi "$image_id"', 'buildah rmi --all'),
+            ("      group: mcp-image-${{ matrix.service }}",
+             "      group: mcp-image"),
         ):
             self.assertIn(original, job)
             self.assertFalse(compliant("mcp-images-ghcr.yml", job.replace(original, replacement)),
                              f"unsafe local publisher mutation accepted: {original}")
+        # Removal is only in the EXIT trap, so every push and digest capture
+        # above completes (or the job fails first) before local cleanup runs.
+        self.assertIn("trap cleanup EXIT", job)
+        self.assertEqual(job.count('buildah rmi "$build_ref"'), 1)
+        self.assertEqual(job.count('buildah rmi "$image_id"'), 1)
         for injected in ("curl -X POST /api/v1/deploy", "docker push :latest",
                          "--privileged", "/var/run/docker.sock",
                          "continue-on-error: true", "github_pat_EXAMPLE"):
             self.assertFalse(compliant("mcp-images-ghcr.yml", job + "\n" + injected))
         self.assertNotIn("curl -X PATCH", text)
         self.assertNotIn("/api/v1/deploy", text.lower())
+
+    def test_mcp_image_cleanup_is_exact_for_success_failure_and_concurrent_jobs(self):
+        """Behavioral regression for the disk-exhaustion cleanup contract.
+
+        Runs the workflow's own ``cleanup`` function against a stub Buildah:
+        the exact private ref and image ID are attempted, a refused removal is
+        tolerated, the auth file is always removed, and a concurrent job's
+        ref/image is never touched.
+        """
+        text = (WORKFLOWS / "mcp-images-ghcr.yml").read_text(encoding="utf8")
+        match = re.search(r"(?ms)^          cleanup\(\) \{\n(.*?)^          \}\n", text)
+        self.assertIsNotNone(match, "cleanup function missing from publish step")
+        function = textwrap.dedent(
+            "cleanup() {\n" + textwrap.dedent(match.group(1)) + "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binary = tmp / "bin"
+            binary.mkdir()
+            log = tmp / "calls.log"
+            stub = binary / "buildah"
+            stub.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$*" >> "$CALL_LOG"\n'
+                'case "$1:$CLEANUP_MODE" in rmi:fail) exit 125 ;; esac\n'
+                "exit 0\n", encoding="utf8")
+            stub.chmod(0o755)
+            auth = tmp / "auth.json"
+            one, two = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+            script = function + textwrap.dedent(f"""
+            REGISTRY_AUTH_FILE='{auth}'
+            build_ref='registry.example/harness-one:job-1-1'
+            image_id='{one}'
+            cleanup
+            build_ref='registry.example/harness-two:job-2-1'
+            image_id='{two}'
+            cleanup
+            """)
+            for mode in ("ok", "fail"):
+                with self.subTest(mode=mode):
+                    log.write_text("", encoding="utf8")
+                    auth.write_text("{}", encoding="utf8")
+                    subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", script], check=True,
+                        env={**os.environ, "PATH": f"{binary}:{os.environ['PATH']}",
+                             "CALL_LOG": str(log), "CLEANUP_MODE": mode})
+                    calls = log.read_text(encoding="utf8").splitlines()
+                    self.assertEqual(calls, [
+                        "rmi registry.example/harness-one:job-1-1", f"rmi {one}",
+                        "rmi registry.example/harness-two:job-2-1", f"rmi {two}",
+                    ], "cleanup must touch only its own private refs and exact image IDs")
+                    self.assertFalse(auth.exists(), "auth file must always be removed")
+                    self.assertFalse(any(
+                        token in call for call in calls
+                        for token in ("--force", "--all", "prune")), calls)
 
     def test_mcp_image_buildah_auth_file_is_valid_json_before_login(self):
         """Regression: empty REGISTRY_AUTH_FILE breaks Buildah auth parsing (ZARI-550)."""
