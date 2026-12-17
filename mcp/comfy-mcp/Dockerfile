@@ -13,6 +13,11 @@ COPY chatgpt-file-tool.js /usr/local/lib/node_modules/comfyui-mcp/dist/tools/cha
 COPY output-image-refs.js /usr/local/lib/node_modules/comfyui-mcp/dist/tools/output-image-refs.js
 COPY patches/patch-chatgpt-upload.mjs /tmp/patch-chatgpt-upload.mjs
 RUN node /tmp/patch-chatgpt-upload.mjs && node --check /usr/local/lib/node_modules/comfyui-mcp/dist/tools/chatgpt-file-tool.js && node --check /usr/local/lib/node_modules/comfyui-mcp/dist/tools/output-image-refs.js && rm /tmp/patch-chatgpt-upload.mjs
+# TCP readiness probe: no HTTP health endpoint exists upstream and the slim
+# image has no curl/wget, so the healthcheck is plain Node.
+COPY healthcheck.mjs /usr/local/bin/comfy-mcp-healthcheck.mjs
 ENV LOG_LEVEL=info COMFYUI_URL=http://comfyui:8188 COMFYUI_PUBLIC_URL=https://comfy.kompaszbiorek.pl
 EXPOSE 9100
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["node", "/usr/local/bin/comfy-mcp-healthcheck.mjs"]
 CMD ["comfyui-mcp", "--http", "--host", "0.0.0.0", "--port", "9100", "--comfyui-url", "http://comfyui:8188", "--allow-unauthenticated-non-loopback"]
