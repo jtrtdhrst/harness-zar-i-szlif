@@ -39,6 +39,12 @@ function validate({ index, httpServer, authMiddleware, dockerfile, template }) {
   assert.match(dockerfile, /EXPOSE 3100/);
   assert.match(dockerfile, /HEALTHCHECK[\s\S]*127\.0\.0\.1:3100\/health/);
   assert.match(dockerfile, /USER mcp/);
+  // Image default: authenticated HTTP on the shipped port and address, so a
+  // Dockerfile-based candidate serves /health and /mcp like production.
+  // Explicit `--transport stdio` stays available for trusted CLI clients.
+  assert.match(dockerfile, /^CMD \["bun", "run", "dist\/index\.js", "--transport", "http", "--port", "3100", "--host", "0\.0\.0\.0"\]$/m);
+  // The runtime smoke parses that same CMD and runs during the image build.
+  assert.match(dockerfile, /RUN bun tests\/runtime-http-auth\.mjs/);
   // Coolify template: HTTP transport on the shipped port; credentials by name.
   assert.match(template, /--transport", "http", "--port", "3100", "--host", "0\.0\.0\.0"/);
   for (const name of ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_AUTH_JWT_SECRET"]) {
@@ -76,6 +82,12 @@ test("negative controls: unsafe mutations are rejected", () => {
     },
     "wrong-health-path": (input) => {
       input.dockerfile = input.dockerfile.replace("127.0.0.1:3100/health", "127.0.0.1:3100/mcp");
+    },
+    "image-default-stdio": (input) => {
+      input.dockerfile = input.dockerfile.replace('"--transport", "http"', '"--transport", "stdio"');
+    },
+    "runtime-smoke-not-run": (input) => {
+      input.dockerfile = input.dockerfile.replace("RUN bun tests/runtime-http-auth.mjs\n", "");
     },
     "literal-service-key": (input) => {
       input.template = input.template.replace(
