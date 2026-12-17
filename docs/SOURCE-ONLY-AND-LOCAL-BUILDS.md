@@ -50,26 +50,6 @@ successful PATCH or HTTP 200 is not release acceptance. The existing ZARI-382
 gate, per-target authorization, HOLDs, independent review and Production QA
 still apply, and unaffected services are not deployed.
 
-### Publisher intake (ZARI-562)
-
-`scripts/mcp_image_release_intake.py` connects the trusted-main OCI publisher
-to that promotion procedure without adding a token or a controller. It validates
-one publisher `release.json` against `ops/release-lanes.json` and the
-UUID/template mapping, refuses a digest that differs between the GHCR and
-loopback consumers, refuses a lane that is not the exact `auto_main` image
-route, renders only the reviewed template, and emits the per-UUID admission
-request plus the exact Coolify operations and rollback identity. Its plan is
-non-authorizing (`release_authorized: false`) until the existing admission gate
-admits it with a per-UUID grant and a root-owned signed attestation. It does not
-deploy and does not claim production E2E.
-
-The remaining unattended-execution gap is an authorization gap, not a source
-gap: the unprivileged GitHub Actions runner has no Coolify credential, the
-reviewed delivery unit/timer is not installed on the host, and no per-UUID
-grant or root-owned CI policy exists for these six services. Those must be
-granted on the production host by the operator and the COO under the existing
-release gate; they are not provisioned by a pull request.
-
 ## Observed local-image canary (2026-11-09)
 
 - Production `zar-i-szlif-web` (Coolify UUID `k0vwdsjazxguvgmh4qixjgxn`) still uses Dockerfile source mode. Git webhook auto-deploy was switched **off**; existing production remains on `98cd058155dbf4c268777246fc510324f98f7dc5`.
