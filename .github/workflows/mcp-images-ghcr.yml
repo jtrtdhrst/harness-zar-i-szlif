@@ -5,6 +5,12 @@ name: MCP OCI images - trusted source builds
 # must use the attested digest recorded in the release manifest.
 # coolify-mcp is deliberately absent: its live/rollback namespace
 # ghcr.io/jtrtdhrst/coolify-mcp is published and attested by coolify-mcp-ci.yml.
+# The six services migrated to native Git-backed Coolify applications are
+# listed below only so their source remains classified and dispatchable; the
+# selector (scripts/select_mcp_builds.py) excludes them from automatic main
+# publication because Coolify now builds them from the same source. Explicit
+# workflow_dispatch can still rebuild one for rollback recovery, and PR
+# validation still builds changed roots.
 on:
   push:
     branches: [main]

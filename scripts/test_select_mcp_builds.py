@@ -7,9 +7,9 @@ import select_mcp_builds as images
 class McpBuildSelectionTests(unittest.TestCase):
     def test_single_mcp_path_selects_only_its_image(self):
         self.assertEqual(images.select(
-            ["docs/README.md", "mcp/plasmic-mcp/src/index.ts"],
+            ["docs/README.md", "mcp/comfy-mcp/src/index.ts"],
             event_name="push"),
-            [{"service": "plasmic-mcp", "directory": "mcp/plasmic-mcp", "dockerfile": "Dockerfile"}])
+            [{"service": "comfy-mcp", "directory": "mcp/comfy-mcp", "dockerfile": "Dockerfile"}])
 
     def test_unrelated_or_held_external_paths_never_trigger_builds(self):
         self.assertEqual(images.select(
@@ -21,9 +21,9 @@ class McpBuildSelectionTests(unittest.TestCase):
         # --no-renames reports renames/deletes as path changes; prefix selection
         # must still rebuild the affected service.
         self.assertEqual(images.select(
-            ["mcp/playwright-mcp/old-name.mjs"],
+            ["mcp/comfy-mcp/old-name.mjs"],
             event_name="push"),
-            [{"service": "playwright-mcp", "directory": "mcp/playwright-mcp",
+            [{"service": "comfy-mcp", "directory": "mcp/comfy-mcp",
               "dockerfile": "Dockerfile"}])
 
     def test_comfy_mcp_canonical_source_is_independently_selected(self):
@@ -68,31 +68,32 @@ class McpBuildSelectionTests(unittest.TestCase):
                     ".github" / "workflows" / "mcp-images-ghcr.yml"
                     ).read_text(encoding="utf8")
         self.assertNotIn("\nconcurrency:", workflow)
-        first = images.select(["mcp/mantic-mcp/src/server.ts"], event_name="push")
-        second = images.select(["mcp/playwright-mcp/idle-proxy.cjs"], event_name="push")
-        self.assertEqual([item["service"] for item in first], ["mantic-mcp"])
-        self.assertEqual([item["service"] for item in second], ["playwright-mcp"])
+        first = images.select(["mcp/comfy-mcp/src/server.ts"], event_name="push")
+        second = images.select(["mcp/opik-mcp/backend/main.py"], event_name="push")
+        self.assertEqual([item["service"] for item in first], ["comfy-mcp"])
+        self.assertEqual([item["service"] for item in second], ["opik-mcp"])
         self.assertNotEqual(first, second)
 
-    def test_shared_recipe_change_rebuilds_all_source_owned_consumers(self):
-        # The build-and-push job is the shared build/publish definition for all
-        # source-owned MCP images (runner, Buildah auth, push targets, digest
-        # evidence). A real change to it must select all nine consumers so a
-        # fixed shared builder actually republishes the affected images;
-        # otherwise a merged fix can silently select nothing (ZARI-550).
+    def test_shared_recipe_change_rebuilds_only_active_consumers(self):
+        # The build-and-push job is shared by every still-active OCI consumer.
+        # Migrated native Git services are excluded automatically, but an
+        # explicit dispatch still covers the full allowlist for rollback.
+        active = set(images.MCP_BUILD_CONTEXTS) - images.NATIVE_GIT_MIGRATED
         selected = images.select(
             [".github/workflows/mcp-images-ghcr.yml"],
             event_name="push", shared_recipe_changed=True)
-        self.assertEqual({item["service"] for item in selected},
-                         set(images.MCP_BUILD_CONTEXTS))
-        self.assertEqual(len(selected), 9)
+        self.assertEqual({item["service"] for item in selected}, active)
+        self.assertEqual(len(selected), len(active))
         # A service-root change shipped alongside a recipe change still
-        # rebuilds the full safe set because the shared builder changed.
+        # rebuilds the full active set because the shared builder changed.
         selected_with_root = images.select(
             [".github/workflows/mcp-images-ghcr.yml",
-             "mcp/playwright-mcp/idle-proxy.cjs"],
+             "mcp/comfy-mcp/idle-proxy.cjs"],
             event_name="push", shared_recipe_changed=True)
-        self.assertEqual({item["service"] for item in selected_with_root},
+        self.assertEqual({item["service"] for item in selected_with_root}, active)
+        dispatched = images.select([], event_name="workflow_dispatch",
+                                    manual_service="all")
+        self.assertEqual({item["service"] for item in dispatched},
                          set(images.MCP_BUILD_CONTEXTS))
 
     def test_metadata_only_workflow_and_selector_changes_rebuild_nothing(self):
@@ -123,8 +124,35 @@ class McpBuildSelectionTests(unittest.TestCase):
         self.assertEqual(images.select(
             ["scripts/select_mcp_builds.py"], event_name="push"), [])
         self.assertEqual({x["service"] for x in images.select(
-            ["mcp/plasmic-mcp/src/index.ts"], event_name="push")},
-            {"plasmic-mcp"})
+            ["mcp/comfy-mcp/src/index.ts"], event_name="push")},
+            {"comfy-mcp"})
+        self.assertEqual({x["service"] for x in images.select(
+            ["mcp/plasmic-mcp/src/index.ts"], event_name="push")}, set())
+
+    def test_migrated_native_git_services_are_not_automatically_published(self):
+        # Coolify builds these from Git after the native cutover; the shared OCI
+        # publisher has no active main-push consumer for them.
+        self.assertEqual(images.NATIVE_GIT_MIGRATED,
+                         {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
+                          "playwright-mcp", "supabase-mcp", "ubuntu-mcp"})
+        for service in sorted(images.NATIVE_GIT_MIGRATED):
+            with self.subTest(service=service):
+                root = images.MCP_BUILD_CONTEXTS[service]
+                self.assertEqual(images.select([root + "/src/index.ts"],
+                                               event_name="push"), [])
+                # Explicit rollback recovery and PR validation still build it.
+                self.assertEqual([x["service"] for x in images.select(
+                    [], event_name="workflow_dispatch", manual_service=service)],
+                    [service])
+                self.assertEqual([x["service"] for x in images.select(
+                    [root + "/src/index.ts"], event_name="push",
+                    include_migrated=True)], [service])
+        from pr_build_root_selection import select_pr_build_roots
+        for service in sorted(images.NATIVE_GIT_MIGRATED):
+            root = images.MCP_BUILD_CONTEXTS[service]
+            with self.subTest(pr_validation=service):
+                selected = select_pr_build_roots([root + "/Dockerfile"])
+                self.assertIn(service, [row["service"] for row in selected])
 
     def test_manual_dispatch_accepts_exact_allowlist(self):
         for service in images.MCP_BUILD_CONTEXTS:

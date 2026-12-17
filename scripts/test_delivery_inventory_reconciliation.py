@@ -46,21 +46,24 @@ def entries_of(manifest):
 
 
 def assert_image_routes(image_uuids, entries, ghcr_services):
-    """The six image-only services own every auto-main digest lane, one each."""
+    """The six image-only services are held rollback identities after cutover."""
     image_ids = set(image_uuids)
-    auto_main = {entry["id"] for entry in entries.values()
-                 if entry.get("release_route") == "coolify_auto_main_digest"}
-    assert auto_main == image_ids, (
-        "auto-main digest lanes and image-service templates differ: "
-        f"{sorted(auto_main)} != {sorted(image_ids)}")
+    digest_lanes = {entry["id"] for entry in entries.values()
+                    if entry.get("release_route") == "coolify_auto_main_digest"}
+    assert digest_lanes == image_ids, (
+        "digest lanes and image-service templates differ: "
+        f"{sorted(digest_lanes)} != {sorted(image_ids)}")
     assert set(ghcr_services) == image_ids | {"coolify-mcp"}, (
         "GHCR source services must be exactly the image services plus coolify-mcp")
     for name, uuid in image_uuids.items():
         lane = entries[name]
         assert lane.get("coolify_uuid") == uuid, name
         assert lane.get("coolify_kind") == "service", name
-        assert lane.get("promotion_state") == "auto_main", name
-        assert lane.get("auto_deploy_expected") is True, name
+        # The native Git application is the active production target; the
+        # image service is preserved for rollback and must not auto-promote.
+        assert lane.get("post_cutover_role") == "rollback_only", name
+        assert lane.get("promotion_state") == "hold", name
+        assert lane.get("auto_deploy_expected") is False, name
         assert lane.get("review_required") is True, name
         assert lane.get("reviewer_role") == "CHO", name
 
@@ -128,7 +131,9 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
             entries["mantic-mcp"]["coolify_uuid"] = "wronguuidwronguuidwrong"
 
         def unhold_auto(image_uuids, entries, ghcr):
-            entries["mantic-mcp"]["promotion_state"] = "hold"
+            # The rollback image service must never become the active target.
+            entries["mantic-mcp"].update(promotion_state="auto_main",
+                                         auto_deploy_expected=True)
 
         def drop_reviewer(image_uuids, entries, ghcr):
             entries["mantic-mcp"]["reviewer_role"] = "CTO"
@@ -143,7 +148,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
             "missing-template": drop_template,
             "extra-auto-main-lane": extra_auto_lane,
             "retargeted-uuid": retarget_uuid,
-            "auto-lane-held": unhold_auto,
+            "rollback-lane-activated": unhold_auto,
             "wrong-reviewer": drop_reviewer,
             "native-app-in-ghcr-sources": readd_ghcr,
             "coolify-mcp-source-dropped": drop_ghcr,

@@ -289,24 +289,33 @@ class AdmissionTests(unittest.TestCase):
     def test_real_repo_manifest_holds_or_auto_deploys_every_mcp_service(self):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
-        auto = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
-                "playwright-mcp", "supabase-mcp", "ubuntu-mcp"}
+        migrated = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
+                    "playwright-mcp", "supabase-mcp", "ubuntu-mcp"}
         held_auto_main_git = {"github-ops-mcp", "multica-mcp"}
-        mcp = auto | {"paperclip-mcp"} | held_auto_main_git
+        mcp = migrated | {"paperclip-mcp"} | held_auto_main_git
         self.assertTrue(mcp.issubset(entries), "MCP services must stay in the release manifest")
+        migrations = {m["service"]: m for m in data["native_git_migrations"]}
+        self.assertEqual(set(migrations), migrated)
         for service in sorted(mcp):
             entry = entries[service]
-            if service in auto:
-                self.assertEqual(entry.get("promotion_state"), "auto_main", service)
-                self.assertIs(entry.get("auto_deploy_expected"), True, service)
-                continue
-            self.assertEqual(entry.get("promotion_state", "hold"), "hold",
-                             service + " must stay on hold in ops/release-lanes.json")
-            if service in held_auto_main_git:
-                self.assertEqual(entry.get("release_route"), "coolify_auto_main_git", service)
-            # No service outside the explicit auto_main set may expect a live
-            # push trigger; held targets reconcile to auto_deploy_expected=false.
-            self.assertIs(entry.get("auto_deploy_expected"), False, service)
+            if service in migrated:
+                # The native Git application owns production; the image service
+                # is the preserved rollback identity and must never auto-promote.
+                self.assertEqual(entry.get("promotion_state"), "hold", service)
+                self.assertIs(entry.get("auto_deploy_expected"), False, service)
+                self.assertEqual(entry.get("post_cutover_role"), "rollback_only", service)
+                migration = migrations[service]
+                self.assertEqual(migration["rollback_coolify_uuid"], entry["coolify_uuid"])
+                self.assertIs(migration["auto_deploy_expected"],
+                              migration["promotion_state"] == "auto_main", service)
+            else:
+                self.assertEqual(entry.get("promotion_state", "hold"), "hold",
+                                 service + " must stay on hold in ops/release-lanes.json")
+                if service in held_auto_main_git:
+                    self.assertEqual(entry.get("release_route"), "coolify_auto_main_git", service)
+                # No service outside the explicit auto_main set may expect a live
+                # push trigger; held targets reconcile to auto_deploy_expected=false.
+                self.assertIs(entry.get("auto_deploy_expected"), False, service)
             with self.assertRaises(gate.Denied) as caught:
                 gate.evaluate(data, request(service=service, coolify_uuid=entry["coolify_uuid"],
                                             coolify_kind=entry["coolify_kind"]),

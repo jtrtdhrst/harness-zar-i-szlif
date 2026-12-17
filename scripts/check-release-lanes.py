@@ -162,8 +162,16 @@ def check(data):
             # Explicit, reviewed automatic lane: merge to trusted main is the
             # release authorization; exact source/digest/health/rollback remain.
             must(name in auto_main_services, f"{name}: auto lane not allowlisted")
-            must(r.get("promotion_state") == "auto_main", f"{name}: auto lane not declared")
-            must(r.get("auto_deploy_expected") is True, f"{name}: auto lane not automatic")
+            if r.get("post_cutover_role") is not None:
+                # After the native Git cutover the image service is the
+                # preserved rollback identity, never the active target.
+                must(r.get("post_cutover_role") == "rollback_only"
+                     and r.get("promotion_state") == "hold"
+                     and r.get("auto_deploy_expected") is False,
+                     f"{name}: migrated service must stay held for rollback only")
+            else:
+                must(r.get("promotion_state") == "auto_main", f"{name}: auto lane not declared")
+                must(r.get("auto_deploy_expected") is True, f"{name}: auto lane not automatic")
             must(r.get("review_required") is True, f"{name}: auto lane lost review policy")
             must(r.get("reviewer_role") == "CHO" and "CHO + CTO" not in str(r.get("release_contract", "")), f"{name}: duplicate/wrong Harness review")
             must(r.get("exact_image_digest_required") is True and r.get("source_commit_required_when_source_built") is True, f"{name}: source/digest mismatch unguarded")
@@ -252,12 +260,17 @@ def check(data):
                  f"{service}: unexpected native Compose candidate")
         must(migration.get("state") == "cutover_complete",
              f"{service}: migration state not cutover_complete")
-        must(migration.get("promotion_state") == "hold"
-             and migration.get("auto_deploy_expected") is False,
-             f"{service}: lane must stay held with the native trigger unchanged")
+        promotion = migration.get("promotion_state")
+        must(promotion in ("hold", "auto_main"),
+             f"{service}: migration promotion state must be hold or auto_main")
+        must(migration.get("auto_deploy_expected") is (promotion == "auto_main"),
+             f"{service}: auto deploy expectation must match the activation state")
         authorized = migration.get("auto_main_authorized")
         must(isinstance(authorized, bool) and authorized is expected["auto_main_authorized"],
              f"{service}: auto_main authorization does not match the reviewed evidence")
+        if promotion == "auto_main":
+            must(authorized is True,
+                 f"{service}: auto_main activation requires the COO authorization")
         must(migration.get("cutover_observed_at") == "2026-12-17",
              f"{service}: cutover evidence is not the verified observation")
         for field in ("source_sha", "runtime_image_id", "deployment_id", "rollback_image_id"):
@@ -282,6 +295,8 @@ def check(data):
             must(migration.get("hold_reason") is None,
                  f"{service}: authorized target still records a hold reason")
         else:
+            must(promotion == "hold",
+                 f"{service}: unauthorized target cannot be activated")
             must(isinstance(migration.get("hold_reason"), str)
                  and len(migration["hold_reason"]) >= 40,
                  f"{service}: unverified target must record why it stays held")
@@ -329,7 +344,15 @@ def positive_cases(manifest):
     accept("authorized-native-git-auto-deploy-enabled",
            lambda x: native_git_app(x, "multica-mcp").update(
                promotion_state="auto_main", auto_deploy_expected=True))
-    print(f"PASS: {len(accepted)} explicit held/authorized native Git cases")
+    def migration(x, name):
+        return next(m for m in x["native_git_migrations"] if m["service"] == name)
+    accept("authorized-migration-activation",
+           lambda x: migration(x, "emailens-mcp").update(
+               promotion_state="auto_main", auto_deploy_expected=True))
+    accept("authorized-migration-returned-to-hold",
+           lambda x: migration(x, "emailens-mcp").update(
+               promotion_state="hold", auto_deploy_expected=False))
+    print(f"PASS: {len(accepted)} explicit held/authorized native Git and migration cases")
 
 def negative_cases(manifest):
     rejected = []
@@ -403,6 +426,8 @@ def negative_cases(manifest):
     reject("native-git-migration-template-drift", lambda x: migration(x).update(preserved_template="ops/coolify/other.compose.yaml"))
     reject("native-git-migration-hold-cleared", lambda x: migration(x).update(promotion_state="auto_main"))
     reject("native-git-migration-auto-deploy-flip", lambda x: migration(x).update(auto_deploy_expected=True))
+    reject("native-git-migration-activation-without-authorization", lambda x: migration(x).update(
+        auto_main_authorized=False, promotion_state="auto_main", auto_deploy_expected=True))
     reject("native-git-migration-state-invented", lambda x: migration(x).update(state="cutover"))
     reject("native-git-migration-state-regressed", lambda x: migration(x).update(state="authorized_pending_cutover"))
     reject("native-git-migration-branch-drift", lambda x: migration(x).update(git_branch="feature"))
