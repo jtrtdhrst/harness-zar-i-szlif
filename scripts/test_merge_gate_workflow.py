@@ -81,27 +81,24 @@ class MergeGateWorkflowTests(unittest.TestCase):
             block)
         approval = block.split(
             "- name: Reject stale or mismatched apparent approval", 1)[1]
-        # Reuse must never skip or soften the current-head approval check.
-        self.assertNotIn("reuse", approval)
         self.assertIn("if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'",
                       approval)
 
-    def test_review_event_reuses_only_proven_exact_head_source_builds(self):
+    def test_review_events_keep_the_existing_full_baseline(self):
+        # Owner clarification: no second PR-baseline authorization/reuse gate.
+        # Every review event runs the same required baseline, including builds.
         text = source()
         block = job_block(text, "pr-baseline")
-        self.assertIn("id: reuse", block)
-        self.assertIn("if: github.event_name == 'pull_request_review'", block)
-        self.assertIn("python3 scripts/pr_baseline_reuse.py", block)
-        # Read-only native provider evidence, nothing broader.
-        self.assertIn("  checks: read", text)
-        self.assertIn("  actions: read", text)
-        self.assertNotIn("packages: write", text)
+        self.assertNotIn("pr_baseline_reuse", block)
+        self.assertNotIn("id: reuse", block)
+        self.assertNotRegex(text, r"(?m)^  checks: read$")
+        self.assertNotRegex(text, r"(?m)^  actions: read$")
         build = block.split(
             "- name: Build changed owned Dockerfile contexts before merge", 1)[1]
-        self.assertIn("if: steps.reuse.outputs.reuse != 'true'", build)
-        # Evidence-producing steps keep running even when reuse applies.
+        build = re.split(r"(?m)^      - name: ", build, maxsplit=1)[0]
+        self.assertNotRegex(build, r"(?m)^        if:")
         self.assertIn("Validate canonical source roots and immutable publishing contracts", block)
-        self.assertIn("python3 -m unittest discover -s scripts -p test_pr_baseline_reuse.py -v", block)
+        self.assertIn("Validate owned RepoWise staging Compose on relevant changes", block)
 
 
 if __name__ == "__main__":

@@ -17,11 +17,8 @@ on:
 
 permissions:
   contents: read
-  # Read-only provider evidence for the exact-head review freshness check and
-  # for reusing a successful exact-head source build on review events.
+  # Read-only provider evidence for the exact-head review freshness check.
   pull-requests: read
-  checks: read
-  actions: read
 
 jobs:
   # Required GitHub ruleset context: do not rename this job. It owns the
@@ -84,18 +81,6 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      # A review event for the same unchanged PR head does not need to repeat a
-      # source build that already succeeded at that exact head. Native read-only
-      # GitHub evidence only; missing/stale/failed evidence keeps the full build.
-      # The current-head approval check below always runs.
-      - name: Reuse exact-head source build on review events
-        id: reuse
-        if: github.event_name == 'pull_request_review'
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.run_id }}
-        run: python3 scripts/pr_baseline_reuse.py
       - name: Check changed files on isolated hosted runner
         id: changed
         shell: bash
@@ -138,7 +123,6 @@ jobs:
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
           python3 -m unittest discover -s scripts -p test_merge_gate_workflow.py -v
           python3 -m unittest discover -s scripts -p test_pr_review_freshness.py -v
-          python3 -m unittest discover -s scripts -p test_pr_baseline_reuse.py -v
           python3 -m unittest discover -s scripts -p test_mcp_build_recipe.py -v
           # Required PR baseline: fail closed on invalid per-service lane fixtures.
           python3 scripts/check-release-lanes.py --self-test
@@ -159,9 +143,6 @@ jobs:
         shell: bash
         run: docker compose -f ops/repowise/compose.publisher.owned.yaml config --quiet
       - name: Build changed owned Dockerfile contexts before merge
-        # Skipped only when a prior successful PR baseline at this exact head
-        # was proven by pr_baseline_reuse.py; a changed head has no such check.
-        if: steps.reuse.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
