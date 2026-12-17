@@ -877,14 +877,14 @@
       "auto_deploy_expected": true,
       "auto_main_authorized": true,
       "cutover_observed_at": "2026-12-17",
-      "source_sha": "c4fcbf9210dba7f902c27352c6b06a4ebe6b97b8",
-      "runtime_image_id": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
+      "source_sha": "061866f8fcb42ef4396c8e29e7fa12e751733ea4",
+      "runtime_image_id": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
       "component_runtime_image_ids": {
-        "proxy": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
-        "backend": "sha256:c71218cb8e5f42e40963e84a0a55fa2dafe329cc1f7eef7255289bffe936f32b",
-        "access_guard": "sha256:ad43162b1892065397fe9f4cd48dbcf652e7f4f791eb276ff6c12392bdac6e18"
+        "proxy": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
+        "backend": "sha256:ca32f91375d4343b9e259ef20d6400ee792b77804600827a89f4681248227b28",
+        "access_guard": "sha256:2a9ec6860bac2bfafbca031b57b938559de9d99438b7c900278ce185769987d0"
       },
-      "deployment_id": "4sxcfcgthdhfdphhczmb3vli",
+      "deployment_id": "u8as9m4bugbctl3otwdldbac",
       "rollback_image_id": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
       "component_rollback_image_ids": {
         "proxy": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
@@ -895,10 +895,10 @@
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "pending",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_assessment_2026-12-17+operator_authenticated_positive_and_rollback_e2e_2026-12-17+qa_positive_path_pending_no_access_mechanism",
-      "runtime_observed_at": "2026-12-17T19:27Z",
-      "deployment_trigger": "manual",
-      "post_activation_webhook_verified": false
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_assessment_2026-12-17+operator_authenticated_positive_and_rollback_e2e_2026-12-17+qa_positive_path_pending_no_access_mechanism+native_webhook_deployment_u8as9m4bugbctl3otwdldbac_2026-12-17",
+      "runtime_observed_at": "2026-12-17T21:38Z",
+      "deployment_trigger": "webhook",
+      "post_activation_webhook_verified": true
     }
   ],
   "scope_snapshot": {
