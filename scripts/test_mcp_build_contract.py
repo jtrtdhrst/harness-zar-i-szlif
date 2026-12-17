@@ -26,8 +26,9 @@ NATIVE_PR_TESTS = {
 }
 GENERAL_FLOW = "mcp-images-ghcr.yml"
 RUNTIME_FLOW = "owned-runtime-images-ghcr.yml"
-# Coolify MCP keeps its own exact-main publisher in the live /coolify-mcp
-# namespace; the shared workflow must not publish a second image.
+# Coolify MCP keeps its own OCI publisher in the live /coolify-mcp namespace,
+# now explicit-dispatch only for rollback recovery after the native Git
+# cutover; the shared workflow must not publish a second image.
 COOLIFY_FLOW = "coolify-mcp-ci.yml"
 
 
@@ -66,7 +67,7 @@ def require_mandatory_evidence_action(source, action):
 EXPECTED_PUBLISH_IF = {
     GENERAL_FLOW: "needs.select.outputs.matrix != '[]' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
     RUNTIME_FLOW: "github.ref == 'refs/heads/main' && needs.select.outputs.matrix != '[]' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
-    COOLIFY_FLOW: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+    COOLIFY_FLOW: "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
 }
 
 

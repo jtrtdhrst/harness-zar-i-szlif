@@ -190,9 +190,10 @@ def compliant(workflow_name, job):
             return (all(value in job for value in required)
                     and job.count("if: github.event_name == 'pull_request'") == 2
                     and job.count("--network none") == 3)
-        # Trusted main publication is SHA-bound to mcp/coolify-mcp/ alone.
+        # OCI publication is explicit-dispatch only for rollback recovery:
+        # the native Git-backed Coolify application owns main deployment.
         required = (
-            "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+            "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
             "    runs-on: ubuntu-latest",
             "      packages: write",
             "      - uses: docker/build-push-action@",
@@ -497,13 +498,13 @@ class NonMcpBuildGuardTests(unittest.TestCase):
                 f"unsafe Coolify MCP PR smoke mutation accepted: {original}",
             )
 
-    def test_coolify_mcp_publisher_is_exact_main_only_and_source_scoped(self):
+    def test_coolify_mcp_publisher_is_dispatch_only_and_source_scoped(self):
         source = (WORKFLOWS / "coolify-mcp-ci.yml").read_text(encoding="utf8")
         jobs = dict(image_build_jobs(source))
         publish = jobs["publish"]
         self.assertTrue(compliant("coolify-mcp-ci.yml", publish))
         for original in (
-            "github.event_name == 'push'",
+            "github.event_name == 'workflow_dispatch'",
             "github.ref == 'refs/heads/main'",
             "    runs-on: ubuntu-latest",
             "      packages: write",
