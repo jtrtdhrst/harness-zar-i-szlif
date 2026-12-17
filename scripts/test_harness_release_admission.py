@@ -127,8 +127,12 @@ class AdmissionTests(unittest.TestCase):
             with self.subTest(service=service):
                 entry = next(e for e in data["other_resources"] if e["id"] == service)
                 self.assertEqual(entry["release_route"], "coolify_auto_main_git")
+                # The owner's current approval covers only the six migrated
+                # services: both Git-backed applications stay on HOLD with the
+                # native trigger disabled and no auto-main authorization.
                 self.assertEqual(entry["promotion_state"], "hold")
                 self.assertIs(entry["auto_deploy_expected"], False)
+                self.assertNotIn("auto_main_authorized", entry)
                 self.assertEqual(entry["source_repository"], "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(entry["git_branch"], "main")
                 self.assertEqual(entry["coolify_uuid"], uuid)
@@ -313,6 +317,9 @@ class AdmissionTests(unittest.TestCase):
                                  service + " must stay on hold in ops/release-lanes.json")
                 if service in held_auto_main_git:
                     self.assertEqual(entry.get("release_route"), "coolify_auto_main_git", service)
+                    # The owner's current approval covers only the six migrated
+                    # services; no auto-main authorization is recorded here.
+                    self.assertNotIn("auto_main_authorized", entry, service)
                 # No service outside the explicit auto_main set may expect a live
                 # push trigger; held targets reconcile to auto_deploy_expected=false.
                 self.assertIs(entry.get("auto_deploy_expected"), False, service)
