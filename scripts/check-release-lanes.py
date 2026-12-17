@@ -54,6 +54,7 @@ NATIVE_GIT_CUTOVERS = {
         "post_activation_webhook_verified": False,
         "rollback_image_id": "sha256:2e77fb4ebb59ea882b60c863afd653d4f0a69a1aef231868172c30d5e208e2a3",
         "auto_main_authorized": True,
+        "native_compose_candidate": "mcp/ubuntu-mcp/compose.candidate.yml",
     },
     "mantic-mcp": {
         "production_uuid": "oolcak2xzdboybjcm6fv2egk",
@@ -112,6 +113,39 @@ NATIVE_GIT_CUTOVERS = {
         "auto_main_authorized": True,
         "preserved_template": None,
         "authenticated_positive": "pass_owner_attested",
+    },
+    # ZARI-576: owner-authorized migration of the guarded Opik MCP Compose
+    # stack to its Git-backed application. The authenticated positive and the
+    # rollback E2E were executed by the operator/owner through an existing
+    # connected client; neither COO nor QA executed or can read them, so the
+    # positive stays owner-attested and QA acceptance stays pending. The
+    # anonymous/forged-JWT denial is independently verified. The image service
+    # is preserved as rollback only.
+    "opik-mcp": {
+        "production_uuid": "mpmmvldtd18vko7ipxyapb6g",
+        "rollback_uuid": "egasedqaofxnzcqppuxi805h",
+        "source_sha": "c4fcbf9210dba7f902c27352c6b06a4ebe6b97b8",
+        "runtime_image_id": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
+        "component_runtime_image_ids": {
+            "proxy": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
+            "backend": "sha256:c71218cb8e5f42e40963e84a0a55fa2dafe329cc1f7eef7255289bffe936f32b",
+            "access_guard": "sha256:ad43162b1892065397fe9f4cd48dbcf652e7f4f791eb276ff6c12392bdac6e18",
+        },
+        "deployment_id": "4sxcfcgthdhfdphhczmb3vli",
+        "deployment_trigger": "manual",
+        "post_activation_webhook_verified": False,
+        "runtime_observed_at": "2026-12-17T19:27Z",
+        "rollback_image_id": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
+        "component_rollback_image_ids": {
+            "proxy": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
+            "backend": "sha256:e00739ac124fe30a953d232df492f39b84dcc615949c3cca4a012047a1e5838f",
+            "access_guard": "sha256:067259608dbe6e46104f32b2e5c8e742b0ee879c80ec06ff65da5ce098606393",
+        },
+        "auto_main_authorized": True,
+        "preserved_template": None,
+        "native_compose_candidate": "mcp/opik-mcp/compose.native.yml",
+        "authenticated_positive": "pass_owner_attested",
+        "qa_acceptance": "pending",
     },
 }
 
@@ -310,7 +344,7 @@ def check(data):
     # may act on after independent review and protected merge; it is not a
     # trigger enablement and never clears `promotion_state: hold` in source.
     migrations = data.get("native_git_migrations")
-    migration_services = auto_main_services | {"coolify-mcp", "comfy-mcp"}
+    migration_services = auto_main_services | {"coolify-mcp", "comfy-mcp", "opik-mcp"}
     must(isinstance(migrations, list) and len(migrations) == len(migration_services),
          "native Git migration inventory incomplete")
     by_id = {entry["id"]: entry for entry in list(lanes) + list(other)}
@@ -352,18 +386,19 @@ def check(data):
         else:
             must(migration.get("preserved_template") == template,
                  f"{service}: preserved configuration template mismatch")
-        # Ubuntu is delivered as a native Git-backed Docker Compose application;
-        # the Compose file must stay inside the service root (and therefore the
-        # watch path) and every other service must not invent one.
+        # Native Git-backed Docker Compose applications keep their Compose file
+        # inside the service root (and therefore the watch path). The exact file
+        # is pinned per service; every other service must not invent one.
         compose_candidate = migration.get("native_compose_candidate")
-        if service == "ubuntu-mcp":
-            must(compose_candidate == root + "/compose.candidate.yml",
-                 f"{service}: native Compose candidate missing or outside the service root")
-            must(Path(compose_candidate).is_file(),
-                 f"{service}: native Compose candidate file does not exist")
-        else:
+        expected_compose = expected.get("native_compose_candidate")
+        if expected_compose is None:
             must(compose_candidate is None,
                  f"{service}: unexpected native Compose candidate")
+        else:
+            must(compose_candidate == expected_compose,
+                 f"{service}: native Compose candidate missing or outside its pinned path")
+            must(Path(compose_candidate).is_file(),
+                 f"{service}: native Compose candidate file does not exist")
         must(migration.get("state") == "cutover_complete",
              f"{service}: migration state not cutover_complete")
         promotion = migration.get("promotion_state")
@@ -387,6 +422,17 @@ def check(data):
         must(migration.get("runtime_observed_at") == expected.get(
                  "runtime_observed_at", "2026-12-17T19:36Z"),
              f"{service}: runtime identity observation is not the verified readback")
+        for field in ("component_runtime_image_ids", "component_rollback_image_ids"):
+            if field in expected:
+                must(migration.get(field) == expected[field],
+                     f"{service}: {field} does not match the verified component evidence")
+        if "component_runtime_image_ids" in expected:
+            must(migration.get("runtime_image_id")
+                 in expected["component_runtime_image_ids"].values(),
+                 f"{service}: primary runtime identity is not a verified component")
+            must(migration.get("rollback_image_id")
+                 in expected["component_rollback_image_ids"].values(),
+                 f"{service}: primary rollback identity is not a verified component")
         must(not migration.get("post_activation_webhook_verified")
              or migration.get("deployment_trigger") == "webhook",
              f"{service}: webhook proof requires a webhook deployment")
@@ -400,15 +446,22 @@ def check(data):
              f"{service}: authenticated positive evidence mismatch")
         must(migration.get("coo_acceptance") in ("accepted", "open"),
              f"{service}: invalid COO acceptance state")
-        must(migration.get("qa_acceptance") in ("accepted", "eligible", "pending", "open"),
+        qa_acceptance = migration.get("qa_acceptance")
+        must(qa_acceptance in ("accepted", "eligible", "pending", "open"),
              f"{service}: invalid QA acceptance state")
+        pinned_qa = expected.get("qa_acceptance")
+        if pinned_qa is not None:
+            must(qa_acceptance == pinned_qa,
+                 f"{service}: QA acceptance is not the recorded state")
         if authorized:
             must(migration.get("source_sha") is not None
                  and migration.get("rollback_image_id") is not None,
                  f"{service}: auto_main authorization lacks exact positive evidence")
-            must(migration.get("coo_acceptance") == "accepted"
-                 and migration.get("qa_acceptance") in ("accepted", "eligible"),
-                 f"{service}: auto_main authorization lacks COO/QA acceptance")
+            must(migration.get("coo_acceptance") == "accepted",
+                 f"{service}: auto_main authorization lacks COO acceptance")
+            if pinned_qa is None:
+                must(qa_acceptance in ("accepted", "eligible"),
+                     f"{service}: auto_main authorization lacks QA acceptance")
             must(migration.get("hold_reason") is None,
                  f"{service}: authorized target still records a hold reason")
         else:
@@ -594,6 +647,15 @@ def negative_cases(manifest):
     reject("native-git-ubuntu-compose-dropped", lambda x: migration(x, "ubuntu-mcp").pop("native_compose_candidate"))
     reject("native-git-ubuntu-compose-outside-root", lambda x: migration(x, "ubuntu-mcp").update(native_compose_candidate="mcp/other/compose.candidate.yml"))
     reject("native-git-compose-invented", lambda x: migration(x, "emailens-mcp").update(native_compose_candidate="mcp/emailens-mcp/compose.candidate.yml"))
+    # The Opik MCP cutover (ZARI-576): exact target, component evidence and the
+    # open QA acceptance, with the owner-attested positive never broadened.
+    reject("native-git-opik-production-is-rollback", lambda x: migration(x, "opik-mcp").update(production_coolify_uuid=migration(x, "opik-mcp")["rollback_coolify_uuid"]))
+    reject("native-git-opik-compose-outside-root", lambda x: migration(x, "opik-mcp").update(native_compose_candidate="mcp/other/compose.native.yml"))
+    reject("native-git-opik-qa-invented", lambda x: migration(x, "opik-mcp").update(qa_acceptance="eligible"))
+    reject("native-git-opik-owner-attested-broadened", lambda x: migration(x, "opik-mcp").update(authenticated_positive="pass"))
+    reject("native-git-opik-component-digest-drift", lambda x: migration(x, "opik-mcp")["component_runtime_image_ids"].update(backend="sha256:" + "0" * 64))
+    reject("native-git-opik-auto-deploy-disabled", lambda x: migration(x, "opik-mcp").update(auto_deploy_expected=False))
+    reject("opik-rollback-lane-promoted", lambda x: next(r for r in x["other_resources"] if r["id"] == "opik-mcp").update(promotion_state="approved"))
     # The accepted Coolify MCP cutover (ZARI-577): exact target, evidence and
     # rollback lane, with the owner-attested positive never broadened.
     def coolify_lane(x):

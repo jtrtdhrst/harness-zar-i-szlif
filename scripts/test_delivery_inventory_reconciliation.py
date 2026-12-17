@@ -271,9 +271,9 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
     def test_native_git_migration_inventory_pairs_each_managed_service(self):
         """The live cutover maps the original service to rollback, Git app to production."""
         migrations = self.manifest.get("native_git_migrations")
-        self.assertEqual(len(migrations), len(self.image_ids) + 2)
+        self.assertEqual(len(migrations), len(self.image_ids) + 3)
         self.assertEqual({m["service"] for m in migrations},
-                         self.image_ids | {"coolify-mcp", "comfy-mcp"})
+                         self.image_ids | {"coolify-mcp", "comfy-mcp", "opik-mcp"})
         known_uuids = set(self.by_uuid)
         production = set()
         for migration in migrations:
@@ -300,11 +300,15 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                     self.assertIsNone(migration["preserved_template"])
                 else:
                     self.assertEqual(migration["preserved_template"], image_row["template"])
-                if name == "ubuntu-mcp":
-                    # Ubuntu is delivered as native Git-backed Docker Compose;
-                    # the candidate file stays inside the service watch path.
+                native_compose = {
+                    # Both are delivered as native Git-backed Docker Compose;
+                    # each Compose file stays inside its service watch path.
+                    "ubuntu-mcp": "mcp/ubuntu-mcp/compose.candidate.yml",
+                    "opik-mcp": "mcp/opik-mcp/compose.native.yml",
+                }
+                if name in native_compose:
                     self.assertEqual(migration.get("native_compose_candidate"),
-                                     "mcp/ubuntu-mcp/compose.candidate.yml")
+                                     native_compose[name])
                     self.assertTrue((ROOT / migration["native_compose_candidate"]).is_file())
                 else:
                     self.assertNotIn("native_compose_candidate", migration)
@@ -343,10 +347,14 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["promotion_state"], "auto_main")
                 self.assertIs(migration["auto_deploy_expected"], True)
                 self.assertEqual(migration["coo_acceptance"], "accepted")
-                self.assertEqual(migration["qa_acceptance"], "eligible")
+                # Opik MCP keeps QA acceptance pending: the live positive path
+                # and rollback E2E were operator-executed only, and no QA-usable
+                # Access mechanism exists. The other targets are QA-eligible.
+                expected_qa = "pending" if name == "opik-mcp" else "eligible"
+                self.assertEqual(migration["qa_acceptance"], expected_qa)
                 expected_positive = (
                     "pass_synthetic_jwt" if name == "supabase-mcp"
-                    else "pass_owner_attested" if name in ("coolify-mcp", "comfy-mcp")
+                    else "pass_owner_attested" if name in ("coolify-mcp", "comfy-mcp", "opik-mcp")
                     else "pass")
                 self.assertEqual(migration["authenticated_positive"], expected_positive)
                 self.assertIsNotNone(migration["source_sha"])

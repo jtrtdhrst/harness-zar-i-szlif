@@ -270,10 +270,11 @@
       "platform": "coolify",
       "coolify_kind": "service",
       "coolify_uuid": "egasedqaofxnzcqppuxi805h",
-      "observed_status": "running:healthy",
+      "observed_status": "exited",
       "observed_image_ref": "local/opik-mcp:3.0.7 (+ nginx)",
       "release_route": "coolify_reviewed_digest_manual",
       "promotion_state": "hold",
+      "post_cutover_role": "rollback_only",
       "auto_deploy_expected": false,
       "review_required": true,
       "exact_image_digest_required": true,
@@ -854,6 +855,48 @@
       "qa_acceptance": "eligible",
       "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_and_rollback_acceptance_2026-12-17+qa_post_cutover_pass_2026-12-17+manual_deployment_no_post_enable_webhook_proof+upstream_outage_external+existing_public_auth_and_rollback_preserved",
       "runtime_observed_at": "2026-12-17T19:41Z",
+      "deployment_trigger": "manual",
+      "post_activation_webhook_verified": false
+    },
+    {
+      "service": "opik-mcp",
+      "production_coolify_uuid": "mpmmvldtd18vko7ipxyapb6g",
+      "rollback_coolify_uuid": "egasedqaofxnzcqppuxi805h",
+      "production_coolify_kind": "application",
+      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
+      "git_branch": "main",
+      "source_root": "mcp/opik-mcp",
+      "build_dockerfile": "mcp/opik-mcp/backend/Dockerfile",
+      "watch_paths": [
+        "mcp/opik-mcp/**"
+      ],
+      "preserved_template": null,
+      "native_compose_candidate": "mcp/opik-mcp/compose.native.yml",
+      "state": "cutover_complete",
+      "promotion_state": "auto_main",
+      "auto_deploy_expected": true,
+      "auto_main_authorized": true,
+      "cutover_observed_at": "2026-12-17",
+      "source_sha": "c4fcbf9210dba7f902c27352c6b06a4ebe6b97b8",
+      "runtime_image_id": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
+      "component_runtime_image_ids": {
+        "proxy": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
+        "backend": "sha256:c71218cb8e5f42e40963e84a0a55fa2dafe329cc1f7eef7255289bffe936f32b",
+        "access_guard": "sha256:ad43162b1892065397fe9f4cd48dbcf652e7f4f791eb276ff6c12392bdac6e18"
+      },
+      "deployment_id": "4sxcfcgthdhfdphhczmb3vli",
+      "rollback_image_id": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
+      "component_rollback_image_ids": {
+        "proxy": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
+        "backend": "sha256:e00739ac124fe30a953d232df492f39b84dcc615949c3cca4a012047a1e5838f",
+        "access_guard": "sha256:067259608dbe6e46104f32b2e5c8e742b0ee879c80ec06ff65da5ce098606393"
+      },
+      "authenticated_positive": "pass_owner_attested",
+      "anonymous_negative": "pass",
+      "coo_acceptance": "accepted",
+      "qa_acceptance": "pending",
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_assessment_2026-12-17+operator_authenticated_positive_and_rollback_e2e_2026-12-17+qa_positive_path_pending_no_access_mechanism",
+      "runtime_observed_at": "2026-12-17T19:27Z",
       "deployment_trigger": "manual",
       "post_activation_webhook_verified": false
     }
