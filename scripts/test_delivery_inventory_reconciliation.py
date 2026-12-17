@@ -65,17 +65,22 @@ def assert_image_routes(image_uuids, entries, ghcr_services):
         assert lane.get("reviewer_role") == "CHO", name
 
 
-def assert_native_routes(entries, native_apps):
-    """Git-backed applications have one held native Git route and no OCI lane."""
+def assert_native_routes(entries, native_apps, *, promotion_state="hold"):
+    """Git-backed applications have one native Git route and no OCI lane.
+
+    A held target expects the native push trigger off; an explicitly
+    authorized auto-main target expects it on.
+    """
+    auto = promotion_state == "auto_main"
     for name, root in native_apps.items():
         entry = entries[name]
         assert entry.get("coolify_kind") == "application", name
         assert entry.get("release_route") == "coolify_auto_main_git", name
-        assert entry.get("promotion_state") == "hold", name
-        # A held target keeps the native push trigger off. The live Coolify
-        # auto-deploy readback was reconciled to false on 2026-12-17; flipping
-        # this needs explicit target approval, not just a manifest edit.
-        assert entry.get("auto_deploy_expected") is False, name
+        assert entry.get("promotion_state") == promotion_state, name
+        # The live Coolify auto-deploy readback was reconciled to false while
+        # held on 2026-12-17; flipping it needs explicit target approval, not
+        # just a manifest edit.
+        assert entry.get("auto_deploy_expected") is auto, name
         assert entry.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif", name
         assert entry.get("git_branch") == "main", name
         assert entry.get("source_root") == root, name
@@ -162,6 +167,30 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 mutate(entries)
                 with self.assertRaises(AssertionError):
                     assert_native_routes(entries, NATIVE_GIT_APPS)
+
+    def test_native_git_auto_deploy_matches_explicit_authorization(self):
+        """Held targets expect auto deploy off; an authorized target on."""
+        assert_native_routes(self.entries, NATIVE_GIT_APPS)
+        for name in NATIVE_GIT_APPS:
+            with self.subTest(service=name, case="held-enabled"):
+                entries = copy.deepcopy(self.entries)
+                entries[name]["auto_deploy_expected"] = True
+                with self.assertRaises(AssertionError):
+                    assert_native_routes(entries, NATIVE_GIT_APPS)
+
+        authorized = copy.deepcopy(self.entries)
+        for name in NATIVE_GIT_APPS:
+            authorized[name].update(promotion_state="auto_main",
+                                    auto_deploy_expected=True)
+        assert_native_routes(authorized, NATIVE_GIT_APPS,
+                             promotion_state="auto_main")
+        for name in NATIVE_GIT_APPS:
+            with self.subTest(service=name, case="authorized-disabled"):
+                entries = copy.deepcopy(authorized)
+                entries[name]["auto_deploy_expected"] = False
+                with self.assertRaises(AssertionError):
+                    assert_native_routes(entries, NATIVE_GIT_APPS,
+                                         promotion_state="auto_main")
 
     def test_image_services_keep_exact_uuid_template_and_publisher(self):
         publisher = self.workflow("mcp-images-ghcr.yml")
