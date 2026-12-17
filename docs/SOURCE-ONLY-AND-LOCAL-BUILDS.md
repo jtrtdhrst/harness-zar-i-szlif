@@ -75,15 +75,30 @@ The original image services are now held as `rollback_only` with
 lane can never promote onto the rollback identity. The migration row is the
 single record of the active Git target: `auto_main_authorized` records the
 COO's per-target authorization and `promotion_state` is the activation state.
-It stays `hold` until the COO's reviewed-merge enablement decision; the checker
-also accepts `auto_main` with `auto_deploy_expected: true` once that decision
-is recorded (positive regression), so no permanent contradictory hold remains.
 The 2026-12-17 per-target QA evidence review marks all six targets eligible
 (Supabase accepted on the independently confirmed HS256 middleware contract;
-Playwright internal-only), so all six are authorized. The original production
-services, their configuration, volumes, ingress, authentication and rollback
-identity stay preserved. No token is created or moved; Coolify's native GitHub
-integration and the per-service watch path are the execution path.
+Playwright internal-only), so all six are authorized. After the operator
+enabled each native push trigger through the native Coolify API and read back
+`true` for all six (container identities unchanged), the six rows are
+reconciled to `auto_main` / `auto_deploy_expected: true`; the checker still
+accepts a return to `hold` with the trigger expectation off, so a safe
+rollback is never rejected. The original production services, their
+configuration, volumes, ingress, authentication and rollback identity stay
+preserved. No token is created or moved; Coolify's native GitHub integration
+and the per-service watch path are the execution path.
+
+### Owner-authorized auto-main for the existing Git-backed applications
+
+The existing Git-backed Coolify applications `github-ops-mcp`
+(`t09dqe2eppn2eiqmhzlf8xzp`) and `multica-mcp`
+(`5o4edyfjo0wftfg08mtkknir`) are separately owner-authorized for auto-main in
+`ops/release-lanes.json` (`auto_main_authorized: true`, `promotion_state:
+auto_main`, `auto_deploy_expected: true`, exact source root and watch path).
+The last live readback while they were held showed both native push triggers
+disabled; source authorization is not live enablement. The COO must verify the
+exact running image and preserved rollback identity for each target before the
+operator enables those two native triggers. All other HOLDs remain, and the
+independent ZARI-213 security HOLD is unaffected.
 
 Once the native Git applications own production, the shared OCI publisher has
 no active main-push consumer for these six services. `select_mcp_builds.py`

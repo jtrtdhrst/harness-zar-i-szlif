@@ -115,7 +115,7 @@ class AdmissionTests(unittest.TestCase):
     def test_denies_unknown_service(self):
         self.deny("unknown_service", request=request(service="not-a-service"))
 
-    def test_native_git_apps_are_held_auto_main_git_lane_and_fail_closed(self):
+    def test_native_git_apps_are_authorized_auto_main_git_lane_and_fail_closed(self):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         expected = {
             "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
@@ -127,8 +127,11 @@ class AdmissionTests(unittest.TestCase):
             with self.subTest(service=service):
                 entry = next(e for e in data["other_resources"] if e["id"] == service)
                 self.assertEqual(entry["release_route"], "coolify_auto_main_git")
-                self.assertEqual(entry["promotion_state"], "hold")
-                self.assertIs(entry["auto_deploy_expected"], False)
+                # The owner authorized auto-main for this exact target; the
+                # activation state and its expectation follow that grant.
+                self.assertEqual(entry["promotion_state"], "auto_main")
+                self.assertIs(entry["auto_deploy_expected"], True)
+                self.assertIs(entry["auto_main_authorized"], True)
                 self.assertEqual(entry["source_repository"], "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(entry["git_branch"], "main")
                 self.assertEqual(entry["coolify_uuid"], uuid)
@@ -143,13 +146,14 @@ class AdmissionTests(unittest.TestCase):
                     service=service, coolify_uuid=uuid, issue_id="ZARI-382",
                     granted_by_role="COO", grant_id="grant-ZARI-382-" + service,
                 )
-                # HOLD is still enforced: no grant => denied.
+                # Authorization is not admission: the per-UUID grant stays
+                # mandatory, so no grant => denied.
                 with self.assertRaises(gate.Denied) as caught:
                     gate.evaluate_build(data, req, grant=None, now=NOW,
                                         expected_source_sha=SOURCE)
-                self.assertEqual(str(caught.exception), "release_lane_on_hold")
+                self.assertEqual(str(caught.exception), "per_uuid_grant_missing")
                 # Valid scoped grant + independent review + exact SHA admits build
-                # (native auto-main path, only after HOLD clearance/grant), but only for this service/UUID.
+                # (native auto-main path), but only for this service/UUID.
                 record = gate.evaluate_build(data, req, grant=valid_grant, now=NOW,
                                              expected_source_sha=SOURCE)
                 self.assertTrue(record["admit_build"])
@@ -291,8 +295,8 @@ class AdmissionTests(unittest.TestCase):
         entries = {e["id"]: e for e in data["lanes"] + data["other_resources"]}
         migrated = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
                     "playwright-mcp", "supabase-mcp", "ubuntu-mcp"}
-        held_auto_main_git = {"github-ops-mcp", "multica-mcp"}
-        mcp = migrated | {"paperclip-mcp"} | held_auto_main_git
+        authorized_auto_main_git = {"github-ops-mcp", "multica-mcp"}
+        mcp = migrated | {"paperclip-mcp"} | authorized_auto_main_git
         self.assertTrue(mcp.issubset(entries), "MCP services must stay in the release manifest")
         migrations = {m["service"]: m for m in data["native_git_migrations"]}
         self.assertEqual(set(migrations), migrated)
@@ -308,24 +312,33 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(migration["rollback_coolify_uuid"], entry["coolify_uuid"])
                 self.assertIs(migration["auto_deploy_expected"],
                               migration["promotion_state"] == "auto_main", service)
+            elif service in authorized_auto_main_git:
+                # Owner-authorized native Git auto-main target: the source
+                # records the authorization and the expected activation; live
+                # trigger enablement is the operator's verified step.
+                self.assertEqual(entry.get("release_route"), "coolify_auto_main_git", service)
+                self.assertEqual(entry.get("promotion_state"), "auto_main", service)
+                self.assertIs(entry.get("auto_deploy_expected"), True, service)
+                self.assertIs(entry.get("auto_main_authorized"), True, service)
             else:
                 self.assertEqual(entry.get("promotion_state", "hold"), "hold",
                                  service + " must stay on hold in ops/release-lanes.json")
-                if service in held_auto_main_git:
-                    self.assertEqual(entry.get("release_route"), "coolify_auto_main_git", service)
-                # No service outside the explicit auto_main set may expect a live
-                # push trigger; held targets reconcile to auto_deploy_expected=false.
                 self.assertIs(entry.get("auto_deploy_expected"), False, service)
             with self.assertRaises(gate.Denied) as caught:
                 gate.evaluate(data, request(service=service, coolify_uuid=entry["coolify_uuid"],
                                             coolify_kind=entry["coolify_kind"]),
                               attestation=attestation(service=service), now=NOW, expected_source_sha=SOURCE)
             # A migrated image service is a rollback identity: the dedicated
-            # guard denies it before ordinary held/inactive lane semantics.
-            reason = ("rollback_only_target" if service in migrated else
-                      "release_lane_inactive"
-                      if entry.get("release_route") == "inactive_no_promotion"
-                      else "release_lane_on_hold")
+            # guard denies it before ordinary held/inactive lane semantics. An
+            # authorized auto-main target still needs its per-UUID grant.
+            if service in migrated:
+                reason = "rollback_only_target"
+            elif service in authorized_auto_main_git:
+                reason = "per_uuid_grant_missing"
+            elif entry.get("release_route") == "inactive_no_promotion":
+                reason = "release_lane_inactive"
+            else:
+                reason = "release_lane_on_hold"
             self.assertEqual(str(caught.exception), reason)
 
     def test_rollback_only_identity_is_never_admitted_even_with_valid_evidence(self):
