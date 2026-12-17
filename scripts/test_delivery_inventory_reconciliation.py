@@ -281,10 +281,10 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                                  "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(migration["git_branch"], "main")
                 self.assertEqual(migration["state"], "cutover_complete")
-                # The cutover is live but no native push trigger may be enabled
-                # from source; the COO enables each target after reviewed merge.
-                self.assertEqual(migration["promotion_state"], "hold")
-                self.assertIs(migration["auto_deploy_expected"], False)
+                # The operator enabled the native push trigger after the
+                # verified cutover; the source records the observed activation.
+                self.assertEqual(migration["promotion_state"], "auto_main")
+                self.assertIs(migration["auto_deploy_expected"], True)
                 self.assertEqual(migration["cutover_observed_at"], "2026-12-17")
                 self.assertRegex(migration["runtime_image_id"], r"^sha256:[0-9a-f]{64}$")
                 self.assertRegex(migration["deployment_id"], r"^[a-z0-9]{20,32}$")
@@ -292,14 +292,14 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["anonymous_negative"], "pass")
 
     def test_native_git_cutover_auto_main_authorization_is_explicit(self):
-        """Every QA-eligible target is authorized; every lane stays held."""
+        """Every QA-eligible target is authorized and activated."""
         migrations = {m["service"]: m for m in self.manifest["native_git_migrations"]}
         self.assertEqual({name for name, m in migrations.items() if m["auto_main_authorized"]},
                          set(migrations))
         for name, migration in migrations.items():
             with self.subTest(service=name):
-                self.assertEqual(migration["promotion_state"], "hold")
-                self.assertIs(migration["auto_deploy_expected"], False)
+                self.assertEqual(migration["promotion_state"], "auto_main")
+                self.assertIs(migration["auto_deploy_expected"], True)
                 self.assertEqual(migration["coo_acceptance"], "accepted")
                 self.assertEqual(migration["qa_acceptance"], "eligible")
                 expected_positive = ("pass_synthetic_jwt" if name == "supabase-mcp"
@@ -331,8 +331,8 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
             "stale-evidence": lambda x: migration(x).update(source_sha="cbe496160029b75beef0efa7cbe30884da8063d2"),
             "runtime-digest-drift": lambda x: migration(x).update(runtime_image_id="sha256:" + "0" * 64),
             "production-uuid-remapped": lambda x: migration(x).update(production_coolify_uuid=migration(x)["rollback_coolify_uuid"]),
-            "trigger-flip": lambda x: migration(x, "playwright-mcp").update(auto_deploy_expected=True),
-            "hold-cleared": lambda x: migration(x, "ubuntu-mcp").update(promotion_state="auto_main"),
+            "trigger-disabled": lambda x: migration(x, "playwright-mcp").update(auto_deploy_expected=False),
+            "hold-with-auto-deploy": lambda x: migration(x, "ubuntu-mcp").update(promotion_state="hold"),
             "watch-widened": lambda x: migration(x).update(watch_paths=["mcp/**"]),
         }.items():
             with self.subTest(mutation=label):

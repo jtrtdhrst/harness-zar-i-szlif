@@ -331,8 +331,10 @@ def check(data):
 def positive_cases(manifest):
     """The reconciled held and explicitly authorized native Git pairs pass."""
     accepted = []
-    def accept(label, edit):
+    def accept(label, edit, prepare=None):
         x = copy.deepcopy(manifest)
+        if prepare is not None:
+            prepare(x)
         edit(x)
         check(x)
         accepted.append(label)
@@ -346,9 +348,13 @@ def positive_cases(manifest):
                promotion_state="auto_main", auto_deploy_expected=True))
     def migration(x, name):
         return next(m for m in x["native_git_migrations"] if m["service"] == name)
+    def hold_migrations(x):
+        for m in x["native_git_migrations"]:
+            m.update(promotion_state="hold", auto_deploy_expected=False)
     accept("authorized-migration-activation",
            lambda x: migration(x, "emailens-mcp").update(
-               promotion_state="auto_main", auto_deploy_expected=True))
+               promotion_state="auto_main", auto_deploy_expected=True),
+           prepare=hold_migrations)
     accept("authorized-migration-returned-to-hold",
            lambda x: migration(x, "emailens-mcp").update(
                promotion_state="hold", auto_deploy_expected=False))
@@ -424,8 +430,8 @@ def negative_cases(manifest):
     reject("native-git-migration-root-drift", lambda x: migration(x).update(source_root="mcp/other"))
     reject("native-git-migration-watch-widened", lambda x: migration(x).update(watch_paths=["mcp/**"]))
     reject("native-git-migration-template-drift", lambda x: migration(x).update(preserved_template="ops/coolify/other.compose.yaml"))
-    reject("native-git-migration-hold-cleared", lambda x: migration(x).update(promotion_state="auto_main"))
-    reject("native-git-migration-auto-deploy-flip", lambda x: migration(x).update(auto_deploy_expected=True))
+    reject("native-git-migration-hold-with-auto-deploy", lambda x: migration(x).update(promotion_state="hold"))
+    reject("native-git-migration-auto-deploy-disabled", lambda x: migration(x).update(auto_deploy_expected=False))
     reject("native-git-migration-activation-without-authorization", lambda x: migration(x).update(
         auto_main_authorized=False, promotion_state="auto_main", auto_deploy_expected=True))
     reject("native-git-migration-state-invented", lambda x: migration(x).update(state="cutover"))
