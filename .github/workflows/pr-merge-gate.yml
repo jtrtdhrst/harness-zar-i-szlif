@@ -81,6 +81,11 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      # The shared selector and recipe helpers load workflow YAML at import
+      # time. Install the repository pin once, before any Python test, so the
+      # baseline never relies on the hosted runner's preinstalled packages.
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Check changed files on isolated hosted runner
         id: changed
         shell: bash
@@ -134,9 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           # Required PR baseline: the image-only Coolify templates are the
-          # source of truth for the scoped COO promotion path. Pin PyYAML
-          # explicitly so the check is reproducible on the hosted runner.
-          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+          # source of truth for the scoped COO promotion path.
           python3 -m unittest discover -s scripts -p test_coolify_image_templates.py -v
       # Retired duplicate source-build workflow's one unique check: the owned
       # staging Compose must stay valid when its context or inventory changes.
@@ -149,8 +152,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The selectors classify workflow edits with the pinned YAML parser.
-          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+          # The selectors classify workflow edits with the pinned YAML parser
+          # installed earlier in this job.
           python3 -m unittest discover -s scripts -p 'test_select_mcp_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_pr_build_root_selection.py' -q
