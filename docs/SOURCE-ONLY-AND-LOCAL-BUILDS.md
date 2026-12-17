@@ -87,6 +87,20 @@ configuration, volumes, ingress, authentication and rollback identity stay
 preserved. No token is created or moved; Coolify's native GitHub integration
 and the per-service watch path are the execution path.
 
+### Runtime identity readback (2026-12-17T19:36Z)
+
+The per-target runtime identity is an observation, not a permanent fact.
+emailens and ubuntu were rebuilt manually after their earlier acceptance
+(source `1462d09c…`), and mantic received a real webhook deployment at
+`00ea5071…`. Those three records are reconciled to the live readback while
+every rollback image ID is preserved. `deployment_trigger` distinguishes a
+manual rebuild from a webhook deployment, and
+`post_activation_webhook_verified` is true only for mantic: a manual build is
+never webhook proof. The other three targets' latest recorded deployments
+predate activation, so they are marked `pre_activation` and not
+webhook-verified. Authenticated E2E for the rebuilt images remains outstanding
+and is a QA decision; updating a record cannot claim it.
+
 ### Owner-authorized auto-main for the existing Git-backed applications
 
 The existing Git-backed Coolify applications `github-ops-mcp`
