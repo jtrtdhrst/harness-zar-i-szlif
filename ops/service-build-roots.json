@@ -775,7 +775,9 @@
       "source_root": "ops/repowise",
       "build_dockerfile": "ops/repowise/Dockerfile.publisher",
       "source_build_ready": true,
-      "reason": "Owned Dockerfile is in ops/repowise, but Coolify app currently points to / with Compose; migrate only after independent E2E."
+      "reason": "Owned Dockerfile is in ops/repowise, but Coolify app currently points to / with Compose; migrate only after independent E2E.",
+      "release_disposition": "staging_publisher_only",
+      "release_reason": "Staging RepoWise deployment publisher, not a production MCP consumer and not in ops/release-lanes.json. Automatic promotion is prohibited until an independent exact-digest E2E and an authorized Coolify cutover exist; owned-runtime-images-ghcr.yml publishes its OCI artifact only."
     },
     {
       "id": "plasmic",

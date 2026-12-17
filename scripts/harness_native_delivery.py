@@ -76,9 +76,14 @@ REGISTRY = "127.0.0.1:5000"
 # Trusted-main GHCR publishing is owned by mcp-images-ghcr.yml (PR #186).
 # AUTO deployment consumes that immutable digest, NEVER builds a second image.
 GHCR = "ghcr.io/jtrtdhrst"
+# Exactly the services with a current trusted-main OCI publisher consumed by
+# this controller: the six image-only Coolify services (mcp-images-ghcr.yml)
+# and Coolify MCP (coolify-mcp-ci.yml). github-ops-mcp and multica-mcp are
+# Git-backed Coolify applications; their redundant OCI publications were
+# retired in ZARI-557, so they must never be admitted as GHCR source here.
 GHCR_SOURCE_SERVICES = frozenset({
     "coolify-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
-    "playwright-mcp", "supabase-mcp", "ubuntu-mcp", "github-ops-mcp",
+    "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
 })
 COOLIFY = "http://127.0.0.1:8001/api/v1"
 COOLIFY_TOKEN = Path("/root/coolify-secrets/coolify_api_token")

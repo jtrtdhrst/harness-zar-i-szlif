@@ -87,6 +87,12 @@ jobs:
       max-parallel: 3
       matrix:
         include: ${{ fromJSON(needs.select.outputs.matrix) }}
+    concurrency:
+      # Serialize builds of one service across runs so post-publication cleanup
+      # can never race another active build of the same image. Different
+      # services keep distinct groups and stay parallel.
+      group: mcp-image-${{ matrix.service }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # pinned v4
         with:
@@ -128,7 +134,21 @@ jobs:
           buildah version
           export REGISTRY_AUTH_FILE="$RUNNER_TEMP/buildah-auth-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${SERVICE}.json"
           umask 077
-          cleanup() { rm -f -- "$REGISTRY_AUTH_FILE"; }
+          # Job-private local name. The published identity is the registry
+          # digest, never a local tag, so concurrent runs never share it.
+          build_ref="$GHCR_IMAGE:job-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          image_id=""
+          cleanup() {
+            # Remove only this job's private name, then the exact image when no
+            # other tag or active build references it. Without --force Buildah
+            # refuses while a reference exists, preserving shared bases,
+            # concurrent jobs, registry artifacts and rollback images.
+            buildah rmi "$build_ref" >/dev/null 2>&1 || true
+            if [ -n "$image_id" ]; then
+              buildah rmi "$image_id" >/dev/null 2>&1 || true
+            fi
+            rm -f -- "$REGISTRY_AUTH_FILE"
+          }
           trap cleanup EXIT
           mkdir -p "$(dirname "$REGISTRY_AUTH_FILE")"
           printf '{"auths":{}}\n' > "$REGISTRY_AUTH_FILE"
@@ -141,8 +161,7 @@ jobs:
           buildah bud --pull=newer \
             --iidfile "$iidfile" \
             --file "$BUILD_ROOT/$DOCKERFILE" \
-            --tag "$ghcr_ref" \
-            --tag "$local_ref" \
+            --tag "$build_ref" \
             --label "org.opencontainers.image.source=https://github.com/$SOURCE_REPO" \
             --label "org.opencontainers.image.revision=$SOURCE_SHA" \
             "$BUILD_ROOT"

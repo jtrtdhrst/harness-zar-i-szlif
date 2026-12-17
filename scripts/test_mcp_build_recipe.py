@@ -39,7 +39,7 @@ class McpBuildRecipeTests(unittest.TestCase):
             WORKFLOW_TEXT.replace("buildah bud --pull=newer",
                                   "buildah bud --pull=missing", 1),
             WORKFLOW_TEXT.replace("max-parallel: 3", "max-parallel: 4", 1),
-            WORKFLOW_TEXT.replace('--tag "$local_ref"', '--tag "other:latest"', 1),
+            WORKFLOW_TEXT.replace('--tag "$build_ref"', '--tag "other:latest"', 1),
             WORKFLOW_TEXT.replace("runs-on: [self-hosted, linux, x64, local-build]",
                                   "runs-on: ubuntu-latest", 1),
         )

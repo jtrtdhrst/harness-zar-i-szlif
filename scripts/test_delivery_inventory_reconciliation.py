@@ -1,0 +1,229 @@
+"""Reconcile every owned-source delivery target into one explicit route.
+
+This checks the two delivery classes individually against the versioned
+inventory, the release contract, the publisher selectors and the delivery
+transport:
+
+* image-only Coolify services - exactly one trusted-main OCI publisher and one
+  ``coolify_auto_main_digest`` release lane with a reviewed Compose template;
+* Git-backed Coolify applications - exactly one native Git build and no OCI
+  publication of their source root.
+
+It also fails closed when an owned, source-ready Coolify target has neither a
+release lane nor a recorded non-production disposition.
+
+Structural only: it does NOT read live Coolify, attest an image digest,
+authorize promotion or prove production E2E.
+"""
+import copy
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import harness_native_delivery as delivery  # noqa: E402
+from harness_source_roots import source_path_prefix  # noqa: E402
+from select_mcp_builds import MCP_BUILD_CONTEXTS  # noqa: E402
+from select_owned_runtime_builds import NATIVE_GIT_APPS, SERVICE_ROOTS  # noqa: E402
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+# A source-ready target outside the production release contract must say why.
+ALLOWED_DISPOSITIONS = {"staging_publisher_only"}
+
+
+def load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def entries_of(manifest):
+    return {entry["id"]: entry
+            for entry in manifest["lanes"] + manifest["other_resources"]}
+
+
+def assert_image_routes(image_uuids, entries, ghcr_services):
+    """The six image-only services own every auto-main digest lane, one each."""
+    image_ids = set(image_uuids)
+    auto_main = {entry["id"] for entry in entries.values()
+                 if entry.get("release_route") == "coolify_auto_main_digest"}
+    assert auto_main == image_ids, (
+        "auto-main digest lanes and image-service templates differ: "
+        f"{sorted(auto_main)} != {sorted(image_ids)}")
+    assert set(ghcr_services) == image_ids | {"coolify-mcp"}, (
+        "GHCR source services must be exactly the image services plus coolify-mcp")
+    for name, uuid in image_uuids.items():
+        lane = entries[name]
+        assert lane.get("coolify_uuid") == uuid, name
+        assert lane.get("coolify_kind") == "service", name
+        assert lane.get("promotion_state") == "auto_main", name
+        assert lane.get("auto_deploy_expected") is True, name
+        assert lane.get("review_required") is True, name
+        assert lane.get("reviewer_role") == "CHO", name
+
+
+def assert_native_routes(entries, native_apps):
+    """Git-backed applications have one held native Git route and no OCI lane."""
+    for name, root in native_apps.items():
+        entry = entries[name]
+        assert entry.get("coolify_kind") == "application", name
+        assert entry.get("release_route") == "coolify_auto_main_git", name
+        assert entry.get("promotion_state") == "hold", name
+        assert entry.get("auto_deploy_expected") is True, name
+        assert entry.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif", name
+        assert entry.get("git_branch") == "main", name
+        assert entry.get("source_root") == root, name
+        assert entry.get("watch_paths") == [root + "/**"], name
+        assert name not in MCP_BUILD_CONTEXTS, name
+        assert name not in SERVICE_ROOTS, name
+        assert name not in delivery.GHCR_SOURCE_SERVICES, name
+
+
+class DeliveryInventoryReconciliationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.roots = {row["id"]: row
+                     for row in load(ROOT / "ops/service-build-roots.json")["resources"]}
+        cls.manifest = load(ROOT / "ops/release-lanes.json")
+        cls.entries = entries_of(cls.manifest)
+        cls.by_uuid = {entry["coolify_uuid"]: entry for entry in cls.entries.values()}
+        cls.image_rows = load(ROOT / "ops/coolify/image-services.json")["services"]
+        cls.image_ids = {row["id"] for row in cls.image_rows}
+        cls.image_uuids = {row["id"]: row["coolify_uuid"] for row in cls.image_rows}
+        cls.ghcr_services = set(delivery.GHCR_SOURCE_SERVICES)
+
+    def workflow(self, name):
+        return (WORKFLOWS / name).read_text(encoding="utf-8")
+
+    def push_paths_block(self, name):
+        text = self.workflow(name)
+        self.assertIn("  push:\n", text)
+        return text.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+
+    def test_image_and_native_routes_are_reconciled(self):
+        assert_image_routes(self.image_uuids, self.entries, self.ghcr_services)
+        assert_native_routes(self.entries, NATIVE_GIT_APPS)
+
+    def test_route_reconciliation_rejects_mutations(self):
+        """Prove the reconciliation is not vacuous for any owned route field."""
+
+        def drop_template(image_uuids, entries, ghcr):
+            image_uuids.pop("playwright-mcp")
+
+        def extra_auto_lane(image_uuids, entries, ghcr):
+            entries["coolify-mcp"]["release_route"] = "coolify_auto_main_digest"
+
+        def retarget_uuid(image_uuids, entries, ghcr):
+            entries["mantic-mcp"]["coolify_uuid"] = "wronguuidwronguuidwrong"
+
+        def unhold_auto(image_uuids, entries, ghcr):
+            entries["mantic-mcp"]["promotion_state"] = "hold"
+
+        def drop_reviewer(image_uuids, entries, ghcr):
+            entries["mantic-mcp"]["reviewer_role"] = "CTO"
+
+        def readd_ghcr(image_uuids, entries, ghcr):
+            ghcr.add("github-ops-mcp")
+
+        def drop_ghcr(image_uuids, entries, ghcr):
+            ghcr.discard("coolify-mcp")
+
+        for label, mutate in {
+            "missing-template": drop_template,
+            "extra-auto-main-lane": extra_auto_lane,
+            "retargeted-uuid": retarget_uuid,
+            "auto-lane-held": unhold_auto,
+            "wrong-reviewer": drop_reviewer,
+            "native-app-in-ghcr-sources": readd_ghcr,
+            "coolify-mcp-source-dropped": drop_ghcr,
+        }.items():
+            with self.subTest(mutation=label):
+                image_uuids = dict(self.image_uuids)
+                entries = copy.deepcopy(self.entries)
+                ghcr = set(self.ghcr_services)
+                mutate(image_uuids, entries, ghcr)
+                with self.assertRaises(AssertionError):
+                    assert_image_routes(image_uuids, entries, ghcr)
+
+        for label, mutate in {
+            "watch-path-drift": lambda e: e["multica-mcp"].update(watch_paths=["other/**"]),
+            "hold-cleared": lambda e: e["github-ops-mcp"].update(promotion_state="auto_main"),
+            "native-auto-deploy-disabled": lambda e: e["multica-mcp"].update(auto_deploy_expected=False),
+            "native-repo-drift": lambda e: e["github-ops-mcp"].update(source_repository="other/repo"),
+        }.items():
+            with self.subTest(mutation=label):
+                entries = copy.deepcopy(self.entries)
+                mutate(entries)
+                with self.assertRaises(AssertionError):
+                    assert_native_routes(entries, NATIVE_GIT_APPS)
+
+    def test_image_services_keep_exact_uuid_template_and_publisher(self):
+        publisher = self.workflow("mcp-images-ghcr.yml")
+        for row in self.image_rows:
+            name = row["id"]
+            with self.subTest(service=name):
+                lane = self.entries[name]
+                self.assertEqual(lane["coolify_uuid"], row["coolify_uuid"])
+                self.assertTrue((ROOT / row["template"]).is_file())
+                root = self.roots[name]["source_root"]
+                self.assertEqual(root, "mcp/" + name)
+                self.assertEqual(MCP_BUILD_CONTEXTS[name], root)
+                self.assertIn(name, delivery.SERVICES)
+                self.assertEqual(delivery.SERVICES[name]["folder"], root)
+                self.assertIn(f"'mcp/{name}/**'", publisher,
+                              f"{name}: main push must build its exact source root")
+        self.assertIn("'mcp/coolify-mcp/**'", self.workflow("coolify-mcp-ci.yml"))
+
+    def test_native_git_apps_have_no_oci_push_path(self):
+        for name, root in NATIVE_GIT_APPS.items():
+            with self.subTest(application=name):
+                self.assertTrue((ROOT / root).is_dir())
+                self.assertNotIn(name, self.image_ids)
+                for flow in ("mcp-images-ghcr.yml", "owned-runtime-images-ghcr.yml"):
+                    self.assertNotIn(f"'{root}/**'", self.push_paths_block(flow),
+                                     f"{name}: retired OCI push path returned in {flow}")
+                # The per-service PR source test is the remaining native evidence.
+                if name == "github-ops-mcp":
+                    self.assertIn("'mcp/github-mcp/**'",
+                                  self.workflow("github-ops-mcp-ci.yml"))
+                else:
+                    self.assertIn("'mcp/multica-mcp/**'",
+                                  self.workflow("owned-runtime-images-ghcr.yml"))
+
+    def test_every_ready_source_root_has_a_release_lane_or_recorded_disposition(self):
+        for name, row in self.roots.items():
+            if row.get("source_build_ready") is not True:
+                continue
+            with self.subTest(service=name):
+                lane = self.entries.get(name) or self.by_uuid.get(row["uuid"])
+                if lane is not None:
+                    self.assertEqual(lane["coolify_uuid"], row["uuid"])
+                    self.assertTrue(lane.get("release_route") or lane.get("mode"))
+                    continue
+                self.assertIn(row.get("release_disposition"), ALLOWED_DISPOSITIONS,
+                              f"{name}: no release lane and no recorded disposition")
+                self.assertGreater(len(row.get("release_reason", "")), 30,
+                                   f"{name}: disposition needs a precise reason")
+
+    def test_transport_models_only_real_or_recorded_retired_sources(self):
+        for service, spec in delivery.SERVICES.items():
+            with self.subTest(service=service):
+                self.assertEqual(spec["folder"],
+                                 source_path_prefix(service).rstrip("/"))
+                row = self.roots.get(service)
+                if row is not None:
+                    self.assertEqual(spec["folder"], row["source_root"])
+                if (ROOT / spec["folder"]).is_dir():
+                    continue
+                # No source in this repository: the transport may model it only
+                # for a reviewed manual lane, never an automatic route.
+                lane = self.entries[service]
+                self.assertEqual(lane.get("mode"), "manual_pinned")
+                self.assertIs(lane.get("auto_deploy_expected"), False)
+
+
+if __name__ == "__main__":
+    unittest.main()
