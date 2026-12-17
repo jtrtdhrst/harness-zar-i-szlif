@@ -121,6 +121,24 @@ configuration; the held candidate never answers on them by default. The
 existing production service `lcnjb3vreec7saihkhan6akh` and its rollback stay
 intact; the file contains no credential and performs no deployment.
 
+### Opik MCP native Git-backed Compose source (ZARI-576)
+
+`opik-mcp` is a multi-component Coolify service (`egasedqaofxnzcqppuxi805h`):
+Opik MCP backend, Cloudflare Access JWT guard and private Nginx origin proxy.
+A backend-only Git deployment would drop the existing OAuth/JWT boundary, so
+`mcp/opik-mcp/compose.native.yml` builds all three required owned components
+from their in-repository Dockerfiles and keeps the legacy unconfigured `mcp`
+duplicate out of the definition. The shared edge network is joined only under
+candidate-only names and the origin stack has its own private network, so the
+held production service's DNS aliases are never claimed by default; production
+names are restored through Coolify configuration at cutover. Python health
+checks use `urllib.request` instead of `curl`/`wget` (absent from the slim
+images). `CF_ACCESS_ISSUER`/`CF_ACCESS_AUD` and every other runtime value stay
+environment references; the proxy keeps the Access `auth_request`, the
+allow/deny restrictions, the header scrubbing and the internal upstream. The
+image-based `compose.candidate.yml` and its release contract remain the held
+rollback identity. Source-only: no deployment, no HOLD clearance.
+
 ### Service-local startup/auth regression suites (ZARI-564)
 
 Each of the six authorized Git-backed MCP candidates keeps a dependency-free

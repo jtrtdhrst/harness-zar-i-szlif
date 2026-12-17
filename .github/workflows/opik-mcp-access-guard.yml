@@ -28,3 +28,9 @@ jobs:
         run: python -m unittest discover -s mcp/opik-mcp/access-guard -p 'test_guard.py' -v
       - name: Build non-root auth guard image
         run: docker build --pull --tag opik-access-guard:test mcp/opik-mcp/access-guard
+      - name: Validate native Git-backed Compose contract and proxy auth
+        env:
+          OPIK_MCP_DOCKER_TESTS: '1'
+        run: python -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
+      - name: Build private origin proxy image
+        run: docker build --pull --tag opik-proxy:test mcp/opik-mcp/proxy
