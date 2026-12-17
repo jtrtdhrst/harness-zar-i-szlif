@@ -46,21 +46,24 @@ def entries_of(manifest):
 
 
 def assert_image_routes(image_uuids, entries, ghcr_services):
-    """The six image-only services own every auto-main digest lane, one each."""
+    """The six image-only services are held rollback identities after cutover."""
     image_ids = set(image_uuids)
-    auto_main = {entry["id"] for entry in entries.values()
-                 if entry.get("release_route") == "coolify_auto_main_digest"}
-    assert auto_main == image_ids, (
-        "auto-main digest lanes and image-service templates differ: "
-        f"{sorted(auto_main)} != {sorted(image_ids)}")
+    digest_lanes = {entry["id"] for entry in entries.values()
+                    if entry.get("release_route") == "coolify_auto_main_digest"}
+    assert digest_lanes == image_ids, (
+        "digest lanes and image-service templates differ: "
+        f"{sorted(digest_lanes)} != {sorted(image_ids)}")
     assert set(ghcr_services) == image_ids | {"coolify-mcp"}, (
         "GHCR source services must be exactly the image services plus coolify-mcp")
     for name, uuid in image_uuids.items():
         lane = entries[name]
         assert lane.get("coolify_uuid") == uuid, name
         assert lane.get("coolify_kind") == "service", name
-        assert lane.get("promotion_state") == "auto_main", name
-        assert lane.get("auto_deploy_expected") is True, name
+        # The native Git application is the active production target; the
+        # image service is preserved for rollback and must not auto-promote.
+        assert lane.get("post_cutover_role") == "rollback_only", name
+        assert lane.get("promotion_state") == "hold", name
+        assert lane.get("auto_deploy_expected") is False, name
         assert lane.get("review_required") is True, name
         assert lane.get("reviewer_role") == "CHO", name
 
@@ -128,7 +131,9 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
             entries["mantic-mcp"]["coolify_uuid"] = "wronguuidwronguuidwrong"
 
         def unhold_auto(image_uuids, entries, ghcr):
-            entries["mantic-mcp"]["promotion_state"] = "hold"
+            # The rollback image service must never become the active target.
+            entries["mantic-mcp"].update(promotion_state="auto_main",
+                                         auto_deploy_expected=True)
 
         def drop_reviewer(image_uuids, entries, ghcr):
             entries["mantic-mcp"]["reviewer_role"] = "CTO"
@@ -241,7 +246,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                                    f"{name}: disposition needs a precise reason")
 
     def test_native_git_migration_inventory_pairs_each_image_service(self):
-        """The owner-authorized migration maps production to a distinct candidate."""
+        """Each production Git app maps back to the preserved service rollback."""
         migrations = self.manifest.get("native_git_migrations")
         self.assertEqual(len(migrations), len(self.image_ids))
         self.assertEqual({m["service"] for m in migrations}, self.image_ids)
@@ -250,12 +255,13 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
         for migration in migrations:
             name = migration["service"]
             with self.subTest(service=name):
-                self.assertEqual(migration["from_coolify_uuid"], self.image_uuids[name])
-                self.assertEqual(migration["to_coolify_kind"], "application")
-                self.assertRegex(migration["to_coolify_uuid"], r"^[a-z0-9]{20,32}$")
-                self.assertNotIn(migration["to_coolify_uuid"], known_uuids)
-                self.assertNotIn(migration["to_coolify_uuid"], candidates)
-                candidates.add(migration["to_coolify_uuid"])
+                self.assertEqual(migration["rollback_coolify_uuid"], self.image_uuids[name])
+                self.assertEqual(migration["rollback_coolify_kind"], "service")
+                self.assertEqual(migration["active_coolify_kind"], "application")
+                self.assertRegex(migration["active_coolify_uuid"], r"^[a-z0-9]{20,32}$")
+                self.assertNotIn(migration["active_coolify_uuid"], known_uuids)
+                self.assertNotIn(migration["active_coolify_uuid"], candidates)
+                candidates.add(migration["active_coolify_uuid"])
                 row = self.roots[name]
                 self.assertEqual(migration["source_root"], row["source_root"])
                 self.assertEqual(migration["build_dockerfile"], row["build_dockerfile"])
@@ -273,9 +279,17 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["source_repository"],
                                  "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(migration["git_branch"], "main")
-                self.assertEqual(migration["state"], "authorized_pending_cutover")
-                # Cutover needs COO approval and QA; the candidate stays held.
-                self.assertEqual(migration["promotion_state"], "hold")
+                self.assertIn(migration["state"],
+                              ("cutover_accepted", "cutover_live_pending_qa"))
+                # A target may expect its native push trigger only after the
+                # cutover is accepted and owner/COO/QA evidence is recorded.
+                self.assertIs(migration["auto_deploy_expected"],
+                              migration["promotion_state"] == "auto_main")
+                if migration["promotion_state"] == "auto_main":
+                    self.assertEqual(migration["state"], "cutover_accepted")
+                    self.assertTrue(all(migration["approval"].values()))
+                else:
+                    self.assertIsNone(migration["approval"])
 
     def test_transport_models_only_real_or_recorded_retired_sources(self):
         for service, spec in delivery.SERVICES.items():

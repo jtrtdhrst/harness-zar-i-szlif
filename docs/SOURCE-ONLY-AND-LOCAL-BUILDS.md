@@ -53,24 +53,30 @@ still apply, and unaffected services are not deployed.
 ## Authorized native Git migration of the six image-only MCP services (ZARI-562)
 
 Owner authorization on 2026-12-17 approves moving the six image-only MCP
-services to their named native Git-backed Coolify candidates on canonical
-`jtrtdhrst/harness-zar-i-szlif@main`. `ops/release-lanes.json` records exactly
-one `native_git_migrations` row per service with the production UUID that
-remains the rollback target, the candidate application UUID, the exact source
-root, Dockerfile and watch path, and the reviewed non-secret template that
-records the per-service configuration, volumes, ingress and authentication
-references to preserve. `check-release-lanes.py` refuses a missing or
-duplicated candidate, a candidate colliding with any managed UUID, source or
-branch drift, widened watch paths, a cleared HOLD or an invented migration
-state.
+services to their named native Git-backed Coolify applications on canonical
+`jtrtdhrst/harness-zar-i-szlif@main`. `ops/release-lanes.json` records one
+`native_git_migrations` row per service with the active Git application UUID as
+the production target and the original service UUID preserved as rollback; the
+original service entry is held with `post_cutover_role: rollback_only` so the
+image lane can never auto-promote onto the rollback identity. Each row keeps the
+exact source root, Dockerfile, watch path and the reviewed non-secret template
+that records the per-service configuration, volumes, ingress and authentication
+references to preserve.
 
-The record is a contract, not a cutover: every candidate remains
-`promotion_state: hold` and `authorized_pending_cutover` until the COO approves
-that exact service cutover and independent production QA passes authenticated
-positive and anonymous-negative E2E. The existing production services, their
-configuration, volumes, ingress, authentication and rollback identity stay
-unchanged meanwhile. No token is created or moved; Coolify's native GitHub
-integration and the per-service watch path are the execution path.
+A migration target may carry `promotion_state: auto_main` only when its cutover
+is accepted and the owner direction, COO decision and QA receipt are recorded
+in `approval`. Otherwise it stays `hold` with `auto_deploy_expected: false`.
+`check-release-lanes.py` enforces both accepted pairs and refuses a missing or
+duplicated active UUID, rollback drift, source or branch drift, widened watch
+paths, an invented state, an auto-main claim without complete evidence, or a
+held target that claims approval.
+
+The record is a contract, not a cutover: enabling a native trigger is a separate
+per-target COO decision after reviewed merge, and production QA must
+independently verify the changed-main webhook, unrelated-path exclusion and
+authenticated positive / anonymous-negative E2E per service. No token is
+created or moved; Coolify's native GitHub integration and the per-service watch
+path are the execution path.
 
 ### Ubuntu native Git-backed Docker Compose candidate (ZARI-564)
 
