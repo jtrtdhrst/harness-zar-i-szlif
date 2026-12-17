@@ -313,12 +313,12 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["git_branch"], "main")
                 self.assertEqual(migration["state"], "cutover_complete")
                 if name == "comfy-mcp":
-                    # Cut over and accepted, but the native main trigger is
-                    # still disabled: the operator enables it only after this
-                    # contract merges. The deployment was manual, so there is
-                    # no post-enable webhook proof.
-                    self.assertEqual(migration["promotion_state"], "hold")
-                    self.assertIs(migration["auto_deploy_expected"], False)
+                    # Auto-deploy was enabled by the operator (readback is
+                    # operator-attested, not independently verifiable from any
+                    # agent runtime). The deployment was manual and no watched
+                    # push has produced webhook evidence yet.
+                    self.assertEqual(migration["promotion_state"], "auto_main")
+                    self.assertIs(migration["auto_deploy_expected"], True)
                     self.assertEqual(migration["deployment_trigger"], "manual")
                     self.assertIs(migration["post_activation_webhook_verified"], False)
                 else:
@@ -340,14 +340,8 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                          set(migrations))
         for name, migration in migrations.items():
             with self.subTest(service=name):
-                if name == "comfy-mcp":
-                    # Authorized but not activated: the native push trigger is
-                    # still off until the operator enables it after merge.
-                    self.assertEqual(migration["promotion_state"], "hold")
-                    self.assertIs(migration["auto_deploy_expected"], False)
-                else:
-                    self.assertEqual(migration["promotion_state"], "auto_main")
-                    self.assertIs(migration["auto_deploy_expected"], True)
+                self.assertEqual(migration["promotion_state"], "auto_main")
+                self.assertIs(migration["auto_deploy_expected"], True)
                 self.assertEqual(migration["coo_acceptance"], "accepted")
                 self.assertEqual(migration["qa_acceptance"], "eligible")
                 expected_positive = (
