@@ -141,6 +141,14 @@ jobs:
           # Required PR baseline: the image-only Coolify templates are the
           # source of truth for the scoped COO promotion path.
           python3 -m unittest discover -s scripts -p test_coolify_image_templates.py -v
+      - name: Run MCP service-local startup/auth regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Required PR baseline: each of the six authorized Git-backed MCP
+          # candidates keeps its service-local startup/auth suite inside its
+          # own watch path (no credential, no Coolify call).
+          python3 -m unittest discover -s scripts -p test_mcp_service_startup_auth.py -v
       # Retired duplicate source-build workflow's one unique check: the owned
       # staging Compose must stay valid when its context or inventory changes.
       # Changed-root Docker builds are already owned by the PR build matrix below.

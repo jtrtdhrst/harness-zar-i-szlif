@@ -162,6 +162,18 @@ def check(data):
              f"{service}: watch paths must be the exact service root")
         must(migration.get("preserved_template") == f"ops/coolify/{service}.compose.yaml",
              f"{service}: preserved configuration template mismatch")
+        # Ubuntu is delivered as a native Git-backed Docker Compose application;
+        # the Compose file must stay inside the service root (and therefore the
+        # watch path) and every other service must not invent one.
+        compose_candidate = migration.get("native_compose_candidate")
+        if service == "ubuntu-mcp":
+            must(compose_candidate == root + "/compose.candidate.yml",
+                 f"{service}: native Compose candidate missing or outside the service root")
+            must(Path(compose_candidate).is_file(),
+                 f"{service}: native Compose candidate file does not exist")
+        else:
+            must(compose_candidate is None,
+                 f"{service}: unexpected native Compose candidate")
         must(migration.get("state") == "authorized_pending_cutover",
              f"{service}: migration state not authorized_pending_cutover")
         must(migration.get("promotion_state") == "hold",
@@ -264,6 +276,9 @@ def negative_cases(manifest):
     reject("native-git-migration-repository-drift", lambda x: migration(x).update(source_repository="other/repo"))
     reject("native-git-migration-dockerfile-outside-root", lambda x: migration(x).update(build_dockerfile="/etc/passwd"))
     reject("native-git-migration-evidence-missing", lambda x: migration(x).pop("mapping_evidence"))
+    reject("native-git-ubuntu-compose-dropped", lambda x: migration(x, "ubuntu-mcp").pop("native_compose_candidate"))
+    reject("native-git-ubuntu-compose-outside-root", lambda x: migration(x, "ubuntu-mcp").update(native_compose_candidate="mcp/other/compose.candidate.yml"))
+    reject("native-git-compose-invented", lambda x: migration(x, "emailens-mcp").update(native_compose_candidate="mcp/emailens-mcp/compose.candidate.yml"))
     print(f"PASS: {len(rejected)} fail-closed structural regressions (not live deploy/rollback tests)")
 
 if __name__ == "__main__":

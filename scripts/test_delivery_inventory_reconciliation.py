@@ -230,6 +230,14 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["watch_paths"], [row["source_root"] + "/**"])
                 image_row = next(r for r in self.image_rows if r["id"] == name)
                 self.assertEqual(migration["preserved_template"], image_row["template"])
+                if name == "ubuntu-mcp":
+                    # Ubuntu is delivered as native Git-backed Docker Compose;
+                    # the candidate file stays inside the service watch path.
+                    self.assertEqual(migration.get("native_compose_candidate"),
+                                     "mcp/ubuntu-mcp/compose.candidate.yml")
+                    self.assertTrue((ROOT / migration["native_compose_candidate"]).is_file())
+                else:
+                    self.assertNotIn("native_compose_candidate", migration)
                 self.assertEqual(migration["source_repository"],
                                  "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(migration["git_branch"], "main")
