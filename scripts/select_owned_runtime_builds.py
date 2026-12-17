@@ -22,10 +22,6 @@ REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
 WORKFLOW = ".github/workflows/owned-runtime-images-ghcr.yml"
 INVENTORY = "ops/service-build-roots.json"
 PUBLISH_JOB = "publish"
-# Top-level workflow settings that can change how the publish job runs.
-# Trigger metadata (`on:`), the workflow name, comments and the select or
-# source-regression jobs are deliberately excluded as metadata.
-PUBLISH_SETTINGS = ("concurrency", "defaults", "env", "permissions")
 # First push or an unreadable base commit: no comparison evidence exists, so
 # keep the safe full-rebuild direction.
 FIRST_PUSH_PATHS = {WORKFLOW, INVENTORY}
@@ -54,14 +50,14 @@ def _source_changed(paths, root):
                for path in paths)
 
 
-def _without_comment_lines(text):
-    """Drop comment-only lines: YAML/shell comments are never build inputs."""
-    return "\n".join(line for line in text.splitlines()
-                    if not line.lstrip().startswith("#"))
-
-
+# Top-level keys that are pure trigger/display metadata. Every other
+# top-level key is part of the publish input: anchors, aliases, flow
+# continuations and unknown extensions are compared rather than interpreted,
+# so an unrecognized shape can only cause an unnecessary rebuild, never a
+# missed publication.
+METADATA_KEYS = {"name", "on", "run-name"}
 _TOP_LEVEL_KEY = re.compile(r"""^["']?([A-Za-z0-9_-]+)["']?\s*:\s*(.*)$""")
-_EXPLICIT_KEY = re.compile(r"^\?\s*(.*)$")
+_BLOCK_SCALAR = re.compile(r"(?:^|:|-)\s*[|>][+-]?\d*\s*(?:#.*)?$")
 
 
 def _inline_value(remainder):
@@ -78,65 +74,70 @@ def _inline_value(remainder):
     return remainder.strip()
 
 
-def _top_level_publish_settings(workflow_text):
-    """Return every top-level publish setting in any YAML shape.
+def _without_comment_lines(text):
+    """Drop comment-only lines, keeping block scalar content verbatim.
 
-    Block values, inline scalars, flow mappings and a key line with an inline
-    comment are all kept. A duplicate key or an unattributable explicit key
-    raises so the caller fails closed instead of silently ignoring a setting.
+    A `#` line inside a `|`/`>` block is data (for example a shell heredoc or
+    an env value), not a YAML comment, so it must stay in the comparison.
+    """
+    kept = []
+    scalar_indent = None
+    for line in text.splitlines():
+        content = line.lstrip(" ")
+        indent = len(line) - len(content)
+        if scalar_indent is not None:
+            if not content or indent > scalar_indent:
+                kept.append(line)
+                continue
+            scalar_indent = None
+        if content.startswith("#"):
+            continue
+        kept.append(line)
+        if _BLOCK_SCALAR.search(line):
+            scalar_indent = indent
+    return "\n".join(kept)
+
+
+def _publish_header(workflow_text):
+    """Return the top-level header with only trigger/name metadata removed.
+
+    Everything else is kept verbatim, so an anchor definition, a column-0 flow
+    continuation or a block scalar is compared instead of silently ignored.
     """
     if not isinstance(workflow_text, str) or not workflow_text:
         raise ValueError("workflow_unavailable")
     header = ("\n" + workflow_text).split("\njobs:\n", 1)[0]
-    settings = {key: None for key in PUBLISH_SETTINGS}
-    current = None
+    kept, skipping = [], False
     for line in header.splitlines():
-        if line.startswith((" ", "\t")):
-            if current is not None:
-                settings[current].append(line)
-            continue
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        match = _TOP_LEVEL_KEY.match(line)
-        if match:
-            key, remainder = match.group(1), match.group(2)
-            if key in settings:
-                if settings[key] is not None:
-                    raise ValueError("duplicate_publish_setting:" + key)
-                settings[key] = [_inline_value(remainder)]
-                current = key
-            else:
-                current = None
-            continue
-        # An explicit or otherwise exotic top-level key we cannot attribute
-        # must not silently hide a publish setting.
-        explicit = _EXPLICIT_KEY.match(stripped)
-        candidate = explicit.group(1) if explicit else stripped
-        if stripped.startswith("<<"):
-            # A merge key can inject settings from an anchor we do not resolve.
-            raise ValueError("unrecognized_publish_setting")
-        if any(re.search(rf"(?<![\w-]){re.escape(key)}(?![\w-])", candidate)
-               for key in PUBLISH_SETTINGS):
-            raise ValueError("unrecognized_publish_setting")
-        if current is not None:
-            settings[current].append(line)
-    return {key: None if value is None else tuple(value)
-            for key, value in settings.items()}
+        if line and not line[0].isspace():
+            match = _TOP_LEVEL_KEY.match(line)
+            if match:
+                skipping = match.group(1) in METADATA_KEYS
+                if not skipping:
+                    value = _inline_value(match.group(2))
+                    line = match.group(1) + ":" + (" " + value if value else "")
+            elif line.strip() and not line.startswith("#"):
+                # An unattributable column-0 construct: keep it rather than
+                # folding it into a skipped metadata chunk.
+                skipping = False
+        if not skipping and not line.startswith("#"):
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def publish_recipe_changed(before, after):
     """True only when both readable publish recipes exist and differ.
 
-    The shared publish recipe is the `publish` job plus every top-level setting
-    that can change how it runs. Comments are metadata on both sides. Missing
-    or unreadable evidence stays on the safe full-rebuild side.
+    The shared publish recipe is the `publish` job plus the whole top-level
+    header except trigger/display metadata, so every setting shape is covered
+    by default. Comments are metadata on both sides. Missing or unreadable
+    evidence stays on the safe full-rebuild side.
     """
     if not isinstance(before, str) or not isinstance(after, str):
         return True
     before, after = _without_comment_lines(before), _without_comment_lines(after)
     try:
-        if _top_level_publish_settings(before) != _top_level_publish_settings(after):
+        if _publish_header(before) != _publish_header(after):
             return True
     except ValueError:
         return True

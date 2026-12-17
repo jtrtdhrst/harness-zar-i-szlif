@@ -296,6 +296,25 @@ class PublishRecipeEvidenceTests(unittest.TestCase):
         self.assertNotEqual(merged, WORKFLOW_TEXT)
         self.assertTrue(selector.publish_recipe_changed(WORKFLOW_TEXT, merged))
 
+    def test_unrecognized_continuation_shapes_fail_closed(self):
+        block = "\npermissions:\n  contents: read\n"
+        cases = (
+            # Anchor/alias: the unchanged alias line still reads the anchor,
+            # so an anchor value change is a publish input change.
+            ("x-env: &shared {FOO: a}\nenv: *shared",
+             "x-env: &shared {FOO: b}\nenv: *shared"),
+            # Multiline flow mapping whose continuation keys start at column 0.
+            ("env: {\nFOO: a\n}", "env: {\nFOO: b\n}"),
+            # Block scalar content starting with '#' is data, not a comment.
+            ("env:\n  S: |\n    #a", "env:\n  S: |\n    #b"),
+        )
+        for before_value, after_value in cases:
+            with self.subTest(before=before_value, after=after_value):
+                before = WORKFLOW_TEXT.replace(block, "\n" + before_value + "\n", 1)
+                after = WORKFLOW_TEXT.replace(block, "\n" + after_value + "\n", 1)
+                self.assertNotEqual(before, after)
+                self.assertTrue(selector.publish_recipe_changed(before, after))
+
     def test_inline_comment_on_setting_key_is_metadata(self):
         edited = WORKFLOW_TEXT.replace(
             "permissions:\n  contents: read\n",
