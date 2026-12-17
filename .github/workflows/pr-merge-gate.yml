@@ -149,6 +149,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The selectors classify workflow edits with the pinned YAML parser.
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
           python3 -m unittest discover -s scripts -p 'test_select_mcp_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_pr_build_root_selection.py' -q
@@ -164,6 +166,7 @@ jobs:
               ['git','diff','--name-only','--no-renames','HEAD^1','HEAD'],text=True
           ).splitlines())
           from mcp_build_recipe import WORKFLOW as MCP_IMAGES_WORKFLOW, recipe_changed
+          from select_owned_runtime_builds import comparison_evidence
           shared_recipe_changed=False
           if MCP_IMAGES_WORKFLOW in changed:
               try:
@@ -173,7 +176,13 @@ jobs:
                   before=None
               shared_recipe_changed=recipe_changed(
                   before, pathlib.Path(MCP_IMAGES_WORKFLOW).read_text())
-          matrix=select_pr_build_roots(changed, shared_mcp_recipe_changed=shared_recipe_changed)
+          shared_owned_recipe_changed, owned_inventory_services_changed = (
+              comparison_evidence('HEAD^1', changed))
+          matrix=select_pr_build_roots(
+              changed,
+              shared_mcp_recipe_changed=shared_recipe_changed,
+              shared_owned_recipe_changed=shared_owned_recipe_changed,
+              owned_inventory_services_changed=owned_inventory_services_changed)
           if not matrix:
               print('PASS: no source-owned runtime image requires a PR build')
           for item in matrix:

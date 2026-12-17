@@ -40,12 +40,16 @@ def _changed_paths(paths):
     return normalized
 
 
-def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False):
+def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
+                          shared_owned_recipe_changed=None,
+                          owned_inventory_services_changed=None):
     """Return the exact union of canonical MCP and owned-runtime selections.
 
     ``shared_mcp_recipe_changed`` must come from an actual before/after
     comparison of the MCP image workflow's build recipe; metadata-only edits
-    select no images.
+    select no images. ``shared_owned_recipe_changed`` and
+    ``owned_inventory_services_changed`` are the equivalent evidence for the
+    owned runtime workflow and its inventory; ``None`` keeps the full rebuild.
     """
     paths = _changed_paths(changed_paths)
     for path in paths:
@@ -58,7 +62,9 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False):
     selected = (
         select_mcp(paths, event_name="push",
                    shared_recipe_changed=shared_mcp_recipe_changed)
-        + select_owned(paths, event_name="push")
+        + select_owned(paths, event_name="push",
+                       shared_recipe_changed=shared_owned_recipe_changed,
+                       inventory_services_changed=owned_inventory_services_changed)
     )
     services = [row["service"] for row in selected]
     if len(services) != len(set(services)):

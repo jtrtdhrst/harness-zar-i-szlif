@@ -63,13 +63,29 @@ class PrBuildRootSelectionTests(unittest.TestCase):
             # inputs; only an actual recipe diff fans out (tested separately).
             ("scripts/select_mcp_builds.py", set()),
             (".github/workflows/mcp-images-ghcr.yml", set()),
+            # Missing owned comparison evidence keeps the full-rebuild direction.
             ("ops/service-build-roots.json", set(SERVICE_ROOTS)),
-            ("scripts/select_owned_runtime_builds.py", set(SERVICE_ROOTS)),
+            ("scripts/select_owned_runtime_builds.py", set()),
             (".github/workflows/owned-runtime-images-ghcr.yml", set(SERVICE_ROOTS)),
         )
         for path, expected in fixtures:
             with self.subTest(path=path):
                 self.assertEqual(set(self.services(select_pr_build_roots([path]))), expected)
+
+    def test_owned_metadata_changes_select_nothing_with_comparison_evidence(self):
+        workflow = ".github/workflows/owned-runtime-images-ghcr.yml"
+        self.assertEqual(select_pr_build_roots(
+            [workflow], shared_owned_recipe_changed=False,
+            owned_inventory_services_changed=set()), [])
+        self.assertEqual(set(self.services(select_pr_build_roots(
+            [workflow], shared_owned_recipe_changed=True))), set(SERVICE_ROOTS))
+        self.assertEqual(select_pr_build_roots(
+            ["ops/service-build-roots.json"],
+            owned_inventory_services_changed=set()), [])
+        self.assertEqual(self.services(select_pr_build_roots(
+            ["ops/service-build-roots.json"],
+            owned_inventory_services_changed={"hermes-gateway"})),
+            ["hermes-gateway"])
 
     def test_mcp_recipe_change_fans_out_only_when_recipe_really_changed(self):
         workflow = ".github/workflows/mcp-images-ghcr.yml"
@@ -95,8 +111,12 @@ class PrBuildRootSelectionTests(unittest.TestCase):
     def test_required_pr_matrix_calls_the_canonical_shared_selector(self):
         workflow = (ROOT / ".github/workflows/pr-merge-gate.yml").read_text(encoding="utf-8")
         self.assertIn("from pr_build_root_selection import select_pr_build_roots", workflow)
-        self.assertIn("matrix=select_pr_build_roots(changed, shared_mcp_recipe_changed=shared_recipe_changed)", workflow)
+        self.assertIn("matrix=select_pr_build_roots(", workflow)
+        self.assertIn("shared_mcp_recipe_changed=shared_recipe_changed", workflow)
+        self.assertIn("shared_owned_recipe_changed=shared_owned_recipe_changed", workflow)
+        self.assertIn("owned_inventory_services_changed=owned_inventory_services_changed", workflow)
         self.assertIn("from mcp_build_recipe import WORKFLOW as MCP_IMAGES_WORKFLOW, recipe_changed", workflow)
+        self.assertIn("comparison_evidence('HEAD^1', changed)", workflow)
 
     def test_pr_matrix_is_exact_union_of_trusted_publisher_selectors(self):
         fixtures = (
