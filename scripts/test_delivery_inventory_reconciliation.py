@@ -241,21 +241,23 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                                    f"{name}: disposition needs a precise reason")
 
     def test_native_git_migration_inventory_pairs_each_image_service(self):
-        """The owner-authorized migration maps production to a distinct candidate."""
+        """The live cutover maps the original service to rollback, Git app to production."""
         migrations = self.manifest.get("native_git_migrations")
         self.assertEqual(len(migrations), len(self.image_ids))
         self.assertEqual({m["service"] for m in migrations}, self.image_ids)
         known_uuids = set(self.by_uuid)
-        candidates = set()
+        production = set()
         for migration in migrations:
             name = migration["service"]
             with self.subTest(service=name):
-                self.assertEqual(migration["from_coolify_uuid"], self.image_uuids[name])
-                self.assertEqual(migration["to_coolify_kind"], "application")
-                self.assertRegex(migration["to_coolify_uuid"], r"^[a-z0-9]{20,32}$")
-                self.assertNotIn(migration["to_coolify_uuid"], known_uuids)
-                self.assertNotIn(migration["to_coolify_uuid"], candidates)
-                candidates.add(migration["to_coolify_uuid"])
+                self.assertEqual(migration["rollback_coolify_uuid"], self.image_uuids[name])
+                self.assertEqual(migration["production_coolify_kind"], "application")
+                self.assertRegex(migration["production_coolify_uuid"], r"^[a-z0-9]{20,32}$")
+                self.assertNotEqual(migration["production_coolify_uuid"],
+                                    migration["rollback_coolify_uuid"])
+                self.assertNotIn(migration["production_coolify_uuid"], known_uuids)
+                self.assertNotIn(migration["production_coolify_uuid"], production)
+                production.add(migration["production_coolify_uuid"])
                 row = self.roots[name]
                 self.assertEqual(migration["source_root"], row["source_root"])
                 self.assertEqual(migration["build_dockerfile"], row["build_dockerfile"])
@@ -273,9 +275,66 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 self.assertEqual(migration["source_repository"],
                                  "jtrtdhrst/harness-zar-i-szlif")
                 self.assertEqual(migration["git_branch"], "main")
-                self.assertEqual(migration["state"], "authorized_pending_cutover")
-                # Cutover needs COO approval and QA; the candidate stays held.
+                self.assertEqual(migration["state"], "cutover_complete")
+                # The cutover is live but no native push trigger may be enabled
+                # from source; the COO enables each target after reviewed merge.
                 self.assertEqual(migration["promotion_state"], "hold")
+                self.assertIs(migration["auto_deploy_expected"], False)
+                self.assertEqual(migration["cutover_observed_at"], "2026-12-17")
+                self.assertRegex(migration["runtime_image_id"], r"^sha256:[0-9a-f]{64}$")
+                self.assertRegex(migration["deployment_id"], r"^[a-z0-9]{20,32}$")
+                self.assertIn(migration["authenticated_positive"], ("pass", "pass_synthetic_jwt"))
+                self.assertEqual(migration["anonymous_negative"], "pass")
+
+    def test_native_git_cutover_auto_main_authorization_is_explicit(self):
+        """Every QA-eligible target is authorized; every lane stays held."""
+        migrations = {m["service"]: m for m in self.manifest["native_git_migrations"]}
+        self.assertEqual({name for name, m in migrations.items() if m["auto_main_authorized"]},
+                         set(migrations))
+        for name, migration in migrations.items():
+            with self.subTest(service=name):
+                self.assertEqual(migration["promotion_state"], "hold")
+                self.assertIs(migration["auto_deploy_expected"], False)
+                self.assertEqual(migration["coo_acceptance"], "accepted")
+                self.assertEqual(migration["qa_acceptance"], "eligible")
+                expected_positive = ("pass_synthetic_jwt" if name == "supabase-mcp"
+                                     else "pass")
+                self.assertEqual(migration["authenticated_positive"], expected_positive)
+                self.assertIsNotNone(migration["source_sha"])
+                self.assertIsNotNone(migration["rollback_image_id"])
+                self.assertNotIn("hold_reason", migration)
+
+    def test_native_git_cutover_authorization_rejects_mutations(self):
+        """A manifest-only edit cannot invent authorization or reuse stale evidence."""
+        import importlib.util
+        path = SCRIPTS / "check-release-lanes.py"
+        spec = importlib.util.spec_from_file_location("check_release_lanes", path)
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        checker.check(copy.deepcopy(self.manifest))
+
+        def migration(manifest, service="emailens-mcp"):
+            return next(m for m in manifest["native_git_migrations"]
+                        if m["service"] == service)
+
+        for label, edit in {
+            "authorization-dropped": lambda x: migration(x, "supabase-mcp").update(auto_main_authorized=False),
+            "authorized-source-dropped": lambda x: migration(x).update(source_sha=None),
+            "authorized-qa-dropped": lambda x: migration(x, "plasmic-mcp").update(qa_acceptance="open"),
+            "hold-reason-invented": lambda x: migration(x, "mantic-mcp").update(hold_reason="held after all"),
+            "synthetic-jwt-broadened": lambda x: migration(x).update(authenticated_positive="pass_synthetic_jwt"),
+            "stale-evidence": lambda x: migration(x).update(source_sha="cbe496160029b75beef0efa7cbe30884da8063d2"),
+            "runtime-digest-drift": lambda x: migration(x).update(runtime_image_id="sha256:" + "0" * 64),
+            "production-uuid-remapped": lambda x: migration(x).update(production_coolify_uuid=migration(x)["rollback_coolify_uuid"]),
+            "trigger-flip": lambda x: migration(x, "playwright-mcp").update(auto_deploy_expected=True),
+            "hold-cleared": lambda x: migration(x, "ubuntu-mcp").update(promotion_state="auto_main"),
+            "watch-widened": lambda x: migration(x).update(watch_paths=["mcp/**"]),
+        }.items():
+            with self.subTest(mutation=label):
+                mutated = copy.deepcopy(self.manifest)
+                edit(mutated)
+                with self.assertRaises((ValueError, KeyError, TypeError)):
+                    checker.check(mutated)
 
     def test_transport_models_only_real_or_recorded_retired_sources(self):
         for service, spec in delivery.SERVICES.items():

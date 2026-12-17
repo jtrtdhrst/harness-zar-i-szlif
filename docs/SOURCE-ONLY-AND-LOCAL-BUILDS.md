@@ -53,23 +53,33 @@ still apply, and unaffected services are not deployed.
 ## Authorized native Git migration of the six image-only MCP services (ZARI-562)
 
 Owner authorization on 2026-12-17 approves moving the six image-only MCP
-services to their named native Git-backed Coolify candidates on canonical
-`jtrtdhrst/harness-zar-i-szlif@main`. `ops/release-lanes.json` records exactly
-one `native_git_migrations` row per service with the production UUID that
-remains the rollback target, the candidate application UUID, the exact source
-root, Dockerfile and watch path, and the reviewed non-secret template that
-records the per-service configuration, volumes, ingress and authentication
-references to preserve. `check-release-lanes.py` refuses a missing or
-duplicated candidate, a candidate colliding with any managed UUID, source or
-branch drift, widened watch paths, a cleared HOLD or an invented migration
-state.
+services to their named native Git-backed Coolify applications on canonical
+`jtrtdhrst/harness-zar-i-szlif@main`. All six cutovers are verified live:
+`ops/release-lanes.json` records exactly one `native_git_migrations` row per
+service with the live Git-backed application UUID as production, the original
+image service UUID preserved as rollback, the exact source root, Dockerfile and
+watch path, the reviewed non-secret template that records the per-service
+configuration, volumes, ingress and authentication references to preserve, and
+the verified cutover evidence (source SHA, running image ID, deployment ID,
+rollback image ID where recorded, authenticated-positive and anonymous-negative
+results, and COO/QA acceptance).
 
-The record is a contract, not a cutover: every candidate remains
-`promotion_state: hold` and `authorized_pending_cutover` until the COO approves
-that exact service cutover and independent production QA passes authenticated
-positive and anonymous-negative E2E. The existing production services, their
-configuration, volumes, ingress, authentication and rollback identity stay
-unchanged meanwhile. No token is created or moved; Coolify's native GitHub
+`check-release-lanes.py` pins that evidence per target and refuses a missing or
+duplicated production target, a production/rollback UUID swap, source, digest,
+deployment or rollback-image drift, stale evidence, source or branch drift,
+widened watch paths, an unapproved state flip, or an `auto_main_authorized`
+flag without exact positive evidence and COO plus QA acceptance.
+
+The record is a contract, not trigger enablement: every lane stays
+`promotion_state: hold` with `auto_deploy_expected: false`, and
+`auto_main_authorized` records only the per-target authorization the COO may
+act on after independent review and protected merge. The 2026-12-17 per-target
+QA evidence review marks all six targets eligible (Supabase accepted on the
+independently confirmed HS256 middleware contract; Playwright internal-only),
+so all six are authorized, but no native push trigger is enabled until the
+COO's reviewed-merge enablement decision. The original production services,
+their configuration, volumes, ingress, authentication and rollback identity
+stay preserved. No token is created or moved; Coolify's native GitHub
 integration and the per-service watch path are the execution path.
 
 ### Ubuntu native Git-backed Docker Compose candidate (ZARI-564)
