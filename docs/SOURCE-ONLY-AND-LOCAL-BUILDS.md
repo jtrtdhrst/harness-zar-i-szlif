@@ -72,6 +72,35 @@ configuration, volumes, ingress, authentication and rollback identity stay
 unchanged meanwhile. No token is created or moved; Coolify's native GitHub
 integration and the per-service watch path are the execution path.
 
+### Ubuntu native Git-backed Docker Compose candidate (ZARI-564)
+
+`ubuntu-mcp` is delivered as a native Git-backed Docker Compose candidate in
+`mcp/ubuntu-mcp/compose.candidate.yml`, recorded as the ubuntu
+`native_compose_candidate` in `ops/release-lanes.json`. It builds from the
+service-local `Dockerfile`, preserves the read-only host bind
+`/home/opencode/server/config/ubuntu-mcp:/bridge-config` (bridge bearer token,
+URL key, known_hosts), the existing external `ubuntu-mcp-audit` volume and the
+same runtime variable names as the production template. Its network alias
+defaults to the isolated candidate name
+`ubuntu-mcp-bridge-mq7dlbs5kdrytj81tmqth984` and never the production alias.
+The existing production service `lcnjb3vreec7saihkhan6akh` and its rollback
+stay intact; the file contains no credential and performs no deployment.
+
+### Service-local startup/auth regression suites (ZARI-564)
+
+Each of the six authorized Git-backed MCP candidates keeps a dependency-free
+suite inside its own root and watch path: `tests/startup-auth.test.mjs`
+(emailens, mantic, supabase), `tests/startup-config.test.mjs` (plasmic,
+playwright) and `tests/compose-candidate.test.mjs` (ubuntu). They encode the
+observed startup/auth requirements - fatal missing startup inputs, anonymous
+401, a public health endpoint, runtime-reference-only credentials, constant-time
+token comparison, no token forwarding to child processes, complete tool relay
+and the preserved Ubuntu mounts/alias - and each embeds negative controls that
+must reject an unsafe mutation. `scripts/test_mcp_service_startup_auth.py` runs
+them in the required PR baseline. They are configuration-contract regressions,
+not live authenticated E2E; the latter remains part of the COO cutover and
+independent production QA.
+
 ## Observed local-image canary (2026-11-09)
 
 - Production `zar-i-szlif-web` (Coolify UUID `k0vwdsjazxguvgmh4qixjgxn`) still uses Dockerfile source mode. Git webhook auto-deploy was switched **off**; existing production remains on `98cd058155dbf4c268777246fc510324f98f7dc5`.

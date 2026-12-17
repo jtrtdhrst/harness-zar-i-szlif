@@ -654,6 +654,7 @@
       "build_dockerfile": "mcp/ubuntu-mcp/Dockerfile",
       "watch_paths": ["mcp/ubuntu-mcp/**"],
       "preserved_template": "ops/coolify/ubuntu-mcp.compose.yaml",
+      "native_compose_candidate": "mcp/ubuntu-mcp/compose.candidate.yml",
       "state": "authorized_pending_cutover",
       "promotion_state": "hold",
       "mapping_evidence": "owner_authorization_2026-12-17+repo_evidence_2026-11-28"
