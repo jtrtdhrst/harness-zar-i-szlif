@@ -5,6 +5,8 @@ FROM node:24.20.0-trixie-slim@sha256:50c3b2f6988dfc307b86e5301d69611af31f4789bdf
 # tool throws ENOENT and kills the stdio child. openssh-client provides it.
 # curl is required by Coolify's native HTTP health check even though the
 # image also declares a Node-based Docker HEALTHCHECK.
+# Fixed Debian snapshot: reproducible apt inputs, but no later Debian security
+# updates. Refresh the snapshot date deliberately with the base image digest.
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
 RUN printf 'deb http://snapshot.debian.org/archive/debian/20261201T000000Z trixie main\n' > /etc/apt/sources.list.d/snapshot.list \
  && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot \

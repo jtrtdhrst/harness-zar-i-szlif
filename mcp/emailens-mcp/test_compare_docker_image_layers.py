@@ -135,6 +135,51 @@ class DockerImageLayerDiagnosticTests(unittest.TestCase):
         script = (ROOT / "mcp/emailens-mcp/test-reproducible-build.sh").read_text()
         self.assertIn("--provenance=false", script)
 
+    def test_repeat_build_script_asserts_the_built_source_revision(self):
+        script = (ROOT / "mcp/emailens-mcp/test-reproducible-build.sh").read_text()
+        self.assertIn('org.opencontainers.image.revision', script)
+        self.assertIn('"$actual_revision" != "$SOURCE_SHA"', script)
+        self.assertGreater(
+            script.index("actual_revision="), script.index("docker buildx build")
+        )
+        self.assertLess(
+            script.index("actual_revision="), script.index("expected_id=$actual_id")
+        )
+        # The assertion must print only the revision, never the full label set.
+        self.assertNotIn("json .Config.Labels", script)
+
+    def test_owned_build_inputs_are_digest_pinned_and_lockfile_complete(self):
+        for service in ("emailens-mcp", "ubuntu-mcp"):
+            with self.subTest(service=service):
+                dockerfile = (ROOT / "mcp" / service / "Dockerfile").read_text()
+                self.assertRegex(
+                    dockerfile, r"(?m)^FROM node:\S+@sha256:[0-9a-f]{64}$"
+                )
+                self.assertRegex(
+                    dockerfile,
+                    r"snapshot\.debian\.org/archive/debian/\d{8}T\d{6}Z trixie main",
+                )
+                self.assertIn(
+                    "rm -f /etc/apt/sources.list "
+                    "/etc/apt/sources.list.d/debian.sources",
+                    dockerfile,
+                )
+                self.assertNotIn("deb.debian.org", dockerfile)
+                package = json.loads(
+                    (ROOT / "mcp" / service / "package.json").read_text()
+                )
+                for name, version in package["dependencies"].items():
+                    self.assertRegex(version, r"^\d+\.\d+\.\d+$", name)
+                lock = json.loads(
+                    (ROOT / "mcp" / service / "package-lock.json").read_text()
+                )
+                self.assertEqual(lock["lockfileVersion"], 3)
+                for name, entry in lock["packages"].items():
+                    if not name or entry.get("link"):
+                        continue
+                    self.assertIn("resolved", entry, name)
+                    self.assertIn("integrity", entry, name)
+
     def test_owned_dockerfiles_remove_diagnostic_nondeterministic_caches(self):
         for service in ("emailens-mcp", "ubuntu-mcp"):
             with self.subTest(service=service):

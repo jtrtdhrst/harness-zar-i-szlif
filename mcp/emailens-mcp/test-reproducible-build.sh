@@ -28,6 +28,16 @@ for service in emailens-mcp ubuntu-mcp; do
       --output "type=image,name=$image,push=false,rewrite-timestamp=true,unpack=false" "$root"
     actual_id=$(docker image inspect --format '{{.Id}}' "$image")
     actual_layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "$image")
+    actual_revision=$(docker image inspect \
+      --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+    if [[ "$actual_revision" != "$SOURCE_SHA" ]]; then
+      printf 'FAIL: %s build %s revision label mismatch: expected %s, got %s\n' \
+        "$service" "$iteration" "$SOURCE_SHA" "${actual_revision:-<missing>}"
+      failed=1
+    else
+      printf 'PASS: %s build %s carries org.opencontainers.image.revision=%s\n' \
+        "$service" "$iteration" "$actual_revision"
+    fi
     if [[ "$iteration" == 1 ]]; then
       expected_id=$actual_id
       expected_layers=$actual_layers

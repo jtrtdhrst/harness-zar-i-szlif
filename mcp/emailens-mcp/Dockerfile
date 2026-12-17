@@ -4,6 +4,8 @@ FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577
 # Coolify native HTTP health checks use curl/wget inside the image.
 # Keep the health probe executable in the production runtime stage.
 # Resolve Debian packages from a fixed snapshot so apt inputs cannot drift.
+# The snapshot is immutable: it does not receive later Debian security updates,
+# so refresh this date deliberately (together with the base image digest).
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
 RUN printf 'deb http://snapshot.debian.org/archive/debian/20261201T000000Z trixie main\n' > /etc/apt/sources.list.d/snapshot.list \
  && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot \
