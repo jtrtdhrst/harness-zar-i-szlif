@@ -115,26 +115,27 @@ NATIVE_GIT_CUTOVERS = {
         "authenticated_positive": "pass_owner_attested",
     },
     # ZARI-576: owner-authorized migration of the guarded Opik MCP Compose
-    # stack to its Git-backed application. The authenticated positive and the
-    # rollback E2E were executed by the operator/owner through an existing
-    # connected client; neither COO nor QA executed or can read them, so the
-    # positive stays owner-attested and QA acceptance stays pending. The
-    # anonymous/forged-JWT denial is independently verified. The image service
-    # is preserved as rollback only.
+    # stack to its Git-backed application. The authenticated positive, the
+    # rollback E2E and the later webhook deployment identities were executed
+    # or read back by the operator/owner through an existing connected client;
+    # neither COO nor QA executed or can read them, so the positive stays
+    # owner-attested and QA acceptance stays pending. The anonymous/forged-JWT
+    # denial is independently verified. The image service is preserved as
+    # rollback only.
     "opik-mcp": {
         "production_uuid": "mpmmvldtd18vko7ipxyapb6g",
         "rollback_uuid": "egasedqaofxnzcqppuxi805h",
-        "source_sha": "c4fcbf9210dba7f902c27352c6b06a4ebe6b97b8",
-        "runtime_image_id": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
+        "source_sha": "061866f8fcb42ef4396c8e29e7fa12e751733ea4",
+        "runtime_image_id": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
         "component_runtime_image_ids": {
-            "proxy": "sha256:84835e591ac50dc5619dcea3a2d6b885f8bf45d48ab126ff14e0859608afa309",
-            "backend": "sha256:c71218cb8e5f42e40963e84a0a55fa2dafe329cc1f7eef7255289bffe936f32b",
-            "access_guard": "sha256:ad43162b1892065397fe9f4cd48dbcf652e7f4f791eb276ff6c12392bdac6e18",
+            "proxy": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
+            "backend": "sha256:ca32f91375d4343b9e259ef20d6400ee792b77804600827a89f4681248227b28",
+            "access_guard": "sha256:2a9ec6860bac2bfafbca031b57b938559de9d99438b7c900278ce185769987d0",
         },
-        "deployment_id": "4sxcfcgthdhfdphhczmb3vli",
-        "deployment_trigger": "manual",
-        "post_activation_webhook_verified": False,
-        "runtime_observed_at": "2026-12-17T19:27Z",
+        "deployment_id": "u8as9m4bugbctl3otwdldbac",
+        "deployment_trigger": "webhook",
+        "post_activation_webhook_verified": True,
+        "runtime_observed_at": "2026-12-17T21:38Z",
         "rollback_image_id": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
         "component_rollback_image_ids": {
             "proxy": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
@@ -655,6 +656,9 @@ def negative_cases(manifest):
     reject("native-git-opik-owner-attested-broadened", lambda x: migration(x, "opik-mcp").update(authenticated_positive="pass"))
     reject("native-git-opik-component-digest-drift", lambda x: migration(x, "opik-mcp")["component_runtime_image_ids"].update(backend="sha256:" + "0" * 64))
     reject("native-git-opik-auto-deploy-disabled", lambda x: migration(x, "opik-mcp").update(auto_deploy_expected=False))
+    reject("native-git-opik-webhook-without-trigger", lambda x: migration(x, "opik-mcp").update(deployment_trigger="manual"))
+    reject("native-git-opik-runtime-observed-stale", lambda x: migration(x, "opik-mcp").update(runtime_observed_at="2026-12-17T19:27Z"))
+    reject("native-git-opik-source-sha-stale", lambda x: migration(x, "opik-mcp").update(source_sha="c4fcbf9210dba7f902c27352c6b06a4ebe6b97b8"))
     reject("opik-rollback-lane-promoted", lambda x: next(r for r in x["other_resources"] if r["id"] == "opik-mcp").update(promotion_state="approved"))
     # The accepted Coolify MCP cutover (ZARI-577): exact target, evidence and
     # rollback lane, with the owner-attested positive never broadened.
