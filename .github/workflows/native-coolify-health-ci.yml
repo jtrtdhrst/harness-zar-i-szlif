@@ -39,6 +39,11 @@ jobs:
           set -euo pipefail
           docker build --pull -f mcp/emailens-mcp/Dockerfile -t native-emailens-health:pr mcp/emailens-mcp
           docker build --pull -f mcp/ubuntu-mcp/Dockerfile -t native-ubuntu-health:pr mcp/ubuntu-mcp
+      - name: Verify repeat-build image IDs from fixed inputs
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash mcp/emailens-mcp/test-reproducible-build.sh
       - name: Verify native Coolify-compatible HTTP client inside final images
         shell: bash
         run: |
