@@ -32,6 +32,7 @@
       "uuid": "egasedqaofxnzcqppuxi805h",
       "root": "mcp/opik-mcp",
       "compose": "mcp/opik-mcp/compose.candidate.yml",
+      "native_compose": "mcp/opik-mcp/compose.native.yml",
       "contract": "mcp/opik-mcp/release-contract.json",
       "watch_paths": [
         "mcp/opik-mcp/"

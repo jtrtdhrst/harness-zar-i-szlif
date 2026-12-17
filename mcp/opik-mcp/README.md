@@ -38,3 +38,53 @@ docker build -t local/opik-access-guard:test mcp/opik-mcp/access-guard
 ### Rollback and change control
 
 Preserve root-only backup of the live Nginx config; validate candidate with `nginx -t` and reload, restoring backup on failure. Roll back deployment only to an already verified image by digest. **Never** roll back to public bypass authentication to fix OAuth reconnect. Release/promote through the per-service approved lane with independent reviewer; merging this source alone must not be treated as deployment.
+
+## Native Git-backed Compose source (ZARI-576)
+
+The owner authorized migrating Coolify service `egasedqaofxnzcqppuxi805h` to
+native Git-backed Compose on `jtrtdhrst/harness-zar-i-szlif@main` (2026-12-17).
+`compose.native.yml` is that source. It deploys nothing and clears no HOLD: the
+held image-based definition in `compose.candidate.yml` and the running service
+remain the rollback identity until an authorized cutover.
+
+- **All required owned components, built from Git:** `opik-mcp-candidate`
+  (`backend/Dockerfile`), `access-guard-candidate` (`access-guard/Dockerfile`)
+  and `proxy-candidate` (`proxy/Dockerfile`). The legacy unconfigured duplicate
+  backend `mcp` is not reproduced: it has no documented consumer and would be a
+  second backend reachable without the Access/JWT boundary. Any real consumer
+  must go through the guarded proxy.
+- **Isolated candidate networking:** Docker Compose registers every service
+  name as a network alias. The shared edge network is joined only under
+  candidate-only names (`OPIK_MCP_PROXY_ALIAS`, default
+  `opik-mcp-proxy-candidate`); the origin stack runs on its own private network
+  (`OPIK_MCP_INTERNAL_NETWORK`). Production names are restored only through
+  Coolify environment configuration at cutover - never by default.
+- **Preserved Access boundary:** Cloudflare Access stays in front; the guard
+  still validates the `Cf-Access-Jwt-Assertion` against the Cloudflare JWKS,
+  exact issuer and audience (`CF_ACCESS_ISSUER` / `CF_ACCESS_AUD` are runtime
+  references, never literals); the proxy keeps `auth_request`, the
+  `172.19.0.0/16` + loopback allow-list with `deny all`, the internal-only
+  verify location, the dummy internal bearer and the stripping of JWT, user
+  email and Cookie headers. `proxy/mcp-proxy.candidate.conf` differs from the
+  reviewed production `proxy/mcp-proxy.conf` only in the two in-stack upstream
+  names (`opik-mcp-candidate`, `access-guard-candidate`), because the
+  production names would collide on the shared network while the held service
+  still runs.
+- **Health checks:** the Python images (backend, guard) use Python
+  (`urllib.request`), never `curl`/`wget`, which the slim images do not ship.
+  The Nginx proxy probes its port with busybox `nc`.
+- **Rollback:** the current Coolify service and its running image digests in
+  `release-contract.json` stay untouched. Rollback restores the held image
+  definition; never reopen anonymous access to fix OAuth.
+- **Cutover gates:** one PR with independent security review, required CI and
+  COO authorization. Live positive/negative auth, MCP read and rollback are
+  verified on the candidate before production traffic moves; a green build or
+  HTTP 200 is not acceptance.
+
+Local regression (source-only; the Docker-backed proxy test needs a daemon):
+
+```bash
+python3 -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
+OPIK_MCP_DOCKER_TESTS=1 python3 -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
+python3 mcp/opik-mcp/tests/smoke_mcp_http.py --base-url http://127.0.0.1:8080
+```

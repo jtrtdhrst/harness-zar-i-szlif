@@ -149,6 +149,14 @@ jobs:
           # candidates keeps its service-local startup/auth suite inside its
           # own watch path (no credential, no Coolify call).
           python3 -m unittest discover -s scripts -p test_mcp_service_startup_auth.py -v
+      - name: Run Opik MCP native Compose contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Required PR baseline: the Git-backed Opik MCP Compose source keeps
+          # its Access/JWT boundary, candidate isolation, Python health checks
+          # and exact changed-path selection. Source-only; no Coolify call.
+          python3 -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
       # Retired duplicate source-build workflow's one unique check: the owned
       # staging Compose must stay valid when its context or inventory changes.
       # Changed-root Docker builds are already owned by the PR build matrix below.
