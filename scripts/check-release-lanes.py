@@ -306,6 +306,67 @@ def check(data):
     must(seen_services == auto_main_services,
          "native Git migrations must cover exactly the auto-main image services")
 
+    # Pending native Git migrations: owner-authorized moves that are NOT cut
+    # over yet. They record only the mapping from the existing production
+    # service to its named Git-backed candidate and stay held with the push
+    # trigger off. A verified cutover moves the service into
+    # `native_git_migrations` with exact runtime evidence in one reviewed
+    # change; this record must never carry cutover evidence by itself.
+    pending = data.get("native_git_pending_migrations")
+    must(isinstance(pending, list) and len(pending) == 1,
+         "pending native Git migration inventory incomplete")
+    pending_services = {"coolify-mcp"}
+    seen_pending_services, seen_pending_targets = set(), set()
+    for migration in pending:
+        must(isinstance(migration, dict), "pending native Git migration malformed")
+        service = migration.get("service")
+        must(service in pending_services and service not in seen_pending_services,
+             f"pending native Git migration service invalid: {service}")
+        seen_pending_services.add(service)
+        lane = by_id.get(service, {})
+        source_uuid = migration.get("from_coolify_uuid")
+        must(source_uuid == lane.get("coolify_uuid") == "f7smgdueq8frlex9lfhp9iji",
+             f"{service}: pending migration must start from its existing production service")
+        candidate = migration.get("to_coolify_uuid")
+        must(migration.get("to_coolify_kind") == "application",
+             f"{service}: pending migration target must be a Coolify application")
+        must(candidate == "gmhjl0et6iq9jqcwyatpmbbb",
+             f"{service}: pending migration candidate UUID mismatch")
+        must(source_uuid != candidate and candidate not in uuids
+             and candidate not in seen_production and candidate not in seen_pending_targets,
+             f"{service}: pending migration candidate collides")
+        seen_pending_targets.add(candidate)
+        must(migration.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif",
+             f"{service}: pending migration source repository mismatch")
+        must(migration.get("git_branch") == "main",
+             f"{service}: pending migration must track main")
+        root = "mcp/" + service
+        must(migration.get("source_root") == root,
+             f"{service}: pending migration source root mismatch")
+        must(migration.get("build_dockerfile") == root + "/Dockerfile",
+             f"{service}: pending migration Dockerfile mismatch")
+        must(migration.get("watch_paths") == [root + "/**"],
+             f"{service}: pending migration watch paths must be the exact service root")
+        must(migration.get("state") == "authorized_pending_cutover",
+             f"{service}: pending migration state must stay authorized_pending_cutover")
+        must(migration.get("promotion_state") == "hold"
+             and migration.get("auto_deploy_expected") is False,
+             f"{service}: pending migration must stay held with auto deploy off")
+        must(migration.get("auto_main_authorized") is not True,
+             f"{service}: pending migration cannot be authorized before cutover")
+        for field in ("source_sha", "runtime_image_id", "deployment_id",
+                      "rollback_image_id", "cutover_observed_at",
+                      "authenticated_positive", "anonymous_negative",
+                      "coo_acceptance", "qa_acceptance"):
+            must(field not in migration,
+                 f"{service}: pending migration must not claim cutover evidence ({field})")
+        must(isinstance(migration.get("hold_reason"), str)
+             and len(migration["hold_reason"]) >= 40,
+             f"{service}: pending migration must record why it stays held")
+        must(str(migration.get("mapping_evidence", "")).startswith(
+                 "owner_authorization_2026-12-17"),
+             f"{service}: pending migration mapping evidence missing")
+
     must(counts == {"application": snap["coolify_applications"], "service": snap["coolify_services"]}, f"Coolify coverage: {counts}")
     must(len(uuids) == snap["coolify_total"], "Coolify UUID coverage")
     names = set()
@@ -326,7 +387,7 @@ def check(data):
     must(re.fullmatch(r"sha256:[0-9a-f]{64}", str(core.get("runtime_image_id", ""))) is not None, "missing immutable Core runtime image digest")
     must(str(core.get("artifact_source_ref", "")).startswith("local/paperclip-core-h03-candidate:"), "Paperclip Core runtime source reference incorrect")
     must(core.get("overlay_source_to_runtime_digest_verified") is False, "unverified source/digest attestation claimed")
-    return len(lanes), len(other), len(workers), len(migrations)
+    return len(lanes), len(other), len(workers), len(migrations), len(pending)
 
 def positive_cases(manifest):
     """The reconciled held and explicitly authorized native Git pairs pass."""
@@ -447,6 +508,29 @@ def negative_cases(manifest):
     reject("native-git-ubuntu-compose-dropped", lambda x: migration(x, "ubuntu-mcp").pop("native_compose_candidate"))
     reject("native-git-ubuntu-compose-outside-root", lambda x: migration(x, "ubuntu-mcp").update(native_compose_candidate="mcp/other/compose.candidate.yml"))
     reject("native-git-compose-invented", lambda x: migration(x, "emailens-mcp").update(native_compose_candidate="mcp/emailens-mcp/compose.candidate.yml"))
+    # A pending migration is a mapping plus a hold, never a cutover receipt.
+    def pending(x):
+        return x["native_git_pending_migrations"][0]
+    reject("pending-native-migration-missing", lambda x: x["native_git_pending_migrations"].pop())
+    reject("pending-native-migration-duplicated", lambda x: x["native_git_pending_migrations"].append(copy.deepcopy(pending(x))))
+    reject("pending-native-service-retargeted", lambda x: pending(x).update(service="opik-mcp"))
+    reject("pending-native-from-uuid-drift", lambda x: pending(x).update(from_coolify_uuid="wronguuidwronguuidwrong"))
+    reject("pending-native-candidate-remapped", lambda x: pending(x).update(to_coolify_uuid="anothercandidateuuid1234"))
+    reject("pending-native-candidate-is-current-production", lambda x: pending(x).update(to_coolify_uuid=pending(x)["from_coolify_uuid"]))
+    reject("pending-native-candidate-collides-with-managed", lambda x: pending(x).update(to_coolify_uuid=x["other_resources"][0]["coolify_uuid"]))
+    reject("pending-native-candidate-collides-with-cutover", lambda x: pending(x).update(to_coolify_uuid=x["native_git_migrations"][0]["production_coolify_uuid"]))
+    reject("pending-native-kind-invented", lambda x: pending(x).update(to_coolify_kind="service"))
+    reject("pending-native-state-invented", lambda x: pending(x).update(state="cutover_complete"))
+    reject("pending-native-hold-cleared", lambda x: pending(x).update(promotion_state="auto_main"))
+    reject("pending-native-auto-deploy-flip", lambda x: pending(x).update(auto_deploy_expected=True))
+    reject("pending-native-authorization-invented", lambda x: pending(x).update(auto_main_authorized=True))
+    reject("pending-native-cutover-evidence-invented", lambda x: pending(x).update(source_sha="0" * 40))
+    reject("pending-native-acceptance-invented", lambda x: pending(x).update(coo_acceptance="accepted"))
+    reject("pending-native-watch-widened", lambda x: pending(x).update(watch_paths=["mcp/**"]))
+    reject("pending-native-root-drift", lambda x: pending(x).update(source_root="mcp/other"))
+    reject("pending-native-branch-drift", lambda x: pending(x).update(git_branch="feature"))
+    reject("pending-native-mapping-evidence-missing", lambda x: pending(x).pop("mapping_evidence"))
+    reject("pending-native-hold-reason-missing", lambda x: pending(x).pop("hold_reason"))
     print(f"PASS: {len(rejected)} fail-closed structural regressions (not live deploy/rollback tests)")
 
 if __name__ == "__main__":
@@ -454,8 +538,8 @@ if __name__ == "__main__":
     arg.add_argument("--self-test", action="store_true")
     options = arg.parse_args()
     manifest = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
-    a, b, c, d = check(manifest)
-    print(f"PASS: {a} release lanes + {b} Coolify hold/inactive resources + {c} existing Workers + {d} native Git migrations (dated structural inventory)")
+    a, b, c, d, e = check(manifest)
+    print(f"PASS: {a} release lanes + {b} Coolify hold/inactive resources + {c} existing Workers + {d} native Git migrations + {e} pending native Git migration (dated structural inventory)")
     if options.self_test:
         positive_cases(manifest)
         negative_cases(manifest)
