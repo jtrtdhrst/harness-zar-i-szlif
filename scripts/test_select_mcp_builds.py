@@ -7,9 +7,9 @@ import select_mcp_builds as images
 class McpBuildSelectionTests(unittest.TestCase):
     def test_single_mcp_path_selects_only_its_image(self):
         self.assertEqual(images.select(
-            ["docs/README.md", "mcp/comfy-mcp/src/index.ts"],
+            ["docs/README.md", "mcp/opik-mcp/backend/main.py"],
             event_name="push"),
-            [{"service": "comfy-mcp", "directory": "mcp/comfy-mcp", "dockerfile": "Dockerfile"}])
+            [{"service": "opik-mcp", "directory": "mcp/opik-mcp", "dockerfile": "backend/Dockerfile"}])
 
     def test_unrelated_or_held_external_paths_never_trigger_builds(self):
         self.assertEqual(images.select(
@@ -21,14 +21,20 @@ class McpBuildSelectionTests(unittest.TestCase):
         # --no-renames reports renames/deletes as path changes; prefix selection
         # must still rebuild the affected service.
         self.assertEqual(images.select(
-            ["mcp/comfy-mcp/old-name.mjs"],
+            ["mcp/opik-mcp/old-name.mjs"],
             event_name="push"),
-            [{"service": "comfy-mcp", "directory": "mcp/comfy-mcp",
-              "dockerfile": "Dockerfile"}])
+            [{"service": "opik-mcp", "directory": "mcp/opik-mcp",
+              "dockerfile": "backend/Dockerfile"}])
 
-    def test_comfy_mcp_canonical_source_is_independently_selected(self):
+    def test_comfy_mcp_canonical_source_is_native_excluded_but_dispatchable(self):
+        # ComfyUI MCP now has a native Git-backed Coolify application, so the
+        # shared OCI publisher must not run automatically on main. Explicit
+        # rollback recovery and PR validation still build the same root.
         selected = images.select(["mcp/comfy-mcp/output-image-refs.js"], event_name="push")
-        self.assertEqual(selected, [{"service":"comfy-mcp","directory":"mcp/comfy-mcp","dockerfile":"Dockerfile"}])
+        self.assertEqual(selected, [])
+        self.assertEqual(images.select(["mcp/comfy-mcp/output-image-refs.js"],
+                                       event_name="push", include_migrated=True),
+                         [{"service":"comfy-mcp","directory":"mcp/comfy-mcp","dockerfile":"Dockerfile"}])
         self.assertEqual(images.EXPECTED_REPOSITORY,"jtrtdhrst/harness-zar-i-szlif")
 
     def test_independent_mcp_build_paths(self):
@@ -68,9 +74,9 @@ class McpBuildSelectionTests(unittest.TestCase):
                     ".github" / "workflows" / "mcp-images-ghcr.yml"
                     ).read_text(encoding="utf8")
         self.assertNotIn("\nconcurrency:", workflow)
-        first = images.select(["mcp/comfy-mcp/src/server.ts"], event_name="push")
+        first = images.select(["mcp/hindsight-mcp/src/server.ts"], event_name="push")
         second = images.select(["mcp/opik-mcp/backend/main.py"], event_name="push")
-        self.assertEqual([item["service"] for item in first], ["comfy-mcp"])
+        self.assertEqual([item["service"] for item in first], ["hindsight-mcp"])
         self.assertEqual([item["service"] for item in second], ["opik-mcp"])
         self.assertNotEqual(first, second)
 
@@ -88,7 +94,7 @@ class McpBuildSelectionTests(unittest.TestCase):
         # rebuilds the full active set because the shared builder changed.
         selected_with_root = images.select(
             [".github/workflows/mcp-images-ghcr.yml",
-             "mcp/comfy-mcp/idle-proxy.cjs"],
+             "mcp/opik-mcp/backend/main.py"],
             event_name="push", shared_recipe_changed=True)
         self.assertEqual({item["service"] for item in selected_with_root}, active)
         dispatched = images.select([], event_name="workflow_dispatch",
@@ -124,8 +130,8 @@ class McpBuildSelectionTests(unittest.TestCase):
         self.assertEqual(images.select(
             ["scripts/select_mcp_builds.py"], event_name="push"), [])
         self.assertEqual({x["service"] for x in images.select(
-            ["mcp/comfy-mcp/src/index.ts"], event_name="push")},
-            {"comfy-mcp"})
+            ["mcp/opik-mcp/backend/main.py"], event_name="push")},
+            {"opik-mcp"})
         self.assertEqual({x["service"] for x in images.select(
             ["mcp/plasmic-mcp/src/index.ts"], event_name="push")}, set())
 
@@ -133,7 +139,7 @@ class McpBuildSelectionTests(unittest.TestCase):
         # Coolify builds these from Git after the native cutover; the shared OCI
         # publisher has no active main-push consumer for them.
         self.assertEqual(images.NATIVE_GIT_MIGRATED,
-                         {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
+                         {"comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
                           "playwright-mcp", "supabase-mcp", "ubuntu-mcp"})
         for service in sorted(images.NATIVE_GIT_MIGRATED):
             with self.subTest(service=service):

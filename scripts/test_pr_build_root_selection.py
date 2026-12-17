@@ -28,6 +28,16 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unclassified_mcp_source_root"):
             select_pr_build_roots(["mcp/unregistered-fixture-mcp/server.py"])
 
+    def test_mcp_root_metadata_is_classified_without_building(self):
+        # mcp/README.md is catalog metadata directly under mcp/, not a service
+        # root: it must be accepted and select no image. The allowlist is
+        # explicit, so another mcp/<name> file still fails closed.
+        self.assertEqual(select_pr_build_roots(["mcp/README.md"]), [])
+        self.assertEqual(select_pr_build_roots(
+            ["mcp/README.md", "docs/README.md"]), [])
+        with self.assertRaisesRegex(ValueError, "unclassified_mcp_source_root:mcp/OTHER.md"):
+            select_pr_build_roots(["mcp/OTHER.md"])
+
     def test_retired_qdrant_mcp_source_stays_non_building(self):
         self.assertEqual(select_pr_build_roots(["mcp/qdrant-mcp/server.py"]), [])
 

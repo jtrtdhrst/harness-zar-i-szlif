@@ -28,6 +28,11 @@ KNOWN_MCP_ROOTS = (
     | {"mcp/coolify-mcp"}
 )
 
+# Files directly under mcp/ are catalog metadata, not a service root. This is
+# an explicit allowlist: an unknown mcp/<name>/ path still fails closed, and a
+# new metadata file must be classified deliberately.
+MCP_ROOT_METADATA = frozenset({"mcp/README.md"})
+
 
 def _changed_paths(paths):
     normalized = set()
@@ -54,6 +59,8 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
     """
     paths = _changed_paths(changed_paths)
     for path in paths:
+        if path in MCP_ROOT_METADATA:
+            continue
         parts = path.split("/")
         if len(parts) > 1 and parts[0] == "mcp":
             root = "/".join(parts[:2])

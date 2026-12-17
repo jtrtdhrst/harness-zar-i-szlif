@@ -38,7 +38,7 @@ MCP_BUILD_CONTEXTS = {
 # explicit workflow_dispatch (rollback recovery) and by PR validation
 # (include_migrated=True), but never automatically from a main push.
 NATIVE_GIT_MIGRATED = frozenset({
-    "emailens-mcp", "mantic-mcp", "plasmic-mcp",
+    "comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
     "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
 })
 FIRST_PUSH_PATHS = {
