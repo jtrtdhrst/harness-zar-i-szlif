@@ -34,6 +34,45 @@ appear in `ops/release-lanes.json`; that file remains the release contract.
 rejects it, use `labels: {}` - semantically identical - and re-read
 raw/rendered agreement before starting.
 
+## Intake from the trusted-main publisher
+
+`.github/workflows/mcp-images-ghcr.yml` builds only the changed source-owned MCP
+roots on trusted `main`, pushes the immutable image to GHCR and the loopback
+registry, and emits `release.json` with `release_authorized: false`. That
+artifact is evidence, never permission.
+
+`scripts/mcp_image_release_intake.py` is the reviewed bridge between that
+publication and this promotion procedure. For one service it:
+
+- accepts only an entry whose release route is `coolify_auto_main_digest`,
+  whose state is `auto_main`, whose UUID matches this file's mapping and whose
+  reviewed template exists;
+- requires the publisher evidence to name this repository, this service, the
+  exact merged main SHA and source root, and one immutable digest shared by the
+  GHCR and loopback consumers;
+- binds the independent CHO approval to the reviewed PR head, refuses
+  self-review, renders only the reviewed template and emits the exact per-UUID
+  Coolify `GET`/`PATCH`/`POST` operations plus the rollback identity to capture;
+- writes the per-UUID admission request consumed by
+  `scripts/harness_release_admission.py`, and can check it against a supplied
+  root-owned grant and signed attestation.
+
+It never deploys, reads no credential and issues no grant or attestation. The
+plan it writes is `release_authorized: false` until the existing gate admits it
+with a live per-UUID grant and an HMAC-verified root-owned attestation.
+
+Current execution-identity state (2026-12-17 audit): the Coolify API on the
+production host accepts only a credential; the only copies are root-owned
+(`/root/coolify-secrets/coolify_api_token` for the delivery unit) or held by
+the COO's scoped runtime. The Harness GitHub Actions runner runs as the
+unprivileged `actions-zis` user and has no Coolify credential, and the
+reviewed `harness-image-delivery` unit/timer is not installed
+(`/var/lib/harness-image-delivery` does not exist). An unattended promotion is
+therefore NOT claimed: it requires the operator to install the reviewed unit
+with its root-owned policy/key, and the COO to issue the per-UUID grant for the
+exact merged SHA. Moving the Coolify token into GitHub Actions would be a
+credential transfer and is not an acceptable substitute.
+
 ## Secret handling
 
 Every environment value is either a Coolify variable reference (`${NAME}`) or a

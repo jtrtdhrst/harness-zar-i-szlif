@@ -127,6 +127,9 @@ jobs:
           # Required PR baseline: every owned-source delivery target keeps exactly
           # one recorded build/promotion route (six image services, two Git apps).
           python3 -m unittest discover -s scripts -p test_delivery_inventory_reconciliation.py -v
+          # Required PR baseline: published MCP image evidence can only become a
+          # promotion for its exact service/UUID/SHA/digest and independent review.
+          python3 -m unittest discover -s scripts -p test_mcp_image_release_intake.py -v
           # Required PR baseline: fail closed on invalid per-service lane fixtures.
           python3 scripts/check-release-lanes.py --self-test
       - name: Validate native Coolify image templates
