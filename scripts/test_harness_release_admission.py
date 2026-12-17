@@ -119,9 +119,9 @@ class AdmissionTests(unittest.TestCase):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         expected = {
             "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
-                                "sha256:21bcba88b6718ae4297a0888e465d516272d77de0cf1d5ad2c576b65311c4ab5"),
+                                "sha256:143dbd0d52827483dfac212b11ee7adadce1eec79cd94c1f8292c3b85f9151c3"),
             "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
-                            "sha256:db1b35e7f91b6caac213a1880aaf8c790c8f4dc4d8d3ec579e3852893949f865"),
+                            "sha256:83dfd0283ee2351a0e5e37771ebfef96df2663bcb4ac0493256fd4161fd325b1"),
         }
         for service, (uuid, source_root, rollback_id) in expected.items():
             with self.subTest(service=service):
