@@ -34,7 +34,7 @@ const expected = roster.length;
 // must match at least once, so a reworded sentence fails loudly instead of
 // silently escaping the check.
 const CLAIMS = [
-  { file: 'README.md', pattern: /(\d+) tools for deploying/g },
+  { file: 'README.upstream.md', pattern: /(\d+) tools for deploying/g },
   { file: 'CLAUDE.md', pattern: /provides (\d+) token-optimized tools/g },
   { file: 'CLAUDE.md', pattern: /currently (\d+) tools/g },
   { file: 'package.json', pattern: /(\d+) optimized tools/g },
