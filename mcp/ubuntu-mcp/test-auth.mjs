@@ -103,19 +103,25 @@ function expect(name, actual, want) {
   if (actual !== want) { failed++; console.log(`FAIL ${name}: got ${actual}, want ${want}`); }
   else console.log(`ok   ${name}`);
 }
-async function oauthFlow(verifier, key) {
+const CLIENT_ID = "https://chatgpt.com/oauth/client.json";
+const REDIRECT_URI = "https://chatgpt.com/connector_platform_oauth_redirect";
+async function oauthFlow(verifier, key, overrides = {}) {
   const challenge = (await import("node:crypto")).createHash("sha256").update(verifier).digest("base64url");
   const authorize = new URLSearchParams({
-    response_type: "code", client_id: "https://chatgpt.com/oauth/client.json",
-    redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect", state: "st-1",
+    response_type: "code", client_id: CLIENT_ID,
+    redirect_uri: REDIRECT_URI, state: "st-1",
     code_challenge: challenge, code_challenge_method: "S256",
-    resource: `http://127.0.0.1:${port}/mcp`, scope: "mcp",
+    resource: `http://127.0.0.1:${port}/mcp`, scope: "mcp", ...overrides,
   });
   const form = new URLSearchParams({ key });
   const authRes = await fetch(`${url}/authorize?${authorize}`, {
     method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual",
   });
   return { authRes, authorize };
+}
+async function newAuthorizationCode(verifier) {
+  const flow = await oauthFlow(verifier, URL_KEY);
+  return new URL(flow.authRes.headers.get("location") || "").searchParams.get("code");
 }
 
 try {
@@ -197,10 +203,13 @@ try {
   expect("authorize returns state", new URL(location).searchParams.get("state"), "st-1");
   expect("authorize returns iss", new URL(location).searchParams.get("iss"), `${url}`);
 
-  async function token(codeValue, verifier) {
+  async function token(codeValue, verifier, overrides = {}) {
     const res = await fetch(url + "/token", {
       method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "authorization_code", code: codeValue, code_verifier: verifier, resource: `${url}/mcp` }),
+      body: new URLSearchParams({
+        grant_type: "authorization_code", code: codeValue, code_verifier: verifier,
+        resource: `${url}/mcp`, client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, ...overrides,
+      }),
     });
     return { status: res.status, body: await res.json() };
   }
@@ -222,6 +231,20 @@ try {
   expect("refreshed access token accepted", await call("/mcp", { authorization: `Bearer ${refreshedJson.access_token}` }), 200);
   expect("code is single-use", (await token(freshCode, "verifier-3")).status, 400);
   expect("wrong verifier rejected", (await token(code, "nope")).body.error, "invalid_grant");
+  // RFC 6749 4.1.3: a code is bound to the exact client and redirect that
+  // requested it, and both must be repeated on exchange.
+  const missingClientAuth = await oauthFlow("verifier-mc", URL_KEY, { client_id: "" });
+  expect("authorize requires client_id", missingClientAuth.authRes.status, 400);
+  const crossClient = await token(await newAuthorizationCode("verifier-4"), "verifier-4", { client_id: "client-b", redirect_uri: "https://wrong.example/callback" });
+  expect("code not exchangeable by another client/redirect", crossClient.status, 400);
+  expect("cross-client exchange is invalid_grant", crossClient.body.error, "invalid_grant");
+  expect("token wrong client rejected", (await token(await newAuthorizationCode("verifier-5"), "verifier-5", { client_id: "https://chatgpt.com/oauth/other.json" })).body.error, "invalid_grant");
+  expect("token missing client rejected", (await token(await newAuthorizationCode("verifier-6"), "verifier-6", { client_id: "" })).body.error, "invalid_grant");
+  expect("token wrong redirect rejected", (await token(await newAuthorizationCode("verifier-7"), "verifier-7", { redirect_uri: "https://chatgpt.com/aip/callback" })).body.error, "invalid_grant");
+  expect("token missing redirect rejected", (await token(await newAuthorizationCode("verifier-8"), "verifier-8", { redirect_uri: "" })).body.error, "invalid_grant");
+  const consumed = await newAuthorizationCode("verifier-9");
+  await token(consumed, "verifier-9", { client_id: "other-client" });
+  expect("failed exchange still consumes the code", (await token(consumed, "verifier-9")).status, 400);
   expect("garbage token rejected", await call("/mcp", { authorization: "Bearer abc.def" }), 401);
 
   const audit = readFileSync(join(dir, "audit.jsonl"), "utf8");

@@ -85,7 +85,9 @@ function validToken(tok, domain, kind) {
 }
 function accessToken() { return signToken(Math.floor(Date.now() / 1000) + TOKEN_TTL_S, "access", "at"); }
 function refreshTokenValue() { return signToken(Math.floor(Date.now() / 1000) + REFRESH_TTL_S, "refresh", "rt"); }
-// One-time authorization codes: code -> { challenge, resource, exp }.
+// One-time authorization codes: code -> { challenge, client_id, redirect_uri, resource, exp }.
+// The code is bound to the exact client and redirect that requested it; /token
+// must present both again (RFC 6749 section 4.1.3) or the exchange is rejected.
 const codes = new Map();
 function pruneCodes() {
   const now = Date.now();
@@ -160,7 +162,13 @@ function redirectWith(params, values) {
 }
 function issueAuthorizationCode(params, res, event, principal) {
   const code = randomBytes(24).toString("base64url");
-  codes.set(code, { challenge: params.code_challenge, resource: params.resource, exp: Date.now() + AUTHORIZE_CODE_TTL_MS });
+  codes.set(code, {
+    challenge: params.code_challenge,
+    client_id: params.client_id,
+    redirect_uri: params.redirect_uri,
+    resource: params.resource,
+    exp: Date.now() + AUTHORIZE_CODE_TTL_MS,
+  });
   audit({ event, client_id: params.client_id.slice(0, 120), resource: params.resource.slice(0, 200), principal: String(principal || "").slice(0, 200) });
   res.writeHead(302, { location: redirectWith(params, { code, state: params.state }), "cache-control": "no-store" });
   res.end();
@@ -330,8 +338,8 @@ const server = createServer(async (req, res) => {
   if (path === "/authorize") {
     pruneCodes();
     const params = authorizeParams(url);
-    if (params.response_type !== "code" || !params.redirect_uri || !params.code_challenge || params.code_challenge_method !== "S256") {
-      sendJson(res, 400, { error: "invalid_request", error_description: "authorization code + PKCE S256 required" });
+    if (params.response_type !== "code" || !params.client_id || !params.redirect_uri || !params.code_challenge || params.code_challenge_method !== "S256") {
+      sendJson(res, 400, { error: "invalid_request", error_description: "response_type=code, client_id, redirect_uri and PKCE S256 required" });
       return;
     }
     if (!redirectAllowed(params.redirect_uri)) {
@@ -384,10 +392,23 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (grant !== "authorization_code") { sendJson(res, 400, { error: "unsupported_grant_type" }); return; }
-    const entry = codes.get(form.get("code") || "");
-    codes.delete(form.get("code") || "");
+    const code = form.get("code") || "";
+    const entry = codes.get(code);
+    codes.delete(code);
     if (!entry || entry.exp < Date.now()) {
       sendJson(res, 400, { error: "invalid_grant" });
+      return;
+    }
+    // RFC 6749 section 4.1.3: the exchange must repeat the exact client and
+    // redirect the code was issued to. Missing values are rejected too.
+    const clientId = form.get("client_id") || "";
+    if (!clientId || !check(clientId, entry.client_id)) {
+      sendJson(res, 400, { error: "invalid_grant", error_description: "client mismatch" });
+      return;
+    }
+    const redirectUri = form.get("redirect_uri") || "";
+    if (!redirectUri || !check(redirectUri, entry.redirect_uri)) {
+      sendJson(res, 400, { error: "invalid_grant", error_description: "redirect mismatch" });
       return;
     }
     const verifier = form.get("code_verifier") || "";
