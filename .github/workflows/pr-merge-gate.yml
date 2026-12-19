@@ -229,6 +229,11 @@ jobs:
       # pass even while this step awaits that review. A missing approval is
       # left to the native required-review rule; only an apparent approval that
       # is stale or names another SHA fails the required baseline.
+      #
+      # GitHub evaluates only the latest check suite for each workflow, so a
+      # later pull_request_review run supersedes this push run. Never clear an
+      # obsolete failure with a job rerun or an empty commit: both invalidate
+      # the exact-head review the gate exists to protect.
       - name: Reject stale or mismatched apparent approval
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
         shell: bash
