@@ -15,6 +15,25 @@ on:
       - '**/release-contract.json'
   push:
     branches: [main]
+    # Only the inputs the selector and its validation actually read. Unrelated
+    # main pushes must not start this workflow.
+    paths:
+      - 'apps/plasmic/**'
+      - 'mcp/hindsight-mcp/**'
+      - 'mcp/opik-mcp/**'
+      - 'apps/plasmic/compose.candidate.yml'
+      - 'apps/plasmic/release-contract.json'
+      - 'mcp/hindsight-mcp/compose.candidate.yml'
+      - 'mcp/hindsight-mcp/release-contract.json'
+      - 'mcp/opik-mcp/compose.candidate.yml'
+      - 'mcp/opik-mcp/release-contract.json'
+      - 'ops/service-build-roots.json'
+      - 'ops/compose-migration-candidates.json'
+      - 'scripts/select_owned_compose.py'
+      - 'scripts/test_owned_compose_candidates.py'
+      - 'scripts/verify_owned_image_digests.py'
+      - 'scripts/test_verify_owned_image_digests.py'
+      - '.github/workflows/owned-compose-candidates.yml'
   workflow_dispatch:
 permissions:
   contents: read
