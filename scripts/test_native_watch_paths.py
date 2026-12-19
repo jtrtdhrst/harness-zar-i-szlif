@@ -198,6 +198,26 @@ class NativeWatchContractTests(unittest.TestCase):
                 self.assertEqual(watch.classify_files(service)["README.md"],
                                  "non_input")
 
+    def test_coolify_machine_scope_inventory_triggers_its_build(self):
+        # ZARI-599: the coolify-mcp runtime image bundles config/ and applies
+        # the reviewed inventory at startup, so an inventory-only push must
+        # rebuild and redeploy instead of being skipped as a non-input.
+        service = "coolify-mcp"
+        inventory = "config/machine-principal-scopes.json"
+        path = "mcp/coolify-mcp/" + inventory
+        patterns = self.entries[service]["watch_paths"]
+        self.assertEqual(watch.classify_files(service)[inventory], "input")
+        self.assertIn(path, watch.match_paths([path], patterns))
+        self.assertTrue(watch.webhook_should_deploy([path], patterns))
+        # The other reviewed non-inputs of the same application stay excluded.
+        non_inputs = ["mcp/coolify-mcp/" + relative
+                      for relative, kind in watch.classify_files(service).items()
+                      if kind == "non_input"]
+        self.assertTrue(non_inputs)
+        self.assertFalse(watch.webhook_should_deploy(non_inputs, patterns))
+        revisions = [revision["issue"] for revision in watch.load_audit().get("revisions", [])]
+        self.assertIn("ZARI-599", revisions)
+
     def test_add_delete_and_rename_using_both_rename_names(self):
         for service, app in self.contracts.items():
             with self.subTest(service=service):

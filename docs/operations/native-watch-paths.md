@@ -75,7 +75,7 @@ startup/auth suites), or anything a build script reads.
 | ubuntu-mcp | `mcp/ubuntu-mcp` | Dockerfile, `.dockerignore`, manifests, `server.mjs`, `compose.candidate.yml`, compose regression | host scripts, `test-auth.mjs`, `volumes/` |
 | mantic-mcp | `mcp/mantic-mcp` | `Dockerfile.http`, `.dockerignore`, manifests, `tsconfig.json`, `src/`, bridge files, startup-auth suite | stdio `Dockerfile`, `worker/`, `tests/` others, `volumes/` |
 | playwright-mcp | `mcp/playwright-mcp` | Dockerfile, manifests, `idle-proxy.cjs`, image smoke and startup-config suites | other tests/fixtures, Compose, `volumes/` |
-| coolify-mcp | `mcp/coolify-mcp` | Dockerfile, `.dockerignore`, manifests, `tsconfig.json`, `src/` | docs, tests, evals, site, scripts, skills, CI config, image-only metadata, `volumes/` |
+| coolify-mcp | `mcp/coolify-mcp` | Dockerfile, `.dockerignore`, manifests, `tsconfig.json`, `src/`, bundled `config/` scope inventory | docs, tests, evals, site, scripts, skills, CI config, image-only metadata, `volumes/` |
 | comfy-mcp | `mcp/comfy-mcp` | Dockerfile, the exact patches it applies, runtime JS, `healthcheck.mjs` | unused patches, `Dockerfile.mcp`, `Dockerfile.comfyui`, Compose, tests, brand/canvas/workflows, `volumes/` |
 | opik-mcp | `mcp/opik-mcp` | `compose.native.yml`, backend/access-guard/proxy Dockerfiles and their exact sources | rollback Compose, production-only proxy conf, contract JSON, tests, `volumes/` |
 

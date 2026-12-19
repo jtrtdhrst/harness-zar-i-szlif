@@ -2,6 +2,13 @@
   "schema_version": 1,
   "issue": "ZARI-596",
   "observed_at": "2026-12-19",
+  "revisions": [
+    {
+      "issue": "ZARI-599",
+      "date": "2026-12-19",
+      "change": "Reclassified mcp/coolify-mcp/config/machine-principal-scopes.json from proven non-input to runtime input: the coolify-mcp image now bundles config/ and applies the inventory at startup, so an inventory-only push must trigger its native build. The exclusion was removed from ops/release-lanes.json and a focused matcher regression added."
+    }
+  ],
   "purpose": "Per-application audit of native Coolify watch paths for the 12 owned Harness Git-backed applications. It classifies every tracked file under each application root as a real build/runtime/verification input or a proven non-input. The exact narrowed pattern list lives once in ops/release-lanes.json and is validated by scripts/native_watch_paths.py.",
   "matcher": {
     "product": "Coolify",
@@ -407,6 +414,7 @@
       "inputs": [
         ".dockerignore",
         "Dockerfile",
+        "config/machine-principal-scopes.json",
         "package-lock.json",
         "package.json",
         "src/**",
@@ -429,7 +437,6 @@
         "manifest.json",
         "project.yml",
         "server.json",
-        "config/machine-principal-scopes.json",
         ".claude/**",
         ".github/**",
         ".husky/**",
@@ -441,11 +448,11 @@
         "volumes/**"
       ],
       "evidence": [
-        "Dockerfile: COPY package*.json, npm ci --ignore-scripts, COPY . ., npm run build (tsc), npm prune; the runtime copies only dist, node_modules and package.json.",
+        "Dockerfile: COPY package*.json, npm ci --ignore-scripts, COPY . ., npm run build (tsc), npm prune; the runtime copies dist, config, node_modules and package.json.",
         "tsconfig.json includes only src, so tsc compiles src/** including src/data/*.json, which the build script also copies to dist/data.",
         "With .dockerignore excluding node_modules/dist/coverage/.git/.env/volumes, every other tracked path is copied into the build stage but never read by tsc, the build script or the runtime; docs, tests, evals, site, scripts, skills and CI config are inert.",
         "Dockerfile.docs and Dockerfile.upstream are separate non-deployed variants.",
-        "config/machine-principal-scopes.json is a non-secret operator scope inventory merged into the runtime MCP_MACHINE_PRINCIPALS_JSON by scripts/merge-machine-principal-scopes.mjs; tsc does not compile config/, the runtime image copies only dist/node_modules/package.json, and no build step reads it."
+        "config/machine-principal-scopes.json is a non-secret reviewed scope inventory. ZARI-599 made it a runtime input: the Dockerfile copies config/ into the runtime image and the HTTP server applies the inventory to MCP_MACHINE_PRINCIPALS_JSON in memory at startup (strict merge, fail closed), so an inventory-only push must rebuild and redeploy. The previous non-input classification assumed the runtime image copied only dist/node_modules/package.json and that only scripts/merge-machine-principal-scopes.mjs read it."
       ]
     },
     {
