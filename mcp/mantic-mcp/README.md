@@ -45,6 +45,13 @@ See `.env.example`. `MAUTIC_BASE_URL`, `MAUTIC_CLIENT_ID`, `MAUTIC_CLIENT_SECRET
 `MAUTIC_TOKEN_ENDPOINT` are all required; the process exits immediately when any is
 missing.
 
+`MAUTIC_REFRESH_TOKEN` is optional. The v1 API accepts `client_credentials` tokens,
+but on Mautic 7.2.x the v2 API (API Platform, used by the project tools) answers
+`401 Invalid credentials` to them (upstream mautic/mautic#17611). API v2 needs a
+user-bound OAuth token from the `authorization_code` grant for a Mautic user with
+project permissions: set `MAUTIC_REFRESH_TOKEN` from that flow. Without it the v2
+tools fail closed with that prerequisite instead of returning fabricated projects.
+
 ## Provenance
 
 Source of the running container (`mantic-mcp:latest` / `mantic-mcp-http:latest` on the
