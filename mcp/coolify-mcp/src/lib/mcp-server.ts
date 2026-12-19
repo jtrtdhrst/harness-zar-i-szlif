@@ -3812,7 +3812,7 @@ export class CoolifyMcpServer extends McpServer {
               return apps;
             });
           case 'get':
-            if (!id) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
+            if (id == null) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
             return wrap(async () => {
               const apps = (await this.client.listGitHubApps()) as GitHubApp[];
               const app = apps.find((a) => a.id === id);
@@ -3857,10 +3857,10 @@ export class CoolifyMcpServer extends McpServer {
               }),
             );
           case 'update':
-            if (!id) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
+            if (id == null) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
             return wrap(() => this.client.updateGitHubApp(id, apiData));
           case 'delete':
-            if (!id) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
+            if (id == null) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
             // #315: guarded because the blast radius is every application
             // sourced from the installation — they all lose their deploy
             // source at once — and it is countable, so the prompt counts it.
@@ -3912,10 +3912,10 @@ export class CoolifyMcpServer extends McpServer {
               () => this.client.deleteGitHubApp(id),
             );
           case 'list_repos':
-            if (!id) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
+            if (id == null) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
             return wrap(() => this.client.listGitHubAppRepositories(id));
           case 'list_branches':
-            if (!id || !args.owner || !args.repo)
+            if (id == null || !args.owner || !args.repo)
               return {
                 content: [{ type: 'text' as const, text: 'Error: id, owner, repo required' }],
               };
@@ -4038,10 +4038,10 @@ export class CoolifyMcpServer extends McpServer {
           case 'list':
             return wrap(() => this.client.listTeams());
           case 'get':
-            if (!id) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
+            if (id == null) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
             return wrap(() => this.client.getTeam(id));
           case 'get_members':
-            if (!id) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
+            if (id == null) return { content: [{ type: 'text' as const, text: 'Error: id required' }] };
             return wrap(() => this.client.getTeamMembers(id));
           case 'get_current':
             return wrap(() => this.client.getCurrentTeam());
