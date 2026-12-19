@@ -151,5 +151,99 @@ class ReviewFreshnessTests(unittest.TestCase):
         self.assertIsNone(parse_timestamp("not-a-time"))
 
 
+class PushDeferralTests(unittest.TestCase):
+    """A pull_request push defers only apparent-approval findings.
+
+    GitHub's native rules own the pre-review state on a push; the review event
+    is the strict decision. Deferral must never accept the approval or hide an
+    evidence failure.
+    """
+
+    def defer(self, reviews, *, head=HEAD, committed=HEAD_AT):
+        return evaluate(head_sha=head, head_committed_at=committed,
+                        reviews=reviews, defer_stale=True)
+
+    def test_reassociated_pre_head_approval_is_deferred_not_accepted(self):
+        result = self.defer([review(commit_id=HEAD, submitted=STALE_AT)])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reason"],
+                         "deferred_apparent_approval_until_review_event")
+        self.assertEqual(result["approvals"],
+                         [{"id": 1, "reason": "approval_predates_head"}])
+        # The same evidence still fails a review event (strict default).
+        self.assertFalse(decide([review(commit_id=HEAD, submitted=STALE_AT)])["ok"])
+
+    def test_commit_mismatch_is_deferred(self):
+        result = self.defer([review(commit_id=OLD)])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reason"],
+                         "deferred_apparent_approval_until_review_event")
+
+    def test_name_mismatch_is_deferred(self):
+        result = self.defer([review(body="CHO APPROVED (exact HEAD " + OLD + ")")])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reason"],
+                         "deferred_apparent_approval_until_review_event")
+
+    def test_approval_without_timestamp_is_deferred(self):
+        result = self.defer([review(submitted=None)])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reason"],
+                         "deferred_apparent_approval_until_review_event")
+
+    def test_fresh_approval_still_passes_normally(self):
+        result = self.defer([review()])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reason"], "fresh_exact_head_approval")
+
+    def test_one_fresh_approval_wins_over_a_stale_one(self):
+        result = self.defer([review(login="cho-a", submitted=STALE_AT, review_id=1),
+                             review(login="cho-b", submitted=FRESH_AT, review_id=2)])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reason"], "fresh_exact_head_approval")
+
+    def test_later_changes_requested_still_relies_on_native_rule(self):
+        result = self.defer([review(review_id=1),
+                             review(state="CHANGES_REQUESTED", review_id=2)])
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            result["reason"],
+            "no_apparent_approval_native_required_review_pending")
+
+    def test_missing_head_timestamp_is_not_deferred(self):
+        result = self.defer([review()], committed=None)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "head_commit_timestamp_unavailable")
+
+    def test_malformed_reviews_are_not_deferred(self):
+        result = self.defer({"not": "a list"})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "malformed_input")
+
+    def test_live_zari591_reassociated_approval_is_deferred_on_push(self):
+        # PR #431: head a12c0072 was committed 16:44:23Z and the 16:31:59Z
+        # approval was reassociated to it; the 16:45 push baseline failed
+        # approval_predates_head while the review event passed.
+        head = "a12c0072fa3b15f7fa9cdcb41776efd2881bda7e"
+        stale = review(commit_id=head, submitted="2026-12-19T16:31:59Z")
+        result = self.defer([stale], head=head,
+                            committed="2026-12-19T16:44:23Z")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reason"],
+                         "deferred_apparent_approval_until_review_event")
+        strict = decide([stale], head=head, committed="2026-12-19T16:44:23Z")
+        self.assertFalse(strict["ok"])
+        self.assertEqual(strict["reason"], "approval_predates_head")
+
+    def test_only_literal_true_enables_deferral(self):
+        for value in ("yes", 1, None):
+            with self.subTest(value=value):
+                result = evaluate(head_sha=HEAD, head_committed_at=HEAD_AT,
+                                  reviews=[review(submitted=STALE_AT)],
+                                  defer_stale=value)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["reason"], "approval_predates_head")
+
+
 if __name__ == "__main__":
     unittest.main()
