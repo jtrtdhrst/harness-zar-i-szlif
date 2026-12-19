@@ -1,0 +1,566 @@
+{
+  "schema_version": 1,
+  "issue": "ZARI-596",
+  "observed_at": "2026-12-19",
+  "purpose": "Per-application audit of native Coolify watch paths for the 12 owned Harness Git-backed applications. It classifies every tracked file under each application root as a real build/runtime/verification input or a proven non-input. The exact narrowed pattern list lives once in ops/release-lanes.json and is validated by scripts/native_watch_paths.py.",
+  "matcher": {
+    "product": "Coolify",
+    "installed_version": "4.7.5",
+    "source": "coollabsio/coolify v4.7.5 app/Models/Application.php matchPaths()/globToRegex(); bootstrap/helpers/github.php getGithubCommitRangeFiles()",
+    "pattern_semantics": "watch_paths is newline-separated. '!' negates. Patterns are evaluated in order and the last matching pattern wins. '*' matches anything except '/', '**' matches across directories (an optional following '/' is folded in), '?' matches one non-'/' character, '[abc]' and '[!abc]' are classes, and the whole path is anchored. A list with only exclusions includes every other path by default.",
+    "changed_files_semantics": "For a GitHub App push, Coolify compares before...after through the GitHub compare API and matches both filename and previous_filename, so a rename contributes both names. Without a commit list it falls back to commits[].added/removed/modified.",
+    "unknown_files_semantics": "Watch paths never block a deployment when the changed-file list is unknown: no commit list, compare API failure, or a truncated compare (300 files is the API cap). The deployment then proceeds.",
+    "consequence": "Narrowing is expressed as the exact root inclusion followed only by exclusions of proven non-inputs. A newly added path under the root still triggers by default until it is reviewed, so the contract can only miss a build after an explicit exclusion."
+  },
+  "cross_application_shared_inputs": [],
+  "cross_application_shared_inputs_evidence": "No tracked file outside an application root is consumed by any of the 12 builds: every Dockerfile COPY/ADD source is relative to its own root (scripts/test_service_build_roots.py also rejects parent-context COPY), no Compose build context leaves its root, and no root contains a symlink. Multiple applications on one root are recorded under multi_application_roots.",
+  "multi_application_roots": [
+    {
+      "root": "mcp/opik-mcp",
+      "applications": [
+        {
+          "service": "opik-mcp",
+          "uuid": "mpmmvldtd18vko7ipxyapb6g",
+          "role": "production native Git Compose application (all three components)",
+          "observed_watch_paths": [
+            "mcp/opik-mcp/**"
+          ],
+          "source": "ops/service-build-roots.json coolify_inventory readback 2026-12-17"
+        },
+        {
+          "service": "opik-mcp-backend-watch-candidate",
+          "uuid": "hpezz8jvsjqfwm6u4s3swohu",
+          "role": "candidate application watching only the backend build",
+          "observed_watch_paths": [
+            "mcp/opik-mcp/backend/**"
+          ],
+          "source": "ops/service-build-roots.json coolify_inventory readback 2026-12-17"
+        }
+      ],
+      "fan_out_rule": "Every backend input of the Opik MCP contract must also match the backend-watch candidate; proxy and access-guard inputs only need to match the production application. The candidate setting is observed, not changed by this issue."
+    }
+  ],
+  "applications": [
+    {
+      "service": "github-ops-mcp",
+      "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
+      "root": "mcp/github-mcp",
+      "build_components": [
+        {
+          "name": "verify",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        },
+        {
+          "name": "runtime",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/github-mcp/**"
+      ],
+      "prior_watch_source": "ops/release-lanes.json other_resources github-ops-mcp (contract); live readback for this UUID was not recorded with watch paths on 2026-12-17",
+      "inputs": [
+        "Dockerfile",
+        "server.mjs",
+        "tests/*.test.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        "package.json",
+        "e2e/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: server.mjs and tests into the verify stage; runtime keeps only server.mjs.",
+        "node --test executes tests/*.test.mjs; package.json is never copied and no dependency install runs, so it cannot change the image.",
+        "README.md, RELEASE-DIAGNOSTICS.md, BUILD_DELIVERY_E2E.md and e2e/*.md are documentation only."
+      ]
+    },
+    {
+      "service": "hermes-gateway",
+      "uuid": "2sganhxhhnioiqh4an9g2f4k",
+      "root": "integrations/hermes-paperclip/gateway",
+      "build_components": [
+        {
+          "name": "gateway",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "integrations/hermes-paperclip/gateway/**"
+      ],
+      "prior_watch_source": "ops/release-lanes.json lanes hermes-gateway (contract); no live watch-path readback recorded for this UUID",
+      "inputs": [
+        "Dockerfile",
+        "install_run_mcp.py",
+        "run_mcp.py",
+        "plugin-compat/**"
+      ],
+      "non_inputs": [
+        "*.md",
+        "adapter-runmcp.patch",
+        "tests/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: run_mcp.py, plugin-compat/ and install_run_mcp.py; it compiles run_mcp.py and plugin-compat/prepare_home.py.",
+        "install_run_mcp.py patches the pinned Hermes source by checksum and never reads adapter-runmcp.patch.",
+        "adapter-runmcp.patch is documented in OPERATIONS-STATUS.md as NOT applicable to the pinned image; tests/ are not copied into the image."
+      ]
+    },
+    {
+      "service": "multica-mcp",
+      "uuid": "5o4edyfjo0wftfg08mtkknir",
+      "root": "mcp/multica-mcp",
+      "build_components": [
+        {
+          "name": "adapter",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/multica-mcp/**"
+      ],
+      "prior_watch_source": "ops/release-lanes.json other_resources multica-mcp (contract) and ops/service-build-roots.json coolify_inventory observed watch_paths mcp/multica-mcp/** (2026-12-17)",
+      "inputs": [
+        ".dockerignore",
+        "Dockerfile",
+        "catalog.mjs",
+        "docs/paperclip-tool-baseline.json",
+        "package.json",
+        "server.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        "docker-compose.yml",
+        "docs/multica-v*.json",
+        "docs/paperclip-parity-matrix.json",
+        "scripts/**",
+        "tests/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: package.json, catalog.mjs, server.mjs and docs/paperclip-tool-baseline.json.",
+        "catalog.mjs loadPaperclipBaseline() reads only docs/paperclip-tool-baseline.json; the versioned capability catalogs and the parity matrix are never opened.",
+        ".dockerignore already drops tests, scripts and *.md; docker-compose.yml and .env.example are local development only."
+      ]
+    },
+    {
+      "service": "emailens-mcp",
+      "uuid": "b9kopl6rohgzvt4xe2n1nb2g",
+      "root": "mcp/emailens-mcp",
+      "build_components": [
+        {
+          "name": "bridge",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/emailens-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/emailens-mcp/** (2026-12-17)",
+      "inputs": [
+        "Dockerfile",
+        "bridge.mjs",
+        "package-lock.json",
+        "package.json",
+        "tests/startup-auth.test.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        "compare-docker-image-layers.py",
+        "docker-compose.yml",
+        "ensure-bridge.sh",
+        "test-reproducible-build.sh",
+        "test_compare_docker_image_layers.py",
+        "volumes/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: package.json, package-lock.json and bridge.mjs; npm ci runs on the lockfile.",
+        "The build runs no tests and copies no script; the comparison and reproducibility helpers are host-side tooling.",
+        "volumes/ and docker-compose.yml are local runtime scaffolding, not image inputs."
+      ]
+    },
+    {
+      "service": "plasmic-mcp",
+      "uuid": "tsuax1haqlunwut2nsw8oou5",
+      "root": "mcp/plasmic-mcp",
+      "build_components": [
+        {
+          "name": "mcp",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/plasmic-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/plasmic-mcp/** (2026-12-17)",
+      "inputs": [
+        "Dockerfile",
+        "design-sync/**",
+        "libs/**",
+        "package-lock.json",
+        "package.json",
+        "services/**",
+        "workflows/**",
+        "tests/startup-config.test.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        ".gitignore",
+        "docker-compose.yml",
+        "tsconfig.json",
+        "scripts/**",
+        "studio-overrides/**",
+        "tests/*.test.ts",
+        "volumes/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: the root manifests, every workspace package.json, then all of libs/, services/, design-sync/ and workflows/.",
+        "npm ci --omit=dev --ignore-scripts installs the workspaces from the root lockfile; the CMD runs services/plasmic-mcp/server.ts directly.",
+        "tsconfig.json is not copied and no build or typecheck runs; tests/, scripts/, studio-overrides/ and volumes/ are never copied."
+      ]
+    },
+    {
+      "service": "supabase-mcp",
+      "uuid": "j2cgtpvno54pjdchn9jvmte0",
+      "root": "mcp/supabase-mcp",
+      "build_components": [
+        {
+          "name": "builder",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        },
+        {
+          "name": "runtime",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/supabase-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/supabase-mcp/** (2026-12-17)",
+      "inputs": [
+        "Dockerfile",
+        "bun.lock",
+        "package.json",
+        "src/**",
+        "tests/runtime-http-auth.mjs",
+        "tests/startup-auth.test.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        "docker-compose.yml",
+        "tsconfig.json",
+        "volumes/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: package.json, bun.lock, src/, Dockerfile and tests; the build runs bun install, bun run build and only tests/runtime-http-auth.mjs.",
+        "runtime-http-auth.mjs parses the shipped Dockerfile CMD and exercises the built dist; startup-auth.test.mjs is copied by the directory COPY but never executed by the image build.",
+        "tsconfig.json is not copied; docker-compose.yml and volumes/ are local runtime scaffolding."
+      ]
+    },
+    {
+      "service": "ubuntu-mcp",
+      "uuid": "mq7dlbs5kdrytj81tmqth984",
+      "root": "mcp/ubuntu-mcp",
+      "build_components": [
+        {
+          "name": "bridge",
+          "context": ".",
+          "dockerfile": "Dockerfile",
+          "compose": "compose.candidate.yml"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/ubuntu-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/ubuntu-mcp/** (2026-12-17)",
+      "inputs": [
+        ".dockerignore",
+        "Dockerfile",
+        "compose.candidate.yml",
+        "package-lock.json",
+        "package.json",
+        "server.mjs",
+        "tests/compose-candidate.test.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        "bootstrap-harness-ops.sh",
+        "test-auth.mjs",
+        "volumes/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: package.json, package-lock.json and server.mjs; npm ci runs on the lockfile.",
+        "compose.candidate.yml is the native Compose deployment definition of this application and builds context . with Dockerfile.",
+        "bootstrap-harness-ops.sh, test-auth.mjs, tests/ and volumes/ are host-side tooling or data, not copied by the image build."
+      ]
+    },
+    {
+      "service": "mantic-mcp",
+      "uuid": "oolcak2xzdboybjcm6fv2egk",
+      "root": "mcp/mantic-mcp",
+      "build_components": [
+        {
+          "name": "http-bridge",
+          "context": ".",
+          "dockerfile": "Dockerfile.http"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/mantic-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/mantic-mcp/** (2026-12-17)",
+      "inputs": [
+        ".dockerignore",
+        "Dockerfile.http",
+        "bridge-auth.mjs",
+        "bridge-package.json",
+        "bridge.mjs",
+        "package-lock.json",
+        "package.json",
+        "src/**",
+        "tsconfig.json",
+        "tests/startup-auth.test.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        "Dockerfile",
+        "volumes/**",
+        "worker/**"
+      ],
+      "evidence": [
+        "The native application builds Dockerfile.http (observed dockerfile_location /Dockerfile.http): COPY package*.json, tsconfig.json and src/; npm ci and npm run build.",
+        "The bridge stage copies bridge-package.json, bridge.mjs and bridge-auth.mjs.",
+        "Dockerfile (stdio variant) is not the deployed build; worker/ is a separate Cloudflare Worker; tests/ and volumes/ are not copied."
+      ]
+    },
+    {
+      "service": "playwright-mcp",
+      "uuid": "too8t4yimvuyue1gsuffqfay",
+      "root": "mcp/playwright-mcp",
+      "build_components": [
+        {
+          "name": "browser",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/playwright-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/playwright-mcp/** (2026-12-17)",
+      "inputs": [
+        "Dockerfile",
+        "idle-proxy.cjs",
+        "package-lock.json",
+        "package.json",
+        "tests/image-smoke.mjs",
+        "tests/startup-config.test.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        "docker-compose.yml",
+        "tests/container-build.test.mjs",
+        "tests/fixtures/**",
+        "tests/idle-proxy.test.mjs",
+        "volumes/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: package.json, package-lock.json, idle-proxy.cjs and tests/image-smoke.mjs; npm ci then the image smoke runs.",
+        "image-smoke.mjs spawns idle-proxy.cjs and uses playwright directly; it imports no fixture.",
+        "The other test files, docker-compose.yml and volumes/ are not used by the image build."
+      ]
+    },
+    {
+      "service": "coolify-mcp",
+      "uuid": "gmhjl0et6iq9jqcwyatpmbbb",
+      "root": "mcp/coolify-mcp",
+      "build_components": [
+        {
+          "name": "build",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        },
+        {
+          "name": "runtime",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/coolify-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/coolify-mcp/** (2026-12-17)",
+      "inputs": [
+        ".dockerignore",
+        "Dockerfile",
+        "package-lock.json",
+        "package.json",
+        "src/**",
+        "tsconfig.json"
+      ],
+      "non_inputs": [
+        ".gitignore",
+        ".lintstagedrc.json",
+        ".markdownlint-cli2.jsonc",
+        ".mcpbignore",
+        ".prettierignore",
+        ".prettierrc",
+        "*.md",
+        "Dockerfile.docs",
+        "Dockerfile.upstream",
+        "LICENSE",
+        "eslint.config.js",
+        "icon.png",
+        "jest.config.js",
+        "manifest.json",
+        "project.yml",
+        "server.json",
+        "config/machine-principal-scopes.json",
+        ".claude/**",
+        ".github/**",
+        ".husky/**",
+        "docs/**",
+        "evals/**",
+        "scripts/**",
+        "site/**",
+        "skills/**",
+        "volumes/**"
+      ],
+      "evidence": [
+        "Dockerfile: COPY package*.json, npm ci --ignore-scripts, COPY . ., npm run build (tsc), npm prune; the runtime copies only dist, node_modules and package.json.",
+        "tsconfig.json includes only src, so tsc compiles src/** including src/data/*.json, which the build script also copies to dist/data.",
+        "With .dockerignore excluding node_modules/dist/coverage/.git/.env/volumes, every other tracked path is copied into the build stage but never read by tsc, the build script or the runtime; docs, tests, evals, site, scripts, skills and CI config are inert.",
+        "Dockerfile.docs and Dockerfile.upstream are separate non-deployed variants.",
+        "config/machine-principal-scopes.json is a non-secret operator scope inventory merged into the runtime MCP_MACHINE_PRINCIPALS_JSON by scripts/merge-machine-principal-scopes.mjs; tsc does not compile config/, the runtime image copies only dist/node_modules/package.json, and no build step reads it."
+      ]
+    },
+    {
+      "service": "comfy-mcp",
+      "uuid": "5mumw6f62yi5dc9sfap52bvc",
+      "root": "mcp/comfy-mcp",
+      "build_components": [
+        {
+          "name": "mcp",
+          "context": ".",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/comfy-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/comfy-mcp/** (2026-12-17)",
+      "inputs": [
+        "Dockerfile",
+        "chatgpt-file-tool.js",
+        "healthcheck.mjs",
+        "output-image-refs.js",
+        "patches/patch-chatgpt-upload.mjs",
+        "patches/patch-color.mjs",
+        "patches/patch-v1.mjs",
+        "patches/patch-validator-v2.mjs",
+        "patches/patch-validator-v2b.mjs",
+        "patches/patch-validator-v3.mjs",
+        "patches/patch-validator-v4.mjs",
+        "patches/patch-validator-v5.mjs",
+        "patches/patch-validator-v6.mjs",
+        "patches/patch-validator-v6b.mjs"
+      ],
+      "non_inputs": [
+        "*.md",
+        ".env.example",
+        "Dockerfile.comfyui",
+        "Dockerfile.mcp",
+        "anonymous-mcp-smoke.py",
+        "caddy-cross-site-output-view.caddyfile",
+        "compose.yml",
+        "oauth-bridge.compose.yml",
+        "oauth-bridge.mjs",
+        "brand/**",
+        "canvas-bridge/**",
+        "patches/README.md",
+        "patches/apply.sh",
+        "patches/arkcodex_image_compat.py",
+        "patches/arkennemasis-image-reasoning-README.md",
+        "patches/arkennemasis-image-reasoning.patch",
+        "patches/llm_json_tolerant_patch.py",
+        "patches/qc_reject_patch.py",
+        "tests/**",
+        "volumes/**",
+        "workflows/**"
+      ],
+      "evidence": [
+        "Dockerfile COPY: exactly the named patches, chatgpt-file-tool.js, output-image-refs.js and healthcheck.mjs.",
+        "Dockerfile.mcp and Dockerfile.comfyui are not the deployed build; compose.yml/oauth-bridge compose are local Compose definitions not used by this Dockerfile application.",
+        "The remaining patches, brand/, canvas-bridge/, tests/, volumes/ and workflows/ are never copied."
+      ]
+    },
+    {
+      "service": "opik-mcp",
+      "uuid": "mpmmvldtd18vko7ipxyapb6g",
+      "root": "mcp/opik-mcp",
+      "build_components": [
+        {
+          "name": "opik-mcp",
+          "context": ".",
+          "dockerfile": "backend/Dockerfile"
+        },
+        {
+          "name": "access-guard",
+          "context": "access-guard",
+          "dockerfile": "Dockerfile"
+        },
+        {
+          "name": "proxy",
+          "context": "proxy",
+          "dockerfile": "Dockerfile"
+        }
+      ],
+      "prior_watch_paths": [
+        "mcp/opik-mcp/**"
+      ],
+      "prior_watch_source": "ops/service-build-roots.json coolify_inventory observed watch_paths mcp/opik-mcp/** (2026-12-17)",
+      "inputs": [
+        "access-guard/Dockerfile",
+        "access-guard/guard.py",
+        "backend/Dockerfile",
+        "backend/LICENSE",
+        "backend/requirements.lock",
+        "backend/source-parts/**",
+        "compose.native.yml",
+        "proxy/Dockerfile",
+        "proxy/mcp-proxy.candidate.conf"
+      ],
+      "non_inputs": [
+        "*.md",
+        "backend/README.md",
+        "access-guard/test_guard.py",
+        "compose.candidate.yml",
+        "project.yml",
+        "proxy/mcp-proxy.conf",
+        "release-contract.json",
+        "tests/**",
+        "volumes/**"
+      ],
+      "evidence": [
+        "compose.native.yml is the native Git Compose definition: backend builds context . with backend/Dockerfile, access-guard builds ./access-guard, proxy builds ./proxy.",
+        "backend/Dockerfile COPY: backend/requirements.lock, backend/source-parts/ (ARCHIVE.sha256 verified) and backend/LICENSE; backend/README.md is not copied.",
+        "access-guard/Dockerfile copies guard.py only; proxy/Dockerfile copies mcp-proxy.candidate.conf only, so the reviewed production mcp-proxy.conf cannot change this image.",
+        "compose.candidate.yml is the preserved rollback/held image service definition, not the native app; project.yml, release-contract.json, tests/ and volumes/ are not build inputs."
+      ]
+    }
+  ]
+}

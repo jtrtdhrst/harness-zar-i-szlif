@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import pr_build_root_selection as pr_roots
+import native_watch_paths as watch_contract
 from pr_build_root_selection import classify_mcp_root, select_pr_build_roots
 from select_mcp_builds import MCP_BUILD_CONTEXTS, select as select_mcp
 from select_owned_runtime_builds import SERVICE_ROOTS, select as select_owned
@@ -117,7 +118,7 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         for row in manifest["native_git_migrations"]:
             with self.subTest(service=row["service"]):
                 self.assertEqual(row["source_root"], "mcp/" + row["service"])
-                self.assertEqual(row["watch_paths"], [row["source_root"] + "/**"])
+                watch_contract.validate_app(row["service"], row["watch_paths"])
                 self.assertIn(row["source_root"], pr_roots.REGISTERED_MCP_SOURCES)
                 self.assertEqual(
                     row["source_root"] + "/" +
