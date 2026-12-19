@@ -63,6 +63,8 @@ class PrBuildRootSelectionTests(unittest.TestCase):
     def test_mcp_root_classifications_are_explicit(self):
         self.assertEqual(classify_mcp_root("mcp/hindsight-mcp"), "shared-oci-publisher")
         self.assertEqual(classify_mcp_root("mcp/github-mcp"), "native-git-application")
+        self.assertEqual(classify_mcp_root("mcp/comfy-mcp"), "native-git-application")
+        self.assertEqual(classify_mcp_root("mcp/coolify-mcp"), "native-git-application")
         self.assertEqual(classify_mcp_root("mcp/qdrant-mcp"), "retired")
         self.assertEqual(classify_mcp_root("mcp/unregistered-fixture-mcp"),
                          "unregistered")
