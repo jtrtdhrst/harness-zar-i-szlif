@@ -56,16 +56,27 @@ NATIVE_GIT_CUTOVERS = {
         "auto_main_authorized": True,
         "native_compose_candidate": "mcp/ubuntu-mcp/compose.candidate.yml",
     },
+    # ZARI-592: the ZARI-586 main merge 839c1aeb changed only mcp/mantic-mcp/**
+    # and its native GitHub deployment 8690129327 (mantic-mcp-native) finished
+    # success on 2026-12-19T16:26Z. The Coolify deployment id and the running
+    # image are the operator's 2026-12-19T16:53Z readback (this role has no
+    # Coolify credential); the preserved rollback identity is unchanged.
+    # The authenticated positive covers initialize, tools/list and
+    # list_campaigns only: list_projects still fails closed on the user-bound
+    # OAuth prerequisite tracked in ZARI-586, so no record may claim it.
     "mantic-mcp": {
         "production_uuid": "oolcak2xzdboybjcm6fv2egk",
         "rollback_uuid": "bioufw4uxwuhmr51ueyahf0u",
-        "source_sha": "00ea5071f382d882dca5bac8844199a439197495",
-        "runtime_image_id": "sha256:f41095ef927c758797411b165599dddf8f636cb186b38b9d00505d8a8cf63021",
-        "deployment_id": "phdj9oqryvhmwxz3hrnmrlyk",
+        "source_sha": "839c1aebb9aa92db468d42d375542a7c8a853cee",
+        "runtime_image_id": "sha256:97352519108d14e70cd8bfafa4bd62ebdc1a0f16987c15854fb27017eb77a01a",
+        "deployment_id": "rno3yhywurv2th9s1ypcejw2",
         "deployment_trigger": "webhook",
         "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:a902447beb41cefa82f4f3cc9fcf99fc27fdd356fc8451193c37c34066b6de1d",
         "auto_main_authorized": True,
+        "runtime_observed_at": "2026-12-19T16:53Z",
+        "authenticated_positive_scope": "initialize+tools/list+list_campaigns",
+        "project_oauth_verified": False,
     },
     "playwright-mcp": {
         "production_uuid": "too8t4yimvuyue1gsuffqfay",
@@ -423,6 +434,10 @@ def check(data):
         must(migration.get("runtime_observed_at") == expected.get(
                  "runtime_observed_at", "2026-12-17T19:36Z"),
              f"{service}: runtime identity observation is not the verified readback")
+        for field in ("authenticated_positive_scope", "project_oauth_verified"):
+            if field in expected:
+                must(migration.get(field) == expected[field],
+                     f"{service}: {field} does not match the verified scope")
         for field in ("component_runtime_image_ids", "component_rollback_image_ids"):
             if field in expected:
                 must(migration.get(field) == expected[field],
@@ -648,6 +663,17 @@ def negative_cases(manifest):
     reject("native-git-ubuntu-compose-dropped", lambda x: migration(x, "ubuntu-mcp").pop("native_compose_candidate"))
     reject("native-git-ubuntu-compose-outside-root", lambda x: migration(x, "ubuntu-mcp").update(native_compose_candidate="mcp/other/compose.candidate.yml"))
     reject("native-git-compose-invented", lambda x: migration(x, "emailens-mcp").update(native_compose_candidate="mcp/emailens-mcp/compose.candidate.yml"))
+    # The Mantic native-webhook reconciliation (ZARI-592): the running identity
+    # is the ZARI-586 deployment, and the authenticated positive stays scoped
+    # to initialize/tools-list/list_campaigns - project OAuth is not verified.
+    reject("native-git-mantic-source-sha-stale", lambda x: migration(x, "mantic-mcp").update(source_sha="00ea5071f382d882dca5bac8844199a439197495"))
+    reject("native-git-mantic-runtime-digest-drift", lambda x: migration(x, "mantic-mcp").update(runtime_image_id="sha256:" + "0" * 64))
+    reject("native-git-mantic-deployment-drift", lambda x: migration(x, "mantic-mcp").update(deployment_id="phdj9oqryvhmwxz3hrnmrlyk"))
+    reject("native-git-mantic-runtime-observed-stale", lambda x: migration(x, "mantic-mcp").update(runtime_observed_at="2026-12-17T19:36Z"))
+    reject("native-git-mantic-webhook-without-trigger", lambda x: migration(x, "mantic-mcp").update(deployment_trigger="manual"))
+    reject("native-git-mantic-project-oauth-invented", lambda x: migration(x, "mantic-mcp").update(project_oauth_verified=True))
+    reject("native-git-mantic-positive-scope-broadened", lambda x: migration(x, "mantic-mcp").update(authenticated_positive_scope="initialize+tools/list+list_campaigns+list_projects"))
+    reject("native-git-mantic-rollback-drift", lambda x: migration(x, "mantic-mcp").update(rollback_image_id="sha256:" + "0" * 64))
     # The Opik MCP cutover (ZARI-576): exact target, component evidence and the
     # open QA acceptance, with the owner-attested positive never broadened.
     reject("native-git-opik-production-is-rollback", lambda x: migration(x, "opik-mcp").update(production_coolify_uuid=migration(x, "opik-mcp")["rollback_coolify_uuid"]))
