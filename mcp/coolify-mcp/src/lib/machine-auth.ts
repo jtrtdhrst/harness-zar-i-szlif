@@ -9,6 +9,9 @@
  * The browser OAuth flow stays unchanged for human clients.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { mergeMachinePrincipalScopes, parseScopeInventory } from './machine-scope-inventory.mjs';
 
 export interface MachinePrincipal {
   id: string;
@@ -89,6 +92,62 @@ export function machinePrincipalWarnings(principals: readonly MachinePrincipal[]
       (principal) =>
         `machine principal "${principal.id}" has no allowed_uuids; only metadata tools are exposed`,
     );
+}
+
+/**
+ * The reviewed, non-secret scope inventory bundled with the owned image. The
+ * path is resolved from this module so it works from `src/lib` in development
+ * and `dist/lib` in the image, where the Dockerfile places `config/` next to
+ * `dist/`.
+ */
+export const MACHINE_SCOPE_INVENTORY_FILE = new URL(
+  '../../config/machine-principal-scopes.json',
+  import.meta.url,
+);
+
+/** Read the reviewed inventory; it contains no secret, only role -> UUID scope. */
+export function readMachineScopeInventory(file: URL = MACHINE_SCOPE_INVENTORY_FILE): string {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    throw new Error(`reviewed machine scope inventory is unavailable at ${fileURLToPath(file)}`);
+  }
+}
+
+/**
+ * Apply the reviewed scope inventory to the deployed principals in memory,
+ * reusing the exact validation of the operator migration helper: every
+ * existing principal id and fingerprint is preserved, an existing non-empty
+ * scope must already equal the reviewed one, an unlisted principal is left
+ * untouched, and a missing inventoried principal is refused.
+ */
+export function applyMachineScopeInventory(
+  principalsRaw: string,
+  inventoryRaw: string,
+): MachinePrincipal[] {
+  const inventory = parseScopeInventory(inventoryRaw);
+  if (inventory.service !== 'coolify-mcp') {
+    throw new Error(
+      `machine scope inventory is for service "${inventory.service}", not coolify-mcp`,
+    );
+  }
+  return parseMachinePrincipals(mergeMachinePrincipalScopes(principalsRaw, inventoryRaw));
+}
+
+/**
+ * The startup path for machine mode. An absent or empty
+ * `MCP_MACHINE_PRINCIPALS_JSON` keeps the mode disabled exactly as before and
+ * never reads the inventory; once it is enabled, the bundled reviewed scope is
+ * applied and any conflict fails startup closed.
+ */
+export function machinePrincipalsFromEnv(
+  env: NodeJS.ProcessEnv,
+  inventoryRaw?: string,
+): MachinePrincipal[] {
+  const raw = env.MCP_MACHINE_PRINCIPALS_JSON;
+  const principals = parseMachinePrincipals(raw);
+  if (principals.length === 0 || raw === undefined) return principals;
+  return applyMachineScopeInventory(raw, inventoryRaw ?? readMachineScopeInventory());
 }
 
 /** Constant-time digest comparison for every principal; never accepts raw API tokens. */

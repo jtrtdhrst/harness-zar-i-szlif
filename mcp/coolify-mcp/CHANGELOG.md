@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Reviewed machine-principal scope inventory and safe migration.** `config/machine-principal-scopes.json` records the non-secret per-role `allowed_uuids` scope for the deployed machine principals, reconciled against the `coolify-mcp` release lane, and `scripts/merge-machine-principal-scopes.mjs` adds it to an existing `MCP_MACHINE_PRINCIPALS_JSON` without changing any principal fingerprint or unrelated entry. A principal without a scope now logs a startup warning instead of silently exposing metadata tools only.
+- **The reviewed machine scope is applied at startup, without exporting locked configuration.** The owned image bundles `config/machine-principal-scopes.json` and the HTTP server merges it into the configured machine principals in memory using the same strict validation as the operator helper: existing ids, fingerprints, identical non-empty scopes and unlisted entries are preserved; a conflicting scope, absent inventoried principal, malformed or duplicate identity, invalid UUID or broadening inventory fails startup closed. `MCP_MACHINE_PRINCIPALS_JSON` keeps only ids and fingerprints, and an absent/empty variable still disables machine mode entirely.
 
 ## [3.10.1] - 2026-11-12
 
