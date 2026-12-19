@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "scope": {
+    "repository": "jtrtdhrst/harness-zar-i-szlif",
+    "component": "ubuntu-mcp",
+    "coolify_uuid": "lcnjb3vreec7saihkhan6akh",
+    "role": "harness-engineer"
+  },
+  "principal": {
+    "proposed_unix_user": "harness-he-diagnostics",
+    "minimum_uid": 1000,
+    "non_root_required": true,
+    "sudo_allowed": false
+  },
+  "authentication": {
+    "binding": "dedicated-role-instance",
+    "credential_source": "native-role-local-secret-projection",
+    "allow_shared_bridge_token": false,
+    "allow_operator_ssh_key": false,
+    "allow_cross_role_fallback": false
+  },
+  "ssh_manager": {
+    "mode": "restricted",
+    "allowed_command_patterns": ["^df -P /$", "^free -b$", "^uptime -p$"],
+    "enabled_tools": ["ssh_list_servers", "ssh_execute"],
+    "disabled_tools": [
+      "ssh_execute_sudo",
+      "ssh_upload",
+      "ssh_download",
+      "ssh_sync",
+      "ssh_tunnel",
+      "ssh_tail",
+      "ssh_key_manage"
+    ]
+  },
+  "operations": {
+    "host.disk_usage": "df -P /",
+    "host.memory_usage": "free -b",
+    "host.uptime": "uptime -p"
+  },
+  "maintenance": {
+    "enabled": false,
+    "default_deny": true,
+    "reason": "No independently verified non-root maintenance primitive is currently admitted."
+  },
+  "audit": {
+    "required": true,
+    "sink": "/audit/harness-he-diagnostics.jsonl",
+    "scope": "dedicated-role-instance",
+    "redact_before_persist": true,
+    "secret_values_allowed": false,
+    "max_record_bytes": 4096,
+    "rotation_bytes": 1048576,
+    "required_fields": ["timestamp", "role", "operation_id", "decision"]
+  },
+  "rollback": {
+    "requires_exact_prior_profile_digest": true,
+    "requires_independent_approval": true,
+    "disable_only_dedicated_role_instance": true,
+    "must_not_restart_healthy_shared_services": true
+  }
+}
