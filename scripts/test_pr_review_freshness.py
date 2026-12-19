@@ -126,6 +126,25 @@ class ReviewFreshnessTests(unittest.TestCase):
         self.assertEqual(len(effective), 1)
         self.assertEqual(effective[0]["state"], "DISMISSED")
 
+    def test_push_before_review_blocks_a_previous_head_approval(self):
+        # The approval still names the previous head: the new head is unreviewed.
+        result = decide([review(commit_id=OLD, submitted=STALE_AT)])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "approval_commit_mismatch")
+
+    def test_new_head_after_a_fresh_approval_requires_a_new_review(self):
+        new_head = "1" * 40
+        new_head_at = "2026-12-16T18:00:00Z"
+        result = decide([review(commit_id=HEAD, submitted=FRESH_AT)],
+                        head=new_head, committed=new_head_at)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "approval_commit_mismatch")
+        # GitHub reassociates commit_id to the new head; the timestamp must win.
+        result = decide([review(commit_id=new_head, submitted=FRESH_AT)],
+                        head=new_head, committed=new_head_at)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "approval_predates_head")
+
     def test_timestamp_parsing_is_utc(self):
         self.assertEqual(parse_timestamp(HEAD_AT).isoformat(),
                          "2026-12-16T16:58:13+00:00")
