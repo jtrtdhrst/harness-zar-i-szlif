@@ -1,12 +1,15 @@
-"""PR builds must reuse trusted publisher selection and fail closed on unknown MCP roots."""
+"""PR builds must reuse trusted publisher selection and classify every MCP root."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from pr_build_root_selection import select_pr_build_roots
+import pr_build_root_selection as pr_roots
+from pr_build_root_selection import classify_mcp_root, select_pr_build_roots
 from select_mcp_builds import MCP_BUILD_CONTEXTS, select as select_mcp
 from select_owned_runtime_builds import SERVICE_ROOTS, select as select_owned
 
@@ -24,9 +27,55 @@ class PrBuildRootSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(select_pr_build_roots([path]), [])
 
-    def test_unknown_mcp_source_root_fails_closed(self):
-        with self.assertRaisesRegex(ValueError, "unclassified_mcp_source_root"):
+    def test_unregistered_root_without_canonical_dockerfile_fails_closed(self):
+        # No registration and no mcp/<service>/Dockerfile: never a silent skip.
+        with self.assertRaisesRegex(ValueError, "unregistered_mcp_source_root:mcp/unregistered-fixture-mcp"):
             select_pr_build_roots(["mcp/unregistered-fixture-mcp/server.py"])
+
+    def test_new_canonical_mcp_root_gets_hosted_pr_validation_build(self):
+        # A brand-new mcp/<service>/Dockerfile is safe to validate on the
+        # hosted PR runner. The trusted-main allowlist must still not publish it.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "mcp" / "brand-new-mcp").mkdir(parents=True)
+            (root / "mcp" / "brand-new-mcp" / "Dockerfile").write_text("FROM scratch\n")
+            with mock.patch.object(pr_roots, "ROOT", root):
+                selected = select_pr_build_roots([
+                    "mcp/brand-new-mcp/Dockerfile",
+                    "mcp/brand-new-mcp/server.py",
+                ])
+        self.assertEqual(selected, [{
+            "service": "brand-new-mcp",
+            "directory": "mcp/brand-new-mcp",
+            "dockerfile": "Dockerfile",
+        }])
+        self.assertEqual(select_mcp(
+            ["mcp/brand-new-mcp/server.py"], event_name="push"), [])
+
+    def test_registered_source_without_oci_publisher_is_still_built(self):
+        # Registration in ops/service-build-roots.json is enough to classify a
+        # root; it must not depend on a hand-maintained fleet list here.
+        with mock.patch.dict(pr_roots.REGISTERED_MCP_SOURCES,
+                             {"mcp/registered-only-mcp": "Dockerfile"}):
+            selected = select_pr_build_roots(["mcp/registered-only-mcp/server.py"])
+        self.assertEqual(selected, [{
+            "service": "registered-only-mcp",
+            "directory": "mcp/registered-only-mcp",
+            "dockerfile": "Dockerfile",
+        }])
+
+    def test_mcp_root_classifications_are_explicit(self):
+        self.assertEqual(classify_mcp_root("mcp/opik-mcp"), "shared-oci-publisher")
+        self.assertEqual(classify_mcp_root("mcp/hindsight-mcp"), "shared-oci-publisher")
+        self.assertEqual(classify_mcp_root("mcp/github-mcp"), "native-git-application")
+        self.assertEqual(classify_mcp_root("mcp/coolify-mcp"), "coolify-oci-publisher")
+        self.assertEqual(classify_mcp_root("mcp/qdrant-mcp"), "retired")
+        self.assertEqual(classify_mcp_root("mcp/unregistered-fixture-mcp"),
+                         "unregistered")
+        for invalid in ("", "mcp", "other/root", "mcp/a/b"):
+            with self.subTest(root=invalid):
+                with self.assertRaisesRegex(ValueError, "invalid_mcp_source_root"):
+                    classify_mcp_root(invalid)
 
     def test_mcp_root_metadata_is_classified_without_building(self):
         # mcp/README.md is catalog metadata directly under mcp/, not a service
@@ -35,7 +84,7 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         self.assertEqual(select_pr_build_roots(["mcp/README.md"]), [])
         self.assertEqual(select_pr_build_roots(
             ["mcp/README.md", "docs/README.md"]), [])
-        with self.assertRaisesRegex(ValueError, "unclassified_mcp_source_root:mcp/OTHER.md"):
+        with self.assertRaisesRegex(ValueError, "unregistered_mcp_source_root:mcp/OTHER.md"):
             select_pr_build_roots(["mcp/OTHER.md"])
 
     def test_retired_qdrant_mcp_source_stays_non_building(self):
