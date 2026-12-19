@@ -1,0 +1,23 @@
+name: Native OpenCode task MCP configuration
+
+on:
+  pull_request:
+    paths:
+      - "ops/harness/runtime/opencode-task-mcp/**"
+      - ".github/workflows/native-opencode-task-mcp.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ops/harness/runtime/opencode-task-mcp/**"
+      - ".github/workflows/native-opencode-task-mcp.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-native-task-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify v2 mcp.servers shape, endpoint, oauth, env placeholder and no literal secret
+        run: python3 -m unittest discover -s ops/harness/runtime/opencode-task-mcp -p 'test_*.py' -v
