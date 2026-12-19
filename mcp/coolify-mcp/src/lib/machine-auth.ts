@@ -76,6 +76,21 @@ export function parseMachinePrincipals(raw?: string): MachinePrincipal[] {
   });
 }
 
+/**
+ * Startup diagnostics for machine mode. A principal without an exact UUID
+ * scope is valid and fail-closed, but it silently exposes metadata tools only
+ * (#357 regression: every deployed principal looked like a broken token).
+ * Surface the reduced surface without printing a fingerprint or bearer.
+ */
+export function machinePrincipalWarnings(principals: readonly MachinePrincipal[]): string[] {
+  return principals
+    .filter((principal) => principal.allowedUuids.length === 0)
+    .map(
+      (principal) =>
+        `machine principal "${principal.id}" has no allowed_uuids; only metadata tools are exposed`,
+    );
+}
+
 /** Constant-time digest comparison for every principal; never accepts raw API tokens. */
 export function verifyMachinePrincipal(
   header: string | null,

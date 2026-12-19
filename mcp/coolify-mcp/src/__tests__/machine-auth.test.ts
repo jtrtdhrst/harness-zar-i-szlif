@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHttpApp } from '../lib/http-server.js';
-import { parseMachinePrincipals, verifyMachinePrincipal } from '../lib/machine-auth.js';
+import {
+  parseMachinePrincipals,
+  machinePrincipalWarnings,
+  verifyMachinePrincipal,
+} from '../lib/machine-auth.js';
 
 function token(): string {
   return randomBytes(32).toString('base64url');
@@ -92,6 +96,24 @@ describe('non-interactive machine principal isolation', () => {
         ]),
       ),
     ).toThrow('allowed_uuids');
+  });
+
+  it('warns about scope-less principals without leaking fingerprints', () => {
+    const coo = token();
+    const principals = parseMachinePrincipals(
+      JSON.stringify([
+        {
+          id: 'coo',
+          token_sha256: fingerprint(coo),
+          allowed_uuids: ['gmhjl0et6iq9jqcwyatpmbbb'],
+        },
+        { id: 'ui-qa', token_sha256: fingerprint(token()) },
+      ]),
+    );
+    const warnings = machinePrincipalWarnings(principals);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('ui-qa');
+    expect(warnings.join('\n')).not.toMatch(/[a-f0-9]{64}/);
   });
 
   it('routes an authenticated machine to read-only tools while rejecting writes and strangers', async () => {
