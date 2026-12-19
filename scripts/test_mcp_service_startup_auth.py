@@ -9,15 +9,17 @@ credential and touches no Coolify resource. It fails closed when a suite is
 missing, when it is not covered by the service watch path, or when a suite
 loses its embedded negative controls.
 """
-import fnmatch
 import json
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LANES = ROOT / "ops/release-lanes.json"
+sys.path.insert(0, str(ROOT / "scripts"))
+import native_watch_paths as watch_contract  # noqa: E402
 
 # Observed startup/auth requirement per service, covered by the named suite.
 SERVICE_SUITES = {
@@ -51,10 +53,11 @@ class McpServiceStartupAuthTests(unittest.TestCase):
                 self.assertTrue(suite.is_file(), f"{service}: missing {relative}")
                 self.assertTrue(suite.resolve().is_relative_to(root.resolve()))
                 watch_paths = migrations()[service]["watch_paths"]
-                self.assertEqual(watch_paths, [f"mcp/{service}/**"])
-                self.assertTrue(
-                    any(fnmatch.fnmatchcase(str(suite.relative_to(ROOT)), pattern)
-                        for pattern in watch_paths),
+                watch_contract.validate_app(service, watch_paths)
+                relative_suite = str(suite.relative_to(ROOT))
+                self.assertEqual(
+                    watch_contract.match_paths([relative_suite], watch_paths),
+                    [relative_suite],
                     f"{service}: suite outside its watch path")
 
     def test_each_suite_keeps_negative_controls_and_no_credential(self):

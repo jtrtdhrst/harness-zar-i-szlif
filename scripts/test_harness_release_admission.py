@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import harness_release_admission as gate
+import native_watch_paths as watch_contract
 
 NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
 SOURCE = "a" * 40
@@ -136,7 +137,7 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(entry["git_branch"], "main")
                 self.assertEqual(entry["coolify_uuid"], uuid)
                 self.assertEqual(entry["source_root"], source_root)
-                self.assertEqual(entry["watch_paths"], [source_root + "/**"])
+                watch_contract.validate_app(service, entry["watch_paths"])
                 self.assertEqual(entry["rollback_image_id"], rollback_id)
                 self.assertEqual(entry["release_ticket"], "ZARI-382")
 
