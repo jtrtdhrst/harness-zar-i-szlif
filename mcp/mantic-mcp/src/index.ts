@@ -88,7 +88,7 @@ class MauticServer {
           throw new McpError(error.code, error.message, error.data);
         }
         if (axios.isAxiosError(error)) {
-          const message = MauticApiClient.extractErrorMessage(error);
+          const message = this.apiClient.describeError(error);
           return {
             content: [{ type: 'text', text: `Mautic API Error: ${message}` }],
             isError: true,
