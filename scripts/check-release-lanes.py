@@ -15,16 +15,22 @@ import native_watch_paths  # noqa: E402
 # unable to retarget a service, reuse a stale SHA/digest/deployment or invent
 # an authorization. Updating any value is a reviewed source change.
 NATIVE_GIT_CUTOVERS = {
+    # ZARI-607: the native Coolify webhook for the ZARI-598 Emailens fix
+    # deployed merge d2784cd1. GitHub deployment 8692329824 finished success
+    # at 2026-12-19T19:09:54Z; the Coolify deployment id and running image are
+    # the operator's 2026-12-19T19:16Z readback accepted by the ZARI-598
+    # Production QA receipt. The preserved rollback identity is unchanged.
     "emailens-mcp": {
         "production_uuid": "b9kopl6rohgzvt4xe2n1nb2g",
         "rollback_uuid": "16qnapdkj0qqqmeokepdechk",
-        "source_sha": "1462d09c11ef3718a751a891a10392eae64707ff",
-        "runtime_image_id": "sha256:26b653de3f956fe5e14b63c885adecd4d85045d3aa304c81fc1053df5aa7f4e2",
-        "deployment_id": "zzoxngonoofuh3h8nkclngsz",
-        "deployment_trigger": "manual",
-        "post_activation_webhook_verified": False,
+        "source_sha": "d2784cd10a3dfd2cece09487419b5e28c65591c8",
+        "runtime_image_id": "sha256:eb16551d9bf4dc899f18c5a7e79ddbc2b5b281c9c1621c2abe8183036b8770f2",
+        "deployment_id": "nt1dtthfb1u5x0pkyoii4vgs",
+        "deployment_trigger": "webhook",
+        "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:c835c9c5886cc50184d631f56115543c036476d74bb478ff48e755007502de1e",
         "auto_main_authorized": True,
+        "runtime_observed_at": "2026-12-19T19:16Z",
     },
     "plasmic-mcp": {
         "production_uuid": "tsuax1haqlunwut2nsw8oou5",
@@ -48,17 +54,23 @@ NATIVE_GIT_CUTOVERS = {
         "rollback_image_id": "sha256:7479c75f55348913d34ed59062841547ac464d2afbce79140cc08d61f4599ccc",
         "auto_main_authorized": True,
     },
+    # ZARI-607: the native Coolify webhook for the ZARI-600 Ubuntu OAuth fix
+    # deployed merge 9ca2c347. GitHub deployment 8691691348 finished success
+    # at 2026-12-19T18:21:25Z; the Coolify deployment id and running image are
+    # the operator's 2026-12-19T18:37Z readback accepted by the ZARI-600
+    # Production QA receipt. The preserved rollback identity is unchanged.
     "ubuntu-mcp": {
         "production_uuid": "mq7dlbs5kdrytj81tmqth984",
         "rollback_uuid": "lcnjb3vreec7saihkhan6akh",
-        "source_sha": "1462d09c11ef3718a751a891a10392eae64707ff",
-        "runtime_image_id": "sha256:402f8101abecda101a1898167fde33a3c3097a9c9a584123e5d294fb30cf5235",
-        "deployment_id": "2r9ilq2glxzxbsivckge07bl",
-        "deployment_trigger": "manual",
-        "post_activation_webhook_verified": False,
+        "source_sha": "9ca2c34771ae43e388acf5cbbfb2004da953038e",
+        "runtime_image_id": "sha256:ffc3faea9470452cbadcd7de5b9961c2a4cc8a8593e42837f57bfbc3dac4bd0e",
+        "deployment_id": "e5otzzxtzjag9bb6qupbz8yi",
+        "deployment_trigger": "webhook",
+        "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:2e77fb4ebb59ea882b60c863afd653d4f0a69a1aef231868172c30d5e208e2a3",
         "auto_main_authorized": True,
         "native_compose_candidate": "mcp/ubuntu-mcp/compose.candidate.yml",
+        "runtime_observed_at": "2026-12-19T18:37Z",
     },
     # ZARI-592: the ZARI-586 main merge 839c1aeb changed only mcp/mantic-mcp/**
     # and its native GitHub deployment 8690129327 (mantic-mcp-native) finished
@@ -694,6 +706,20 @@ def negative_cases(manifest):
     reject("native-git-mantic-project-oauth-invented", lambda x: migration(x, "mantic-mcp").update(project_oauth_verified=True))
     reject("native-git-mantic-positive-scope-broadened", lambda x: migration(x, "mantic-mcp").update(authenticated_positive_scope="initialize+tools/list+list_campaigns+list_projects"))
     reject("native-git-mantic-rollback-drift", lambda x: migration(x, "mantic-mcp").update(rollback_image_id="sha256:" + "0" * 64))
+    # The Emailens/Ubuntu native-webhook reconciliation (ZARI-607): each row is
+    # pinned to its ZARI-598 / ZARI-600 webhook deployment and running identity.
+    # A manifest-only edit cannot restore the stale manual receipt or drop the
+    # webhook proof while keeping the trigger.
+    reject("native-git-emailens-source-sha-stale", lambda x: migration(x, "emailens-mcp").update(source_sha="1462d09c11ef3718a751a891a10392eae64707ff"))
+    reject("native-git-emailens-runtime-digest-drift", lambda x: migration(x, "emailens-mcp").update(runtime_image_id="sha256:" + "0" * 64))
+    reject("native-git-emailens-deployment-drift", lambda x: migration(x, "emailens-mcp").update(deployment_id="zzoxngonoofuh3h8nkclngsz"))
+    reject("native-git-emailens-runtime-observed-stale", lambda x: migration(x, "emailens-mcp").update(runtime_observed_at="2026-12-17T19:36Z"))
+    reject("native-git-emailens-webhook-without-trigger", lambda x: migration(x, "emailens-mcp").update(deployment_trigger="manual"))
+    reject("native-git-ubuntu-source-sha-stale", lambda x: migration(x, "ubuntu-mcp").update(source_sha="1462d09c11ef3718a751a891a10392eae64707ff"))
+    reject("native-git-ubuntu-runtime-digest-drift", lambda x: migration(x, "ubuntu-mcp").update(runtime_image_id="sha256:" + "0" * 64))
+    reject("native-git-ubuntu-deployment-drift", lambda x: migration(x, "ubuntu-mcp").update(deployment_id="2r9ilq2glxzxbsivckge07bl"))
+    reject("native-git-ubuntu-runtime-observed-stale", lambda x: migration(x, "ubuntu-mcp").update(runtime_observed_at="2026-12-17T19:36Z"))
+    reject("native-git-ubuntu-webhook-without-trigger", lambda x: migration(x, "ubuntu-mcp").update(deployment_trigger="manual"))
     # The Opik MCP cutover (ZARI-576): exact target, component evidence and the
     # open QA acceptance, with the owner-attested positive never broadened.
     reject("native-git-opik-production-is-rollback", lambda x: migration(x, "opik-mcp").update(production_coolify_uuid=migration(x, "opik-mcp")["rollback_coolify_uuid"]))
