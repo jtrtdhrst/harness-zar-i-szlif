@@ -22,7 +22,7 @@ import {
 } from './lib/startup-check.js';
 import { cfAccessConfigFromEnv } from './lib/cf-access.js';
 import {
-  parseMachinePrincipals,
+  machinePrincipalsFromEnv,
   machinePrincipalWarnings,
   type MachinePrincipal,
 } from './lib/machine-auth.js';
@@ -127,7 +127,7 @@ function main(): void {
 
   let machinePrincipals: MachinePrincipal[] = [];
   try {
-    machinePrincipals = parseMachinePrincipals(process.env.MCP_MACHINE_PRINCIPALS_JSON);
+    machinePrincipals = machinePrincipalsFromEnv(process.env);
     if (machinePrincipals.length && process.env.CF_ACCESS_ISSUER) {
       problems.push(
         'MCP_MACHINE_PRINCIPALS_JSON cannot be combined with Cloudflare Access managed OAuth',

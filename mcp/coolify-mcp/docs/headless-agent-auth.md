@@ -16,6 +16,8 @@ This is an **opt-in, read-only machine-authentication path** for `mcp/coolify-mc
 
 The per-role UUID scope is source-controlled in `config/machine-principal-scopes.json` (non-secret: role id -> exact Coolify resource UUIDs, no fingerprints or bearers). It is reconciled against the reviewed release inventory in `ops/release-lanes.json` for the `coolify-mcp` lane: the production application `gmhjl0et6iq9jqcwyatpmbbb` and its rollback service `f7smgdueq8frlex9lfhp9iji`. A UUID that is not in that reviewed inventory must not be added here without separate evidence and review. No wildcard, global read or write scope is representable.
 
+The owned image bundles that inventory and the server applies it **in memory at startup** with the same strict validation as the operator helper: principal ids and fingerprints are preserved byte-for-byte, an existing non-empty scope must already equal the reviewed one, unlisted principals are left untouched (metadata-only, with the startup warning), and an inventory naming an absent principal, a conflicting scope, a malformed identity or an invalid/broadening UUID list fails startup closed. The deployed `MCP_MACHINE_PRINCIPALS_JSON` therefore keeps only ids and fingerprints; it does not need to carry the scope by hand. When the variable is absent or empty, machine mode stays disabled and the inventory is never read.
+
 ## One-time native provisioning (after independent review and scoped release authorization)
 
 1. Generate a unique high-entropy token for each role using an approved secret manager or a local cryptographic RNG. One offline example:
@@ -50,7 +52,7 @@ The per-role UUID scope is source-controlled in `config/machine-principal-scopes
    ]
    ```
 
-   Do not retype fingerprints. Migrate the existing value with the reviewed helper, which copies every `id`/`token_sha256` unchanged, keeps entries the inventory does not name, and refuses to overwrite a different existing scope without `--replace`:
+   Do not retype fingerprints. The server applies the bundled inventory to the configured ids and fingerprints at startup, and the reviewed helper can still preview the exact result (it copies every `id`/`token_sha256` unchanged, keeps entries the inventory does not name, and refuses to overwrite a different existing scope without `--replace`):
 
    ```sh
    node scripts/merge-machine-principal-scopes.mjs \
