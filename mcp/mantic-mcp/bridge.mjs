@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -8,6 +7,7 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { authorized, startupToken } from "./bridge-auth.mjs";
 
 // mantic-mcp (stdio) -> MCP Streamable HTTP bridge.
 // Lets Paperclip "Connect with a link" talk to the Mautic MCP server:
@@ -20,9 +20,16 @@ import {
 
 const PORT = Number(process.env.BRIDGE_PORT || 8090);
 const HOST = process.env.BRIDGE_HOST || "0.0.0.0";
-const BRIDGE_TOKEN = (process.env.BRIDGE_TOKEN || "").trim();
+const BRIDGE_TOKEN = startupToken(process.env.BRIDGE_TOKEN);
 const CHILD_PATH = process.env.MANTIC_ENTRYPOINT || "/app/build/index.js";
 const TOOL_CACHE_TTL_MS = 60_000;
+
+// Fail closed: an HTTP bridge without a bearer token would expose /mcp to
+// anyone who can reach the port, so refuse to start instead.
+if (!BRIDGE_TOKEN) {
+  console.error("mantic-bridge refuses to start: BRIDGE_TOKEN must be set and nonempty");
+  process.exit(1);
+}
 
 function childEnv() {
   const env = { ...process.env };
@@ -137,20 +144,6 @@ function createFacade() {
   return facade;
 }
 
-function bearerToken(req) {
-  const match = req.headers.authorization?.match(/^Bearer\s+(.+)$/i);
-  return match?.[1]?.trim() || null;
-}
-
-function authorized(req) {
-  if (!BRIDGE_TOKEN) return true;
-  const token = bearerToken(req);
-  if (!token) return false;
-  const a = Buffer.from(token);
-  const b = Buffer.from(BRIDGE_TOKEN);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 function sendJson(res, status, body, headers = {}) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -194,7 +187,7 @@ const httpServer = createServer((req, res) => {
       sendJson(res, 405, { error: "Method not allowed; use POST" }, { allow: "POST" });
       return;
     }
-    if (!authorized(req)) {
+    if (!authorized(req, BRIDGE_TOKEN)) {
       sendJson(
         res,
         401,

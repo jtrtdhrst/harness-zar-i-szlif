@@ -18,9 +18,9 @@ COPY --from=build /app/package.json ./
 WORKDIR /app/bridge
 COPY bridge-package.json ./package.json
 RUN npm install --omit=dev
-COPY bridge.mjs ./bridge.mjs
+COPY bridge.mjs bridge-auth.mjs ./
 
-# Bridge env: BRIDGE_PORT, BRIDGE_TOKEN (optional), MANTIC_ENTRYPOINT
+# Bridge env: BRIDGE_PORT, BRIDGE_TOKEN (required), MANTIC_ENTRYPOINT
 ENV BRIDGE_PORT=8090
 EXPOSE 8090
 ENTRYPOINT ["node", "/app/bridge/bridge.mjs"]

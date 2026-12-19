@@ -259,6 +259,13 @@ def _common_request(manifest, request, grant, now, expected_source_sha):
     now = now or datetime.now(timezone.utc)
     entry = manifest_entry(manifest, request.get("service"))
 
+    # A post-cutover rollback identity is never a release target. This is
+    # unconditional and evaluated before any grant, review or attestation: a
+    # perfectly valid scoped grant must not re-admit the preserved service, and
+    # build and deploy share this path so neither can mutate it.
+    if entry.get("post_cutover_role") == "rollback_only":
+        raise Denied("rollback_only_target")
+
     uuid = request.get("coolify_uuid")
     if not (isinstance(uuid, str) and COOLIFY_UUID.fullmatch(uuid)):
         raise Denied("invalid_coolify_uuid")

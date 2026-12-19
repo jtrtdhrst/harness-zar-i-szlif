@@ -8,6 +8,8 @@
   "observed_at": "2026-11-22",
   "kind": "compose",
   "candidate": "compose.candidate.yml",
+  "native_candidate": "compose.native.yml",
+  "post_cutover_role": "rollback_only",
   "required_digest_images": [
     {
       "key": "PINNED_IMAGE_OPIK_MCP_1",

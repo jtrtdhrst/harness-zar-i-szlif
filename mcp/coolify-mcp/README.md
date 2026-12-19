@@ -1,7 +1,7 @@
 # coolify-mcp
 
-> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `f7smgdueq8frlex9lfhp9iji`; katalog `mcp/coolify-mcp/`; Dockerfile `mcp/coolify-mcp/Dockerfile (PR #221 scalony)`; implementacja: `src/ (PR #221 scalony)`.
-> Kod pełnego serwera jest jeszcze w istniejącym PR #221, nie w main.
+> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, katalog `mcp/coolify-mcp/`; Dockerfile `mcp/coolify-mcp/Dockerfile`; implementacja: `src/`.
+> Od 2026-12-17 ruch produkcyjny obsługuje natywna aplikacja Git-backed `gmhjl0et6iq9jqcwyatpmbbb` budowana z `main` (ZARI-577); operator włącza auto-deploy po scaleniu kontraktu. Stara usługa obrazu `f7smgdueq8frlex9lfhp9iji` (`127.0.0.1:5000/harness-coolify-mcp@sha256:46c9b8d6…`) pozostaje wyłączonym rollbackiem z zachowanym wolumenem OAuth `/data`, a `coolify-mcp-ci.yml` publikuje obraz tylko na jawne `workflow_dispatch`. Kontrakt: `ops/release-lanes.json`.
 
 
 Coolify project/service folder. Runtime data volumes are owned by this

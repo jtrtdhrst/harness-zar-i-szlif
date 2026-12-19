@@ -19,6 +19,14 @@ services:
     networks: [coolify]
     depends_on: [comfyui]
     environment:
-      - COMFYUI_URL=http://comfyui:8188
+      - COMFYUI_URL=${COMFYUI_URL:-http://comfyui:8188}
+    healthcheck:
+      # The upstream MCP server has no HTTP health endpoint and the slim
+      # image has no curl/wget: probe the MCP port over TCP with Node.
+      test: ["CMD", "node", "/usr/local/bin/comfy-mcp-healthcheck.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 volumes: { comfy-models: {}, comfy-input: {}, comfy-output: {}, comfy-user: {}, comfy-custom: {} }
 networks: { coolify: { external: true } }

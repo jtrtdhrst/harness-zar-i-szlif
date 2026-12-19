@@ -4,7 +4,7 @@ Katalog `mcp/` zawiera tylko serwery MCP i ich kod/proxy bezpieczeństwa. Usług
 
 | Serwer | Kod i rola | Dockerfile / build root | Coolify UUID | Stan kodu |
 | --- | --- | --- | --- | --- |
-| [comfy-mcp](comfy-mcp/) | Sterowanie ComfyUI, narzędzia obrazu, integracja plików | `mcp/comfy-mcp/Dockerfile` | `kkhfw0napmeaqewgdirwhc1h` | Kod w repo; produkcja nadal ma obraz lokalny |
+| [comfy-mcp](comfy-mcp/) | Sterowanie ComfyUI, narzędzia obrazu, integracja plików | `mcp/comfy-mcp/Dockerfile` | `kkhfw0napmeaqewgdirwhc1h` | Kod w repo; produkcja na natywnej aplikacji Git `5mumw6f62yi5dc9sfap52bvc`, stary serwis jako rollback |
 | [coolify-mcp](coolify-mcp/) | Operacje Coolify, OAuth, MCP HTTP | `mcp/coolify-mcp/Dockerfile` | `f7smgdueq8frlex9lfhp9iji` | Pełny kod v3.10.1; produkcja na obrazie Harness ze źródłową etykietą `b0bb233c`, health PASS; nowy układ katalogów nadal przed wydaniem |
 | [emailens-mcp](emailens-mcp/) | Emailens MCP Bridge, zabezpieczenia i testy HTTP | `mcp/emailens-mcp/Dockerfile` | `16qnapdkj0qqqmeokepdechk` | Kod w repo; produkcja używa wcześniejszego digestu |
 | [github-mcp](github-mcp/) | GitHub Ops MCP z kontrolą operacji | `mcp/github-mcp/Dockerfile` | `t09dqe2eppn2eiqmhzlf8xzp` | Kod w repo, Git-backed app |
@@ -33,7 +33,7 @@ Target: protected GitHub main → reviewed source-specific change → native Coo
 | --- | --- | --- | --- |
 | Multica | Application | HEAD, main, autodeploy enabled; current production image parity unverified | Reviewed push-triggered production delivery and E2E |
 | GitHub | Application | HEAD, main, autodeploy enabled; parallel immutable runtime exists | PR #204, exact source/live route, E2E |
-| Comfy | Service | Local image; Git candidate stopped | Reviewed endpoint-preserving cutover |
+| Comfy | Service | Native Git application runs main; legacy service stopped for rollback | Post-cutover QA; native main trigger held |
 | Coolify | Service | Existing GHCR image; candidate build from main succeeded, runtime failed and rolled back | PR #245, scoped runtime configuration and persistent OAuth state |
 | Emailens | Service | Existing registry digest; Git candidate stopped | Reviewed configuration-preserving cutover |
 | Hindsight | Service | Caddy gateway; Git migration pending | PR #132 conflicts; preserve bank isolation |

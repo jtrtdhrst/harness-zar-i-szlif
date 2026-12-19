@@ -23,6 +23,245 @@ Reviewed commit SHA -> runner-built image digest -> immutable registry artifact 
 
 No unrelated source-only path change may trigger an image build, nor can an MCP-only change rebuild non-MCP sources. Tests may still run without building images.
 
+## Native image-only Coolify service promotion (ZARI-551)
+
+For image-only Coolify **service** resources, the runtime definition is the
+service's `docker_compose_raw`, not only the sub-application image field.
+Coolify 4.7.5 re-renders from that raw Compose on start. Patching only the
+image leaves raw stale, and a stale `pull_policy: never` prevents fetching the
+pinned image - the demonstrated production outage cause. The operator has
+reconciled the live configuration.
+
+Non-secret templates for the six existing services are in `ops/coolify/`,
+mapped by `ops/coolify/image-services.json` to their exact UUIDs (also in
+`ops/release-lanes.json`). The reviewed procedure is `ops/coolify/README.md`:
+resolve one authorized UUID, keep the previous raw Compose and running digest
+as rollback identity, render `__APPROVED_IMAGE__` with the exact approved
+`127.0.0.1:5000/harness-<service>@sha256:...`, PATCH `docker_compose_raw`,
+read back raw/rendered agreement (`pull_policy: missing`, image, networks,
+volumes, ports, environment reference names), and only then start and verify
+the running digest, health and authenticated MCP positive/negative behavior.
+Never commit secret values; environment entries stay Coolify variable
+references.
+
+This is the existing native release path, not a new controller: no new token,
+scheduler, workflow, migration or blanket deployment. A green OCI build, a
+successful PATCH or HTTP 200 is not release acceptance. The existing ZARI-382
+gate, per-target authorization, HOLDs, independent review and Production QA
+still apply, and unaffected services are not deployed.
+
+## Authorized native Git migration of the six image-only MCP services (ZARI-562)
+
+Owner authorization on 2026-12-17 approves moving the six image-only MCP
+services to their named native Git-backed Coolify applications on canonical
+`jtrtdhrst/harness-zar-i-szlif@main`. All six cutovers are verified live:
+`ops/release-lanes.json` records exactly one `native_git_migrations` row per
+service with the live Git-backed application UUID as production, the original
+image service UUID preserved as rollback, the exact source root, Dockerfile and
+watch path, the reviewed non-secret template that records the per-service
+configuration, volumes, ingress and authentication references to preserve, and
+the verified cutover evidence (source SHA, running image ID, deployment ID,
+rollback image ID where recorded, authenticated-positive and anonymous-negative
+results, and COO/QA acceptance).
+
+`check-release-lanes.py` pins that evidence per target and refuses a missing or
+duplicated production target, a production/rollback UUID swap, source, digest,
+deployment or rollback-image drift, stale evidence, source or branch drift,
+widened watch paths, an unapproved state flip, or an `auto_main_authorized`
+flag without exact positive evidence and COO plus QA acceptance.
+
+The original image services are now held as `rollback_only` with
+`promotion_state: hold` and `auto_deploy_expected: false`, so the legacy image
+lane can never promote onto the rollback identity. The migration row is the
+single record of the active Git target: `auto_main_authorized` records the
+COO's per-target authorization and `promotion_state` is the activation state.
+The 2026-12-17 per-target QA evidence review marks all six targets eligible
+(Supabase accepted on the independently confirmed HS256 middleware contract;
+Playwright internal-only), so all six are authorized. After the operator
+enabled each native push trigger through the native Coolify API and read back
+`true` for all six (container identities unchanged), the six rows are
+reconciled to `auto_main` / `auto_deploy_expected: true`; the checker still
+accepts a return to `hold` with the trigger expectation off, so a safe
+rollback is never rejected. The original production services, their
+configuration, volumes, ingress, authentication and rollback identity stay
+preserved. No token is created or moved; Coolify's native GitHub integration
+and the per-service watch path are the execution path.
+
+### Runtime identity readback (2026-12-17T19:36Z)
+
+The per-target runtime identity is an observation, not a permanent fact.
+emailens and ubuntu were rebuilt manually after their earlier acceptance
+(source `1462d09c…`), and mantic received a real webhook deployment at
+`00ea5071…`. Those three records are reconciled to the live readback while
+every rollback image ID is preserved. `deployment_trigger` distinguishes a
+manual rebuild from a webhook deployment, and
+`post_activation_webhook_verified` is true only for mantic: a manual build is
+never webhook proof. The other three targets' latest recorded deployments
+predate activation, so they are marked `pre_activation` and not
+webhook-verified. Authenticated E2E for the rebuilt images remains outstanding
+and is a QA decision; updating a record cannot claim it.
+
+### Owner-authorized auto-main for the existing Git-backed applications
+
+The existing Git-backed Coolify applications `github-ops-mcp`
+(`t09dqe2eppn2eiqmhzlf8xzp`) and `multica-mcp`
+(`5o4edyfjo0wftfg08mtkknir`) are separately owner-authorized for auto-main in
+`ops/release-lanes.json` (ZARI-580: `auto_main_authorized: true`,
+`promotion_state: auto_main`, `auto_deploy_expected: true`, exact source root
+and watch path). The owner lifted the HOLD conditional on fresh independent
+review, required CI, COO release and preserved rollback. The last live readback
+while they were held showed both native push triggers disabled; source
+authorization is not live enablement. After the protected merge the COO
+verifies the running and rollback identities, then enables only those two
+native Coolify push triggers through the native API and reads them back. All
+other HOLDs remain, and the independent ZARI-213 security HOLD is unaffected.
+
+Once the native Git applications own production, the shared OCI publisher has
+no active main-push consumer for these six services. `select_mcp_builds.py`
+therefore excludes them from automatic main publication (including the shared
+recipe fan-out); explicit `workflow_dispatch` remains available for rollback
+recovery, and the required PR baseline still builds changed source roots.
+
+### ComfyUI MCP native Git cutover (ZARI-575)
+
+The ComfyUI MCP was cut over on 2026-12-17 from its image-only service
+`kkhfw0napmeaqewgdirwhc1h` to the native Git-backed Coolify application
+`5mumw6f62yi5dc9sfap52bvc` on `jtrtdhrst/harness-zar-i-szlif@main`, watch path
+`mcp/comfy-mcp/**`. The candidate runs reviewed main `93365b0a…`, image
+`sha256:4851d7ea…`, and the COO accepted the cutover and an exercised rollback
+to the stopped service image `sha256:b50bb75a…`. The old service is recorded as
+`rollback_only`, held, with auto-deploy off. The native main trigger remains
+**disabled**: the deployment was manual, so there is no post-enable webhook
+proof, and the operator enables the trigger only after the release contract is
+reviewed and merged. No non-secret Compose raw was captured for the rollback
+service; it stays live in Coolify. The upstream ComfyUI outage is an external
+dependency of the `comfy` engine service, not a ZARI-575 regression, and the
+existing public anonymous MCP authentication model and rollback identity are
+preserved.
+
+### Ubuntu native Git-backed Docker Compose candidate (ZARI-564)
+
+`ubuntu-mcp` is delivered as a native Git-backed Docker Compose candidate in
+`mcp/ubuntu-mcp/compose.candidate.yml`, recorded as the ubuntu
+`native_compose_candidate` in `ops/release-lanes.json`. It builds from the
+service-local `Dockerfile`, preserves the read-only host bind
+`/home/opencode/server/config/ubuntu-mcp:/bridge-config` (bridge bearer token,
+URL key, known_hosts), the existing external `ubuntu-mcp-audit` volume and the
+same runtime variable names as the production template. Docker Compose
+registers the service name as a network alias, so the candidate service is
+named `ubuntu-mcp-candidate`, never `ubuntu-mcp`, and both explicit aliases are
+configurable with candidate-only defaults: `UBUNTU_MCP_NETWORK_ALIAS`
+(`ubuntu-mcp-bridge-mq7dlbs5kdrytj81tmqth984`) and
+`UBUNTU_MCP_SERVICE_ALIAS` (`ubuntu-mcp-candidate`). An authorized cutover may
+restore the production names through Coolify's native environment
+configuration; the held candidate never answers on them by default. The
+existing production service `lcnjb3vreec7saihkhan6akh` and its rollback stay
+intact; the file contains no credential and performs no deployment.
+
+### Opik MCP native Git-backed Compose source (ZARI-576)
+
+`opik-mcp` is a multi-component Coolify service (`egasedqaofxnzcqppuxi805h`):
+Opik MCP backend, Cloudflare Access JWT guard and private Nginx origin proxy.
+A backend-only Git deployment would drop the existing OAuth/JWT boundary, so
+`mcp/opik-mcp/compose.native.yml` builds all three required owned components
+from their in-repository Dockerfiles and keeps the legacy unconfigured `mcp`
+duplicate out of the definition. The shared edge network is joined only under
+candidate-only names and the origin stack has its own private network, so the
+held production service's DNS aliases are never claimed by default; production
+names are restored through Coolify configuration at cutover. Python health
+checks use `urllib.request` instead of `curl`/`wget` (absent from the slim
+images). `CF_ACCESS_ISSUER`/`CF_ACCESS_AUD` and every other runtime value stay
+environment references; the proxy keeps the Access `auth_request`, the
+allow/deny restrictions, the header scrubbing and the internal upstream. The
+image-based `compose.candidate.yml` and its release contract remain the held
+rollback identity. Source-only: no deployment, no HOLD clearance.
+
+### Service-local startup/auth regression suites (ZARI-564)
+
+Each of the six authorized Git-backed MCP candidates keeps a dependency-free
+suite inside its own root and watch path: `tests/startup-auth.test.mjs`
+(emailens, mantic, supabase), `tests/startup-config.test.mjs` (plasmic,
+playwright) and `tests/compose-candidate.test.mjs` (ubuntu). They encode the
+observed startup/auth requirements - fatal missing startup inputs, anonymous
+401, a public health endpoint, runtime-reference-only credentials, constant-time
+token comparison, no token forwarding to child processes, complete tool relay
+and the preserved Ubuntu mounts/alias - and each embeds negative controls that
+must reject an unsafe mutation. `scripts/test_mcp_service_startup_auth.py` runs
+them in the required PR baseline. They are configuration-contract regressions,
+not live authenticated E2E; the latter remains part of the COO cutover and
+independent production QA.
+
+## Native Git cutover of Coolify MCP (ZARI-577)
+
+The owner authorized on 2026-12-17 moving `coolify-mcp` from its image-only
+Coolify service `f7smgdueq8frlex9lfhp9iji` to the existing Git-backed Coolify
+application `gmhjl0et6iq9jqcwyatpmbbb` on
+`jtrtdhrst/harness-zar-i-szlif@main`. The cutover was executed by the operator
+and accepted by the COO on 2026-12-17; `ops/release-lanes.json` records it as
+one `native_git_migrations` row: production `gmhjl0et6iq9jqcwyatpmbbb`,
+rollback `f7smgdueq8frlex9lfhp9iji`, exact source root, Dockerfile and watch
+path, `state: cutover_complete`, `promotion_state: auto_main`,
+`auto_deploy_expected: true` and `auto_main_authorized: true`. The operator
+enables the native main trigger only after this contract merges.
+
+Evidence provenance is explicit. Independently verified: the deployed runtime
+source equals the reviewed source (the `mcp/coolify-mcp` delta is README
+only), public health/OAuth metadata/anonymous and invalid 401, the candidate
+`running:healthy` and old service `exited` (COO Coolify readback), and the
+rollback image digest. Owner-attested, not independently read back:
+deployment `vf0igwz1h5ptj815gr0mzubt`, running digest `sha256:a4c975f4…`, the
+authenticated PKCE positive, `/data` equality, principal scopes and ingress.
+The row therefore pins `authenticated_positive: pass_owner_attested`; it never
+claims an independently reproduced authenticated E2E.
+
+The old image service is now `rollback_only`, held with auto deploy off and
+its real rollback image
+`127.0.0.1:5000/harness-coolify-mcp@sha256:46c9b8d6…`. No non-secret Compose
+template was captured for it, so `preserved_template` is null and the live
+configuration plus OAuth `/data` stay in Coolify and the operator snapshot.
+`check-release-lanes.py` pins every value and rejects a retargeted
+production/rollback pair, stale SHA/digest/deployment, a broadened
+owner-attested positive, a dropped COO/QA acceptance, a promotion mismatch or a
+reactivated rollback lane.
+
+`coolify-mcp-ci.yml` no longer publishes automatically on main: the native Git
+application builds from the same source, so the OCI publisher is explicit
+`workflow_dispatch` only for rollback recovery. Credentials, OAuth state,
+machine-principal scopes and Cloudflare ingress are unchanged; no new grant is
+created.
+
+## Native auto-main migration of Hermes Gateway (ZARI-578)
+
+The owner authorized on 2026-12-17 moving the existing production Hermes
+Gateway application `2sganhxhhnioiqh4an9g2f4k` to a native
+`jtrtdhrst/harness-zar-i-szlif@main` auto-deploy contract. The application was
+already Git-backed with the exact gateway source root
+`integrations/hermes-paperclip/gateway`, Dockerfile
+`integrations/hermes-paperclip/gateway/Dockerfile` and the scoped
+`integrations/hermes-paperclip/gateway/**` watch, but native auto-deploy was
+disabled. The operator preflight read back the running healthy image
+`sha256:67e3bd539c684ee5306c7d672218aed81897e4cc006ea9faf189c17bf495a0b1`, the
+preserved rollback image
+`sha256:73d618590367d0cce8e37f86dbdcd441ddd1807dddbfedee573985a8c49d53dd`
+and the persistent volume
+`2sganhxhhnioiqh4an9g2f4k-hermes-gateway-poc-v2-data` mounted at `/opt/data`.
+
+`ops/release-lanes.json` records the lane as `git_main` with
+`promotion_state: auto_main`, the exact source and watch path, the gateway CI
+workflow and the running/rollback/volume evidence. The running image's source
+revision is NOT attested (`runtime_source_verified: false`); a source merge
+does not enable the live trigger. `check-release-lanes.py` rejects UUID, source
+root, watch path, branch, promotion-ref, CI workflow, running image, rollback
+image or volume drift, an invented source-to-image attestation, a hold/trigger
+mismatch and a missing release ticket or gated contract.
+
+After independent current-head review, required CI and COO authorization of a
+protected main merge, the operator enables the native push trigger only for
+this UUID and verifies readback, runtime/volume, scoped gateway path behavior,
+authorized QA and rollback. `/opt/data`, profiles, API auth, health, network and
+the rollback image stay preserved. No new credential, permission, privilege,
+unrelated hold change or Paperclip activation is part of this migration.
+
 ## Observed local-image canary (2026-11-09)
 
 - Production `zar-i-szlif-web` (Coolify UUID `k0vwdsjazxguvgmh4qixjgxn`) still uses Dockerfile source mode. Git webhook auto-deploy was switched **off**; existing production remains on `98cd058155dbf4c268777246fc510324f98f7dc5`.
