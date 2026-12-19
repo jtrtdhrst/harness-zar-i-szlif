@@ -32,6 +32,16 @@ def job_block(text, job_id):
     return match.group(0)
 
 
+def step_block(text, name):
+    """Return one complete step stanza inside a job."""
+    marker = "      - name: " + name + "\n"
+    if marker not in text:
+        raise AssertionError("missing_step:" + name)
+    body = text.split(marker, 1)[1]
+    match = re.match(r"(?ms)(.*?)(?=^      - name: |\Z)", body)
+    return marker + match.group(1)
+
+
 class MergeGateWorkflowTests(unittest.TestCase):
     def test_required_context_is_emitted_by_exactly_one_workflow(self):
         owners = sorted(
@@ -73,16 +83,22 @@ class MergeGateWorkflowTests(unittest.TestCase):
         self.assertIn("head_commit.modified", block)
         self.assertIn(".github/workflows/pr-merge-gate.yml", block)
 
-    def test_exact_head_review_freshness_enforcement_is_preserved(self):
+    def test_push_freshness_defers_but_review_freshness_stays_strict(self):
         block = job_block(source(), "pr-baseline")
         self.assertIn("scripts/pr_review_freshness.py", block)
-        self.assertIn(
-            "github.event_name == 'pull_request' || github.event_name == 'pull_request_review'",
-            block)
-        approval = block.split(
-            "- name: Reject stale or mismatched apparent approval", 1)[1]
-        self.assertIn("if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'",
-                      approval)
+        push = step_block(block, "Defer pre-review approval freshness on push")
+        review = step_block(
+            block, "Reject stale or mismatched apparent approval on review")
+        # A push never fails on an apparent approval: GitHub's dismiss-stale
+        # and last-push-approval rules own the pre-review state, and an
+        # obsolete failed required context can block the later review run.
+        self.assertIn("if: github.event_name == 'pull_request'", push)
+        self.assertIn("--defer-stale", push)
+        self.assertNotIn("pull_request_review", push)
+        # The review event is the authoritative decision and stays strict.
+        self.assertIn("if: github.event_name == 'pull_request_review'", review)
+        self.assertNotIn("--defer-stale", review)
+        self.assertNotIn("github.event_name == 'pull_request'", review)
 
     def test_review_events_keep_the_existing_full_baseline(self):
         # Owner clarification: no second PR-baseline authorization/reuse gate.
