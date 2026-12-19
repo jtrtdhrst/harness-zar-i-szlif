@@ -72,10 +72,30 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+      # The adapter tests execute the real native CLI, which a hosted runner
+      # does not provide. The Multica MCP Dockerfile stays the single pin:
+      # reuse its digest-pinned multica-backend stage instead of repeating a
+      # version here, and leave catalog.mjs's version/commit guard fail-closed.
+      - name: Provision pinned Multica CLI from the Multica MCP image source
+        working-directory: mcp/multica-mcp
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(awk '$1 == "FROM" && $2 ~ /^ghcr\.io\/multica-ai\/multica-backend:/ { print $2; exit }' Dockerfile)"
+          test -n "$image"
+          container="$(docker create "$image")"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          mkdir -p "$RUNNER_TEMP/multica-cli"
+          docker cp "$container:/app/multica" "$RUNNER_TEMP/multica-cli/multica"
+          chmod 0755 "$RUNNER_TEMP/multica-cli/multica"
+          # Availability and exact identity evidence; the adapter's own guard
+          # still rejects a foreign version or commit during npm test.
+          "$RUNNER_TEMP/multica-cli/multica" --version
       - name: Test Multica MCP adapter on trusted main
         working-directory: mcp/multica-mcp
         env:
           MULTICA_MCP_HOME: ${{ runner.temp }}/multica-mcp-ci-home
+          MULTICA_CLI: ${{ runner.temp }}/multica-cli/multica
         run: npm test
       # The native Coolify push trigger is disabled while both Git-backed
       # applications stay on HOLD, so main needs a non-publishing Docker build
