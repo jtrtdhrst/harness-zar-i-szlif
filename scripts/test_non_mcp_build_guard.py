@@ -450,6 +450,23 @@ class NonMcpBuildGuardTests(unittest.TestCase):
             self.assertFalse(compliant("release-lanes-policy.yml",
                                        job.replace(original, replacement, 1)))
 
+    def test_release_lanes_provisions_the_dockerfile_pinned_multica_cli(self):
+        workflow = (WORKFLOWS / "release-lanes-policy.yml").read_text(encoding="utf8")
+        provision = "      - name: Provision pinned Multica CLI from the Multica MCP image source\n"
+        adapter_test = "      - name: Test Multica MCP adapter on trusted main\n"
+        self.assertIn(provision, workflow)
+        self.assertIn(adapter_test, workflow)
+        # The CLI must exist before the adapter tests run.
+        self.assertLess(workflow.index(provision), workflow.index(adapter_test))
+        # The Dockerfile is the single pin: the workflow repeats no CLI version
+        # and reads the digest-pinned multica-backend stage from that source.
+        self.assertNotIn("multica-backend:v", workflow)
+        self.assertNotIn("v0.15.1", workflow)
+        self.assertIn('$2 ~ /^ghcr\\.io\\/multica-ai\\/multica-backend:/ { print $2; exit }', workflow)
+        self.assertIn('docker cp "$container:/app/multica" "$RUNNER_TEMP/multica-cli/multica"', workflow)
+        self.assertIn('"$RUNNER_TEMP/multica-cli/multica" --version', workflow)
+        self.assertIn("          MULTICA_CLI: ${{ runner.temp }}/multica-cli/multica\n", workflow)
+
     def test_native_coolify_health_pr_builder_is_mcp_only_and_unprivileged(self):
         source = (WORKFLOWS / "native-coolify-health-ci.yml").read_text(encoding="utf8")
         header = source.split("\njobs:\n", 1)[0]
