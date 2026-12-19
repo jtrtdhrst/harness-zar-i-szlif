@@ -429,6 +429,7 @@
         "manifest.json",
         "project.yml",
         "server.json",
+        "config/machine-principal-scopes.json",
         ".claude/**",
         ".github/**",
         ".husky/**",
@@ -443,7 +444,8 @@
         "Dockerfile: COPY package*.json, npm ci --ignore-scripts, COPY . ., npm run build (tsc), npm prune; the runtime copies only dist, node_modules and package.json.",
         "tsconfig.json includes only src, so tsc compiles src/** including src/data/*.json, which the build script also copies to dist/data.",
         "With .dockerignore excluding node_modules/dist/coverage/.git/.env/volumes, every other tracked path is copied into the build stage but never read by tsc, the build script or the runtime; docs, tests, evals, site, scripts, skills and CI config are inert.",
-        "Dockerfile.docs and Dockerfile.upstream are separate non-deployed variants."
+        "Dockerfile.docs and Dockerfile.upstream are separate non-deployed variants.",
+        "config/machine-principal-scopes.json is a non-secret operator scope inventory merged into the runtime MCP_MACHINE_PRINCIPALS_JSON by scripts/merge-machine-principal-scopes.mjs; tsc does not compile config/, the runtime image copies only dist/node_modules/package.json, and no build step reads it."
       ]
     },
     {
