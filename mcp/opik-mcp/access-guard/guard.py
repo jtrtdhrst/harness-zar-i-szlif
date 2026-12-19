@@ -56,11 +56,22 @@ class GuardHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def validate_configuration(issuer, audience):
+    """Fail closed on a malformed Access configuration.
+
+    Explicit checks, not assert: assertions are stripped under ``python -O``
+    and an invalid issuer/audience must never start the server.
+    """
+    if not (issuer.startswith("https://") and issuer.endswith(".cloudflareaccess.com")):
+        raise SystemExit("invalid CF_ACCESS_ISSUER")
+    if len(audience) < 20:
+        raise SystemExit("invalid CF_ACCESS_AUD")
+
+
 def main():
     issuer = os.environ["CF_ACCESS_ISSUER"].rstrip("/")
     audience = os.environ["CF_ACCESS_AUD"]
-    assert issuer.startswith("https://") and issuer.endswith(".cloudflareaccess.com")
-    assert len(audience) >= 20
+    validate_configuration(issuer, audience)
     jwks_url = issuer + "/cdn-cgi/access/certs"
     server = ThreadingHTTPServer(("0.0.0.0", 8088), GuardHandler)
     server.issuer = issuer

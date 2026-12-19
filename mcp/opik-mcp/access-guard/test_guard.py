@@ -2,14 +2,34 @@ import base64
 import hashlib
 import hmac
 import json
+import os
+import subprocess
+import sys
 import unittest
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 import jwt
 from jwt import PyJWKClientError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from guard import verify_assertion
+
+GUARD_DIRECTORY = Path(__file__).resolve().parent
+STARTUP_PROBE = """
+import guard
+
+class FakeServer:
+    def __init__(self, *args, **kwargs):
+        pass
+    def serve_forever(self, poll_interval=0.5):
+        pass
+
+guard.ThreadingHTTPServer = FakeServer
+guard.PyJWKClient = lambda *args, **kwargs: object()
+guard.main()
+print("started")
+"""
 
 class LocalKeys:
     def __init__(self, public_key):
@@ -105,6 +125,44 @@ class TestJwtGuard(unittest.TestCase):
             with self.subTest(error=type(error).__name__):
                 self.assertFalse(verify_assertion(
                     self.token(), UnavailableKeys(error), self.issuer, self.aud))
+
+
+class TestGuardStartup(unittest.TestCase):
+    """main() must refuse a malformed issuer/audience under python -O too."""
+
+    def probe(self, optimize, issuer, audience):
+        command = [sys.executable]
+        if optimize:
+            command.append("-O")
+        command += ["-c", STARTUP_PROBE]
+        environment = dict(os.environ, CF_ACCESS_ISSUER=issuer,
+                           CF_ACCESS_AUD=audience)
+        return subprocess.run(command, capture_output=True, text=True,
+                              timeout=120, cwd=GUARD_DIRECTORY, env=environment)
+
+    def test_invalid_issuer_refused_in_both_modes(self):
+        for optimize in (False, True):
+            for issuer in ("http://invalid.example", "https://evil.example"):
+                with self.subTest(optimize=optimize, issuer=issuer):
+                    result = self.probe(optimize, issuer, "a" * 24)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("opik_access_guard_ready", result.stdout)
+
+    def test_short_audience_refused_in_both_modes(self):
+        for optimize in (False, True):
+            with self.subTest(optimize=optimize):
+                result = self.probe(
+                    optimize, "https://example.cloudflareaccess.com", "short")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("opik_access_guard_ready", result.stdout)
+
+    def test_valid_configuration_starts_in_both_modes(self):
+        for optimize in (False, True):
+            with self.subTest(optimize=optimize):
+                result = self.probe(
+                    optimize, "https://example.cloudflareaccess.com", "a" * 32)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("opik_access_guard_ready", result.stdout)
 
 if __name__ == "__main__":
     unittest.main()
