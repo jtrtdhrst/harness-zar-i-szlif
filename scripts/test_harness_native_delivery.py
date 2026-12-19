@@ -1580,7 +1580,9 @@ class OwnedCoolifyMcpRoutingTests(unittest.TestCase):
     def test_github_ops_mcp_transport_is_modeled_without_release_authorization(self):
         """Transport knowledge must never become release authorization."""
         self.assertIn("github-ops-mcp", delivery.SERVICES)
-        self.assertIn("github-ops-mcp", delivery.GHCR_SOURCE_SERVICES)
+        # ZARI-557 retired its redundant OCI publication: the app is built
+        # natively from Git, so no GHCR source can be admitted for it.
+        self.assertNotIn("github-ops-mcp", delivery.GHCR_SOURCE_SERVICES)
         spec = delivery.SERVICES["github-ops-mcp"]
         self.assertEqual((spec["folder"], spec["dockerfile"]),
                          ("mcp/github-mcp", "Dockerfile"))

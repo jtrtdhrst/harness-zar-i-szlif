@@ -3,18 +3,76 @@ name: PR Merge Gate
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Re-evaluate the required baseline when an approval, dismissal or edit
+  # changes the review evidence for the current head.
+  pull_request_review:
+    branches: [main]
+    types: [submitted, dismissed, edited]
   workflow_dispatch:
+  # Every main push verifies the exact main checkout. The expensive PR
+  # baseline only reruns on main when this gate itself changed.
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/pr-merge-gate.yml'
 
 permissions:
   contents: read
+  # Read-only provider evidence for the exact-head review freshness check.
+  pull-requests: read
 
 jobs:
+  # Required GitHub ruleset context: do not rename this job. It owns the
+  # checkout assertions formerly duplicated in native-git-delivery-e2e.yml.
+  checkout-verification:
+    name: Verify GitHub PR and main checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact GitHub event commit, without persisted token
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assert repository identity, Git history and event SHA
+        shell: bash
+        env:
+          EXPECTED_REPO: jtrtdhrst/harness-zar-i-szlif
+          EXPECTED_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          # Set for pull_request and pull_request_review payloads; empty on
+          # push and workflow_dispatch, where the ref is asserted instead.
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$EXPECTED_REPO"
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          case "$EVENT_NAME" in
+            pull_request|pull_request_review) test "$BASE_REF" = main ;;
+            push) test "$REF_NAME" = refs/heads/main ;;
+            workflow_dispatch) test "$REF_NAME" = refs/heads/main ;;
+            *) echo "Unexpected event: $EVENT_NAME" >&2; exit 1 ;;
+          esac
+          # No GitHub write credential may be persisted in the checkout.
+          ! git config --local --get http.https://github.com/.extraheader
+          test -f mcp/github-mcp/Dockerfile
+      - name: Validate repository-specific source without network access
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check mcp/github-mcp/server.mjs
+          test -f mcp/github-mcp/tests/server.test.mjs
+
   pr-baseline:
     name: PR baseline
+    # Main pushes only revalidate the baseline when this gate changed; they
+    # must not rerun the expensive PR-only Docker builds.
+    if: >-
+      github.event_name != 'push' ||
+      (github.event.head_commit != null &&
+       (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') ||
+        contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') ||
+        contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml')))
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -23,10 +81,22 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      # The shared selector and recipe helpers load workflow YAML at import
+      # time. Install the repository pin once, before any Python test, so the
+      # baseline never relies on the hosted runner's preinstalled packages.
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Check changed files on isolated hosted runner
+        id: changed
         shell: bash
         run: |
           set -euo pipefail
+          changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+          if printf '%s\n' "$changed" | grep -Eq '^(ops/repowise/|ops/service-build-roots\.json$|scripts/test_service_build_roots\.py$|\.github/workflows/pr-merge-gate\.yml$)'; then
+            echo "repowise_staging=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "repowise_staging=false" >> "$GITHUB_OUTPUT"
+          fi
           # Vendor source is byte-pinned to a reviewed upstream Git tree.
           # Do NOT rewrite the vendor's native whitespace or silently skip validation:
           # validate its complete immutable source tree, then lint all authored paths.
@@ -53,20 +123,63 @@ jobs:
           python3 -m unittest discover -s scripts -p test_mcp_build_contract.py -v
           python3 -m unittest discover -s scripts -p test_non_mcp_build_guard.py -v
           python3 -m unittest discover -s scripts -p test_hermes_profile_compaction.py -v
+          # Required PR baseline: the shared OpenCode task MCP binding stays
+          # v2-shaped, secret-free and grant-free for every role agent.
+          python3 -m unittest discover -s ops/harness/runtime/opencode-task-mcp -p 'test_*.py' -v
           python3 -m unittest discover -s scripts -p test_mcp_autodeploy_retirement.py -v
           python3 -m unittest discover -s scripts -p test_coo_premerge_workflow.py -v
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
+          python3 -m unittest discover -s scripts -p test_merge_gate_workflow.py -v
+          python3 -m unittest discover -s scripts -p test_pr_review_freshness.py -v
+          python3 -m unittest discover -s scripts -p test_mcp_build_recipe.py -v
+          # Required PR baseline: every owned-source delivery target keeps exactly
+          # one recorded build/promotion route (six image services, two Git apps).
+          python3 -m unittest discover -s scripts -p test_delivery_inventory_reconciliation.py -v
+          # Required PR baseline: fail closed on invalid per-service lane fixtures.
+          python3 scripts/check-release-lanes.py --self-test
+      - name: Validate native Coolify image templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Required PR baseline: the image-only Coolify templates are the
+          # source of truth for the scoped COO promotion path.
+          python3 -m unittest discover -s scripts -p test_coolify_image_templates.py -v
+      - name: Run MCP service-local startup/auth regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Required PR baseline: each of the six authorized Git-backed MCP
+          # candidates keeps its service-local startup/auth suite inside its
+          # own watch path (no credential, no Coolify call).
+          python3 -m unittest discover -s scripts -p test_mcp_service_startup_auth.py -v
+      - name: Run Opik MCP native Compose contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Required PR baseline: the Git-backed Opik MCP Compose source keeps
+          # its Access/JWT boundary, candidate isolation, Python health checks
+          # and exact changed-path selection. Source-only; no Coolify call.
+          python3 -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
+      # Retired duplicate source-build workflow's one unique check: the owned
+      # staging Compose must stay valid when its context or inventory changes.
+      # Changed-root Docker builds are already owned by the PR build matrix below.
+      - name: Validate owned RepoWise staging Compose on relevant changes
+        if: steps.changed.outputs.repowise_staging == 'true'
+        shell: bash
+        run: docker compose -f ops/repowise/compose.publisher.owned.yaml config --quiet
       - name: Build changed owned Dockerfile contexts before merge
         shell: bash
         run: |
           set -euo pipefail
+          # The selectors classify workflow edits with the pinned YAML parser
+          # installed earlier in this job.
           python3 -m unittest discover -s scripts -p 'test_select_mcp_builds.py' -q
           python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -q
+          python3 -m unittest discover -s scripts -p 'test_pr_build_root_selection.py' -q
           python3 - <<'PYROOTS'
           import os, pathlib, subprocess, sys
           sys.path.insert(0, 'scripts')
-          from select_mcp_builds import MCP_BUILD_CONTEXTS
-          from select_owned_runtime_builds import SERVICE_ROOTS
+          from pr_build_root_selection import select_pr_build_roots
           repo='jtrtdhrst/harness-zar-i-szlif'
           assert os.environ['GITHUB_REPOSITORY']==repo
           sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
@@ -74,18 +187,32 @@ jobs:
           changed=set(subprocess.check_output(
               ['git','diff','--name-only','--no-renames','HEAD^1','HEAD'],text=True
           ).splitlines())
-          matrix=[]
-          for service,root in MCP_BUILD_CONTEXTS.items():
-              if any(p.startswith(root+'/') and not p.lower().endswith(('.md','.markdown')) for p in changed):
-                  dockerfile = 'backend/Dockerfile' if service=='opik-mcp' else 'Dockerfile.http' if service=='mantic-mcp' else 'Dockerfile'
-                  matrix.append((service,root,root+'/'+dockerfile))
-          for service,(root,dockerfile) in SERVICE_ROOTS.items():
-              if any(p.startswith(root+'/') and not p.lower().endswith(('.md','.markdown')) for p in changed):
-                  matrix.append((service,root,dockerfile))
-          assert len(matrix)==len({row[0] for row in matrix}), 'duplicate_build_root'
+          from mcp_build_recipe import WORKFLOW as MCP_IMAGES_WORKFLOW, recipe_changed
+          from select_owned_runtime_builds import comparison_evidence
+          shared_recipe_changed=False
+          if MCP_IMAGES_WORKFLOW in changed:
+              try:
+                  before=subprocess.check_output(
+                      ['git','show','HEAD^1:'+MCP_IMAGES_WORKFLOW],text=True)
+              except subprocess.CalledProcessError:
+                  before=None
+              shared_recipe_changed=recipe_changed(
+                  before, pathlib.Path(MCP_IMAGES_WORKFLOW).read_text())
+          shared_owned_recipe_changed, owned_inventory_services_changed = (
+              comparison_evidence('HEAD^1', changed))
+          matrix=select_pr_build_roots(
+              changed,
+              shared_mcp_recipe_changed=shared_recipe_changed,
+              shared_owned_recipe_changed=shared_owned_recipe_changed,
+              owned_inventory_services_changed=owned_inventory_services_changed)
           if not matrix:
               print('PASS: no source-owned runtime image requires a PR build')
-          for service,root,df in sorted(matrix):
+          for item in matrix:
+              service=item['service']
+              root=item['directory']
+              df=item['dockerfile']
+              if not df.startswith(root+'/'):
+                  df=root+'/'+df
               folder=pathlib.Path(root).resolve()
               source=pathlib.Path(df).resolve()
               assert folder.is_dir() and source.is_file() and source.is_relative_to(folder), 'invalid_build_root:'+service
@@ -98,3 +225,23 @@ jobs:
               assert observed==sha, 'image_revision_mismatch:'+service
               print('PASS_PR_ROOT',service,sha,flush=True)
           PYROOTS
+      # Runs after the source checks so a reviewer can still review once they
+      # pass even while this step awaits that review. A missing approval is
+      # left to the native required-review rule; only an apparent approval that
+      # is stale or names another SHA fails the required baseline.
+      #
+      # GitHub evaluates only the latest check suite for each workflow, so a
+      # later pull_request_review run supersedes this push run. Never clear an
+      # obsolete failure with a job rerun or an empty commit: both invalidate
+      # the exact-head review the gate exists to protect.
+      - name: Reject stale or mismatched apparent approval
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pr_review_freshness.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --pull-request "$PR_NUMBER"

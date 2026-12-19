@@ -46,7 +46,7 @@ import type {
   VolumeBackupScheduleRequest,
 } from '../types/coolify.js';
 import { DocsSearchEngine } from './docs-search.js';
-import { releaseStatus, releaseDrift, releasePreflight, readReleaseCatalog, ReleaseRefusal } from './release-ops.js';
+import { releaseStatus, releaseDrift, releasePreflight, observeRuntime, readReleaseCatalog, ReleaseRefusal } from './release-ops.js';
 import {
   confirmDestructive,
   confirmDestructiveModern,
@@ -569,6 +569,7 @@ export const TOOL_ANNOTATIONS = {
   get_infrastructure_overview: READ_ONLY,
   list_servers: READ_ONLY,
   list_applications: READ_ONLY,
+  observe_application_runtime: READ_ONLY,
   list_databases: READ_ONLY,
   list_services: READ_ONLY,
   list_deployments: READ_ONLY,
@@ -674,6 +675,7 @@ const TOOL_TITLES: Record<ToolName, string> = {
   github_apps: 'GitHub Apps',
   hetzner: 'Hetzner cloud',
   list_applications: 'List applications',
+  observe_application_runtime: 'Observe app runtime',
   list_databases: 'List databases',
   list_deployments: 'List deployments',
   list_destinations: 'List destinations',
@@ -701,6 +703,11 @@ const TOOL_TITLES: Record<ToolName, string> = {
 /** Tools that exist only when more than one instance is configured (#367). */
 export const FLEET_ONLY_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(['list_instances']);
 
+/** Tools registered only when the release-evidence opt-in is enabled. */
+export const RELEASE_ONLY_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
+  'observe_application_runtime',
+]);
+
 /**
  * The prompt surface (#371). Kept as a named list, not inferred from the
  * registration calls, so `prompts/list` has a single place to audit the same
@@ -723,6 +730,8 @@ export interface CoolifyMcpServerOptions {
   readonly?: boolean;
   /** Additional allowlist for unattended machine identities; never widens readonly. */
   allowedTools?: readonly ToolName[];
+  /** Exact resource scope and bounded page size for one machine principal. */
+  machineScope?: { allowedUuids: readonly string[]; maxPageSize: number };
   /**
    * Destructive operations refuse instead of falling back to parameter-only
    * confirmation when the client cannot be asked via elicitation (#303).
@@ -860,6 +869,53 @@ export class CoolifyMcpServer extends McpServer {
     const client = this.clients.get(instance.name);
     if (!client) throw new Error(`No client for instance "${instance.name}"`);
     return client;
+  }
+
+  private paginationInputShape(): {
+    page: z.ZodOptional<z.ZodNumber>;
+    per_page: z.ZodOptional<z.ZodNumber>;
+  } {
+    const scope = this.serverOptions.machineScope;
+    return scope
+      ? {
+          page: z.number().int().min(1).max(10_000).optional(),
+          per_page: z.number().int().min(1).max(scope.maxPageSize).optional(),
+        }
+      : { page: z.number().optional(), per_page: z.number().optional() };
+  }
+
+  private machineListOptions(page?: number, perPage?: number): {
+    page?: number;
+    per_page?: number;
+  } {
+    const scope = this.serverOptions.machineScope;
+    if (!scope) return { page, per_page: perPage };
+    return {
+      page: page ?? 1,
+      per_page: Math.min(perPage ?? scope.maxPageSize, scope.maxPageSize),
+    };
+  }
+
+  private filterMachineRows<T>(
+    rows: T[],
+    resourceUuid: (row: T) => string | undefined,
+    perPage?: number,
+  ): T[] {
+    const scope = this.serverOptions.machineScope;
+    if (!scope) return rows;
+    const allowed = new Set(scope.allowedUuids);
+    const limit = Math.min(perPage ?? scope.maxPageSize, scope.maxPageSize);
+    return rows.filter((row) => {
+      const uuid = resourceUuid(row);
+      return typeof uuid === 'string' && allowed.has(uuid);
+    }).slice(0, limit);
+  }
+
+  private assertMachineUuid(uuid: string): void {
+    const scope = this.serverOptions.machineScope;
+    if (scope && !scope.allowedUuids.includes(uuid)) {
+      throw new Error('Requested resource is outside this machine principal UUID scope');
+    }
   }
 
   /**
@@ -1178,7 +1234,7 @@ export class CoolifyMcpServer extends McpServer {
     // Order matters: prompts describe workflows in terms of the tools that
     // actually registered above, and `definePrompt` reads that set.
     this.registerPrompts();
-    this.registerResources();
+    if (!this.serverOptions.machineScope) this.registerResources();
   }
 
   async connect(transport: Transport): Promise<void> {
@@ -1664,46 +1720,128 @@ export class CoolifyMcpServer extends McpServer {
 
   /** Opt-in read-only proof tools. Production writes remain on signed Harness controller. */
   private registerReleaseTools(): void {
-    if (this.registry.isFleet) throw new ReleaseRefusal('release_tools_require_single_instance');
-    const readonly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
+    if (this.registry.isFleet)
+      throw new ReleaseRefusal("release_tools_require_single_instance");
+    const readonly = {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+    };
     const respond = <T>(work: () => Promise<T>) => wrap(work);
-    this.registerTool('release_catalog', {
-      title: 'Release catalog',
-      description: 'Read-only list of externally approved exact source SHA / pinned image mappings. Never authorizes a deploy.',
-      inputSchema: z.object({}), annotations: readonly,
-    }, async () => respond(async () => {
-      const catalog = readReleaseCatalog();
-      return { schema_version: 1, targets: catalog.targets, release_authorized: false };
-    }));
-    this.registerTool('release_inventory', {
-      title: 'Release inventory',
-      description: 'Bounded Coolify inventory. Health does NOT imply current source SHA/digest.',
-      inputSchema: z.object({}), annotations: readonly,
-    }, async () => respond(async () => {
-      const [applications, services] = await Promise.all([
-        this.client.listApplications({ summary: true, per_page: 100 }),
-        this.client.listServices({ summary: true, per_page: 100 }),
-      ]);
-      return { applications, services, source_provenance_verified: false,
-        production_release_verified: false };
-    }));
-    this.registerTool('release_status', {
-      title: 'Release status',
-      description: 'Compare immutable image reference and path against protected catalog; does not claim runtime digest or E2E.',
-      inputSchema: z.object({ uuid: z.string().min(8).max(64) }), annotations: readonly,
-    }, async ({ uuid }) => respond(() => releaseStatus(this.client, uuid)));
-    this.registerTool('release_drift', {
-      title: 'Release drift',
-      description: 'Scan protected release catalog against configured Coolify resources. No writes.',
-      inputSchema: z.object({}), annotations: readonly,
-    }, async () => respond(() => releaseDrift(this.client)));
-    this.registerTool('release_preflight', {
-      title: 'Release preflight',
-      description: 'Fail-closed SHA/digest/catalog check. Always requires separate independent release admission.',
-      inputSchema: z.object({
-        uuid: z.string(), source_sha: z.string(), image_digest: z.string(),
-      }), annotations: readonly,
-    }, async (candidate) => respond(() => releasePreflight(this.client, candidate)));
+    const registerIfAllowed = (name: string, register: () => void): void => {
+      if (
+        this.serverOptions.allowedTools &&
+        !this.serverOptions.allowedTools.includes(name as ToolName)
+      )
+        return;
+      register();
+    };
+    registerIfAllowed("release_catalog", () =>
+      this.registerTool(
+        "release_catalog",
+        {
+          title: "Release catalog",
+          description:
+            "Read-only list of externally approved exact source SHA / pinned image mappings. Never authorizes a deploy.",
+          inputSchema: z.object({}),
+          annotations: readonly,
+        },
+        async () =>
+          respond(async () => {
+            const catalog = readReleaseCatalog();
+            return {
+              schema_version: 1,
+              targets: catalog.targets,
+              release_authorized: false,
+            };
+          }),
+      ),
+    );
+    registerIfAllowed("release_inventory", () =>
+      this.registerTool(
+        "release_inventory",
+        {
+          title: "Release inventory",
+          description:
+            "Bounded Coolify inventory. Health does NOT imply current source SHA/digest.",
+          inputSchema: z.object({}),
+          annotations: readonly,
+        },
+        async () =>
+          respond(async () => {
+            const [applications, services] = await Promise.all([
+              this.client.listApplications({ summary: true, per_page: 100 }),
+              this.client.listServices({ summary: true, per_page: 100 }),
+            ]);
+            return {
+              applications,
+              services,
+              source_provenance_verified: false,
+              production_release_verified: false,
+            };
+          }),
+      ),
+    );
+    registerIfAllowed("release_status", () =>
+      this.registerTool(
+        "release_status",
+        {
+          title: "Release status",
+          description:
+            "Compare immutable image reference and path against protected catalog; does not claim runtime digest or E2E.",
+          inputSchema: z.object({ uuid: z.string().min(8).max(64) }),
+          annotations: readonly,
+        },
+        async ({ uuid }) => respond(() => releaseStatus(this.client, uuid)),
+      ),
+    );
+    registerIfAllowed("observe_application_runtime", () =>
+      this.registerTool(
+        "observe_application_runtime",
+        {
+          title: "Observe application runtime",
+          description:
+            "Read one cataloged application/service UUID. Coolify rollback image and deployment history are not proof of the actually running image digest or source revision, so runtime provenance remains NOT_VERIFIED. No secrets, environment variables, logs, or release authorization.",
+          inputSchema: z.object({ uuid: z.string().min(8).max(64) }),
+          annotations: readonly,
+        },
+        async ({ uuid }) => respond(async () => {
+          this.assertMachineUuid(uuid);
+          return observeRuntime(this.client, uuid);
+        }),
+      ),
+    );
+    registerIfAllowed("release_drift", () =>
+      this.registerTool(
+        "release_drift",
+        {
+          title: "Release drift",
+          description:
+            "Scan protected release catalog against configured Coolify resources. No writes.",
+          inputSchema: z.object({}),
+          annotations: readonly,
+        },
+        async () => respond(() => releaseDrift(this.client)),
+      ),
+    );
+    registerIfAllowed("release_preflight", () =>
+      this.registerTool(
+        "release_preflight",
+        {
+          title: "Release preflight",
+          description:
+            "Fail-closed SHA/digest/catalog check. Always requires separate independent release admission.",
+          inputSchema: z.object({
+            uuid: z.string(),
+            source_sha: z.string(),
+            image_digest: z.string(),
+          }),
+          annotations: readonly,
+        },
+        async (candidate) =>
+          respond(() => releasePreflight(this.client, candidate)),
+      ),
+    );
   }
 
   private registerTools(): void {
@@ -1819,9 +1957,15 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_servers',
       'List servers (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        wrap(() => this.client.listServers({ page, per_page, summary: true })),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return wrap(async () => this.filterMachineRows(
+          await this.client.listServers({ ...options, summary: true }),
+          (server) => server.uuid,
+          options.per_page,
+        ));
+      },
     );
 
     this.defineTool(
@@ -2039,14 +2183,22 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_applications',
       'List apps (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        this.wrapWithActions(
-          () => this.client.listApplications({ page, per_page, summary: true }),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return this.wrapWithActions(
+          async () => this.filterMachineRows(
+            await this.client.listApplications({ ...options, summary: true }),
+            (application) => application.uuid,
+            options.per_page,
+          ),
           undefined,
           (result) =>
-            getPagination('list_applications', page, per_page, (result as unknown[]).length),
-        ),
+            getPagination(
+              'list_applications', options.page, options.per_page, (result as unknown[]).length,
+            ),
+        );
+      },
     );
 
     this.defineTool(
@@ -2789,9 +2941,15 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_services',
       'List services (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        wrap(() => this.client.listServices({ page, per_page, summary: true })),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return wrap(async () => this.filterMachineRows(
+          await this.client.listServices({ ...options, summary: true }),
+          (service) => service.uuid,
+          options.per_page,
+        ));
+      },
     );
 
     this.defineTool(
@@ -3336,14 +3494,22 @@ export class CoolifyMcpServer extends McpServer {
     this.defineTool(
       'list_deployments',
       'List deployments (summary)',
-      { page: z.number().optional(), per_page: z.number().optional() },
-      async ({ page, per_page }) =>
-        this.wrapWithActions(
-          () => this.client.listDeployments({ page, per_page, summary: true }),
+      this.paginationInputShape(),
+      async ({ page, per_page }) => {
+        const options = this.machineListOptions(page, per_page);
+        return this.wrapWithActions(
+          async () => this.filterMachineRows(
+            await this.client.listDeployments({ ...options, summary: true }),
+            (deployment) => deployment.application_uuid,
+            options.per_page,
+          ),
           undefined,
           (result) =>
-            getPagination('list_deployments', page, per_page, (result as unknown[]).length),
-        ),
+            getPagination(
+              'list_deployments', options.page, options.per_page, (result as unknown[]).length,
+            ),
+        );
+      },
     );
 
     this.defineTool(

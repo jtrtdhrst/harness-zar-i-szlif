@@ -14,6 +14,7 @@ import urllib.request
 
 from coo_premerge_check import evaluate
 from coo_premerge_grant import Denied
+from required_check_policy import latest_check_run
 
 REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
 MAIN_REF = "refs/heads/main"
@@ -237,6 +238,12 @@ def verify_required_check_runs(required_contexts, check_runs, head_sha):
 
     The current protected contexts are pinned to the shared Actions App. The
     publisher's own context may be added later, but is not an input to itself.
+
+    A context can carry several check runs for one head (an obsolete failed run
+    from an earlier event and the current run of the same workflow). GitHub
+    evaluates only the latest check suite for each workflow, so the latest run
+    per context is the one that decides; an obsolete duplicate must neither
+    block nor satisfy the gate.
     """
     if not isinstance(required_contexts, list) or not isinstance(check_runs, list):
         deny("required_checks_unavailable")
@@ -257,13 +264,14 @@ def verify_required_check_runs(required_contexts, check_runs, head_sha):
 
     result = {}
     for name, app_id in expected.items():
-        matching = [run for run in check_runs if isinstance(run, dict)
-                    and run.get("name") == name]
-        if (len(matching) != 1 or matching[0].get("head_sha") != head_sha
-                or not isinstance(matching[0].get("app"), dict)
-                or matching[0]["app"].get("id") != app_id
-                or matching[0].get("status") != "completed"
-                or matching[0].get("conclusion") != "success"):
+        current = latest_check_run(
+            [run for run in check_runs if isinstance(run, dict)
+             and run.get("name") == name and run.get("head_sha") == head_sha])
+        if (current is None
+                or not isinstance(current.get("app"), dict)
+                or current["app"].get("id") != app_id
+                or current.get("status") != "completed"
+                or current.get("conclusion") != "success"):
             deny("required_checks_missing_or_failed")
         result[name] = True
     return result

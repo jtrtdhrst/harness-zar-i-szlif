@@ -127,6 +127,8 @@ def manifest_entry(manifest, service):
         raise Denied("manifest_review_gate_missing")
     if entry.get("exact_image_digest_required") is False:
         raise Denied("manifest_review_gate_missing")
+    if entry.get("release_route") == "inactive_no_promotion":
+        raise Denied("release_lane_inactive")
     return entry
 
 
@@ -228,6 +230,11 @@ def _check_grant(entry, request, grant, source_sha, now):
         raise Denied("grant_service_mismatch")
     if grant.get("source_sha") != source_sha:
         raise Denied("grant_source_sha_mismatch")
+    if entry.get("source_root") and entry.get("release_ticket"):
+        if grant.get("issue_id") != entry.get("release_ticket"):
+            raise Denied("grant_issue_mismatch")
+        if grant.get("granted_by_role") != "COO":
+            raise Denied("grant_issuer_role_mismatch")
     if not (_text(grant.get("grant_id")) and _text(grant.get("granted_by"))):
         raise Denied("grant_identity_missing")
     if now > parse_time(grant.get("expires_at")):
@@ -251,6 +258,13 @@ def _common_request(manifest, request, grant, now, expected_source_sha):
         raise Denied("request_invalid")
     now = now or datetime.now(timezone.utc)
     entry = manifest_entry(manifest, request.get("service"))
+
+    # A post-cutover rollback identity is never a release target. This is
+    # unconditional and evaluated before any grant, review or attestation: a
+    # perfectly valid scoped grant must not re-admit the preserved service, and
+    # build and deploy share this path so neither can mutate it.
+    if entry.get("post_cutover_role") == "rollback_only":
+        raise Denied("rollback_only_target")
 
     uuid = request.get("coolify_uuid")
     if not (isinstance(uuid, str) and COOLIFY_UUID.fullmatch(uuid)):

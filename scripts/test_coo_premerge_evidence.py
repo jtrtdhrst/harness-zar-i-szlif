@@ -334,9 +334,12 @@ class RealReadClientRegressionTests(unittest.TestCase):
 class MultiPageCheckRunsTests(unittest.TestCase):
     """CHO regression: last-page-only truncation was fail-open."""
 
-    def _run(self, name, concl="success"):
-        return {"name": name, "head_sha": HEAD, "status": "completed",
-                "conclusion": concl, "app": {"id": 15368}}
+    def _run(self, name, concl="success", suite_id=None):
+        run = {"name": name, "head_sha": HEAD, "status": "completed",
+               "conclusion": concl, "app": {"id": 15368}}
+        if suite_id is not None:
+            run["check_suite"] = {"id": suite_id}
+        return run
 
     def _paged_transport(self, pages):
         calls = []
@@ -392,23 +395,30 @@ class MultiPageCheckRunsTests(unittest.TestCase):
         self.assertEqual(len(result["check_runs"]), 101)
         self.assertGreaterEqual(len(calls), 2)
 
-    def test_duplicated_required_masking_earlier_failure_denies(self):
+    def test_duplicated_required_uses_the_current_run_not_an_obsolete_one(self):
         names = list(publisher.REQUIRED_CHECKS)
-        page1 = [self._run(names[0]), self._run(names[1])] + \
+        contexts = [{"context": n, "integration_id": i}
+                    for n, i in publisher.REQUIRED_CHECKS.items()]
+        # API order is newest first. The review run (suite 101) supersedes the
+        # failed push run (suite 100) of the same required context: this is the
+        # PR #357 regression that must not need a rerun or an empty commit.
+        page1 = [self._run(names[0], suite_id=101), self._run(names[1], suite_id=101)] + \
                 [self._run(f"noise-{i}", concl="failure") for i in range(98)]
-        page2 = [self._run(names[0]), self._run(names[1])]
+        page2 = [self._run(names[0], concl="failure", suite_id=100),
+                 self._run(names[1], concl="failure", suite_id=100)]
         client, _ = self._paged_transport([page1, page2])
         collected_runs = evidence._check_runs(client, HEAD)
         self.assertEqual(len(collected_runs), 102)
-        with self.assertRaisesRegex(Denied, "required_checks_missing_or_failed"):
-            publisher.verify_required_check_runs(
-                [{"context": n, "integration_id": i}
-                 for n, i in publisher.REQUIRED_CHECKS.items()],
-                collected_runs, HEAD)
-        # Full provider path also denies (via publisher evaluation downstream).
+        self.assertEqual(publisher.verify_required_check_runs(contexts, collected_runs, HEAD),
+                         {name: True for name in publisher.REQUIRED_CHECKS})
+        # The current run decides: an obsolete success must not mask a newer
+        # failure of the same required context.
+        page1 = [self._run(names[0], concl="failure", suite_id=101),
+                 self._run(names[1], concl="failure", suite_id=101)]
+        page2 = [self._run(names[0], suite_id=100), self._run(names[1], suite_id=100)]
         client2, _ = self._paged_transport([page1, page2])
-        result = self._provider(client2)(TARGET)
-        self.assertEqual(len(result["check_runs"]), 102)
+        with self.assertRaisesRegex(Denied, "required_checks_missing_or_failed"):
+            publisher.verify_required_check_runs(contexts, evidence._check_runs(client2, HEAD), HEAD)
 
     def test_earlier_page_required_failure_denies(self):
         names = list(publisher.REQUIRED_CHECKS)

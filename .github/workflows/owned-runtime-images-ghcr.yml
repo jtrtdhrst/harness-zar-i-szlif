@@ -1,9 +1,16 @@
-name: Owned Harness runtime OCI images - four source roots
+name: Owned Harness runtime OCI images - two source roots
+# github-ops-mcp and multica-mcp are Git-backed Coolify applications with
+# native Git builds; their redundant OCI publications were retired in ZARI-557
+# (no live image consumer). Their PR source tests and historic rollback/image
+# pins are preserved. Historic images stay in GHCR/local registries.
+# Metadata is not a build input: trigger/name/comment edits, selector, test,
+# documentation and inventory changes publish nothing. Only changed source
+# roots (deletions/renames included), changed root/Dockerfile mappings or a
+# changed shared publish recipe rebuild images; missing evidence fails closed.
 on:
   pull_request:
     branches: [main]
     paths:
-      - 'mcp/github-mcp/**'
       - 'integrations/hermes-paperclip/gateway/**'
       - 'mcp/multica-mcp/**'
       - 'ops/repowise/**'
@@ -15,9 +22,7 @@ on:
     branches: [main]
     paths:
       - 'ops/service-build-roots.json'
-      - 'mcp/github-mcp/**'
       - 'integrations/hermes-paperclip/gateway/**'
-      - 'mcp/multica-mcp/**'
       - 'ops/repowise/**'
       - 'scripts/select_owned_runtime_builds.py'
       - '.github/workflows/owned-runtime-images-ghcr.yml'
@@ -29,9 +34,7 @@ on:
         default: all
         options:
           - all
-          - github-ops-mcp
           - hermes-gateway
-          - multica-mcp
           - repowise-deployment-publisher-staging
 
 permissions:
@@ -47,6 +50,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Verify bounded own-root selection and deny unrelated changes
         run: python3 -m unittest discover -s scripts -p 'test_select_owned_runtime_builds.py' -v
       - name: Select only changed PR runtime tests
@@ -57,12 +62,21 @@ jobs:
           set -euo pipefail
           test -n "$BASE_SHA"
           changed=$(git diff --name-only --no-renames "$BASE_SHA" HEAD)
-          if printf '%s\n' "$changed" | grep -Eq '^(integrations/hermes-paperclip/gateway/|\.github/workflows/owned-runtime-images-ghcr\.yml$)'; then
-            echo "hermes=true" >> "$GITHUB_OUTPUT"
-          fi
-          if printf '%s\n' "$changed" | grep -Eq '^(mcp/multica-mcp/|\.github/workflows/owned-runtime-images-ghcr\.yml$)'; then
-            echo "multica=true" >> "$GITHUB_OUTPUT"
-          fi
+          printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-owned-runtime.txt"
+          python3 - "$RUNNER_TEMP/changed-owned-runtime.txt" <<'PY'
+          import os, pathlib, sys
+          sys.path.insert(0, "scripts")
+          from select_owned_runtime_builds import (
+              comparison_evidence, pr_source_targets)
+          changed = pathlib.Path(sys.argv[1]).read_text().splitlines()
+          shared, inventory = comparison_evidence(os.environ["BASE_SHA"], changed)
+          targets = pr_source_targets(
+              changed, shared_recipe_changed=shared,
+              inventory_services_changed=inventory)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for name in sorted(targets):
+                  out.write(f"{name}={'true' if targets[name] else 'false'}\n")
+          PY
       - name: Build actual patched Hermes runtime from its own folder
         if: steps.impacted.outputs.hermes == 'true'
         run: |
@@ -78,6 +92,26 @@ jobs:
             -e PYTHONPATH=/opt/hermes:/opt/hermes/gateway \
             -w /opt/hermes --entrypoint python3 hermes-gateway-owned-pr:${{ github.sha }} \
             -m unittest discover -s /tests -p 'test_*.py' -v
+      - name: Set up Node.js 24 for Multica MCP adapter
+        if: steps.impacted.outputs.multica == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the checksum-pinned Multica v0.15.1 CLI
+        if: steps.impacted.outputs.multica == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/multica-v0.15.1"
+          archive="$RUNNER_TEMP/multica-v0.15.1/multica-cli-linux-amd64.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/multica-ai/multica/releases/download/v0.15.1/multica-cli-0.15.1-linux-amd64.tar.gz \
+            --output "$archive"
+          echo '5382dd62b7ac39fd614d867bab963f8c2ddb9042ef889fd6c8e479be2fbb1b6e  '"$archive" | sha256sum --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP/multica-v0.15.1"
+          cli="$RUNNER_TEMP/multica-v0.15.1/multica"
+          "$cli" --version 2>&1 | grep -E 'multica v?0\.15\.1 \(commit: ad2c3d2f2'
+          echo "MULTICA_CLI=$cli" >> "$GITHUB_ENV"
       - name: Run Multica MCP protocol and auth tests
         if: steps.impacted.outputs.multica == 'true'
         run: npm --prefix mcp/multica-mcp test
@@ -93,7 +127,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Select only four source-owned runtime roots
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+      - name: Select only the remaining source-owned runtime roots
         id: select
         env:
           INPUT_SERVICE: ${{ inputs.service || 'all' }}

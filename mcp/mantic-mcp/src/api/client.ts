@@ -2,10 +2,13 @@ import axios, { AxiosInstance, AxiosError } from 'axios';
 import { ErrorCode, McpError } from '../errors.js';
 import type { OAuth2Token } from '../types/index.js';
 
+export type MauticAuthMode = 'refresh_token' | 'client_credentials';
+
 export class MauticApiClient {
   public v1: AxiosInstance;
   public v2: AxiosInstance;
   private token: OAuth2Token | null = null;
+  private authMode: MauticAuthMode | null = null;
   private baseUrl: string;
   private clientId: string;
   private clientSecret: string;
@@ -88,6 +91,7 @@ export class MauticApiClient {
     try {
       // Kolejnosc: refresh_token (flow authorization_code) -> client_credentials.
       const refreshToken = process.env.MAUTIC_REFRESH_TOKEN;
+      this.authMode = refreshToken ? 'refresh_token' : 'client_credentials';
       const body: Record<string, string> = refreshToken
         ? { grant_type: 'refresh_token', refresh_token: refreshToken }
         : { grant_type: 'client_credentials' };
@@ -142,16 +146,47 @@ export class MauticApiClient {
   }
 
   /**
-   * Parse API Platform v2 collection response (Hydra format)
+   * Parse API Platform v2 collection response.
+   *
+   * API Platform emits the Hydra keys as `hydra:member`/`hydra:totalItems` in
+   * older versions and as `member`/`totalItems` (compact JSON-LD) in the
+   * version shipped with Mautic 7.2.x, so both shapes are accepted.
    */
   parseV2Collection<T>(data: any): { items: T[]; total: number } {
-    if (data['hydra:member']) {
+    const member = data?.['hydra:member'] ?? data?.member;
+    if (Array.isArray(member)) {
       return {
-        items: data['hydra:member'],
-        total: data['hydra:totalItems'] || data['hydra:member'].length,
+        items: member,
+        total: data['hydra:totalItems'] ?? data.totalItems ?? member.length,
       };
     }
-    return { items: Array.isArray(data) ? data : [data], total: 1 };
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return { items: [data], total: 1 };
+  }
+
+  /**
+   * Explain an API failure without hiding Mautic's own message.
+   *
+   * Mautic 7.2.x accepts OAuth client-credentials tokens on the v1 API but
+   * rejects them on API v2 (API Platform) with 401 "Invalid credentials."
+   * because the v2 authenticator cannot resolve a user for a client-only
+   * token (upstream mautic/mautic#17611). API v2 therefore needs a user-bound
+   * OAuth token from the authorization_code grant (MAUTIC_REFRESH_TOKEN);
+   * this method reports that prerequisite instead of a bare 401. It never
+   * retries without authorization or fabricates data.
+   */
+  describeError(error: AxiosError): string {
+    const message = MauticApiClient.extractErrorMessage(error);
+    const url = `${error.config?.baseURL ?? ''}${error.config?.url ?? ''}`;
+    if (error.response?.status === 401 && url.includes('/api/v2')) {
+      const prerequisite = this.authMode === 'refresh_token'
+        ? 'the configured MAUTIC_REFRESH_TOKEN was rejected; re-authorize the OAuth client for a Mautic user with project permissions'
+        : 'set MAUTIC_REFRESH_TOKEN from an OAuth authorization_code grant for a Mautic user with project permissions (Mautic 7.2.x rejects client_credentials tokens on /api/v2: mautic/mautic#17611)';
+      return `${message} API v2 requires a user-bound OAuth token: ${prerequisite}.`;
+    }
+    return message;
   }
 
   /**
@@ -161,6 +196,7 @@ export class MauticApiClient {
     const data = error.response?.data as any;
     return data?.errors?.[0]?.message ||
            data?.error?.message ||
+           data?.message ||
            data?.['hydra:description'] ||
            data?.detail ||
            error.message;

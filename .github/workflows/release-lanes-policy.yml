@@ -1,8 +1,7 @@
 name: Release Lanes Policy
 
-# Do not run PR-controlled YAML on the persistent self-hosted runner.
-# Premerge exact-source validation is independent/rootless; run the complete
-# path and release-policy contract on trusted main pushes or main dispatch.
+# Run the complete path and release-policy contract on trusted main pushes
+# or main dispatch on GitHub-hosted infrastructure.
 on:
   push:
     branches: [main]
@@ -17,27 +16,30 @@ permissions:
 
 jobs:
   validate-release-lanes:
-    # Only the reviewed main ref may execute on this persistent runner.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, linux, x64, local-build]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Trusted main-only runner admission
+      - uses: actions/checkout@v4
+        with:
+          # Full history lets the path-scoped Multica build below compare the
+          # pushed range without a second credential-bearing fetch.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact event ref and source SHA
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = 'refs/heads/main'
-          [[ "$GITHUB_EVENT_NAME" == 'push' || "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]
           test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
-          test "$(id -un)" = actions-zis
-          ! test -w /var/run/docker.sock
-          ! test -r /opt/zis-actions-runner/.credentials
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # test_mcp_build_contract imports select_mcp_builds -> mcp_build_recipe,
+      # which loads the workflows with the repository-pinned YAML parser. The
+      # hosted 3.12 toolchain does not ship PyYAML, so install the exact pin.
+      - name: Install pinned YAML parser for recipe classification
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Validate release contract, every root disposition and regressions
         run: python scripts/check-release-lanes.py --self-test
       - name: Verify 31 owned-source Harness build roots
@@ -70,8 +72,57 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+      # The adapter tests execute the real native CLI, which a hosted runner
+      # does not provide. The Multica MCP Dockerfile stays the single pin:
+      # reuse its digest-pinned multica-backend stage instead of repeating a
+      # version here, and leave catalog.mjs's version/commit guard fail-closed.
+      - name: Provision pinned Multica CLI from the Multica MCP image source
+        working-directory: mcp/multica-mcp
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(awk '$1 == "FROM" && $2 ~ /^ghcr\.io\/multica-ai\/multica-backend:/ { print $2; exit }' Dockerfile)"
+          test -n "$image"
+          container="$(docker create "$image")"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          mkdir -p "$RUNNER_TEMP/multica-cli"
+          docker cp "$container:/app/multica" "$RUNNER_TEMP/multica-cli/multica"
+          chmod 0755 "$RUNNER_TEMP/multica-cli/multica"
+          # Availability and exact identity evidence; the adapter's own guard
+          # still rejects a foreign version or commit during npm test.
+          "$RUNNER_TEMP/multica-cli/multica" --version
       - name: Test Multica MCP adapter on trusted main
         working-directory: mcp/multica-mcp
         env:
           MULTICA_MCP_HOME: ${{ runner.temp }}/multica-mcp-ci-home
+          MULTICA_CLI: ${{ runner.temp }}/multica-cli/multica
         run: npm test
+      # The native Coolify push trigger is disabled while both Git-backed
+      # applications stay on HOLD, so main needs a non-publishing Docker build
+      # of the Multica MCP source root. It is path-scoped to that root only and
+      # has no registry or release permission.
+      - name: Select relevant Multica MCP source changes
+        id: multica-source
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != push ]]; then
+            echo changed=true >> "$GITHUB_OUTPUT"
+          elif [[ ! "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$BEFORE_SHA" =~ ^0+$ ]] \
+               || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            # Unknown pushed range (new or force-pushed ref): build rather than skip.
+            echo changed=true >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- mcp/multica-mcp; then
+            echo changed=false >> "$GITHUB_OUTPUT"
+          else
+            echo changed=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Multica MCP image on relevant main changes (no publish)
+        if: steps.multica-source.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          docker build --pull -f mcp/multica-mcp/Dockerfile -t multica-mcp:ci ./mcp/multica-mcp

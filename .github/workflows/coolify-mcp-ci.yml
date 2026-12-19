@@ -98,7 +98,10 @@ jobs:
           PYTHONPATH=scripts python3 -m unittest discover -s scripts -p test_non_mcp_build_guard.py -v
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # The native Git-backed Coolify application builds and deploys main now
+    # (ZARI-577), so the OCI publisher is kept only for explicit rollback
+    # recovery, never as a second automatic main publisher.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30

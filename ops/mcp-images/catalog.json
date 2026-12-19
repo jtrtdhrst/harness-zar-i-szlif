@@ -494,6 +494,32 @@
       "verified_remote_oci_digest": null,
       "verified_production_source_sha": null,
       "verified_production_e2e": false
+    },
+    {
+      "service": "hermes-openpost-mcp-proxy",
+      "coolify_uuid": "coptyslkstj2g2s9rttshkoi",
+      "coolify_type": "service",
+      "source_kind": "local-image-unknown-source",
+      "source_root": null,
+      "dockerfile": null,
+      "observed_at": "2026-12-13",
+      "observation_source": "operator_fleet_apps_20261213",
+      "observed_status": "running:healthy",
+      "configured_images": [
+        {
+          "name": "proxy",
+          "image": "node:24-alpine"
+        }
+      ],
+      "compose_build_keys": [],
+      "running_containers": [],
+      "source_build_ready": false,
+      "release_eligible": false,
+      "last_published_ghcr_tag": null,
+      "last_published_sha": null,
+      "verified_remote_oci_digest": null,
+      "verified_production_source_sha": null,
+      "verified_production_e2e": false
     }
   ]
 }

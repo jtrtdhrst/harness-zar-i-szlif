@@ -155,22 +155,26 @@ class ProductSquashTests(unittest.TestCase):
                     p.candidate_history(OLD,NEW)
 
 
-    def test_native_product_ci_never_runs_untrusted_pr_on_persistent_runner(self):
+    def test_native_product_ci_uses_hosted_runner_and_exact_sha(self):
         from pathlib import Path
         workflow=(Path(__file__).resolve().parent.parent /
                   ".github/workflows/native-product-release-ci.yml").read_text()
         self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'",workflow)
-        self.assertIn("runs-on: [self-hosted, linux, x64, local-build]",workflow)
-        self.assertIn("test \"$(id -un)\" = actions-zis",workflow)
-        self.assertIn("! test -w /var/run/docker.sock",workflow)
+        self.assertIn("runs-on: ubuntu-latest",workflow)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',workflow)
+        self.assertIn("  contents: read",workflow)
         self.assertIn("persist-credentials: false",workflow)
-        self.assertIn("test_product_squash_release.py -v",workflow)
+        # The product squash controller's own suite is no longer part of this
+        # workflow; it now validates the surviving Paperclip native release gate.
+        self.assertNotIn("test_product_squash_release.py -v",workflow)
+        self.assertIn("test_paperclip_native_release_gate.py -v",workflow)
+        self.assertIn("py_compile scripts/paperclip_native_release_gate.py",workflow)
         self.assertNotIn("  pull_request:",workflow)
         self.assertNotIn("  pull_request_target:",workflow)
-        self.assertNotIn("runs-on: ubuntu-latest",workflow)
 
 
-    def test_release_lanes_policy_never_executes_pr_source_on_persistent_runner(self):
+
+    def test_release_lanes_policy_uses_hosted_runner_and_exact_sha(self):
         from pathlib import Path
         workflow=(Path(__file__).resolve().parent.parent /
                   ".github/workflows/release-lanes-policy.yml").read_text()
@@ -179,9 +183,9 @@ class ProductSquashTests(unittest.TestCase):
         self.assertIn("  push:\n    branches: [main]", workflow)
         self.assertIn("  workflow_dispatch:", workflow)
         self.assertIn("if: github.ref == 'refs/heads/main'", workflow)
-        self.assertIn("runs-on: [self-hosted, linux, x64, local-build]", workflow)
-        self.assertIn('test "$(id -un)" = actions-zis', workflow)
-        self.assertIn("! test -w /var/run/docker.sock", workflow)
+        self.assertIn("runs-on: ubuntu-latest", workflow)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', workflow)
+        self.assertIn("  contents: read", workflow)
         self.assertIn("persist-credentials: false", workflow)
         self.assertIn("python scripts/check-release-lanes.py --self-test", workflow)
 

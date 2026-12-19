@@ -174,7 +174,7 @@ class WatchedUUIDTests(unittest.TestCase):
                                             now="2026-12-11T22:00:00Z")
 
     def test_publisher_and_hold_policy_files_cannot_self_authorize(self):
-        for path in (".github/workflows/coo-premerge-publisher.yml",
+        for path in (".github/workflows/mcp-images-ghcr.yml",
                      "ops/harness/release/security-hold.json",
                      "ops/release-lanes.json", "scripts/coo_premerge_publisher.py"):
             with self.subTest(path=path), self.assertRaisesRegex(Denied, "protected_policy_change"):
@@ -375,6 +375,34 @@ class CheckRunPublicationTests(unittest.TestCase):
         for required, observed in cases:
             with self.subTest(required=required, observed=observed), self.assertRaises(Denied):
                 publisher.verify_required_check_runs(required, observed, HEAD)
+
+    def test_duplicate_check_runs_use_only_the_latest_run_per_context(self):
+        contexts, runs = self.required_check_evidence()
+        # Reproduced on PR #357: the push run failed PR baseline before the
+        # independent review; the later review run succeeded on the same head.
+        obsolete = {**runs[0], "conclusion": "failure", "id": 10,
+                    "check_suite": {"id": 100},
+                    "started_at": "2026-12-19T15:31:52Z"}
+        fresh = {**runs[0], "id": 11, "check_suite": {"id": 101},
+                 "started_at": "2026-12-19T15:35:17Z"}
+        self.assertEqual(
+            publisher.verify_required_check_runs(contexts, [obsolete, fresh, runs[1]], HEAD),
+            {name: True for name in publisher.REQUIRED_CHECKS})
+        # The latest run decides: an older success must not mask a new failure.
+        stale_success = {**runs[0], "id": 10, "check_suite": {"id": 100}}
+        latest_failure = {**runs[0], "conclusion": "failure", "id": 11,
+                          "check_suite": {"id": 101}}
+        with self.assertRaisesRegex(Denied, "required_checks_missing_or_failed"):
+            publisher.verify_required_check_runs(
+                contexts, [stale_success, latest_failure, runs[1]], HEAD)
+        # A latest duplicate from a foreign app is not the pinned context.
+        wrong_app = {**fresh, "app": {"id": 5398752}}
+        with self.assertRaisesRegex(Denied, "required_checks_missing_or_failed"):
+            publisher.verify_required_check_runs(contexts, [obsolete, wrong_app, runs[1]], HEAD)
+        # A duplicate at another head is not evidence for this head.
+        other_head = {**fresh, "head_sha": "c" * 40}
+        with self.assertRaisesRegex(Denied, "required_checks_missing_or_failed"):
+            publisher.verify_required_check_runs(contexts, [obsolete, other_head, runs[1]], HEAD)
 
     def test_github_client_is_limited_to_the_exact_check_runs_api_surface(self):
         calls = []

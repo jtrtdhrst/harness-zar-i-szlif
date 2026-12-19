@@ -1,0 +1,14 @@
+{
+  "mcp": {
+    "servers": {
+      "multica-mcp": {
+        "type": "remote",
+        "url": "https://mcp-multifca.zariszlif.pl/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:MULTICA_TOKEN}"
+        },
+        "oauth": false
+      }
+    }
+  }
+}

@@ -31,9 +31,12 @@ docker build -f Dockerfile.http -t mantic-mcp-http:local .
 # stdio
 docker run --rm -i --env-file .env mantic-mcp:local
 
-# HTTP bridge
+# HTTP bridge (BRIDGE_TOKEN is required; the bridge refuses to start without it)
 docker run --rm -p 8090:8090 --env-file .env mantic-mcp-http:local
-curl -s http://127.0.0.1:8090/mcp   # JSON-RPC initialize
+curl -s http://127.0.0.1:8090/health   # public health probe
+curl -s -X POST http://127.0.0.1:8090/mcp \
+  -H "Authorization: Bearer $BRIDGE_TOKEN" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 ```
 
 ## Env
@@ -41,6 +44,13 @@ curl -s http://127.0.0.1:8090/mcp   # JSON-RPC initialize
 See `.env.example`. `MAUTIC_BASE_URL`, `MAUTIC_CLIENT_ID`, `MAUTIC_CLIENT_SECRET`,
 `MAUTIC_TOKEN_ENDPOINT` are all required; the process exits immediately when any is
 missing.
+
+`MAUTIC_REFRESH_TOKEN` is optional. The v1 API accepts `client_credentials` tokens,
+but on Mautic 7.2.x the v2 API (API Platform, used by the project tools) answers
+`401 Invalid credentials` to them (upstream mautic/mautic#17611). API v2 needs a
+user-bound OAuth token from the `authorization_code` grant for a Mautic user with
+project permissions: set `MAUTIC_REFRESH_TOKEN` from that flow. Without it the v2
+tools fail closed with that prerequisite instead of returning fabricated projects.
 
 ## Provenance
 

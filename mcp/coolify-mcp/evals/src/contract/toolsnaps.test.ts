@@ -35,7 +35,7 @@ afterAll(async () => {
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * The tool-list token figure as README.md states it to the public.
+ * The tool-list token figure as README.upstream.md states it to the public.
  *
  * Throws rather than defaulting: if the sentence is reworded, this must fail
  * loudly and be repointed, not silently fall back to a number of its own and
@@ -43,13 +43,13 @@ const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  */
 function publishedTokenFigure(): number {
   const readme = readFileSync(
-    fileURLToPath(new URL('../../../README.md', import.meta.url)),
+    fileURLToPath(new URL('../../../README.upstream.md', import.meta.url)),
     'utf8',
   );
   const match = readme.match(/tool list costs about ([\d,]+) tokens/);
   if (!match) {
     throw new Error(
-      'README.md no longer states the tool list token figure in the expected form ' +
+      'README.upstream.md no longer states the tool list token figure in the expected form ' +
         '("the whole tool list costs about N tokens"). The budget gate derives its ' +
         'ceiling from that sentence — repoint this matcher rather than hardcoding a number.',
     );
