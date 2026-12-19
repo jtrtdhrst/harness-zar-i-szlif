@@ -8,14 +8,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const REPOS = new Set(['jtrtdhrst/harness-zar-i-szlif', 'jtrtdhrst/zar-i-szlif']);
+const REVIEWER_HARNESS_ACTOR='multica-zar-i-szlif[bot]';
 const SHA = /^[a-f0-9]{40}$/i;
 const WORKFLOW = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.ya?ml$/;
 const TOOLS = [
   ['github_repo_info', 'Read current GitHub repository metadata', ['repo']],
   ['github_get_rulesets', 'Read rulesets; report GitHub plan/permission denials', ['repo']],
-  ['github_get_effective_main_rules', 'Read effective GitHub rules for main; no policy changes', ['repo']],
+  ['github_get_effective_main_rules', 'Read effective main rules and required-check integration IDs; no policy changes', ['repo']],
   ['github_list_environments', 'Read deployment environment names and protection policies, never secrets', ['repo']],
   ['github_get_pr_reviews', 'Read formal review submissions for the exact PR head; not an approval decision', ['repo', 'pr_number', 'expected_sha']],
+  ['github_submit_pr_review', 'Submit one exact-current-head approval using the independent Harness reviewer grant', ['repo', 'pr_number', 'expected_sha', 'body']],
   ['github_get_actions_permissions', 'Read Actions permissions; report missing app permission', ['repo']],
   ['github_get_branch_protection', 'Read main branch protection; report missing administration permission', ['repo']],
   ['github_get_deployments', 'Read deployments for one exact source commit', ['repo', 'sha']],
@@ -28,7 +30,7 @@ const TOOLS = [
   ['github_list_pull_requests', 'List first 50 PRs including current source SHA', ['repo']],
   ['github_get_pull_request', 'Read PR head/base SHAs and merge state', ['repo', 'pr_number']],
   ['github_get_pr_files', 'Read PR changed files and bounded diff patches', ['repo', 'pr_number']],
-  ['github_get_check_runs', 'Read exact-SHA CI checks and conclusions', ['repo', 'sha']],
+  ['github_get_check_runs', 'Read exact-SHA check run IDs, head SHAs, App IDs, statuses and conclusions', ['repo', 'sha']],
   ['github_get_workflow_runs', 'Read exact-SHA GitHub Actions runs', ['repo', 'sha']],
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
@@ -116,6 +118,48 @@ function secureEqual(a,b) {
   return aa.length===bb.length && aa.length>0 && timingSafeEqual(aa,bb);
 }
 const error = (code,msg)=>Object.assign(new Error(msg),{code});
+
+function validateCheckRun(run,sha,requiredCheckPins){
+  if(!run || !Number.isSafeInteger(run.id) || run.id<1 ||
+     typeof run.name!=='string' || !run.name.trim() ||
+     typeof run.status!=='string' ||
+     (run.conclusion!==null && typeof run.conclusion!=='string') ||
+     !run.app || !Number.isSafeInteger(run.app.id) || run.app.id<1)
+    throw error('CHECKS_INVALID','GitHub check run is missing verifiable identity fields');
+  if(typeof run.head_sha!=='string' || run.head_sha.toLowerCase()!==sha)
+    throw error('CHECKS_SHA_MISMATCH','GitHub check run is not bound to the requested SHA');
+  const requiredIntegrationId=requiredCheckPins.get(run.name);
+  if(requiredIntegrationId!==undefined && run.app.id!==requiredIntegrationId)
+    throw error('CHECKS_APP_MISMATCH','Required check was published by an unpinned GitHub App');
+  if(run.external_id!=null && (typeof run.external_id!=='string' || run.external_id.length>1024))
+    throw error('CHECKS_INVALID','GitHub check run external ID is invalid');
+  const result={id:run.id,head_sha:run.head_sha,name:run.name,status:run.status,
+    conclusion:run.conclusion??null,external_id:run.external_id??null,
+    app_id:run.app.id,app:typeof run.app.slug==='string'?run.app.slug:null,
+    url:typeof run.details_url==='string'?run.details_url:null};
+  if(requiredIntegrationId!==undefined)result.required_integration_id=requiredIntegrationId;
+  return result;
+}
+
+function validateRequiredCheckPins(rules){
+  const pins=new Map();
+  for(const rule of rules){
+    if(rule?.type!=='required_status_checks')continue;
+    const checks=rule.parameters?.required_status_checks;
+    if(!Array.isArray(checks))
+      throw error('RULES_PROVENANCE_INVALID','Required status checks are missing pinned integration IDs');
+    for(const check of checks){
+      if(typeof check?.context!=='string' || !check.context.trim() ||
+         !Number.isSafeInteger(check.integration_id) || check.integration_id<1)
+        throw error('RULES_PROVENANCE_INVALID','Required status check has an invalid context or integration ID');
+      const existing=pins.get(check.context);
+      if(existing!==undefined && existing!==check.integration_id)
+        throw error('RULES_PROVENANCE_INVALID','Required status check has conflicting integration IDs');
+      pins.set(check.context,check.integration_id);
+    }
+  }
+  return pins;
+}
 
  // Cloudflare verifies user identity at the edge, but the origin MUST verify
  // Cf-Access-Jwt-Assertion too: Docker peers can bypass the edge.
@@ -218,7 +262,15 @@ async function scopedTokenFromFile(path, expectedRole='github-ops-reader', {incl
       throw error('AUTH_FILE_INVALID','GitHub installation token invalid');
     if(!v.expires_at || !Number.isFinite(Date.parse(v.expires_at)) || Date.parse(v.expires_at)<=Date.now()+120000)
       throw error('AUTH_FILE_EXPIRED','GitHub installation token expired');
-    if(v.app_id!==5398752 || v.installation_id!==173456397 || v.role!==expectedRole)
+    const identities={
+      'github-ops-reader':[5398752,173456397],
+      'github-ops-reader-harness':[5398752,173456397],
+      'github-ops-reader-image':[5398752,173456397],
+      'github-ops-writer':[5398752,173456397],
+      'github-ops-reviewer-harness':[5774969,182354529],
+    };
+    const identity=identities[expectedRole];
+    if(!identity || v.app_id!==identity[0] || v.installation_id!==identity[1] || v.role!==expectedRole)
       throw error('AUTH_SCOPE_INVALID','GitHub installation token identity invalid');
     // The new restricted Harness reader is an explicit role, not a scope
     // downgrade of the existing two-repository production reader/writer.
@@ -227,6 +279,7 @@ async function scopedTokenFromFile(path, expectedRole='github-ops-reader', {incl
       'github-ops-reader-harness':['jtrtdhrst/harness-zar-i-szlif'],
       'github-ops-reader-image':['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],
       'github-ops-writer':['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],
+      'github-ops-reviewer-harness':['jtrtdhrst/harness-zar-i-szlif'],
     };
     const expected=allowedRepositories[expectedRole];
     if(!expected || !Array.isArray(v.repositories) || v.repositories.length!==expected.length ||
@@ -237,6 +290,7 @@ async function scopedTokenFromFile(path, expectedRole='github-ops-reader', {incl
       'github-ops-reader-harness':{contents:'read',metadata:'read'},
       'github-ops-reader-image':{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},
       'github-ops-writer':{actions:'write',contents:'write',pull_requests:'write',metadata:'read'},
+      'github-ops-reviewer-harness':{actions:'read',checks:'read',contents:'read',metadata:'read',pull_requests:'write',statuses:'read'},
     };
     const required=allowedPermissions[expectedRole];
     // Two-phase native rollout: the existing source-pinned Coolify service may
@@ -251,7 +305,7 @@ async function scopedTokenFromFile(path, expectedRole='github-ops-reader', {incl
       Object.entries(permissions).every(([k,x])=>v.permissions[k]===x));
     if(!matches(required)&&!matches(legacy))
       throw error('AUTH_SCOPE_INVALID','GitHub installation permission scope invalid');
-    return includeScope?{token:v.token,pr_provenance_reader_ready:legacyRole&&matches(required)}:v.token;
+    return includeScope?{token:v.token,actor:v.actor??null,pr_provenance_reader_ready:legacyRole&&matches(required)}:v.token;
   } catch(e) {
     if(e.code?.startsWith('AUTH_'))throw e;
     if(e.code==='ELOOP')
@@ -284,6 +338,10 @@ export function makeServer(config={}) {
   if(!['github-ops-reader','github-ops-reader-harness','github-ops-reader-image'].includes(tokenFileRole))
     throw error('AUTH_SCOPE_INVALID','Unsupported read-only GitHub App credential role');
   const writerTokenFile=config.writerTokenFile??process.env.GITHUB_OPS_WRITER_TOKEN_FILE??'';
+  const reviewerTokenFile=config.reviewerTokenFile??process.env.GITHUB_OPS_REVIEWER_TOKEN_FILE??'';
+  const reviewerActor=config.reviewerActor??process.env.GITHUB_OPS_REVIEWER_ACTOR??REVIEWER_HARNESS_ACTOR;
+  const reviewsEnabled=config.reviewEnabled??(process.env.GITHUB_OPS_REVIEW_SUBMISSION_ENABLED==='true');
+  const reviewHold=config.reviewHold??(process.env.GITHUB_OPS_REVIEW_HOLD!=='false');
   const writesEnabled=config.writesEnabled??(process.env.GITHUB_OPS_WRITES_ENABLED==='true');
   if(['github-ops-reader-harness','github-ops-reader-image'].includes(tokenFileRole) && writesEnabled)
     throw error('WRITE_DISABLED','Dedicated read-only reader role cannot enable writes');
@@ -316,6 +374,19 @@ export function makeServer(config={}) {
     throw error('WRITE_CREDENTIAL_MISSING','A dedicated short-lived GitHub App writer credential is required');
   };
   const writerApi=githubClient({token:injectedWriterToken||injectedPushToken,getToken:readWriterToken,fetchImpl:config.fetchImpl});
+  const injectedReviewerToken=config.reviewerToken??'';
+  const readReviewerToken=async()=>{
+    if(reviewerTokenFile){
+      const grant=await scopedTokenFromFile(reviewerTokenFile,'github-ops-reviewer-harness',{includeScope:true});
+      if(reviewerActor!==REVIEWER_HARNESS_ACTOR || grant.actor!==REVIEWER_HARNESS_ACTOR)
+        throw error('AUTH_SCOPE_INVALID','Reviewer actor does not match the configured independent issuer');
+      return grant.token;
+    }
+    if(injectedReviewerToken)return injectedReviewerToken;
+    throw error('REVIEW_CREDENTIAL_MISSING','Dedicated rotating reviewer grant required');
+  };
+  const reviewerApi=githubClient({token:injectedReviewerToken,getToken:readReviewerToken,fetchImpl:config.fetchImpl});
+  const activeReviewSubmissions=new Set();
 
   // REST PATCH checks fast-forward ancestry only. GraphQL updateRefs.beforeOid
   // binds the ref to its exact previous SHA, even after an ancestor rewind.
@@ -446,6 +517,7 @@ export function makeServer(config={}) {
     if(name==='github_get_effective_main_rules'){
       const rules=await api('GET',`${root}/rules/branches/main`);
       if(!Array.isArray(rules))throw error('RULES_INVALID','GitHub effective rules response is invalid');
+      validateRequiredCheckPins(rules);
       return {repo,branch:'main',count:rules.length,rules};
     }
     if(name==='github_list_environments'){
@@ -463,14 +535,90 @@ export function makeServer(config={}) {
       const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
       const pr=await api('GET',`${root}/pulls/${number}`);
       if(pr.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed');
+      const headCommit=await api('GET',`${root}/commits/${sha}`);
+      if(headCommit.sha?.toLowerCase()!==sha)throw error('COMMIT_INVALID','GitHub head commit response did not match the requested SHA');
+      const commitCreatedAt=Date.parse(headCommit.commit?.committer?.date??'');
+      if(!Number.isFinite(commitCreatedAt))throw error('COMMIT_INVALID','GitHub head commit committer timestamp is unavailable');
       const reviews=await api('GET',`${root}/pulls/${number}/reviews?per_page=100`);
       if(!Array.isArray(reviews))throw error('REVIEWS_INVALID','GitHub PR review list invalid');
       const current=await api('GET',`${root}/pulls/${number}`);
       if(current.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed during review read');
       return {repo,number,head_sha:sha,author:pr.user?.login??null,count:reviews.length,truncated:reviews.length===100,
         reviews:reviews.map(r=>({id:r.id,reviewer:r.user?.login??null,state:r.state,commit_id:r.commit_id,submitted_at:r.submitted_at,
-          matches_head:typeof r.commit_id==='string'&&r.commit_id.toLowerCase()===sha})),
+          matches_sha:typeof r.commit_id==='string'&&r.commit_id.toLowerCase()===sha,
+          fresh_after_head_commit:typeof r.submitted_at==='string'&&Number.isFinite(Date.parse(r.submitted_at))&&Date.parse(r.submitted_at)>commitCreatedAt,
+          matches_head:typeof r.commit_id==='string'&&r.commit_id.toLowerCase()===sha&&typeof r.submitted_at==='string'&&Number.isFinite(Date.parse(r.submitted_at))&&Date.parse(r.submitted_at)>commitCreatedAt})),
+        commit_created_at:headCommit.commit.committer.date,
         note:'Review evidence only; GitHub rules and authorized merge remain authoritative.'};
+    }
+    if(name==='github_submit_pr_review'){
+      if(reviewHold)throw error('HOLD_ACTIVE','Formal review submission is held unless the authorized operator explicitly clears the reviewer hold');
+      if(!reviewsEnabled)throw error('WRITE_DISABLED','Formal review submission is disabled by default');
+      if(repo!=='jtrtdhrst/harness-zar-i-szlif')throw error('REPO_DENIED','Harness reviewer grant cannot review another repository');
+      const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
+      const body=assertMessage(p.body,'body',65536);
+      if(reviewerActor!==REVIEWER_HARNESS_ACTOR)
+        throw error('AUTH_SCOPE_INVALID','Expected independent GitHub App reviewer actor is not configured');
+      const key=`${repo}:${number}`;
+      if(activeReviewSubmissions.has(key))throw error('REVIEW_IN_PROGRESS','A review submission is already active for this PR');
+      activeReviewSubmissions.add(key);
+      try{
+        await readReviewerToken();
+        const installationRepos=await reviewerApi('GET','/installation/repositories?per_page=100');
+        if(!Number.isSafeInteger(installationRepos?.total_count)||installationRepos.total_count!==1||
+           !Array.isArray(installationRepos.repositories)||installationRepos.repositories.length!==1||
+           installationRepos.repositories[0]?.full_name!==repo)
+          throw error('AUTH_SCOPE_INVALID','Reviewer installation is not restricted to the single Harness repository');
+        const pr=await api('GET',`${root}/pulls/${number}`);
+        const validPR=x=>x?.number===number&&x.state==='open'&&!x.draft&&x.base?.ref==='main'&&
+          x.head?.repo?.full_name===repo&&x.head?.sha?.toLowerCase()===sha;
+        if(!validPR(pr))throw error('STALE_SHA','PR must be open on main at the exact requested head');
+        if(typeof pr.user?.login!=='string'||!pr.user.login.trim())
+          throw error('PR_INVALID','PR author identity is unavailable');
+        if(pr.user.login.toLowerCase()===reviewerActor.toLowerCase())
+          throw error('SELF_REVIEW_DENIED','Reviewer App cannot approve its own PR');
+        const commit=await api('GET',`${root}/commits/${sha}`);
+        const commitCreated=Date.parse(commit.commit?.committer?.date??'');
+        if(!Number.isFinite(commitCreated))throw error('COMMIT_TIME_INVALID','PR head commit creation time is unavailable');
+        const prior=await api('GET',`${root}/pulls/${number}/reviews?per_page=100`);
+        if(!Array.isArray(prior))throw error('REVIEWS_INVALID','GitHub PR review list invalid');
+        if(prior.length>=100)throw error('REVIEWS_TRUNCATED','Cannot rule out a prior reviewer submission');
+        if(prior.some(r=>r.user?.login?.toLowerCase()===reviewerActor.toLowerCase()&&
+          r.state==='APPROVED'&&r.commit_id?.toLowerCase()===sha&&
+          typeof r.submitted_at==='string'&&Number.isFinite(Date.parse(r.submitted_at))&&Date.parse(r.submitted_at)>commitCreated))
+          throw error('REVIEW_DUPLICATE','This reviewer already approved the exact current head');
+        let submitted=null,submissionError=null;
+        try{submitted=await reviewerApi('POST',`${root}/pulls/${number}/reviews`,{commit_id:sha,event:'APPROVE',body});}
+        catch(e){
+          if(e.status===401||e.status===403)
+            throw error('REVIEW_CREDENTIAL_REJECTED','Reviewer App grant was rejected or its pull_requests:write scope is unavailable; no retry was attempted');
+          submissionError=e;
+        }
+        const current=await api('GET',`${root}/pulls/${number}`);
+        if(!validPR(current))throw error('STALE_SHA','PR head changed while approval was submitted');
+        const reviews=await api('GET',`${root}/pulls/${number}/reviews?per_page=100`);
+        if(!Array.isArray(reviews)||reviews.length>=100)
+          throw error('REVIEW_READBACK_INVALID','Formal review readback is incomplete');
+        const fresh=reviews.filter(r=>r.user?.login?.toLowerCase()===reviewerActor.toLowerCase()&&
+          r.state==='APPROVED'&&r.commit_id?.toLowerCase()===sha&&
+          Number.isFinite(Date.parse(r.submitted_at??''))&&Date.parse(r.submitted_at)>commitCreated);
+        const review=submissionError?fresh[0]:reviews.find(r=>r.id===submitted?.id);
+        if(submissionError&&fresh.length===0)
+          throw error('REVIEW_OUTCOME_UNKNOWN','GitHub review response was ambiguous; no matching approval was read back, do not retry automatically');
+        if(submissionError&&fresh.length>1)
+          throw error('REVIEW_DUPLICATE','Multiple exact-head approvals exist after an ambiguous submission');
+        if(!submitted && !submissionError)
+          throw error('REVIEW_SUBMISSION_UNCONFIRMED','GitHub returned no formal review identifier');
+        const submittedAt=Date.parse(review?.submitted_at??'');
+        if(!review||!Number.isSafeInteger(review.id)||review.id<1||
+           review.user?.login?.toLowerCase()!==reviewerActor.toLowerCase()||
+           review.state!=='APPROVED'||review.commit_id?.toLowerCase()!==sha||
+           !Number.isFinite(submittedAt)||submittedAt<=commitCreated)
+          throw error('REVIEW_READBACK_MISMATCH','Formal review is not a fresh exact-head approval by the configured reviewer');
+        return {submitted:true,repo,number,head_sha:sha,review_id:review.id,
+          reviewer:review.user.login,state:review.state,commit_id:review.commit_id,submitted_at:review.submitted_at,
+          recovered_from_ambiguous_response:Boolean(submissionError)};
+      }finally{activeReviewSubmissions.delete(key);}
     }
     if(name==='github_get_actions_permissions')return api('GET',`${root}/actions/permissions`);
     if(name==='github_get_branch_protection'){
@@ -542,11 +690,35 @@ export function makeServer(config={}) {
     }
     if(name==='github_get_check_runs'){
       const sha=assertSHA(p.sha).toLowerCase();
-      const response=await api('GET',`${root}/commits/${sha}/check-runs?per_page=100`);
-      if(!Array.isArray(response.check_runs))throw error('CHECKS_INVALID','GitHub checks invalid');
-      return {repo,sha,count:response.total_count,truncated:response.total_count>response.check_runs.length,
-        checks:response.check_runs.map(x=>({name:x.name,status:x.status,conclusion:x.conclusion,
-          app:x.app?.slug,url:x.details_url}))};
+      const rules=await api('GET',`${root}/rules/branches/main`);
+      if(!Array.isArray(rules))throw error('RULES_INVALID','GitHub effective rules response is invalid');
+      const requiredCheckPins=validateRequiredCheckPins(rules);
+      const checks=[];
+      const checkRunIds=new Set();
+      let expectedCount=null;
+      const pageSize=100,pageLimit=20;
+      for(let page=1;page<=pageLimit;page++){
+        const query=`?per_page=${pageSize}${page===1?'':`&page=${page}`}`;
+        const response=await api('GET',`${root}/commits/${sha}/check-runs${query}`);
+        if(!Array.isArray(response.check_runs) || !Number.isSafeInteger(response.total_count) || response.total_count<0)
+          throw error('CHECKS_INVALID','GitHub checks response is invalid');
+        if(expectedCount===null)expectedCount=response.total_count;
+        else if(response.total_count!==expectedCount)
+          throw error('CHECKS_INCOMPLETE','GitHub check count changed during pagination');
+        if(response.check_runs.length>pageSize || checks.length+response.check_runs.length>expectedCount)
+          throw error('CHECKS_INVALID','GitHub check page exceeds its declared count');
+        const pageChecks=response.check_runs.map(run=>validateCheckRun(run,sha,requiredCheckPins));
+        for(const check of pageChecks){
+          if(checkRunIds.has(check.id))throw error('CHECKS_INVALID','GitHub returned a duplicate check-run ID');
+          checkRunIds.add(check.id);
+        }
+        checks.push(...pageChecks);
+        if(checks.length===expectedCount)
+          return {repo,sha,count:expectedCount,truncated:false,checks};
+        if(response.check_runs.length===0 || response.check_runs.length<pageSize)
+          throw error('CHECKS_INCOMPLETE','GitHub check pages do not cover the declared result count');
+      }
+      throw error('CHECKS_PAGE_LIMIT','GitHub check result exceeds the safe pagination limit');
     }
     if(name==='github_get_workflow_runs'){
       const sha=assertSHA(p.sha).toLowerCase();
