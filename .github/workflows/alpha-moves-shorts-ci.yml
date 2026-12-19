@@ -1,0 +1,25 @@
+name: Alpha Moves Shorts intake contract
+
+on:
+  pull_request:
+    paths:
+      - "integrations/alpha-moves-shorts/**"
+      - ".github/workflows/alpha-moves-shorts-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "integrations/alpha-moves-shorts/**"
+      - ".github/workflows/alpha-moves-shorts-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  source-intake-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate source and receipt contracts offline
+        run: python3 integrations/alpha-moves-shorts/test_owner_video_job.py
