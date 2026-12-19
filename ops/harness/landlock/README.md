@@ -1,6 +1,6 @@
 # ZARI-213 — Hermes task Landlock role ACL
 
-This directory holds the exact root-owned task launcher source deployed on the Żar i Szlif VPS. It is **not** a stand-alone MCP service. It is used by the existing `multica-zar-daemon.service` override as `MULTICA_HERMES_PATH`.
+This directory holds the reviewed source candidate for the root-owned Hermes task launcher. It is **not** a stand-alone MCP service. Host installation is a separate, explicitly authorized operation; this PR does not install, activate, or restart the launcher.
 
 ## Current observed host state (2026-11-18)
 
@@ -47,6 +47,23 @@ sudo install -m 0755 -o root -g root \
 
 Verify SHA, run the same positive/negative Landlock canaries and collect subsequent native run output. Do not broaden `chmod`, disable Landlock, edit shared agent profiles or restart other services to work around a failed test.
 
-## Remaining blockers — NOT DONE (OpenCode-only source, install not yet approved)
+## Current candidate contract — source only, not installed
 
-OpenCode-only source policy has **no shared Codex OAuth grants**: it validates all 14 explicit role providers and role-private `.env`, while the sandbox must deny global `auth.json` and every profile `auth.json` symlink. The **currently installed host launcher is older and still grants shared OAuth to six stale Codex-labeled roles**. This source change does not fix the installed policy until independently reviewed, trusted exact-SHA CI passes and a controlled root-owned rollout with rollback is verified. No shared OAuth token copying or privilege expansion is permitted. An actual two-role native Multica task/tool canary, independent CTO review, approved root installation pipeline, and tested rollback are not yet proven. The failed CTO PR #183 review also logged `admitted_turn_failed` / model-provider `APIConnectionError` despite separate DNS/HTTPS reachability checks. Do not equate those failed agent turns with a security E2E PASS.
+The candidate pins the built-in Hermes 1.0.3 executable at `/srv/multica-zar/hermes-stage-v1.0.3/data/hermes-agent/.hermes/bin/hermes`, verifies the root-owned launcher and target against an install manifest, then executes the verified open descriptor. The role/agent-ID map selects private role-local Codex `auth.json`; only the explicit CTO fallback may select OpenCode and receive its provider `.env`. The mapping is static source policy, not task-writable configuration.
+
+`install_zari213_hermes_task_launcher.py` supplies source-managed `install`, `verify`, and `rollback` operations for the launcher, generated target manifest, and `70-zari213-hermes-task-landlock.conf` user-service drop-in. Install/verify require an exact clean `main` SHA and an independently recorded Hermes target hash/uid/gid/mode; the helper rejects alternate origins, modified checkouts, symlink destinations, mismatched target receipts, and unexpected ownership. It makes a rollback snapshot before replacement and refuses rollback if an installed asset changed after installation. The helper never reloads or restarts systemd.
+
+These commands are documentation for a later, separately authorized host stage, not permission to execute them in this source task. After exact independent review, COO must still authorize the accepted SHA and host target, validate the fresh target receipt and HOLD, drain active tasks, preserve backups, then explicitly reload/restart only under the service release procedure. Replace placeholders only with independently verified values:
+
+```sh
+sudo python3 ops/harness/landlock/install_zari213_hermes_task_launcher.py install --source-sha "$ACCEPTED_MAIN_SHA" --target-sha256 "$VERIFIED_HERMES_SHA256" --target-uid "$VERIFIED_HERMES_UID" --target-gid "$VERIFIED_HERMES_GID" --target-mode "$VERIFIED_HERMES_MODE" --service-uid "$DAEMON_UID" --service-gid "$DAEMON_GID"
+sudo python3 ops/harness/landlock/install_zari213_hermes_task_launcher.py verify --source-sha "$ACCEPTED_MAIN_SHA" --target-sha256 "$VERIFIED_HERMES_SHA256" --target-uid "$VERIFIED_HERMES_UID" --target-gid "$VERIFIED_HERMES_GID" --target-mode "$VERIFIED_HERMES_MODE" --service-uid "$DAEMON_UID" --service-gid "$DAEMON_GID"
+```
+
+Only the independently authorized release owner may run rollback, and only after reconciling the exact installed bytes and the saved snapshot:
+
+```sh
+sudo python3 ops/harness/landlock/install_zari213_hermes_task_launcher.py rollback
+```
+
+Rollback restores only files recorded by the installer and refuses to overwrite any asset modified since installation. Follow the release owner's separate service reload/restart and post-rollback verification instructions; this helper performs neither. Synthetic tests prove fixture behavior only—not live host ownership, provider entitlement, install authority, daemon drain, or runtime E2E. The historical host-state and canary notes above must be revalidated before any release decision.
