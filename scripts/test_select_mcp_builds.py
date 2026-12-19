@@ -1,6 +1,7 @@
 """Regression tests for main-only, source-scoped automatic MCP artifact builds."""
 from pathlib import Path
 import unittest
+import yaml
 import select_mcp_builds as images
 
 
@@ -163,6 +164,20 @@ class McpBuildSelectionTests(unittest.TestCase):
             with self.subTest(pr_validation=service):
                 selected = select_pr_build_roots([root + "/Dockerfile"])
                 self.assertIn(service, [row["service"] for row in selected])
+
+    def test_workflow_push_paths_match_the_publisher_allowlist(self):
+        # The trigger paths and the selector are separate hand-maintained
+        # lists. A service added to one alone would silently lose its main
+        # build, so every publisher root must have exactly its push path and
+        # no other MCP path may be present.
+        workflow = (Path(__file__).resolve().parent.parent /
+                    ".github" / "workflows" / "mcp-images-ghcr.yml"
+                    ).read_text(encoding="utf8")
+        document = yaml.safe_load(workflow)
+        triggers = document.get("on") or document.get(True)
+        paths = triggers["push"]["paths"]
+        self.assertEqual({path for path in paths if path.startswith("mcp/")},
+                         {root + "/**" for root in images.MCP_BUILD_CONTEXTS.values()})
 
     def test_native_migration_exclusions_match_the_release_manifest(self):
         # ops/release-lanes.json is the recorded cutover source of truth. Any
