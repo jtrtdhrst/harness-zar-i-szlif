@@ -1,0 +1,14 @@
+{
+  "name": "hermes-mcp-broker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Scoped private-network MCP broker for the existing Hermes Lab container.",
+  "scripts": {
+    "start": "node broker.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
