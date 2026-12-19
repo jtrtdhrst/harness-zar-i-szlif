@@ -4,7 +4,11 @@ import argparse
 import copy
 import json
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_watch_paths  # noqa: E402
 
 # Exact per-target cutover evidence from the ZARI-562 operator/COO/QA receipts
 # (2026-12-17). The manifest records it; these pins make a manifest-only edit
@@ -179,6 +183,15 @@ def check(data):
     def must(ok, message):
         if not ok:
             raise ValueError(message)
+
+    def must_watch_contract(service, watch_paths):
+        # The narrowed native watch list is validated against the reviewed
+        # per-application audit: exact root first, then exclusions of proven
+        # non-inputs only. A widened or over-narrowed list fails here.
+        try:
+            native_watch_paths.validate_app(service, watch_paths)
+        except native_watch_paths.WatchPathContractError as error:
+            must(False, str(error))
     must(data.get("schema_version") == 1 and data.get("owner") == "CHO", "schema/owner")
     lanes, other, workers = data.get("lanes"), data.get("other_resources"), data.get("cloudflare_workers")
     snap = data.get("scope_snapshot", {})
@@ -219,7 +232,8 @@ def check(data):
                 must(lane.get("auto_deploy_expected") is (state == "auto_main"), f"{name}: auto deploy expectation must match the authorized state")
                 must(lane.get("source_root") == target["source_root"], f"{name}: build root mismatch")
                 must(lane.get("build_dockerfile") == target["source_root"] + "/Dockerfile", f"{name}: Dockerfile outside the gateway root")
-                must(lane.get("watch_paths") == [target["source_root"] + "/**"], f"{name}: watch paths must be the exact gateway root")
+                must(lane.get("watch_paths"), f"{name}: missing watch paths")
+                must_watch_contract(name, lane.get("watch_paths"))
                 must(lane.get("ci_workflow") == target["ci_workflow"], f"{name}: wrong gateway CI workflow")
                 must(lane.get("runtime_image_id") == target["runtime_image_id"], f"{name}: running image drift")
                 must(lane.get("runtime_source_verified") is False, f"{name}: unattested source-to-image claim")
@@ -284,7 +298,8 @@ def check(data):
                  f"{name}: native Git auto-main route changed")
             must(kind == "application" and uuid == expected_uuid, f"{name}: native app UUID/kind mismatch")
             must(r.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif" and r.get("git_branch") == "main", f"{name}: untrusted Git source")
-            must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile" and r.get("watch_paths") == [source_root + "/**"], f"{name}: watched-path or build-root mismatch")
+            must(r.get("source_root") == source_root and r.get("build_dockerfile") == source_root + "/Dockerfile", f"{name}: build-root mismatch")
+            must_watch_contract(name, r.get("watch_paths"))
             must(r.get("rollback_image_id") == rollback_id and re.fullmatch(r"sha256:[a-f0-9]{64}", str(rollback_id)) is not None, f"{name}: unproven prior rollback image")
             contract = str(r.get("release_contract", "")).lower()
             must(r.get("release_ticket") == "ZARI-382"
@@ -387,8 +402,7 @@ def check(data):
         dockerfile = migration.get("build_dockerfile")
         must(isinstance(dockerfile, str) and dockerfile.startswith(root + "/")
              and ".." not in dockerfile, f"{service}: migration Dockerfile outside root")
-        must(migration.get("watch_paths") == [root + "/**"],
-             f"{service}: watch paths must be the exact service root")
+        must_watch_contract(service, migration.get("watch_paths"))
         template = expected.get("preserved_template", f"ops/coolify/{service}.compose.yaml")
         if template is None:
             # No non-secret Compose template was ever captured for this service;
@@ -639,6 +653,12 @@ def negative_cases(manifest):
     reject("native-git-rollback-uuid-drift", lambda x: migration(x).update(rollback_coolify_uuid="wronguuidwronguuidwrong"))
     reject("native-git-migration-root-drift", lambda x: migration(x).update(source_root="mcp/other"))
     reject("native-git-migration-watch-widened", lambda x: migration(x).update(watch_paths=["mcp/**"]))
+    reject("native-git-migration-readme-reincluded", lambda x: migration(x).update(
+        watch_paths=[p for p in migration(x)["watch_paths"] if p != "!mcp/emailens-mcp/*.md"]))
+    reject("native-git-migration-exclusion-only", lambda x: migration(x).update(
+        watch_paths=["!mcp/emailens-mcp/tests/**"]))
+    reject("multica-native-input-excluded", lambda x: native_git_app(x, "multica-mcp").update(
+        watch_paths=native_git_app(x, "multica-mcp")["watch_paths"] + ["!mcp/multica-mcp/server.mjs"]))
     reject("native-git-migration-template-drift", lambda x: migration(x).update(preserved_template="ops/coolify/other.compose.yaml"))
     reject("native-git-migration-hold-with-auto-deploy", lambda x: migration(x).update(promotion_state="hold"))
     reject("native-git-migration-auto-deploy-disabled", lambda x: migration(x).update(auto_deploy_expected=False))
@@ -735,7 +755,8 @@ if __name__ == "__main__":
         # release contract, so a hold/attestation regression cannot merge.
         for pattern in ("test_harness_release_admission.py", "test_harness_local_ci_attest.py",
                         "test_harness_delivery_controller.py", "test_harness_native_delivery.py",
-                        "test_harness_install_preflight.py", "test_harness_release_parity.py"):
+                        "test_harness_install_preflight.py", "test_harness_release_parity.py",
+                        "test_native_watch_paths.py"):
             suite.addTests(TestLoader().discover("scripts", pattern=pattern))
         result = TextTestRunner(verbosity=2).run(suite)
         if not result.wasSuccessful():

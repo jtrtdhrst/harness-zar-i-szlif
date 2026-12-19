@@ -27,6 +27,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import harness_native_delivery as delivery  # noqa: E402
+import native_watch_paths as watch_contract  # noqa: E402
 from harness_source_roots import source_path_prefix  # noqa: E402
 from select_mcp_builds import MCP_BUILD_CONTEXTS  # noqa: E402
 from select_owned_runtime_builds import NATIVE_GIT_APPS, SERVICE_ROOTS  # noqa: E402
@@ -68,6 +69,14 @@ def assert_image_routes(image_uuids, entries, ghcr_services):
         assert lane.get("reviewer_role") == "CHO", name
 
 
+def assert_watch_contract(name, watch_paths):
+    """The narrowed native watch list must match the reviewed audit."""
+    try:
+        watch_contract.validate_app(name, watch_paths)
+    except watch_contract.WatchPathContractError as error:
+        raise AssertionError(f"{name}: {error}") from error
+
+
 def assert_native_routes(entries, native_apps, *, promotion_state="hold"):
     """Git-backed applications have one native Git route and no OCI lane.
 
@@ -87,7 +96,7 @@ def assert_native_routes(entries, native_apps, *, promotion_state="hold"):
         assert entry.get("source_repository") == "jtrtdhrst/harness-zar-i-szlif", name
         assert entry.get("git_branch") == "main", name
         assert entry.get("source_root") == root, name
-        assert entry.get("watch_paths") == [root + "/**"], name
+        assert_watch_contract(name, entry.get("watch_paths"))
         assert name not in MCP_BUILD_CONTEXTS, name
         assert name not in SERVICE_ROOTS, name
         assert name not in delivery.GHCR_SOURCE_SERVICES, name
@@ -130,7 +139,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
         self.assertEqual(lane["git_branch"], "main")
         self.assertEqual(lane["source_root"], roots["source_root"])
         self.assertEqual(lane["build_dockerfile"], roots["build_dockerfile"])
-        self.assertEqual(lane["watch_paths"], [roots["source_root"] + "/**"])
+        assert_watch_contract("hermes-gateway", lane["watch_paths"])
         self.assertEqual(lane["ci_workflow"], ".github/workflows/hermes-gateway-image.yml")
         self.assertEqual(lane["promotion_state"], "auto_main")
         self.assertIs(lane["auto_deploy_expected"], True)
@@ -292,7 +301,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 row = self.roots[name]
                 self.assertEqual(migration["source_root"], row["source_root"])
                 self.assertEqual(migration["build_dockerfile"], row["build_dockerfile"])
-                self.assertEqual(migration["watch_paths"], [row["source_root"] + "/**"])
+                assert_watch_contract(name, migration["watch_paths"])
                 image_row = next((r for r in self.image_rows if r["id"] == name), None)
                 if image_row is None:
                     # No non-secret Compose template was captured for the
