@@ -13,11 +13,15 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 export interface MachinePrincipal {
   id: string;
   fingerprint: Buffer;
+  /** Exact Coolify resource UUIDs this identity may read; empty means no data tools. */
+  allowedUuids: readonly string[];
 }
 
 const PRINCIPAL_ID = /^[a-z][a-z0-9_-]{2,63}$/;
 const TOKEN_FINGERPRINT = /^[a-f0-9]{64}$/;
+const RESOURCE_UUID = /^[a-z0-9-]{8,64}$/;
 const MAX_PRINCIPALS = 32;
+const MAX_ALLOWED_UUIDS = 128;
 
 /**
  * Fail-closed, strict config parsing. Never print a fingerprint or bearer in
@@ -41,23 +45,34 @@ export function parseMachinePrincipals(raw?: string): MachinePrincipal[] {
       throw new Error('Invalid machine principal entry');
     }
     const data = entry as Record<string, unknown>;
+    const hasAllowedUuids = Object.prototype.hasOwnProperty.call(data, 'allowed_uuids');
+    const allowedUuids = data.allowed_uuids;
     if (
-      Object.keys(data).length !== 2 ||
+      Object.keys(data).length !== (hasAllowedUuids ? 3 : 2) ||
       !Object.prototype.hasOwnProperty.call(data, 'id') ||
       !Object.prototype.hasOwnProperty.call(data, 'token_sha256') ||
       typeof data.id !== 'string' ||
       !PRINCIPAL_ID.test(data.id) ||
       typeof data.token_sha256 !== 'string' ||
-      !TOKEN_FINGERPRINT.test(data.token_sha256)
+      !TOKEN_FINGERPRINT.test(data.token_sha256) ||
+      (hasAllowedUuids &&
+        (!Array.isArray(allowedUuids) ||
+          allowedUuids.length > MAX_ALLOWED_UUIDS ||
+          allowedUuids.some((uuid) => typeof uuid !== 'string' || !RESOURCE_UUID.test(uuid)) ||
+          new Set(allowedUuids).size !== allowedUuids.length))
     ) {
-      throw new Error('Machine principal needs id and lowercase token_sha256');
+      throw new Error('Machine principal needs id, lowercase token_sha256 and valid allowed_uuids');
     }
     if (ids.has(data.id) || fingerprints.has(data.token_sha256)) {
       throw new Error('Duplicate machine principal identity or token fingerprint');
     }
     ids.add(data.id);
     fingerprints.add(data.token_sha256);
-    return { id: data.id, fingerprint: Buffer.from(data.token_sha256, 'hex') };
+    return {
+      id: data.id,
+      fingerprint: Buffer.from(data.token_sha256, 'hex'),
+      allowedUuids: hasAllowedUuids ? (allowedUuids as string[]) : [],
+    };
   });
 }
 

@@ -12,6 +12,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import {
   CoolifyMcpServer,
   FLEET_ONLY_TOOLS,
+  RELEASE_ONLY_TOOLS,
   TOOL_ANNOTATIONS,
   VERSION,
   truncateLogs,
@@ -85,6 +86,7 @@ describe('CoolifyMcpServer v2', () => {
       // Application operations
       expect(typeof client.listApplications).toBe('function');
       expect(typeof client.getApplication).toBe('function');
+      expect(typeof client.observeApplicationRuntime).toBe('function');
       expect(typeof client.verifyApplicationEnvironment).toBe('function');
       expect(typeof client.createApplicationPublic).toBe('function');
       expect(typeof client.createApplicationPrivateGH).toBe('function');
@@ -2470,9 +2472,12 @@ describe('tool annotations (#260)', () => {
     // Either direction is a bug: a table entry with no tool is dead config, a
     // tool with no entry cannot register at all (defineTool throws). Fleet-only
     // tools are absent on a single-instance server by design (#367); the
-    // fleet suite checks the table against a fleet-mode server.
+    // fleet suite checks the table against a fleet-mode server. Release-only
+    // tools are registered only when their opt-in is enabled.
     const expected = Object.keys(TOOL_ANNOTATIONS).filter(
-      (name) => !FLEET_ONLY_TOOLS.has(name as keyof typeof TOOL_ANNOTATIONS),
+      (name) =>
+        !FLEET_ONLY_TOOLS.has(name as keyof typeof TOOL_ANNOTATIONS) &&
+        !RELEASE_ONLY_TOOLS.has(name as keyof typeof TOOL_ANNOTATIONS),
     );
     expect(expected.sort()).toEqual(Object.keys(registered).sort());
   });
@@ -2593,7 +2598,9 @@ describe('tool annotations (#260)', () => {
     it('delivers annotations to the client, not just to the registry', async () => {
       const tools = await listTools();
 
-      expect(tools).toHaveLength(Object.keys(TOOL_ANNOTATIONS).length - FLEET_ONLY_TOOLS.size);
+      expect(tools).toHaveLength(
+        Object.keys(TOOL_ANNOTATIONS).length - FLEET_ONLY_TOOLS.size - RELEASE_ONLY_TOOLS.size,
+      );
       const unannotated = tools.filter((t) => !t.annotations).map((t) => t.name);
       expect(unannotated).toEqual([]);
 
