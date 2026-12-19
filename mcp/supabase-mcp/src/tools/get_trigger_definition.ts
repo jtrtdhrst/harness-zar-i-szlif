@@ -58,7 +58,7 @@ const identifierPattern = /^[a-zA-Z_][a-zA-Z0-9_$]*$/;
 export const getTriggerDefinitionTool = {
     name: 'get_trigger_definition',
     description: 'Gets the full definition of a trigger, optionally including its function source code.',
-    privilegeLevel: 'regular' as ToolPrivilegeLevel,
+    privilegeLevel: 'sensitive' as ToolPrivilegeLevel,
     inputSchema: GetTriggerDefinitionInputSchema,
     mcpInputSchema: mcpInputSchema,
     outputSchema: GetTriggerDefinitionOutputSchema,
