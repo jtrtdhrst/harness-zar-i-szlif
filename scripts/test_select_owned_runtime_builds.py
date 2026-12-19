@@ -23,6 +23,11 @@ def services(rows):
     return [row["service"] for row in rows]
 
 
+def automatic_services():
+    """Runtime roots a main push may still publish without manual dispatch."""
+    return set(selector.SERVICE_ROOTS) - set(selector.PUSH_PUBLISH_EXCLUDED)
+
+
 class OwnedRuntimeSelectorTests(unittest.TestCase):
     def test_exact_two_manifest_routes(self):
         manifest = json.loads((ROOT / "ops/service-build-roots.json").read_text())
@@ -51,8 +56,28 @@ class OwnedRuntimeSelectorTests(unittest.TestCase):
                                             "invalid_owned_runtime_service"):
                     selector.select([], event_name="workflow_dispatch", service=name)
 
+    def test_hermes_gateway_push_publication_is_manual_and_pr_only(self):
+        # The active Hermes Gateway Coolify application builds natively from
+        # Git and no configured consumer uses harness-hermes-gateway (ZARI-605).
+        self.assertEqual(set(selector.PUSH_PUBLISH_EXCLUDED),
+                         {"hermes-gateway"})
+        hermes = selector.SERVICE_ROOTS["hermes-gateway"][0]
+        for path in (hermes + "/gateway.py", hermes + "/Dockerfile"):
+            self.assertEqual(selector.select([path], event_name="push"), [])
+        # PR source/build regression and explicit dispatch recovery stay.
+        self.assertEqual(selector.pr_source_targets([hermes + "/gateway.py"]),
+                         {"hermes": True, "multica": False})
+        self.assertEqual(services(selector.select(
+            [], event_name="workflow_dispatch", service="hermes-gateway")),
+            ["hermes-gateway"])
+        # The PR validation build still includes the root.
+        self.assertEqual(services(selector.select(
+            [hermes + "/gateway.py"], event_name="push",
+            include_push_excluded=True)), ["hermes-gateway"])
+
     def test_own_path_never_builds_other_runtime(self):
-        for name, (root, _) in selector.SERVICE_ROOTS.items():
+        for name in automatic_services():
+            root = selector.SERVICE_ROOTS[name][0]
             self.assertEqual(
                 [x["service"] for x in selector.select(
                     [root + "/source.py"], event_name="push")], [name])
@@ -68,7 +93,8 @@ class OwnedRuntimeSelectorTests(unittest.TestCase):
             "scripts/test_service_build_roots.py"], event_name="push"), [])
 
     def test_markdown_only_changes_do_not_publish_runtime_images(self):
-        for name, (root, _) in selector.SERVICE_ROOTS.items():
+        for name in automatic_services():
+            root = selector.SERVICE_ROOTS[name][0]
             with self.subTest(service=name):
                 self.assertEqual(selector.select([
                     root + "/README.md",
@@ -88,9 +114,15 @@ class OwnedRuntimeSelectorTests(unittest.TestCase):
         # so a move between two roots still selects both affected images.
         hermes = selector.SERVICE_ROOTS["hermes-gateway"][0]
         repowise = selector.SERVICE_ROOTS["repowise-deployment-publisher-staging"][0]
+        # PR validation keeps both roots; automatic main publication keeps
+        # only the RepoWise staging publisher.
         self.assertEqual(set(services(selector.select(
-            [hermes + "/old.py", repowise + "/new.py"], event_name="push"))),
+            [hermes + "/old.py", repowise + "/new.py"], event_name="push",
+            include_push_excluded=True))),
             {"hermes-gateway", "repowise-deployment-publisher-staging"})
+        self.assertEqual(services(selector.select(
+            [hermes + "/old.py", repowise + "/new.py"], event_name="push")),
+            ["repowise-deployment-publisher-staging"])
         self.assertEqual(services(selector.select(
             [repowise + "/removed.py"], event_name="push")),
             ["repowise-deployment-publisher-staging"])
@@ -135,32 +167,64 @@ class OwnedRuntimeSelectorTests(unittest.TestCase):
             inventory_services_changed=set()), [])
 
     def test_shared_publish_recipe_change_fans_out_to_every_runtime(self):
+        automatic = automatic_services()
         self.assertEqual(set(services(selector.select(
             [selector.WORKFLOW], event_name="push",
-            shared_recipe_changed=True))), set(selector.SERVICE_ROOTS))
+            shared_recipe_changed=True))), automatic)
         self.assertEqual(selector.select(
             [selector.WORKFLOW], event_name="push",
             shared_recipe_changed=False), [])
-        # Missing comparison evidence keeps the safe full rebuild.
+        # Missing comparison evidence keeps the safe full-rebuild direction.
         self.assertEqual(set(services(selector.select(
-            [selector.WORKFLOW], event_name="push"))), set(selector.SERVICE_ROOTS))
+            [selector.WORKFLOW], event_name="push"))), automatic)
+        # PR validation still fans out to every registered root.
+        self.assertEqual(set(services(selector.select(
+            [selector.WORKFLOW], event_name="push",
+            shared_recipe_changed=True, include_push_excluded=True))),
+            set(selector.SERVICE_ROOTS))
 
     def test_mixed_metadata_and_source_publishes_only_the_source(self):
-        hermes = selector.SERVICE_ROOTS["hermes-gateway"][0]
+        repowise = selector.SERVICE_ROOTS[
+            "repowise-deployment-publisher-staging"][0]
         self.assertEqual(services(selector.select(
+            [repowise + "/publisher.py", selector.WORKFLOW, selector.INVENTORY],
+            event_name="push", shared_recipe_changed=False,
+            inventory_services_changed=set())),
+            ["repowise-deployment-publisher-staging"])
+        # A Hermes source edit in the same push stays unpublished.
+        hermes = selector.SERVICE_ROOTS["hermes-gateway"][0]
+        self.assertEqual(selector.select(
             [hermes + "/gateway.py", selector.WORKFLOW, selector.INVENTORY],
             event_name="push", shared_recipe_changed=False,
-            inventory_services_changed=set())), ["hermes-gateway"])
+            inventory_services_changed=set()), [])
 
     def test_inventory_changes_follow_mapping_evidence(self):
+        automatic = automatic_services()
         self.assertEqual(selector.select(
             [selector.INVENTORY], event_name="push",
             inventory_services_changed=set()), [])
+        # A Hermes mapping change no longer publishes on main push, but the
+        # PR validation build and an explicit dispatch still cover it.
+        self.assertEqual(selector.select(
+            [selector.INVENTORY], event_name="push",
+            inventory_services_changed={"hermes-gateway"}), [])
         self.assertEqual(services(selector.select(
             [selector.INVENTORY], event_name="push",
-            inventory_services_changed={"hermes-gateway"})), ["hermes-gateway"])
+            inventory_services_changed={"hermes-gateway"},
+            include_push_excluded=True)), ["hermes-gateway"])
+        self.assertEqual(services(selector.select(
+            [selector.INVENTORY], event_name="push",
+            inventory_services_changed={
+                "repowise-deployment-publisher-staging"})),
+            ["repowise-deployment-publisher-staging"])
+        # Mixed mapping changes publish only the automatic service.
+        self.assertEqual(services(selector.select(
+            [selector.INVENTORY], event_name="push",
+            inventory_services_changed={
+                "hermes-gateway", "repowise-deployment-publisher-staging"})),
+            ["repowise-deployment-publisher-staging"])
         self.assertEqual(set(services(selector.select(
-            [selector.INVENTORY], event_name="push"))), set(selector.SERVICE_ROOTS))
+            [selector.INVENTORY], event_name="push"))), automatic)
         with self.assertRaisesRegex(ValueError, "invalid_inventory_service"):
             selector.select([selector.INVENTORY], event_name="push",
                            inventory_services_changed={"ghost-service"})
@@ -420,7 +484,9 @@ class OwnedRuntimeMainTests(unittest.TestCase):
             return proc, matrix
 
     def test_first_push_and_missing_base_fail_closed_to_full_rebuild(self):
-        expected = set(selector.SERVICE_ROOTS)
+        # Full rebuild of every service that still has automatic main
+        # publication; the manual-only Hermes root stays out of a push.
+        expected = automatic_services()
         for before in ("0" * 40, "f" * 40):
             with self.subTest(before=before):
                 proc, matrix = self.run_main(event={"before": before})

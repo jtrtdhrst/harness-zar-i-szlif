@@ -162,7 +162,10 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
         # publishes them automatically.
         select_mcp(paths, event_name="push", include_migrated=True,
                    shared_recipe_changed=shared_mcp_recipe_changed)
-        + select_owned(paths, event_name="push",
+        # PR validation builds every affected owned root, including services
+        # whose automatic main publication was retired (native Coolify Git
+        # route). The merge gate proves the Dockerfile before merge.
+        + select_owned(paths, event_name="push", include_push_excluded=True,
                        shared_recipe_changed=shared_owned_recipe_changed,
                        inventory_services_changed=owned_inventory_services_changed)
     )

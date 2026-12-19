@@ -3,6 +3,11 @@ name: Owned Harness runtime OCI images - two source roots
 # native Git builds; their redundant OCI publications were retired in ZARI-557
 # (no live image consumer). Their PR source tests and historic rollback/image
 # pins are preserved. Historic images stay in GHCR/local registries.
+# The active Hermes Gateway application is likewise Git-backed (Coolify
+# GitHubApp/main) with no configured consumer of harness-hermes-gateway, so
+# ZARI-605 removed its automatic main publication. Its PR source/build
+# regression, explicit workflow_dispatch recovery and historic registry
+# artifacts are preserved; a main push no longer triggers this workflow for it.
 # Metadata is not a build input: trigger/name/comment edits, selector, test,
 # documentation and inventory changes publish nothing. Only changed source
 # roots (deletions/renames included), changed root/Dockerfile mappings or a
@@ -22,7 +27,9 @@ on:
     branches: [main]
     paths:
       - 'ops/service-build-roots.json'
-      - 'integrations/hermes-paperclip/gateway/**'
+      # Hermes Gateway is published automatically no more: its Coolify
+      # application builds natively from Git. PR validation and explicit
+      # workflow_dispatch recovery remain available.
       - 'ops/repowise/**'
       - 'scripts/select_owned_runtime_builds.py'
       - '.github/workflows/owned-runtime-images-ghcr.yml'
