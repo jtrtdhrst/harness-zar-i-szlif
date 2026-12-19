@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "service": "coolify-mcp",
+  "principals": {
+    "coo": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"],
+    "harness-engineer": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"],
+    "ui-qa": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"]
+  }
+}

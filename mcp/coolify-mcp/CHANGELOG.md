@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Reviewed machine-principal scope inventory and safe migration.** `config/machine-principal-scopes.json` records the non-secret per-role `allowed_uuids` scope for the deployed machine principals, reconciled against the `coolify-mcp` release lane, and `scripts/merge-machine-principal-scopes.mjs` adds it to an existing `MCP_MACHINE_PRINCIPALS_JSON` without changing any principal fingerprint or unrelated entry. A principal without a scope now logs a startup warning instead of silently exposing metadata tools only.
+
 ## [3.10.1] - 2026-11-12
 
 ### Fixed
