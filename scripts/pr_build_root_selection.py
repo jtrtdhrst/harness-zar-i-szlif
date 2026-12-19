@@ -109,6 +109,11 @@ def _changed_paths(paths):
     return normalized
 
 
+def _pr_validation_build(root, dockerfile):
+    return {"service": root.split("/", 1)[1], "directory": root,
+            "dockerfile": dockerfile}
+
+
 def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
                           shared_owned_recipe_changed=None,
                           owned_inventory_services_changed=None):
@@ -121,6 +126,7 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
     owned runtime workflow and its inventory; ``None`` keeps the full rebuild.
     """
     paths = _changed_paths(changed_paths)
+    pr_only = {}
     for path in paths:
         if path in MCP_ROOT_METADATA:
             continue
@@ -137,6 +143,17 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
             # Registered source but neither an OCI main publisher nor a native
             # Coolify target: exactly one production route is still missing.
             raise ValueError("mcp_root_without_production_route:" + root)
+        if disposition == "native-git-application":
+            # A registered native MCP whose source no other selector covers
+            # still gets its Dockerfile validated on the hosted PR runner,
+            # using the versioned inventory mapping. Its only production
+            # route remains the Coolify Git target. Roots with dedicated
+            # publisher/CI stay with their own workflows.
+            if (root in REGISTERED_MCP_SOURCES
+                    and root not in NATIVE_GIT_APPS.values()
+                    and root != "mcp/coolify-mcp"):
+                pr_only[root] = _pr_validation_build(
+                    root, REGISTERED_MCP_SOURCES[root])
 
     selected = (
         # PR validation still builds every changed source root, including the
@@ -149,6 +166,9 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
                        shared_recipe_changed=shared_owned_recipe_changed,
                        inventory_services_changed=owned_inventory_services_changed)
     )
+    covered = {row["service"] for row in selected}
+    selected += [pr_only[root] for root in sorted(pr_only)
+                 if pr_only[root]["service"] not in covered]
     services = [row["service"] for row in selected]
     if len(services) != len(set(services)):
         raise ValueError("duplicate_build_service")

@@ -1,4 +1,5 @@
 """PR builds must reuse trusted publisher selection and classify every MCP root."""
+import json
 import sys
 import tempfile
 import unittest
@@ -80,6 +81,48 @@ class PrBuildRootSelectionTests(unittest.TestCase):
                          "native-git-application")
         self.assertEqual(pr_roots.production_routes("mcp/opik-mcp"),
                          {"coolify-native"})
+
+    def test_registered_native_mcp_gets_pr_validation_build_from_inventory(self):
+        # A native Git MCP registered in the release manifest and the source
+        # inventory, but absent from MCP_BUILD_CONTEXTS, must still have its
+        # Dockerfile validated on the hosted PR runner. Inventory is the only
+        # source of the context/Dockerfile; the native target stays the one
+        # production route.
+        with mock.patch.object(pr_roots, "NATIVE_GIT_MCP_SERVICES",
+                               {"synthetic-native-mcp"}), \
+             mock.patch.dict(pr_roots.REGISTERED_MCP_SOURCES,
+                             {"mcp/synthetic-native-mcp": "backend/Dockerfile"}):
+            self.assertEqual(
+                pr_roots.classify_mcp_root("mcp/synthetic-native-mcp"),
+                "native-git-application")
+            self.assertEqual(
+                pr_roots.production_routes("mcp/synthetic-native-mcp"),
+                {"coolify-native"})
+            selected = select_pr_build_roots(
+                ["mcp/synthetic-native-mcp/backend/main.py"])
+        self.assertEqual(selected, [{
+            "service": "synthetic-native-mcp",
+            "directory": "mcp/synthetic-native-mcp",
+            "dockerfile": "backend/Dockerfile",
+        }])
+
+    def test_native_target_registration_matches_main_source_trigger(self):
+        # The Coolify Git target watched path must be the registered source
+        # root, and the inventory must map the same Dockerfile: one native
+        # main route, no phantom root and no second publisher.
+        manifest = json.loads(
+            (ROOT / "ops" / "release-lanes.json").read_text(encoding="utf-8"))
+        for row in manifest["native_git_migrations"]:
+            with self.subTest(service=row["service"]):
+                self.assertEqual(row["source_root"], "mcp/" + row["service"])
+                self.assertEqual(row["watch_paths"], [row["source_root"] + "/**"])
+                self.assertIn(row["source_root"], pr_roots.REGISTERED_MCP_SOURCES)
+                self.assertEqual(
+                    row["source_root"] + "/" +
+                    pr_roots.REGISTERED_MCP_SOURCES[row["source_root"]],
+                    row["build_dockerfile"])
+                self.assertEqual(pr_roots.production_routes(row["source_root"]),
+                                 {"coolify-native"})
 
     def test_every_registered_mcp_root_has_exactly_one_production_route(self):
         # Main-event coverage, not only the PR event: every registered source
