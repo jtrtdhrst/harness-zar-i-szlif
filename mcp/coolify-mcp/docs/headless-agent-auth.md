@@ -6,10 +6,15 @@ This is an **opt-in, read-only machine-authentication path** for `mcp/coolify-mc
 
 - Human ChatGPT and browser clients continue using the existing OAuth 2.1 + PKCE flow.
 - Each authorized machine identity receives its own 256-bit random bearer. The MCP service stores only the SHA-256 fingerprint in `MCP_MACHINE_PRINCIPALS_JSON`, never the raw bearer.
-- The machine bearer is accepted only on `/mcp`, checked in constant time, and dispatched to a separately constructed `CoolifyMcpServer` with `readonly: true` **and a fixed allowlist of six diagnostic tools** (`get_version`, `get_mcp_version`, `list_servers`, `list_applications`, `list_services`, `list_deployments`). It cannot read application logs, database internals, or invoke deployment, restart, deletion, secret changes, or other non-allowlisted tools. OAuth authorization and OAuth token issuance are unaffected.
+- The machine bearer is accepted only on `/mcp`, checked in constant time, and dispatched to a separately constructed `CoolifyMcpServer` with `readonly: true` **and a fixed allowlist of seven diagnostic tools** (`get_version`, `get_mcp_version`, `list_servers`, `list_applications`, `observe_application_runtime`, `list_services`, `list_deployments`). Every data tool is additionally filtered by that principal's exact `allowed_uuids` with a page size capped at 10. It cannot read application logs, database internals, or invoke deployment, restart, deletion, secret changes, or other non-allowlisted tools. OAuth authorization and OAuth token issuance are unaffected.
+- A principal entry without `allowed_uuids` is valid and fail-closed, but exposes metadata tools only; the server logs a startup warning for it. A principal with a non-empty scope gets the data tools, restricted to exactly those UUIDs. Foreign and malformed UUIDs are denied.
 - Invalid/absent credentials receive the existing 401 challenge. An invalid machine-token configuration causes startup failure; the mode is disabled entirely when the variable is absent.
 - Cloudflare Access managed OAuth and machine mode cannot be enabled simultaneously. The origin must remain HTTPS behind the existing proxy.
 - **This is not a release-authority bypass.** A machine identity never clears `ops/release-lanes.json`, approves PRs, or authorizes production changes. COO release approvals and interactive destructive-operation confirmation remain separate.
+
+## Reviewed scope inventory
+
+The per-role UUID scope is source-controlled in `config/machine-principal-scopes.json` (non-secret: role id -> exact Coolify resource UUIDs, no fingerprints or bearers). It is reconciled against the reviewed release inventory in `ops/release-lanes.json` for the `coolify-mcp` lane: the production application `gmhjl0et6iq9jqcwyatpmbbb` and its rollback service `f7smgdueq8frlex9lfhp9iji`. A UUID that is not in that reviewed inventory must not be added here without separate evidence and review. No wildcard, global read or write scope is representable.
 
 ## One-time native provisioning (after independent review and scoped release authorization)
 
@@ -23,16 +28,37 @@ This is an **opt-in, read-only machine-authentication path** for `mcp/coolify-mc
    // Place only token_sha256 in the MCP service configuration.
    ```
 
-2. Set a Coolify service environment variable (not tracked in Git) equivalent to:
+2. Set the Coolify service environment variable `MCP_MACHINE_PRINCIPALS_JSON` (not tracked in Git) with one entry per existing role. The fingerprints already deployed must be preserved; only `allowed_uuids` is added:
 
    ```json
    [
-     { "id": "coo", "token_sha256": "<64 lowercase hex characters>" },
-     { "id": "harness-engineer", "token_sha256": "<different 64 lowercase hex characters>" }
+     {
+       "id": "coo",
+       "token_sha256": "<existing 64 lowercase hex characters>",
+       "allowed_uuids": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"]
+     },
+     {
+       "id": "harness-engineer",
+       "token_sha256": "<existing 64 lowercase hex characters>",
+       "allowed_uuids": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"]
+     },
+     {
+       "id": "ui-qa",
+       "token_sha256": "<existing 64 lowercase hex characters>",
+       "allowed_uuids": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"]
+     }
    ]
    ```
 
-   The environment variable name is `MCP_MACHINE_PRINCIPALS_JSON`. Do not copy the example verbatim. Preserve `COOLIFY_ACCESS_TOKEN` as a server-only upstream Coolify API credential. It must **never** be exposed in an agent environment.
+   Do not retype fingerprints. Migrate the existing value with the reviewed helper, which copies every `id`/`token_sha256` unchanged, keeps entries the inventory does not name, and refuses to overwrite a different existing scope without `--replace`:
+
+   ```sh
+   node scripts/merge-machine-principal-scopes.mjs \
+     --principals-file ./current-principals.json \
+     --scopes-file ./config/machine-principal-scopes.json
+   ```
+
+   Keep `COOLIFY_ACCESS_TOKEN` as a server-only upstream Coolify API credential. It must **never** be exposed in an agent environment.
 
 3. In each **authorized** Multica agent's protected environment set `COOLIFY_MCP_AGENT_TOKEN` to that agent's own random bearer. Configure the agent's native Hermes MCP binding as HTTP header authentication (not OAuth):
 
@@ -45,14 +71,14 @@ This is an **opt-in, read-only machine-authentication path** for `mcp/coolify-mc
          Authorization: 'Bearer ${COOLIFY_MCP_AGENT_TOKEN}'
    ```
 
-   Hermes resolves `${ENV}` during discovery and tool invocation. Keep per-role credential values out of workspace-wide configuration, logging, command-line arguments and repository files. An agent without its own secret must fail closed, not borrow a workspace owner token. Use a separate human OAuth binding where human interaction is required.
+   Hermes resolves `${ENV}` during discovery and tool invocation. Keep per-role credential values out of workspace-wide configuration, logging, command-line arguments and repository files. An agent without its own secret must fail closed, not borrow a workspace owner token: if the role's `COOLIFY_MCP_AGENT_TOKEN` is absent, that is a provisioning blocker for the role, not permission to reuse another role's bearer. Use a separate human OAuth binding where human interaction is required.
 
 4. Rotate a leaked or retired token by generating a new bearer and replacing the corresponding server fingerprint and same-role agent secret under normal scoped change control. Revoke the old fingerprint immediately. Never reuse one machine bearer for multiple agents.
 
 ## Acceptance gate
 
 - Current branch exact SHA, protected PR, independent review, CI, immutable OCI digest, approved per-service Coolify release, running digest/rollback verification.
-- Positive: authenticated **actual Multica COO Hermes session** discovers read-only tools and invokes `get_mcp_version` and `list_servers`.
+- Positive: authenticated **actual Multica COO Hermes session** discovers read-only tools and invokes `get_mcp_version` and `list_servers`, and an authorized own-target read succeeds while a foreign UUID is denied.
 - Negative: the same session cannot see or execute `deploy_application`; absent/wrong/cross-role bearer 401; existing ChatGPT OAuth still completes normally; unrelated services are unchanged.
 - Production writes/deployments require the independent authorized release channel, not the machine read-only identity.
 
