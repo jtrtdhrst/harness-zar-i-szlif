@@ -71,7 +71,7 @@ The per-role UUID scope is source-controlled in `config/machine-principal-scopes
          Authorization: 'Bearer ${COOLIFY_MCP_AGENT_TOKEN}'
    ```
 
-   Hermes resolves `${ENV}` during discovery and tool invocation. Keep per-role credential values out of workspace-wide configuration, logging, command-line arguments and repository files. An agent without its own secret must fail closed, not borrow a workspace owner token: if the role's `COOLIFY_MCP_AGENT_TOKEN` is absent, that is a provisioning blocker for the role, not permission to reuse another role's bearer. Use a separate human OAuth binding where human interaction is required.
+   Hermes resolves `${ENV}` during discovery and tool invocation. Keep per-role credential values out of workspace-wide configuration, logging, command-line arguments and repository files. An agent without its own secret must fail closed, not borrow a workspace owner token; a role's existing native HTTP binding keeps its own header configuration and fingerprint, and no token is copied into another role. Use a separate human OAuth binding where human interaction is required.
 
 4. Rotate a leaked or retired token by generating a new bearer and replacing the corresponding server fingerprint and same-role agent secret under normal scoped change control. Revoke the old fingerprint immediately. Never reuse one machine bearer for multiple agents.
 
