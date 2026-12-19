@@ -421,10 +421,14 @@ export function getPagination(
   page?: number,
   perPage?: number,
   count?: number,
+  total?: number,
 ): ResponsePagination | undefined {
   const p = page ?? 1;
   const pp = perPage ?? 50;
-  if (!count || count < pp) {
+  // `total` is the exact result-set size when the caller knows it; otherwise a
+  // full page is the only hint that more rows may exist.
+  const hasNext = total !== undefined ? p * pp < total : !!count && count >= pp;
+  if (!hasNext) {
     return p > 1 ? { prev: { tool, args: { page: p - 1, per_page: pp } } } : undefined;
   }
   return {
@@ -885,30 +889,56 @@ export class CoolifyMcpServer extends McpServer {
   }
 
   private machineListOptions(page?: number, perPage?: number): {
-    page?: number;
-    per_page?: number;
+    /** Pagination to send upstream; empty for a scoped principal. */
+    upstream: { page?: number; per_page?: number };
+    /** Effective page, after scoped defaults. */
+    page: number;
+    /** Effective page size, after the scoped maximum. */
+    perPage: number;
   } {
     const scope = this.serverOptions.machineScope;
-    if (!scope) return { page, per_page: perPage };
+    if (!scope) {
+      return {
+        upstream: { page, per_page: perPage },
+        page: page ?? 1,
+        perPage: perPage ?? 50,
+      };
+    }
     return {
+      // The UUID filter runs on the response, so an upstream page would hide
+      // allowed rows that fall outside it and an upstream offset would then be
+      // applied a second time locally. Scoped pagination happens after
+      // filtering instead (see filterMachineRows).
+      upstream: {},
       page: page ?? 1,
-      per_page: Math.min(perPage ?? scope.maxPageSize, scope.maxPageSize),
+      perPage: Math.min(perPage ?? scope.maxPageSize, scope.maxPageSize),
     };
   }
 
+  /**
+   * Filter list rows down to the principal's allowed UUIDs, then paginate the
+   * survivors. The offset must be applied after filtering: upstream pages the
+   * whole fleet, so page 2 upstream is not page 2 of the scoped result.
+   *
+   * `total` is the exact size of the scoped result set when it is known, so
+   * callers can avoid advertising a next page past the end.
+   */
   private filterMachineRows<T>(
     rows: T[],
     resourceUuid: (row: T) => string | undefined,
-    perPage?: number,
-  ): T[] {
+    page: number,
+    perPage: number,
+  ): { rows: T[]; total?: number } {
     const scope = this.serverOptions.machineScope;
-    if (!scope) return rows;
+    if (!scope) return { rows };
     const allowed = new Set(scope.allowedUuids);
-    const limit = Math.min(perPage ?? scope.maxPageSize, scope.maxPageSize);
-    return rows.filter((row) => {
+    const limit = Math.min(perPage, scope.maxPageSize);
+    const offset = (page - 1) * limit;
+    const filtered = rows.filter((row) => {
       const uuid = resourceUuid(row);
       return typeof uuid === 'string' && allowed.has(uuid);
-    }).slice(0, limit);
+    });
+    return { rows: filtered.slice(offset, offset + limit), total: filtered.length };
   }
 
   private assertMachineUuid(uuid: string): void {
@@ -1960,11 +1990,15 @@ export class CoolifyMcpServer extends McpServer {
       this.paginationInputShape(),
       async ({ page, per_page }) => {
         const options = this.machineListOptions(page, per_page);
-        return wrap(async () => this.filterMachineRows(
-          await this.client.listServers({ ...options, summary: true }),
-          (server) => server.uuid,
-          options.per_page,
-        ));
+        return wrap(async () => {
+          const rows = await this.client.listServers({ ...options.upstream, summary: true });
+          return this.filterMachineRows(
+            rows,
+            (server) => server.uuid,
+            options.page,
+            options.perPage,
+          ).rows;
+        });
       },
     );
 
@@ -2186,16 +2220,27 @@ export class CoolifyMcpServer extends McpServer {
       this.paginationInputShape(),
       async ({ page, per_page }) => {
         const options = this.machineListOptions(page, per_page);
+        let total: number | undefined;
         return this.wrapWithActions(
-          async () => this.filterMachineRows(
-            await this.client.listApplications({ ...options, summary: true }),
-            (application) => application.uuid,
-            options.per_page,
-          ),
+          async () => {
+            const rows = await this.client.listApplications({ ...options.upstream, summary: true });
+            const scoped = this.filterMachineRows(
+              rows,
+              (application) => application.uuid,
+              options.page,
+              options.perPage,
+            );
+            total = scoped.total;
+            return scoped.rows;
+          },
           undefined,
           (result) =>
             getPagination(
-              'list_applications', options.page, options.per_page, (result as unknown[]).length,
+              'list_applications',
+              options.page,
+              options.perPage,
+              (result as unknown[]).length,
+              total,
             ),
         );
       },
@@ -2944,11 +2989,15 @@ export class CoolifyMcpServer extends McpServer {
       this.paginationInputShape(),
       async ({ page, per_page }) => {
         const options = this.machineListOptions(page, per_page);
-        return wrap(async () => this.filterMachineRows(
-          await this.client.listServices({ ...options, summary: true }),
-          (service) => service.uuid,
-          options.per_page,
-        ));
+        return wrap(async () => {
+          const rows = await this.client.listServices({ ...options.upstream, summary: true });
+          return this.filterMachineRows(
+            rows,
+            (service) => service.uuid,
+            options.page,
+            options.perPage,
+          ).rows;
+        });
       },
     );
 
@@ -3497,16 +3546,27 @@ export class CoolifyMcpServer extends McpServer {
       this.paginationInputShape(),
       async ({ page, per_page }) => {
         const options = this.machineListOptions(page, per_page);
+        let total: number | undefined;
         return this.wrapWithActions(
-          async () => this.filterMachineRows(
-            await this.client.listDeployments({ ...options, summary: true }),
-            (deployment) => deployment.application_uuid,
-            options.per_page,
-          ),
+          async () => {
+            const rows = await this.client.listDeployments({ ...options.upstream, summary: true });
+            const scoped = this.filterMachineRows(
+              rows,
+              (deployment) => deployment.application_uuid,
+              options.page,
+              options.perPage,
+            );
+            total = scoped.total;
+            return scoped.rows;
+          },
           undefined,
           (result) =>
             getPagination(
-              'list_deployments', options.page, options.per_page, (result as unknown[]).length,
+              'list_deployments',
+              options.page,
+              options.perPage,
+              (result as unknown[]).length,
+              total,
             ),
         );
       },
