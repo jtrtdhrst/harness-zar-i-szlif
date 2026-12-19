@@ -172,6 +172,19 @@ This test is not a production deployment: the live volume needs the
 normal Hermes native package migration under `/opt/data` at release,
 plus exact-SHA review/COO approval, rollback and independent production QA.
 
+## Cold-start initialization order
+
+The image runs a narrowly scoped s6 cont-init hook before upstream
+`01-hermes-setup`: it makes only `/opt/data/skills/.hub` owned by the
+configured Hermes UID/GID (no recursive ownership changes). The owned
+startup wrapper then completes Hermes' native plugin dependency sync and
+bundled-skills sync before executing `gateway run`. Both operations fail
+closed, so readiness cannot precede plugin generation stability or a failed
+skills reconciliation. The source-only startup tests cover the sync ordering,
+failure behavior, symlink rejection, and preservation of neighboring files;
+the exact candidate image still requires isolated cold-start CI and release
+acceptance before production use.
+
 **Historical note only:** this earlier candidate had a wedged reviewer and
 missing H01 approval. That condition was resolved: Paperclip issue
 `KOMAA-1564` is `done` with independent first-class CTO approval at

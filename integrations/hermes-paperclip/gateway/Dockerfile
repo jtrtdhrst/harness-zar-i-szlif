@@ -8,12 +8,15 @@ RUN apt-get update \
 
 COPY run_mcp.py /opt/hermes/gateway/run_mcp.py
 COPY plugin-compat/ /opt/hermes/gateway/plugin-compat/
+COPY startup.py /opt/hermes/gateway/startup.py
+COPY --chmod=0755 startup-cont-init.sh /etc/cont-init.d/00-zari-skills-hub-permissions
 COPY install_run_mcp.py /tmp/install_run_mcp.py
 RUN python3 /tmp/install_run_mcp.py \
     && python3 -m py_compile \
         /opt/hermes/gateway/run_mcp.py \
         /opt/hermes/gateway/platforms/api_server_runs.py \
         /opt/hermes/gateway/plugin-compat/prepare_home.py \
+        /opt/hermes/gateway/startup.py \
     && rm -f /tmp/install_run_mcp.py
 
-CMD ["gateway", "run"]
+CMD ["/opt/hermes/.venv/bin/python", "-B", "/opt/hermes/gateway/startup.py", "prepare", "--", "gateway", "run"]
