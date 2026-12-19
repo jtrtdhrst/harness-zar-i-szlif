@@ -305,8 +305,9 @@ describe('non-interactive machine principal isolation', () => {
       expect(JSON.stringify(observationData)).not.toContain('must-not-leak');
       expect(JSON.stringify(observationData)).not.toContain('must-not-leak-either');
       expect(upstreamUrls).toEqual([
-        '/api/v1/applications?page=1&per_page=10',
-        '/api/v1/deployments?page=1&per_page=10',
+        // Scoped lists are filtered locally, so no upstream page is requested.
+        '/api/v1/applications',
+        '/api/v1/deployments',
         '/api/v1/services/' + serviceUuid,
         '/api/v1/applications/' + componentUuid,
         '/api/v1/deployments/applications/' + componentUuid + '?skip=0&take=5',

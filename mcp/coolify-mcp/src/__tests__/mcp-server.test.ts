@@ -3516,6 +3516,20 @@ describe('getPagination', () => {
     });
   });
 
+  it('should use total to avoid advertising next past the end of a full last page', () => {
+    const result = getPagination('list_apps', 3, 1, 1, 3);
+    expect(result).toEqual({
+      prev: { tool: 'list_apps', args: { page: 2, per_page: 1 } },
+    });
+  });
+
+  it('should use total to keep next on a full page that is not the last', () => {
+    const result = getPagination('list_apps', 1, 2, 2, 3);
+    expect(result).toEqual({
+      next: { tool: 'list_apps', args: { page: 2, per_page: 2 } },
+    });
+  });
+
   it('should use default page and perPage when undefined', () => {
     const result = getPagination('list_apps', undefined, undefined, 100);
     expect(result).toEqual({
