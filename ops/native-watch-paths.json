@@ -174,7 +174,9 @@
         "bridge.mjs",
         "package-lock.json",
         "package.json",
-        "tests/startup-auth.test.mjs"
+        "tests/startup-auth.test.mjs",
+        "tests/queue-lifecycle.test.mjs",
+        "tests/fixtures/fake-backend.mjs"
       ],
       "non_inputs": [
         "*.md",
@@ -189,7 +191,8 @@
       "evidence": [
         "Dockerfile COPY: package.json, package-lock.json and bridge.mjs; npm ci runs on the lockfile.",
         "The build runs no tests and copies no script; the comparison and reproducibility helpers are host-side tooling.",
-        "volumes/ and docker-compose.yml are local runtime scaffolding, not image inputs."
+        "volumes/ and docker-compose.yml are local runtime scaffolding, not image inputs.",
+        "The Emailens startup-auth and bridge queue/lifecycle suites plus their local fake stdio backend fixture are verification inputs: the required PR baseline runs them, so a change there must trigger the service build."
       ]
     },
     {
