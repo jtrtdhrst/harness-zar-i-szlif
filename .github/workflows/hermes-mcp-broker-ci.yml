@@ -1,0 +1,35 @@
+name: Hermes MCP broker CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'gateways/hermes-mcp-broker/**'
+      - '.github/workflows/hermes-mcp-broker-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'gateways/hermes-mcp-broker/**'
+      - '.github/workflows/hermes-mcp-broker-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test Hermes MCP broker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # Non-MCP image builds stay manual on the local runner, so this job
+      # exercises the source and the Dockerfile contract only. The image
+      # itself was built and smoked locally for the reviewed SHA.
+      - name: Run broker unit, HTTP and Dockerfile regressions
+        working-directory: gateways/hermes-mcp-broker
+        run: npm test
