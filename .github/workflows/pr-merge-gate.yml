@@ -151,6 +151,9 @@ jobs:
           # Required PR baseline: each of the six authorized Git-backed MCP
           # candidates keeps its service-local startup/auth suite inside its
           # own watch path (no credential, no Coolify call).
+          # Emailens also runs the bridge queue/lifecycle regression, which
+          # needs the service's pinned dependencies (no Emailens credential).
+          npm ci --ignore-scripts --no-audit --no-fund --prefix mcp/emailens-mcp
           python3 -m unittest discover -s scripts -p test_mcp_service_startup_auth.py -v
       - name: Run Opik MCP native Compose contract
         shell: bash
