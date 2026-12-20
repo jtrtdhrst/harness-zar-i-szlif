@@ -5,7 +5,7 @@
 //
 // Tools: state, navigate{url}, boom (drops the socket mid-request), slow{ms}.
 import { createServer } from "node:http";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 const argv = process.argv.slice(2);
@@ -36,8 +36,24 @@ const tools = [
   { name: "state", description: "backend pid + session browser url" },
   { name: "navigate", description: "set browser url", inputSchema: { type: "object" } },
   { name: "boom", description: "drop the socket without a response" },
+  { name: "crash", description: "exit the backend process" },
   { name: "slow", description: "respond after N ms", inputSchema: { type: "object" } },
 ];
+
+// Test-only: hold SIGTERM so a regression can observe a replacement backend
+// while the old child is still exiting. Bounded by the hold, or released
+// early when the file appears.
+const sigtermHoldMs = Number(process.env.STUB_SIGTERM_HOLD_MS || 0);
+const sigtermReleaseFile = process.env.STUB_SIGTERM_RELEASE_FILE || "";
+process.on("SIGTERM", () => {
+  if (!sigtermHoldMs) process.exit(0);
+  const started = Date.now();
+  const wait = () => {
+    if ((sigtermReleaseFile && existsSync(sigtermReleaseFile)) || Date.now() - started >= sigtermHoldMs) process.exit(0);
+    setTimeout(wait, 25);
+  };
+  wait();
+});
 
 const json = (res, status, body, extraHeaders = {}) => {
   const payload = Buffer.from(JSON.stringify(body));
@@ -119,6 +135,10 @@ async function handlePost(req, res) {
   if (name === "boom") {
     req.socket.destroy();
     return;
+  }
+  if (name === "crash") {
+    req.socket.destroy();
+    process.exit(1);
   }
   if (name === "slow") {
     await new Promise((r) => setTimeout(r, Number(args.ms ?? 0)));
