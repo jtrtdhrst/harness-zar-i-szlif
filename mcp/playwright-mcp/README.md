@@ -19,8 +19,8 @@ docker compose up -d
 timeout 2 bash -c '</dev/tcp/127.0.0.1/8932'
 ```
 
-The image is based on the official Microsoft Playwright image; Chromium and
-its system dependencies are already included.
+The image starts from the slim official Node image and installs the Chromium
+revision pinned by the lockfile together with its system dependencies.
 
 ## Backend lifecycle contract
 

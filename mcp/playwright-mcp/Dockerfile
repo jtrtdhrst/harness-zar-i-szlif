@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright:v1.57.0-noble
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 WORKDIR /app
 
@@ -10,15 +10,18 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     HOME=/home/node
 
 # Lock the transitive Playwright browser revision used by @playwright/mcp.
-# The base Chromium is not assumed to match that revision.
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund \
     && npm cache clean --force \
     && ln -s /app/node_modules/@playwright/mcp/cli.js /app/cli.js
 
+# Install the exact Chromium revision resolved by the pinned Playwright package,
+# with its system dependencies. Do not start from the Playwright base image: it
+# bakes another Playwright's browsers, so this revision was downloaded twice.
 # Fail the build, not a production MCP session, when Chromium is missing.
 RUN node -e "if (Number(process.versions.node.split('.')[0]) < 22) process.exit(1)" \
-    && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=0 npx playwright install chromium \
+    && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=0 npx playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* \
     && timeout 90s node -e 'const {chromium}=require("playwright"); (async()=>{const browser=await chromium.launch({headless:true,args:["--no-sandbox"]}); try {const page=await browser.newPage(); await page.goto("data:text/html,<h1>READY</h1>"); if((await page.locator("h1").textContent())!=="READY")throw Error("browser smoke mismatch");} finally {await browser.close();}})().catch(e=>{console.error(e.message);process.exit(1)})'
 
 COPY idle-proxy.cjs ./

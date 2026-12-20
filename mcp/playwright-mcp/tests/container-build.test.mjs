@@ -17,10 +17,13 @@ test("build pins exact MCP and transitive browser revision", () => {
 });
 test("image uses npm ci and fails closed on an unlaunchable browser", () => {
   const d = readFileSync(join(dir, "Dockerfile"), "utf8");
+  assert.match(d, /^FROM node:24-bookworm-slim@sha256:[0-9a-f]{64}$/m);
+  assert.doesNotMatch(d, /mcr\.microsoft\.com\/playwright/);
   assert.match(d, /COPY package\.json package-lock\.json/);
   assert.match(d, /npm ci --omit=dev/);
   assert.doesNotMatch(d, /npm install --omit=dev/);
-  assert.match(d, /npx playwright install chromium/);
+  assert.match(d, /npx playwright install --with-deps chromium/);
+  assert.match(d, /rm -rf \/var\/lib\/apt\/lists/);
   assert.match(d, /timeout 90s node -e/);
   assert.match(d, /chromium\.launch/);
   assert.match(d, /page\.goto\("data:text\/html,/);
