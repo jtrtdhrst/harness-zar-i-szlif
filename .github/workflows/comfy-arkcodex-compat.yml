@@ -34,3 +34,5 @@ jobs:
         run: python3 mcp/comfy-mcp/tests/test_arkcodex_image_compat.py /tmp/arkennemasis
       - name: Validate MCP readiness and runtime URL configuration
         run: node --test mcp/comfy-mcp/tests/healthcheck.test.mjs mcp/comfy-mcp/tests/runtime-config.test.mjs mcp/comfy-mcp/tests/image-runtime-hardening.test.mjs
+      - name: Validate ComfyUI CPU candidate pin set
+        run: python3 mcp/comfy-mcp/tests/test_comfyui_candidate_pins.py
