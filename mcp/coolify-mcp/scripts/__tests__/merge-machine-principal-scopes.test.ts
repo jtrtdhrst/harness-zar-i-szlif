@@ -24,10 +24,11 @@ const RELEASE_LANES = JSON.parse(
   other_resources: Array<{ id: string; coolify_uuid: string }>;
 };
 
-// Approved production lanes named by ZARI-657. Harness targets come from
-// ops/release-lanes.json; the two Product UUIDs are from the Product delivery
-// manifest in jtrtdhrst/zar-i-szlif (ops/coolify/product-service-delivery.json),
-// which this repository's test run does not check out.
+// Approved production lanes named by ZARI-657/ZARI-662. Harness targets come
+// from ops/release-lanes.json; the two Product UUIDs are from the Product
+// delivery manifest in jtrtdhrst/zar-i-szlif
+// (ops/coolify/product-service-delivery.json), which this repository's test
+// run does not check out.
 const APPROVED_HARNESS_LANES = [
   'github-ops-mcp',
   'multica-mcp',
@@ -57,7 +58,7 @@ const COOLIFY_LANE = RELEASE_LANES.native_git_migrations.find(
 );
 if (!COOLIFY_LANE) throw new Error('coolify-mcp release lane missing');
 const COOLIFY_SCOPE = [COOLIFY_LANE.production_coolify_uuid, COOLIFY_LANE.rollback_coolify_uuid];
-const UI_QA_SCOPE = [
+const APPROVED_PRODUCTION_SCOPE = [
   ...COOLIFY_SCOPE,
   ...[...APPROVED_HARNESS_LANES.map(harnessProductionUuid), ...PRODUCT_PRODUCTION_UUIDS].filter(
     (uuid) => !COOLIFY_SCOPE.includes(uuid),
@@ -80,13 +81,18 @@ describe('machine principal scope inventory and migration', () => {
   it('pins the checked-in inventory to the approved production release targets', () => {
     const inventory = parseScopeInventory(INVENTORY);
     expect(inventory.service).toBe('coolify-mcp');
-    expect([...inventory.principals.get('coo')!].sort()).toEqual([...COOLIFY_SCOPE].sort());
+    // COO and UI QA read every approved production application plus the Coolify
+    // pair; other lanes' rollback services and unrelated resources stay out.
+    expect([...inventory.principals.get('coo')!].sort()).toEqual(
+      [...APPROVED_PRODUCTION_SCOPE].sort(),
+    );
+    expect([...inventory.principals.get('ui-qa')!].sort()).toEqual(
+      [...APPROVED_PRODUCTION_SCOPE].sort(),
+    );
+    // Exactly two principals are widened; Harness Engineer keeps the Coolify pair.
     expect([...inventory.principals.get('harness-engineer')!].sort()).toEqual(
       [...COOLIFY_SCOPE].sort(),
     );
-    // UI QA reads every approved production application plus the Coolify pair it
-    // already had; other lanes' rollback services and unrelated resources stay out.
-    expect([...inventory.principals.get('ui-qa')!].sort()).toEqual([...UI_QA_SCOPE].sort());
     // The hard-coded Product Web UUID still matches its reviewed Harness lane.
     expect(RELEASE_LANES.lanes.find((row) => row.id === 'product-panel')?.coolify_uuid).toBe(
       PRODUCT_PRODUCTION_UUIDS[0],
@@ -143,8 +149,8 @@ describe('machine principal scope inventory and migration', () => {
       'cho',
     ]);
     expect(parsed.map((principal) => [...principal.allowedUuids])).toEqual([
-      COOLIFY_SCOPE,
-      UI_QA_SCOPE,
+      APPROVED_PRODUCTION_SCOPE,
+      APPROVED_PRODUCTION_SCOPE,
       COOLIFY_SCOPE,
       [],
     ]);
@@ -174,7 +180,7 @@ describe('machine principal scope inventory and migration', () => {
       mergeMachinePrincipalScopes(JSON.stringify(scoped), INVENTORY, { replace: true }),
     ) as Array<Record<string, unknown>>;
     expect(replaced[0].token_sha256).toBe(roles[0].token_sha256);
-    expect(replaced[0].allowed_uuids).toEqual(COOLIFY_SCOPE);
+    expect(replaced[0].allowed_uuids).toEqual(APPROVED_PRODUCTION_SCOPE);
   });
 
   it('rejects unsafe existing principal shapes instead of guessing', () => {
