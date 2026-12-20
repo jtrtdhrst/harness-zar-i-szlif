@@ -1,14 +1,8 @@
 import { Command } from 'commander';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-    CallToolRequestSchema,
-    ErrorCode,
-    ListToolsRequestSchema,
-    McpError,
-} from '@modelcontextprotocol/sdk/types.js';
 import { SelfhostedSupabaseClient } from './client/index.js';
 import { HttpMcpServer } from './server/http-server.js';
+import { createMcpServer, type AppTool } from './server/tool-dispatcher.js';
 import { listTablesTool } from './tools/list_tables.js';
 import { listExtensionsTool } from './tools/list_extensions.js';
 import { listMigrationsTool } from './tools/list_migrations.js';
@@ -25,9 +19,7 @@ import { getAuthUserTool } from './tools/get_auth_user.js';
 import { deleteAuthUserTool } from './tools/delete_auth_user.js';
 import { createAuthUserTool } from './tools/create_auth_user.js';
 import { updateAuthUserTool } from './tools/update_auth_user.js';
-import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
-import { canAccessTool, type ToolContext, type ToolPrivilegeLevel, type UserContext } from './tools/types.js';
+import type { UserContext } from './tools/types.js';
 import listStorageBucketsTool from './tools/list_storage_buckets.js';
 import listStorageObjectsTool from './tools/list_storage_objects.js';
 import listRealtimePublicationsTool from './tools/list_realtime_publications.js';
@@ -59,25 +51,6 @@ import { explainQueryTool } from './tools/explain_query.js';
 // Node.js built-in modules
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-
-// Define the structure expected by MCP for tool definitions
-interface McpToolSchema {
-    name: string;
-    description?: string;
-    // inputSchema is the JSON Schema object for MCP capabilities
-    inputSchema: object; 
-}
-
-// Base structure for our tool objects - For Reference
-interface AppTool {
-    name: string;
-    description: string;
-    inputSchema: z.ZodTypeAny; // Zod schema for parsing
-    mcpInputSchema: object;    // Static JSON schema for MCP (Required)
-    outputSchema: z.ZodTypeAny; // Zod schema for output (optional)
-    privilegeLevel?: ToolPrivilegeLevel; // Privilege level for access control
-    execute: (input: unknown, context: ToolContext) => Promise<unknown>;
-}
 
 // Main function
 async function main() {
@@ -247,118 +220,15 @@ async function main() {
         }
         // --- End Tool Filtering Logic ---
 
-        // Prepare capabilities for the Server constructor
-        const capabilitiesTools: Record<string, McpToolSchema> = {};
-        // Use the potentially filtered 'registeredTools' map (using Map.values())
-        for (const tool of registeredTools.values()) {
-            capabilitiesTools[tool.name] = {
-                name: tool.name,
-                description: tool.description || 'Tool description missing',
-                inputSchema: tool.mcpInputSchema,
-            };
-        }
-
-        const capabilities = { tools: capabilitiesTools };
-
-        // Factory function to create a configured MCP server instance
-        // This is needed for HTTP mode where each request may need a fresh server
-        // In HTTP mode, userContext is provided for privilege-level enforcement
-        const createMcpServer = (userContext?: UserContext): Server => {
-            const server = new Server(
-                {
-                    name: 'self-hosted-supabase-mcp',
-                    version: '1.3.0',
-                },
-                {
-                    capabilities,
-                },
-            );
-
-            // The ListTools handler should return the array matching McpToolSchema structure
-            server.setRequestHandler(ListToolsRequestSchema, async () => ({
-                tools: Object.values(capabilities.tools),
-            }));
-
-            server.setRequestHandler(CallToolRequestSchema, async (request) => {
-                const toolName = request.params.name;
-
-                // Look up the tool in the filtered 'registeredTools' Map
-                // Map.has() and Map.get() are safe from prototype pollution
-                const tool = registeredTools.get(toolName);
-                if (!tool) {
-                    // Check if it existed originally but was filtered out
-                    if (availableTools.has(toolName)) {
-                        throw new McpError(ErrorCode.MethodNotFound, `Tool "${toolName}" is available but not enabled by the current server configuration.`);
-                    }
-                    // If the tool wasn't in the original list either, it's unknown
-                    throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`);
-                }
-
-                // SECURITY: Check privilege level in HTTP mode
-                // In stdio mode (no userContext), all tools are accessible (trusted local process)
-                if (userContext) {
-                    const toolPrivilegeLevel = tool.privilegeLevel ?? 'regular';
-                    if (!canAccessTool(userContext.role, toolPrivilegeLevel)) {
-                        console.error(`[SECURITY] Access denied: User ${userContext.email || userContext.userId} (role: ${userContext.role}) attempted to access ${toolName} (requires: ${toolPrivilegeLevel})`);
-                        throw new McpError(
-                            ErrorCode.InvalidRequest,
-                            `Access denied: Tool '${toolName}' requires '${toolPrivilegeLevel}' privilege. ` +
-                            `Your role '${userContext.role}' does not have sufficient permissions.`
-                        );
-                    }
-                }
-
-                try {
-                    if (typeof tool.execute !== 'function') {
-                        throw new Error(`Tool ${toolName} does not have an execute method.`);
-                    }
-
-                    // Validate and parse arguments using Zod schema
-                    const parsedArgs = (tool.inputSchema as z.ZodTypeAny).parse(
-                        request.params.arguments
-                    ) as Record<string, unknown>;
-
-                    // Create the context object using the imported type
-                    const context: ToolContext = {
-                        selfhostedClient,
-                        workspacePath: options.workspacePath as string,
-                        user: userContext, // Pass user context for audit logging
-                        log: (message, level = 'info') => {
-                            // Simple logger using console.error (consistent with existing logs)
-                            console.error(`[${level.toUpperCase()}] ${message}`);
-                        }
-                    };
-
-                    // Call the tool's execute method with validated arguments
-                    const result = await tool.execute(parsedArgs, context);
-
-                    return {
-                        content: [
-                            {
-                                type: 'text',
-                                text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-                            },
-                        ],
-                    };
-                } catch (error: unknown) {
-                     console.error(`Error executing tool ${toolName}:`, error);
-                     let errorMessage = `Error executing tool ${toolName}: `;
-                     if (error instanceof z.ZodError) {
-                         errorMessage += `Input validation failed: ${error.issues.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ')}`;
-                     } else if (error instanceof Error) {
-                         errorMessage += error.message;
-                     } else {
-                         errorMessage += String(error);
-                     }
-                     return {
-                        content: [{ type: 'text', text: errorMessage }],
-                        isError: true,
-                     };
-                }
-            });
-
-            return server;
+        const dispatcherOptions = {
+            registeredTools,
+            availableTools,
+            selfhostedClient,
+            workspacePath: options.workspacePath as string,
         };
+
+        // Factory function for HTTP mode: each request may carry a user context.
+        const createServer = (userContext?: UserContext) => createMcpServer(dispatcherOptions, userContext);
 
         // Start the appropriate transport
         if (transport === 'http') {
@@ -379,7 +249,7 @@ async function main() {
                     rateLimitMaxRequests: parseInt(options.rateLimitMax as string, 10),
                     requestTimeoutMs: parseInt(options.requestTimeout as string, 10),
                 },
-                createMcpServer
+                createServer
             );
 
             await httpServer.start();
@@ -411,7 +281,7 @@ async function main() {
             console.error('         For remote access, use HTTP mode with JWT authentication.');
             console.error('================================================================================');
             console.error('');
-            const server = createMcpServer();
+            const server = createServer();
             const stdioTransport = new StdioServerTransport();
             await server.connect(stdioTransport);
             console.error('MCP Server connected to stdio.');

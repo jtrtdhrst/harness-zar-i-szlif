@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { PoolClient } from 'pg'; // Import PoolClient type
 
-import type { ToolContext } from './types.js';
+import type { ToolContext, ToolPrivilegeLevel } from './types.js';
 import { handleSqlResponse } from './utils.js';
 import type { SqlSuccessResponse } from '../types/index.js'; // Import the type
 
@@ -54,6 +54,7 @@ export const mcpInputSchema = {
 export const listStorageObjectsTool = {
     name: 'list_storage_objects',
     description: 'Lists objects within a specific storage bucket, optionally filtering by prefix.',
+    privilegeLevel: 'privileged' as ToolPrivilegeLevel,
     mcpInputSchema,
     inputSchema: ListStorageObjectsInputSchema,
     outputSchema: ListStorageObjectsOutputSchema,
