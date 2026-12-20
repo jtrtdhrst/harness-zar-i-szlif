@@ -14,7 +14,7 @@ const INVENTORY = readMachineScopeInventory();
 const INVENTORY_DOCUMENT = parseScopeInventory(INVENTORY);
 const SCOPES = INVENTORY_DOCUMENT.principals;
 const COOLIFY_UUIDS = ['gmhjl0et6iq9jqcwyatpmbbb', 'f7smgdueq8frlex9lfhp9iji'];
-const UI_QA_UUIDS = SCOPES.get('ui-qa')!;
+const APPROVED_UUIDS = SCOPES.get('coo')!;
 
 function token(): string {
   return randomBytes(32).toString('base64url');
@@ -31,12 +31,13 @@ function legacy(ids: readonly string[]): Array<{ id: string; token_sha256: strin
 describe('startup application of the reviewed machine scope inventory', () => {
   it('applies the bundled reviewed inventory while preserving ids, fingerprints and unlisted entries', () => {
     expect(INVENTORY_DOCUMENT.service).toBe('coolify-mcp');
-    expect(SCOPES.get('coo')).toEqual(COOLIFY_UUIDS);
+    expect(SCOPES.get('coo')).toEqual(APPROVED_UUIDS);
     expect(SCOPES.get('harness-engineer')).toEqual(COOLIFY_UUIDS);
-    // UI QA keeps the Coolify pair and adds the approved production targets.
-    expect(UI_QA_UUIDS.slice(0, COOLIFY_UUIDS.length)).toEqual(COOLIFY_UUIDS);
-    expect(UI_QA_UUIDS.length).toBeGreaterThan(COOLIFY_UUIDS.length);
-    expect(new Set(UI_QA_UUIDS).size).toBe(UI_QA_UUIDS.length);
+    // COO and UI QA keep the Coolify pair and add the approved production targets.
+    expect(SCOPES.get('ui-qa')).toEqual(APPROVED_UUIDS);
+    expect(APPROVED_UUIDS.slice(0, COOLIFY_UUIDS.length)).toEqual(COOLIFY_UUIDS);
+    expect(APPROVED_UUIDS.length).toBeGreaterThan(COOLIFY_UUIDS.length);
+    expect(new Set(APPROVED_UUIDS).size).toBe(APPROVED_UUIDS.length);
 
     const before = legacy(['coo', 'ui-qa', 'harness-engineer', 'cho']);
     const principals = machinePrincipalsFromEnv(
@@ -54,8 +55,8 @@ describe('startup application of the reviewed machine scope inventory', () => {
       before.map((entry) => entry.token_sha256),
     );
     expect(principals.map((principal) => [...principal.allowedUuids])).toEqual([
-      COOLIFY_UUIDS,
-      UI_QA_UUIDS,
+      APPROVED_UUIDS,
+      APPROVED_UUIDS,
       COOLIFY_UUIDS,
       [],
     ]);
@@ -83,13 +84,13 @@ describe('startup application of the reviewed machine scope inventory', () => {
     const identical = machinePrincipalsFromEnv(
       {
         MCP_MACHINE_PRINCIPALS_JSON: JSON.stringify([
-          { ...coo, allowed_uuids: [...COOLIFY_UUIDS] },
+          { ...coo, allowed_uuids: [...APPROVED_UUIDS] },
           ...rest,
         ]),
       },
       INVENTORY,
     );
-    expect([...identical[0].allowedUuids]).toEqual(COOLIFY_UUIDS);
+    expect([...identical[0].allowedUuids]).toEqual(APPROVED_UUIDS);
     expect(() =>
       machinePrincipalsFromEnv(
         {
@@ -150,10 +151,11 @@ describe('startup application of the reviewed machine scope inventory', () => {
 
   it('routes the startup-derived scope to own-target reads only, with no write tools', async () => {
     const originalFetch = global.fetch;
+    const coo = token();
     const uiQa = token();
     const cho = token();
     const rawPrincipals = JSON.stringify([
-      { id: 'coo', token_sha256: fingerprint(token()) },
+      { id: 'coo', token_sha256: fingerprint(coo) },
       { id: 'ui-qa', token_sha256: fingerprint(uiQa) },
       { id: 'harness-engineer', token_sha256: fingerprint(token()) },
       { id: 'cho', token_sha256: fingerprint(cho) },
@@ -174,8 +176,8 @@ describe('startup application of the reviewed machine scope inventory', () => {
       machinePrincipals,
     });
     const methods: string[] = [];
-    // A production target from the widened UI QA scope must be readable too.
-    const productionTarget = UI_QA_UUIDS[2];
+    // A production target from the widened approved scope must be readable too.
+    const productionTarget = APPROVED_UUIDS[2];
     global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       methods.push(init?.method ?? (input instanceof Request ? input.method : 'GET'));
@@ -242,11 +244,14 @@ describe('startup application of the reviewed machine scope inventory', () => {
       expect(ownText).not.toContain('foreign-owned-0001');
 
       const beforeForeign = methods.length;
-      const foreign = await call(uiQa, 'tools/call', {
-        name: 'observe_application_runtime',
-        arguments: { uuid: 'foreign-owned-0001' },
-      });
-      expect(JSON.stringify(foreign.json)).toContain('outside this machine principal UUID scope');
+      // Both widened principals deny a foreign UUID before any upstream call.
+      for (const bearer of [coo, uiQa]) {
+        const foreign = await call(bearer, 'tools/call', {
+          name: 'observe_application_runtime',
+          arguments: { uuid: 'foreign-owned-0001' },
+        });
+        expect(JSON.stringify(foreign.json)).toContain('outside this machine principal UUID scope');
+      }
       expect(methods).toHaveLength(beforeForeign);
 
       const write = await call(uiQa, 'tools/call', {

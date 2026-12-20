@@ -2,7 +2,20 @@
   "schema_version": 1,
   "service": "coolify-mcp",
   "principals": {
-    "coo": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"],
+    "coo": [
+      "gmhjl0et6iq9jqcwyatpmbbb",
+      "f7smgdueq8frlex9lfhp9iji",
+      "t09dqe2eppn2eiqmhzlf8xzp",
+      "5o4edyfjo0wftfg08mtkknir",
+      "b9kopl6rohgzvt4xe2n1nb2g",
+      "tsuax1haqlunwut2nsw8oou5",
+      "j2cgtpvno54pjdchn9jvmte0",
+      "mq7dlbs5kdrytj81tmqth984",
+      "oolcak2xzdboybjcm6fv2egk",
+      "too8t4yimvuyue1gsuffqfay",
+      "k0vwdsjazxguvgmh4qixjgxn",
+      "xevk2uwgf7lgbnflyvwkaoqp"
+    ],
     "harness-engineer": ["gmhjl0et6iq9jqcwyatpmbbb", "f7smgdueq8frlex9lfhp9iji"],
     "ui-qa": [
       "gmhjl0et6iq9jqcwyatpmbbb",
