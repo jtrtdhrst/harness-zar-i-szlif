@@ -52,7 +52,8 @@ test('parses required repeated positionals in Cobra form', () => {
 });
 
 test('official catalog exposes native queue/dependency controls and safe docs lifecycle', () => {
-  const { operations, multica } = buildCatalog();
+  const catalog = buildCatalog();
+  const { operations, multica } = catalog;
   assert.equal(multica.version, '0.15.1');
   const byPath = new Map(operations.map((operation) => [operation.path, operation]));
   const create = byPath.get('issue.create');
@@ -91,6 +92,26 @@ test('official catalog exposes native queue/dependency controls and safe docs li
   assert.equal(docCreate.inputSchema.properties['content-file'], undefined);
   assert.equal(docCreate.inputSchema.properties['content-stdin'], undefined);
   assert.equal(byPath.has('doc.delete'), false, 'the official CLI has no permanent doc delete operation');
+
+  const docCommentList = byPath.get('doc.comment.list');
+  const docCommentAdd = byPath.get('doc.comment.add');
+  assert(docCommentList && docCommentAdd, 'the official CLI exposes discussion list and reply');
+  assert.equal(docCommentList.inputSchema.properties.thread.type, 'string');
+  assert.equal(docCommentList.inputSchema.properties['include-resolved'].type, 'boolean');
+  assert(docCommentAdd.inputSchema.required.includes('parent'));
+  assert.equal(docCommentAdd.inputSchema.properties['content-file'], undefined);
+  assert.equal(docCommentAdd.inputSchema.properties['content-stdin'], undefined);
+  assert.equal(docCommentAdd.inputSchema.properties.confirm?.type, 'boolean');
+  assert.match(docCommentList.description, /reserved for people/i);
+  assert.match(docCommentAdd.description, /reserved for people/i);
+  for (const action of ['doc.comment.start', 'doc.comment.edit', 'doc.comment.resolve', 'doc.comment.reopen', 'doc.comment.delete', 'doc.delete', 'doc.folder.delete']) {
+    assert.equal(byPath.has(action), false, `${action} must not be advertised as a tool`);
+    const recorded = catalog.humanOnly.find((capability) => capability.action === action);
+    assert(recorded, `${action} must be recorded as human-only`);
+    assert.equal(recorded.status, 'HUMAN_ONLY');
+    assert.match(recorded.requiredAction, /web UI|upstream adds|Archive/);
+    assert.match(recorded.reason, /does not bypass native checks/);
+  }
 });
 
 test('all exposed mutators carry a confirmation guard while read-only commands do not', () => {

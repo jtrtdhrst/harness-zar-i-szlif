@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T16:31:13.152Z",
+  "generatedAt": "2026-12-20T14:34:22.334Z",
   "multica": {
     "version": "0.15.1",
     "commit": "ad2c3d2f2bed6d0e07b7bb53973fab090d00680e",
@@ -18,8 +18,60 @@
     "total": 227,
     "passNative": 198,
     "blocked": 3,
-    "incompatible": 26
+    "incompatible": 26,
+    "humanOnly": 7
   },
+  "humanOnly": [
+    {
+      "action": "doc.comment.start",
+      "status": "HUMAN_ONLY",
+      "title": "Start an anchored discussion",
+      "reason": "No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.",
+      "requiredAction": "A person starts the discussion on the document in the Multica web UI; an agent can then list and reply to it."
+    },
+    {
+      "action": "doc.comment.edit",
+      "status": "HUMAN_ONLY",
+      "title": "Edit a discussion comment",
+      "reason": "No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.",
+      "requiredAction": "A person edits it in the Multica web UI, or upstream adds an authorized CLI command. The CLI has no doc-comment edit operation."
+    },
+    {
+      "action": "doc.comment.resolve",
+      "status": "HUMAN_ONLY",
+      "title": "Resolve a discussion",
+      "reason": "No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.",
+      "requiredAction": "A person resolves it in the Multica web UI; upstream reserves resolving a discussion for people."
+    },
+    {
+      "action": "doc.comment.reopen",
+      "status": "HUMAN_ONLY",
+      "title": "Reopen a resolved discussion",
+      "reason": "No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.",
+      "requiredAction": "A person reopens it in the Multica web UI; upstream reserves reopening a discussion for people."
+    },
+    {
+      "action": "doc.comment.delete",
+      "status": "HUMAN_ONLY",
+      "title": "Delete a discussion or comment",
+      "reason": "No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.",
+      "requiredAction": "A person deletes it in the Multica web UI; upstream reserves deleting comments for people."
+    },
+    {
+      "action": "doc.delete",
+      "status": "HUMAN_ONLY",
+      "title": "Permanently delete a document",
+      "reason": "No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.",
+      "requiredAction": "A person deletes the document in the Multica web UI when they are permitted; agents use doc.move to an Archive folder for reversible archival. The CLI has no doc delete operation."
+    },
+    {
+      "action": "doc.folder.delete",
+      "status": "HUMAN_ONLY",
+      "title": "Delete a folder",
+      "reason": "No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.",
+      "requiredAction": "A person deletes the folder in the Multica web UI when they are permitted; the CLI has no folder delete operation."
+    }
+  ],
   "operations": [
     {
       "path": "agent.archive",
@@ -4219,7 +4271,7 @@
       "name": "multica__doc__comment__add",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Add a discussion reply to a document; this changes the shared discussion and requires explicit confirmation. Mutating or run-starting action: set confirm=true.",
+      "description": "Reply in an existing document discussion: --parent is the thread’s first comment or any reply in it, and the reply joins that same discussion. Send the reply inline with --content; host-local content-file/stdin inputs are not accepted. Starting a discussion, editing, resolving, reopening and deleting comments are reserved for people and are not exposed; confirmation is required because this changes the shared discussion. Mutating or run-starting action: set confirm=true.",
       "destructive": true,
       "nativeFlags": [
         {
@@ -4308,7 +4360,7 @@
       "name": "multica__doc__comment__list",
       "status": "PASS_NATIVE",
       "reason": "Invoked through the pinned Multica v0.15.1 CLI using the caller’s bearer token; Multica remains the authorization authority.",
-      "description": "Run the native doc.comment.list operation using the caller’s Multica identity and permission scope.",
+      "description": "List the discussion threads on a document, each root comment followed by its replies; --thread reads one discussion and --include-resolved also returns resolved threads. A root comment’s anchor quote is the doc text it was left on. Starting a discussion, editing, resolving, reopening and deleting comments are reserved for people and are not exposed.",
       "destructive": false,
       "nativeFlags": [
         {
