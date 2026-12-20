@@ -48,24 +48,26 @@ const api = createServer(async (req, res) => {
   const responseBody = status !== 200
     ? { error: { status, message: status === 401 ? 'Unauthorized' : 'Forbidden' } }
     : docId
-      ? {
-        id: docId,
-        workspace_id: allowedWorkspace,
-        folder_id: null,
-        title: 'Caller-owned private document',
-        position: null,
-        revision: 1,
-        version_count: 1,
-        visibility: 'private',
-        owner_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
-        created_by_type: 'member',
-        created_by_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
-        updated_by_type: 'member',
-        updated_by_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
-        created_at: '2026-12-12T00:00:00Z',
-        updated_at: '2026-12-12T00:00:00Z',
-        content: 'Private document fixture content',
-      }
+      ? requestPath.endsWith('/comments')
+        ? { comments: [] }
+        : {
+          id: docId,
+          workspace_id: allowedWorkspace,
+          folder_id: null,
+          title: 'Caller-owned private document',
+          position: null,
+          revision: 1,
+          version_count: 1,
+          visibility: 'private',
+          owner_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
+          created_by_type: 'member',
+          created_by_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
+          updated_by_type: 'member',
+          updated_by_id: 'e1234567-89ab-4cde-8fab-1234567890ab',
+          created_at: '2026-12-12T00:00:00Z',
+          updated_at: '2026-12-12T00:00:00Z',
+          content: 'Private document fixture content',
+        }
       : { id: 'fixture-issue', identifier: 'FIX-1', title: 'Allowed workspace test issue', status: 'todo', workspace_id: allowedWorkspace };
   res.end(JSON.stringify(responseBody));
 });
@@ -155,6 +157,25 @@ test('pinned native CLI forwards caller bearer identity and fails closed on 401/
   assert(requests.some((request) => request.headers.authorization === `Bearer ${scopedToken}`
     && request.responseStatus === 403 && JSON.stringify(request).includes(otherOwnersPrivateDoc)),
   'the native CLI must enforce private-document ownership');
+
+  const callDiscussion = (docId) => fetch(`http://127.0.0.1:${mcp.address().port}/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${scopedToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
+      name: 'multica__doc__comment__list', arguments: { 'doc-id': docId, workspace_id: allowedWorkspace },
+    } }),
+  }).then((response) => response.json());
+
+  const ownDiscussion = await callDiscussion(ownPrivateDoc);
+  assert.notEqual(ownDiscussion.result.isError, true, 'the caller may read its own document discussion');
+  assert.deepEqual(ownDiscussion.result.structuredContent, { items: [] });
+  const otherDiscussion = await callDiscussion(otherOwnersPrivateDoc);
+  assert.equal(otherDiscussion.result.isError, true, 'another principal’s private document discussion must remain denied');
+  assert.equal(otherDiscussion.result.structuredContent, undefined);
+  assert(requests.some((request) => request.method === 'GET'
+    && request.headers.authorization === `Bearer ${scopedToken}`
+    && request.responseStatus === 403 && request.url.includes(otherOwnersPrivateDoc) && request.url.includes('/comments')),
+  'the native CLI must enforce private-document ownership for discussion reads');
 });
 
 test('host-local and file-backed operations stay unavailable without invoking the CLI', { timeout: 30000 }, async () => {

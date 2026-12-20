@@ -26,6 +26,26 @@ const MUTATING_OPERATION = /(?:^|\.)(?:create|update|edit(?:-[a-z0-9]+)*|delete|
 export const PINNED_MULTICA_VERSION = '0.15.1';
 export const PINNED_MULTICA_COMMIT = 'ad2c3d2f2bed6d0e07b7bb53973fab090d00680e';
 
+// Capabilities requested for Workspace Docs that the official v0.15.1 CLI
+// deliberately does not expose. They are recorded here (and in the README)
+// instead of being advertised as tools or emulated through privileged APIs:
+// upstream reserves them for people, and the adapter must preserve that.
+export const HUMAN_ONLY_CAPABILITIES = [
+  ['doc.comment.start', 'Start an anchored discussion', 'A person starts the discussion on the document in the Multica web UI; an agent can then list and reply to it.'],
+  ['doc.comment.edit', 'Edit a discussion comment', 'A person edits it in the Multica web UI, or upstream adds an authorized CLI command. The CLI has no doc-comment edit operation.'],
+  ['doc.comment.resolve', 'Resolve a discussion', 'A person resolves it in the Multica web UI; upstream reserves resolving a discussion for people.'],
+  ['doc.comment.reopen', 'Reopen a resolved discussion', 'A person reopens it in the Multica web UI; upstream reserves reopening a discussion for people.'],
+  ['doc.comment.delete', 'Delete a discussion or comment', 'A person deletes it in the Multica web UI; upstream reserves deleting comments for people.'],
+  ['doc.delete', 'Permanently delete a document', 'A person deletes the document in the Multica web UI when they are permitted; agents use doc.move to an Archive folder for reversible archival. The CLI has no doc delete operation.'],
+  ['doc.folder.delete', 'Delete a folder', 'A person deletes the folder in the Multica web UI when they are permitted; the CLI has no folder delete operation.'],
+].map(([action, title, requiredAction]) => ({
+  action,
+  status: 'HUMAN_ONLY',
+  title,
+  reason: 'No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.',
+  requiredAction,
+}));
+
 const SEMANTIC_GUIDANCE = {
   'autopilot.list': 'Find configured automations and inspect status before changing or triggering one. This is a read-only listing; status accepts active or paused.',
   'autopilot.trigger': 'Manually starts an autopilot run and may create or update an issue. Use only when an immediate run is intended; confirmation is required.',
@@ -52,7 +72,8 @@ const SEMANTIC_GUIDANCE = {
   'doc.history': 'Inspect saved document versions and select a version for native restore.',
   'doc.restore': 'Restore a historical version as a new saved version. Requires --base-revision from current doc.get; stale revisions are refused by Multica.',
   'doc.move': 'Move a document entity (identified by doc-id, not a folder) to a destination folder or root. Use an Archive folder for reversible archival; permanent deletion is not supported by the CLI and is not emulated. Cross-scope visibility changes are human-only; preserve native permission denials.',
-  'doc.comment.add': 'Add a discussion reply to a document; this changes the shared discussion and requires explicit confirmation.',
+  'doc.comment.add': 'Reply in an existing document discussion: --parent is the thread’s first comment or any reply in it, and the reply joins that same discussion. Send the reply inline with --content; host-local content-file/stdin inputs are not accepted. Starting a discussion, editing, resolving, reopening and deleting comments are reserved for people and are not exposed; confirmation is required because this changes the shared discussion.',
+  'doc.comment.list': 'List the discussion threads on a document, each root comment followed by its replies; --thread reads one discussion and --include-resolved also returns resolved threads. A root comment’s anchor quote is the doc text it was left on. Starting a discussion, editing, resolving, reopening and deleting comments are reserved for people and are not exposed.',
   'doc.folder.create': 'Create a knowledge folder only when explicitly requested; check doc.folder.list first and choose workspace/private visibility deliberately.',
   'doc.folder.move': 'Move a folder within the native knowledge hierarchy; Multica enforces workspace/private access. Cross-scope visibility changes are human-only; preserve native permission denials.',
   'doc.folder.update': 'Rename/update a knowledge folder within the caller’s native workspace permissions.',
@@ -254,7 +275,9 @@ export function buildCatalog(cli = process.env.MULTICA_CLI || '/usr/local/bin/mu
       passNative: entries.filter((x) => x.status === 'PASS_NATIVE').length,
       blocked: entries.filter((x) => x.status === 'BLOCKED').length,
       incompatible: entries.filter((x) => x.status === 'ARCHITECTURALLY_INCOMPATIBLE').length,
+      humanOnly: HUMAN_ONLY_CAPABILITIES.length,
     },
+    humanOnly: HUMAN_ONLY_CAPABILITIES,
     operations: entries,
   };
 }
