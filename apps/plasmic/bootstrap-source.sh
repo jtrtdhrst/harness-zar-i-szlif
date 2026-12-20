@@ -7,7 +7,7 @@ dest="${1:-$repo_root/.build/plasmic}"
 expected="85b861115687fde8e7970a9f270660aecb62b38e"
 case "$dest" in "$src"|"$src"/*) echo "Refusing destination inside plasmic source" >&2; exit 1;; esac
 if [[ -e "$dest" ]]; then echo "Refusing existing build directory $dest" >&2; exit 1; fi
-git -C "$repo_root" submodule update --init -- plasmic/upstream
+git -C "$repo_root" submodule update --init --checkout -- plasmic/upstream
 actual="$(git -C "$upstream" rev-parse HEAD)"
 [[ "$actual" == "$expected" ]] || { echo "Unexpected upstream SHA $actual" >&2; exit 1; }
 mkdir -p "$(dirname "$dest")"
