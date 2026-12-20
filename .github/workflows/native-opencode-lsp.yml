@@ -1,0 +1,39 @@
+name: Native OpenCode TypeScript LSP configuration
+
+on:
+  pull_request:
+    paths:
+      - "ops/harness/runtime/opencode-lsp/**"
+      - ".github/workflows/native-opencode-lsp.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ops/harness/runtime/opencode-lsp/**"
+      - ".github/workflows/native-opencode-lsp.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-opencode-lsp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Prove clean npm ci reproduces the tracked lockfile and pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          cp ops/harness/runtime/opencode-lsp/package.json \
+            ops/harness/runtime/opencode-lsp/package-lock.json "$root"
+          (cd "$root" && npm ci --ignore-scripts --legacy-peer-deps \
+            --omit=peer --no-audit --no-fund)
+          cmp ops/harness/runtime/opencode-lsp/package-lock.json \
+            "$root/package-lock.json"
+          echo "OPENCODE_LSP_INSTALLED_ROOT=$root" >> "$GITHUB_ENV"
+      - name: Verify lockfile hash, exact versions and TS-only plugin scope
+        run: python3 -m unittest discover -s ops/harness/runtime/opencode-lsp -p 'test_*.py' -v
