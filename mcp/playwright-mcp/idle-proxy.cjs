@@ -35,7 +35,12 @@ function authorized(header) {
   return actual.length === AUTH_EXPECTED.length && timingSafeEqual(actual, AUTH_EXPECTED);
 }
 
-const BACKEND_ARGS = ["--headless", "--browser", "chromium", "--no-sandbox",
+// --isolated: one browser process serves every HTTP client and each MCP
+// session gets its own in-memory context. Without it each client launches a
+// persistent-profile browser at the same user-data dir, so a second client
+// fails with "Browser is already in use ... use --isolated". Tradeoff: the
+// profile is not persisted across a backend restart (see README).
+const BACKEND_ARGS = ["--headless", "--browser", "chromium", "--no-sandbox", "--isolated",
   "--port", "0", "--host", "127.0.0.1", "--allowed-hosts", "*"];
 
 const log = (...a) => console.error("[proxy]", ...a);
