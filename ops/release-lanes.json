@@ -904,14 +904,14 @@
       "auto_deploy_expected": true,
       "auto_main_authorized": true,
       "cutover_observed_at": "2026-12-17",
-      "source_sha": "061866f8fcb42ef4396c8e29e7fa12e751733ea4",
-      "runtime_image_id": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
+      "source_sha": "4aca2e36236e33a7d629bd42126ce0946f81d824",
+      "runtime_image_id": "sha256:d43051a1803966964cf86d749413f3f6f1c39c3eadf31fa27befac0c75ad31cd",
       "component_runtime_image_ids": {
-        "proxy": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
-        "backend": "sha256:ca32f91375d4343b9e259ef20d6400ee792b77804600827a89f4681248227b28",
-        "access_guard": "sha256:2a9ec6860bac2bfafbca031b57b938559de9d99438b7c900278ce185769987d0"
+        "proxy": "sha256:d43051a1803966964cf86d749413f3f6f1c39c3eadf31fa27befac0c75ad31cd",
+        "backend": "sha256:2e9e38cc288dacc263df915bd1fca47552da455abffe4ad94a2f8e67937fcde7",
+        "access_guard": "sha256:0db86e34a67a4f330552edd48ebee59012c974608ec7a7cdf45df845c68fa0ad"
       },
-      "deployment_id": "u8as9m4bugbctl3otwdldbac",
+      "deployment_id": "xu7espoiqfekjeexkjzewas7",
       "rollback_image_id": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
       "component_rollback_image_ids": {
         "proxy": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
@@ -933,13 +933,30 @@
           "registry_image_name_must_not_replace_compose_repositories": true,
           "cleanup_skips_active_deployment": true
         },
+        "previous_release": {
+          "native_tag": "2f2939276cb149220a1bdad866959cc9e7eca47d",
+          "deployment_id": "vioceun55l55ri8eziwidlvs",
+          "component_image_ids": {
+            "proxy": "sha256:70e4e5f9ef5cd1bf7a30d0ce0abe7bfc0ccea88893caa9126db096e65637e0e0",
+            "backend": "sha256:d8dc529283d50165f55ea572c06d1ac40baa0efbf25c204bbf18b631e78133df",
+            "access_guard": "sha256:b6ea28ed5bc647ad7e68a31d1f552012cfeab1ef5af6db2afeaae0250e807b3c"
+          }
+        },
         "native_rollback_list": {
-          "state": "not_verified",
-          "operator_report": "only_current_tag"
+          "state": "verified",
+          "current_tag": "4aca2e36236e33a7d629bd42126ce0946f81d824",
+          "observed_tag": "2f2939276cb149220a1bdad866959cc9e7eca47d",
+          "observed_at": "2026-12-20T14:21Z",
+          "verifier": "owner-authorized Coolify connector readback via Caddy"
         },
         "retained_component_set": {
-          "state": "not_verified",
-          "operator_report": "previous_component_image_ids_absent"
+          "state": "verified",
+          "deployment_state_at_verification": "idle",
+          "component_image_ids": {
+            "proxy": "sha256:70e4e5f9ef5cd1bf7a30d0ce0abe7bfc0ccea88893caa9126db096e65637e0e0",
+            "backend": "sha256:d8dc529283d50165f55ea572c06d1ac40baa0efbf25c204bbf18b631e78133df",
+            "access_guard": "sha256:b6ea28ed5bc647ad7e68a31d1f552012cfeab1ef5af6db2afeaae0250e807b3c"
+          }
         },
         "immutable_retrieval": {
           "state": "not_verified",
@@ -950,16 +967,16 @@
         "legacy_rollback_state": "not_verified",
         "git_rebuild_is_rollback": false,
         "owner": "COO",
-        "reentry_condition": "Next authorized Opik release: with no queued or running deployment, GET /api/v1/applications/mpmmvldtd18vko7ipxyapb6g/rollback-images shows the previous tag and docker images lists mpmmvldtd18vko7ipxyapb6g-{proxy-candidate,opik-mcp-candidate,access-guard-candidate} at the recorded image IDs (Coolify's endpoint queries the underscore form); otherwise restore the exact set from an immutable publication or record a labeled Git rebuild and rerun positive and negative E2E before any rollback claim."
+        "reentry_condition": "Next authorized Opik release: with no queued or running deployment, GET /api/v1/applications/mpmmvldtd18vko7ipxyapb6g/rollback-images must show the recorded current_tag as current and previous_release.native_tag as the newest previous tag, and docker images must list mpmmvldtd18vko7ipxyapb6g-{proxy-candidate,opik-mcp-candidate,access-guard-candidate} at previous_release.component_image_ids (Coolify's endpoint queries the underscore form); otherwise fail closed, restore the exact set from an immutable publication or record a labeled Git rebuild and rerun positive and negative E2E before any rollback claim."
       },
       "authenticated_positive": "pass_owner_attested",
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
       "qa_acceptance": "pending",
-      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_assessment_2026-12-17+operator_authenticated_positive_and_rollback_e2e_2026-12-17+qa_positive_path_pending_no_access_mechanism+native_webhook_deployment_u8as9m4bugbctl3otwdldbac_2026-12-17",
-      "runtime_observed_at": "2026-12-17T21:38Z",
-      "deployment_trigger": "webhook",
-      "post_activation_webhook_verified": true
+      "mapping_evidence": "owner_authorization_2026-12-17+coo_cutover_assessment_2026-12-17+operator_authenticated_positive_and_rollback_e2e_2026-12-17+qa_positive_path_pending_no_access_mechanism+native_webhook_deployment_u8as9m4bugbctl3otwdldbac_2026-12-17+owner_authorized_connector_readback_2026-12-20T14:21Z+anonymous_initialize_401_2026-12-20",
+      "runtime_observed_at": "2026-12-20T14:21Z",
+      "deployment_trigger": "not_verified",
+      "post_activation_webhook_verified": false
     }
   ],
   "scope_snapshot": {
