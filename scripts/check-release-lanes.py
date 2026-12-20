@@ -191,6 +191,106 @@ HERMES_GATEWAY_AUTO_MAIN = {
     "release_ticket": "ZARI-578",
 }
 
+# Coolify 4.7.5 source-audited retention behavior (commit
+# 378ce3735c4522ebb6b68e93b909b0511f278763, app/Actions/Server/CleanupDocker.php
+# and app/Jobs/ApplicationDeploymentJob.php): cleanup keeps N images per
+# *component repository* `{application_uuid}_{service}`, generic prune spares
+# those repositories and container-referenced images, and the rollback-images
+# endpoint lists tags rather than a complete component set. A tag, a healthy
+# current deployment or one surviving component is therefore not rollback proof
+# for a multi-component Git Compose application.
+COOLIFY_ROLLBACK_RETENTION = {
+    "version": "4.7.5",
+    "source_commit": "378ce3735c4522ebb6b68e93b909b0511f278763",
+}
+ROLLBACK_STATES = ("not_verified", "verified")
+ROLLBACK_RETRIEVAL_STATES = ("not_verified", "published")
+IMMUTABLE_REF = re.compile(r"[A-Za-z0-9._:/-]+@sha256:[a-f0-9]{64}\Z")
+
+
+def must_rollback_contract(must, service, migration):
+    """A multi-component rollback set needs exact, complete, fail-closed proof."""
+    contract = migration.get("rollback_artifact_contract")
+    must(isinstance(contract, dict),
+         f"{service}: rollback artifact contract missing")
+    components = migration.get("component_runtime_image_ids")
+    must(isinstance(components, dict) and len(components) > 1,
+         f"{service}: rollback contract needs the recorded component set")
+    complete = contract.get("complete_component_set")
+    must(isinstance(complete, list) and sorted(complete) == sorted(components),
+         f"{service}: rollback component set is incomplete")
+    names = contract.get("component_coolify_service_names")
+    must(isinstance(names, dict) and sorted(names) == sorted(components)
+         and all(isinstance(v, str) and v and "/" not in v and ":" not in v
+                 for v in names.values()),
+         f"{service}: rollback component service mapping invalid")
+    native = contract.get("coolify_native")
+    must(isinstance(native, dict)
+         and native.get("version") == COOLIFY_ROLLBACK_RETENTION["version"]
+         and native.get("source_commit") == COOLIFY_ROLLBACK_RETENTION["source_commit"],
+         f"{service}: Coolify retention evidence is not the audited source")
+    keep = native.get("docker_images_to_keep_min")
+    must(isinstance(keep, int) and not isinstance(keep, bool) and keep >= 2,
+         f"{service}: native image retention below one previous complete set")
+    must(native.get("application_image_retention_required") is True,
+         f"{service}: server application image retention may be disabled")
+    must(native.get("registry_image_name_must_not_replace_compose_repositories") is True,
+         f"{service}: registry image name could displace compose repositories")
+    must(native.get("cleanup_skips_active_deployment") is True,
+         f"{service}: cleanup may race a deployment")
+    listed = contract.get("native_rollback_list")
+    retained = contract.get("retained_component_set")
+    for label, state in (("native_rollback_list", listed),
+                         ("retained_component_set", retained)):
+        must(isinstance(state, dict) and state.get("state") in ROLLBACK_STATES,
+             f"{service}: {label} state invalid")
+    if listed["state"] == "verified":
+        must(all(isinstance(listed.get(k), str) and listed[k]
+                 for k in ("observed_tag", "observed_at", "verifier")),
+             f"{service}: rollback list verified without exact evidence")
+    else:
+        must(listed.get("observed_tag") is None,
+             f"{service}: unverified rollback tag claimed")
+    if retained["state"] == "verified":
+        must(listed["state"] == "verified",
+             f"{service}: retained set verified without the native rollback list")
+        must(retained.get("deployment_state_at_verification") == "idle",
+             f"{service}: retained set verified during a deployment")
+        must(retained.get("component_image_ids") == components,
+             f"{service}: retained component identities drifted")
+    retrieval = contract.get("immutable_retrieval")
+    must(isinstance(retrieval, dict)
+         and retrieval.get("state") in ROLLBACK_RETRIEVAL_STATES,
+         f"{service}: immutable retrieval state invalid")
+    if retrieval["state"] == "published":
+        route = retrieval.get("route")
+        must(isinstance(route, str) and route
+             and (route.startswith("127.0.0.1:5000/harness-")
+                  or (route.startswith(".github/workflows/") and Path(route).is_file())),
+             f"{service}: immutable retrieval must reuse an existing publisher")
+        refs = retrieval.get("component_refs")
+        must(isinstance(refs, dict) and sorted(refs) == sorted(components)
+             and all(isinstance(ref, str) and IMMUTABLE_REF.fullmatch(ref)
+                     for ref in refs.values()),
+             f"{service}: immutable component references incomplete or mutable")
+    else:
+        must(retrieval.get("route") is None
+             and retrieval.get("component_refs") is None,
+             f"{service}: unverified retrieval references claimed")
+    must(contract.get("legacy_rollback_service_uuid")
+         == migration.get("rollback_coolify_uuid"),
+         f"{service}: legacy rollback service UUID drifted")
+    must(contract.get("legacy_rollback_state") in ROLLBACK_STATES,
+         f"{service}: legacy rollback state invalid")
+    must(contract.get("git_rebuild_is_rollback") is False,
+         f"{service}: a Git rebuild cannot be the original artifact")
+    must(isinstance(contract.get("owner"), str) and len(contract["owner"]) >= 2,
+         f"{service}: rollback contract has no owner")
+    must(isinstance(contract.get("reentry_condition"), str)
+         and len(contract["reentry_condition"]) >= 40,
+         f"{service}: rollback contract has no measurable re-entry")
+
+
 def check(data):
     def must(ok, message):
         if not ok:
@@ -475,6 +575,10 @@ def check(data):
             must(migration.get("rollback_image_id")
                  in expected["component_rollback_image_ids"].values(),
                  f"{service}: primary rollback identity is not a verified component")
+        if "component_runtime_image_ids" in migration:
+            # Multi-component Git Compose apps need a complete-set retention
+            # contract: Coolify's native per-component retention is not one.
+            must_rollback_contract(must, service, migration)
         must(not migration.get("post_activation_webhook_verified")
              or migration.get("deployment_trigger") == "webhook",
              f"{service}: webhook proof requires a webhook deployment")
@@ -540,6 +644,18 @@ def check(data):
     must(core.get("overlay_source_to_runtime_digest_verified") is False, "unverified source/digest attestation claimed")
     return len(lanes), len(other), len(workers), len(migrations)
 
+def mark_opik_rollback_verified(manifest):
+    """The only accepted proof shape: native list plus the exact retained set."""
+    row = next(m for m in manifest["native_git_migrations"] if m["service"] == "opik-mcp")
+    contract = row["rollback_artifact_contract"]
+    contract["native_rollback_list"].update(
+        state="verified", observed_tag="u8as9m4bugbctl3otwdldbac",
+        observed_at="2026-12-20T00:00Z", verifier="independent QA")
+    contract["retained_component_set"].update(
+        state="verified", deployment_state_at_verification="idle",
+        component_image_ids=row["component_runtime_image_ids"])
+
+
 def positive_cases(manifest):
     """The observed and explicitly authorized held/auto-main states pass."""
     accepted = []
@@ -578,6 +694,8 @@ def positive_cases(manifest):
     accept("coolify-migration-trigger-returned-to-hold",
            lambda x: migration(x, "coolify-mcp").update(
                promotion_state="hold", auto_deploy_expected=False))
+
+    accept("opik-rollback-complete-set-verified", mark_opik_rollback_verified)
     def hermes_lane(x):
         return next(a for a in x["lanes"] if a["id"] == "hermes-gateway")
     accept("hermes-gateway-authorized-auto-main-returned-to-hold",
@@ -731,6 +849,27 @@ def negative_cases(manifest):
     reject("native-git-opik-webhook-without-trigger", lambda x: migration(x, "opik-mcp").update(deployment_trigger="manual"))
     reject("native-git-opik-runtime-observed-stale", lambda x: migration(x, "opik-mcp").update(runtime_observed_at="2026-12-17T19:27Z"))
     reject("native-git-opik-source-sha-stale", lambda x: migration(x, "opik-mcp").update(source_sha="c4fcbf9210dba7f902c27352c6b06a4ebe6b97b8"))
+    # Coolify 4.7.5 retains per component repository and the native rollback
+    # endpoint lists tags, so a partial set, a drifted identity or a same-SHA
+    # rebuild must never be recorded as verified rollback proof.
+    def opik_contract(x):
+        return migration(x, "opik-mcp")["rollback_artifact_contract"]
+    reject("opik-rollback-component-dropped", lambda x: opik_contract(x)["complete_component_set"].remove("proxy"))
+    reject("opik-rollback-retention-lowered", lambda x: opik_contract(x)["coolify_native"].update(docker_images_to_keep_min=1))
+    reject("opik-rollback-retention-disabled", lambda x: opik_contract(x)["coolify_native"].update(application_image_retention_required=False))
+    reject("opik-rollback-registry-name-shadows-compose", lambda x: opik_contract(x)["coolify_native"].update(registry_image_name_must_not_replace_compose_repositories=False))
+    reject("opik-rollback-cleanup-races-deployment", lambda x: opik_contract(x)["coolify_native"].update(cleanup_skips_active_deployment=False))
+    reject("opik-rollback-retention-source-invented", lambda x: opik_contract(x)["coolify_native"].update(source_commit="0" * 40))
+    reject("opik-rollback-list-verified-without-evidence", lambda x: opik_contract(x)["native_rollback_list"].update(state="verified"))
+    reject("opik-rollback-set-verified-without-list", lambda x: opik_contract(x)["retained_component_set"].update(state="verified", deployment_state_at_verification="idle", component_image_ids=migration(x, "opik-mcp")["component_runtime_image_ids"]))
+    reject("opik-rollback-set-verified-during-deployment", lambda x: (mark_opik_rollback_verified(x), opik_contract(x)["retained_component_set"].update(deployment_state_at_verification="active")))
+    reject("opik-rollback-set-verified-id-drift", lambda x: (mark_opik_rollback_verified(x), opik_contract(x)["retained_component_set"]["component_image_ids"].update(proxy="sha256:" + "0" * 64)))
+    reject("opik-rollback-git-rebuild-equivalent", lambda x: opik_contract(x).update(git_rebuild_is_rollback=True))
+    reject("opik-rollback-mutable-retrieval", lambda x: opik_contract(x)["immutable_retrieval"].update(state="published", route=".github/workflows/mcp-images-ghcr.yml", component_refs={name: "ghcr.io/jtrtdhrst/opik:" + name for name in ("access_guard", "backend", "proxy")}))
+    reject("opik-rollback-retrieval-invented-publisher", lambda x: opik_contract(x)["immutable_retrieval"].update(state="published", route=".github/workflows/not-a-publisher.yml", component_refs={name: "ghcr.io/jtrtdhrst/opik-" + name + "@sha256:" + "a" * 64 for name in ("access_guard", "backend", "proxy")}))
+    reject("opik-rollback-legacy-uuid-drift", lambda x: opik_contract(x).update(legacy_rollback_service_uuid="anotheruuidanotheruuid"))
+    reject("opik-rollback-owner-dropped", lambda x: opik_contract(x).update(owner=""))
+    reject("opik-rollback-reentry-dropped", lambda x: opik_contract(x).update(reentry_condition="later"))
     reject("opik-rollback-lane-promoted", lambda x: next(r for r in x["other_resources"] if r["id"] == "opik-mcp").update(promotion_state="approved"))
     # The accepted Coolify MCP cutover (ZARI-577): exact target, evidence and
     # rollback lane, with the owner-attested positive never broadened.

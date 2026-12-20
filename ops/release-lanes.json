@@ -918,6 +918,40 @@
         "backend": "sha256:e00739ac124fe30a953d232df492f39b84dcc615949c3cca4a012047a1e5838f",
         "access_guard": "sha256:067259608dbe6e46104f32b2e5c8e742b0ee879c80ec06ff65da5ce098606393"
       },
+      "rollback_artifact_contract": {
+        "complete_component_set": ["access_guard", "backend", "proxy"],
+        "component_coolify_service_names": {
+          "access_guard": "access-guard-candidate",
+          "backend": "opik-mcp-candidate",
+          "proxy": "proxy-candidate"
+        },
+        "coolify_native": {
+          "version": "4.7.5",
+          "source_commit": "378ce3735c4522ebb6b68e93b909b0511f278763",
+          "docker_images_to_keep_min": 2,
+          "application_image_retention_required": true,
+          "registry_image_name_must_not_replace_compose_repositories": true,
+          "cleanup_skips_active_deployment": true
+        },
+        "native_rollback_list": {
+          "state": "not_verified",
+          "operator_report": "only_current_tag"
+        },
+        "retained_component_set": {
+          "state": "not_verified",
+          "operator_report": "previous_component_image_ids_absent"
+        },
+        "immutable_retrieval": {
+          "state": "not_verified",
+          "route": null,
+          "reason": "No existing authorized route publishes the complete three-component set; the shared MCP OCI publisher builds only the backend Dockerfile for opik-mcp. Do not add a second publisher."
+        },
+        "legacy_rollback_service_uuid": "egasedqaofxnzcqppuxi805h",
+        "legacy_rollback_state": "not_verified",
+        "git_rebuild_is_rollback": false,
+        "owner": "COO",
+        "reentry_condition": "Next authorized Opik release: with no queued or running deployment, GET /api/v1/applications/mpmmvldtd18vko7ipxyapb6g/rollback-images shows the previous tag and docker images lists mpmmvldtd18vko7ipxyapb6g_{proxy-candidate,opik-mcp-candidate,access-guard-candidate} at the recorded image IDs; otherwise restore the exact set from an immutable publication or record a labeled Git rebuild and rerun positive and negative E2E before any rollback claim."
+      },
       "authenticated_positive": "pass_owner_attested",
       "anonymous_negative": "pass",
       "coo_acceptance": "accepted",
