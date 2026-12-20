@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { SelfhostedSupabaseClient } from '../client/index.js';
 import { handleSqlResponse, executeSqlWithFallback } from './utils.js';
-import type { ToolContext } from './types.js';
+import type { ToolContext, ToolPrivilegeLevel } from './types.js';
 
 // Schema for the output: array of connection details
 const GetDbConnectionsOutputSchema = z.array(z.object({
@@ -30,6 +30,7 @@ const mcpInputSchema = {
 export const getDatabaseConnectionsTool = {
     name: 'get_database_connections',
     description: 'Retrieves information about active database connections from pg_stat_activity.',
+    privilegeLevel: 'privileged' as ToolPrivilegeLevel,
     inputSchema: GetDbConnectionsInputSchema,
     mcpInputSchema: mcpInputSchema,
     outputSchema: GetDbConnectionsOutputSchema,

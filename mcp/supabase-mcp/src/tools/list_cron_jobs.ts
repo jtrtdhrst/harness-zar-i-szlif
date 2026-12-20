@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { handleSqlResponse, executeSqlWithFallback } from './utils.js';
-import type { ToolContext } from './types.js';
+import type { ToolContext, ToolPrivilegeLevel } from './types.js';
 
 // Schema for cron job output
 const CronJobSchema = z.object({
@@ -31,6 +31,7 @@ const mcpInputSchema = {
 export const listCronJobsTool = {
     name: 'list_cron_jobs',
     description: 'Lists all scheduled cron jobs from pg_cron extension. Returns empty array if pg_cron is not installed.',
+    privilegeLevel: 'privileged' as ToolPrivilegeLevel,
     inputSchema: ListCronJobsInputSchema,
     mcpInputSchema: mcpInputSchema,
     outputSchema: ListCronJobsOutputSchema,

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ToolContext } from './types.js';
+import type { ToolContext, ToolPrivilegeLevel } from './types.js';
 import { handleSqlResponse } from './utils.js';
 import type { PoolClient } from 'pg';
 import type { SqlSuccessResponse, AuthUser } from '../types/index.js'; // Import AuthUser
@@ -41,6 +41,7 @@ const mcpInputSchema = {
 export const getAuthUserTool = {
     name: 'get_auth_user',
     description: 'Retrieves details for a specific user from auth.users by their ID.',
+    privilegeLevel: 'privileged' as ToolPrivilegeLevel,
     inputSchema: GetAuthUserInputSchema,
     mcpInputSchema: mcpInputSchema,
     outputSchema: AuthUserZodSchema, // Use the single user Zod schema
