@@ -22,6 +22,17 @@ approval for the same author, matching GitHub's review-decision semantics.
 When no apparent approval exists this check passes: the native required-review
 rule still blocks the merge, and failing here would deadlock a reviewer who
 waits for a green baseline before reviewing. It never writes to GitHub.
+
+A ``pull_request`` push has already invalidated the previous approval: the
+repository ruleset dismisses stale approvals and requires approval of the most
+recent reviewable push. The authoritative freshness decision for a head is
+therefore the ``pull_request_review`` event that follows a new review.
+``defer_stale=True`` is used only for push events: an apparent approval that
+does not cover the head is reported as deferred instead of failing, so the
+required baseline does not leave an obsolete failed check that can block the
+protected merge after the review run succeeds. Deferral never accepts the
+approval - malformed input, an unavailable head timestamp and every
+review-event decision stay fail-closed.
 """
 from __future__ import annotations
 
@@ -99,8 +110,14 @@ def effective_reviews(reviews):
     return [item[1] for item in latest.values()]
 
 
-def evaluate(*, head_sha, head_committed_at, reviews):
-    """Return a fail-closed decision for the apparent approvals on ``head_sha``."""
+def evaluate(*, head_sha, head_committed_at, reviews, defer_stale=False):
+    """Return a fail-closed decision for the apparent approvals on ``head_sha``.
+
+    ``defer_stale`` is only for a ``pull_request`` push: an apparent approval
+    that does not cover this head is reported but not failed, because the
+    native rules own the pre-review state and the next review event decides.
+    It must be the literal ``True``; any other value keeps strict behavior.
+    """
     if (not isinstance(head_sha, str) or not _FULL_SHA.fullmatch(head_sha.lower())
             or not isinstance(reviews, list)):
         return {"ok": False, "reason": "malformed_input", "head_sha": head_sha}
@@ -135,6 +152,10 @@ def evaluate(*, head_sha, head_committed_at, reviews):
         if reason is None:
             return {"ok": True, "reason": "fresh_exact_head_approval",
                     "head_sha": head_sha, "approvals": findings}
+    if defer_stale is True:
+        return {"ok": True,
+                "reason": "deferred_apparent_approval_until_review_event",
+                "head_sha": head_sha, "approvals": findings}
     return {"ok": False, "reason": findings[0]["reason"], "head_sha": head_sha,
             "approvals": findings}
 
@@ -186,6 +207,10 @@ def main(argv=None):
     parser.add_argument("--repository", required=True)
     parser.add_argument("--pull-request", required=True, type=int)
     parser.add_argument("--token-env", default="GITHUB_TOKEN")
+    parser.add_argument(
+        "--defer-stale", action="store_true",
+        help="pull_request push only: report an apparent stale/mismatched "
+             "approval without failing; review events stay strict")
     args = parser.parse_args(argv)
     if not _REPOSITORY.fullmatch(args.repository) or args.pull_request < 1:
         print("FAIL: invalid repository or pull request", file=sys.stderr)
@@ -201,7 +226,7 @@ def main(argv=None):
         print(f"FAIL: evidence_unavailable: {error}", file=sys.stderr)
         return 1
     result = evaluate(head_sha=head_sha, head_committed_at=committed_at,
-                      reviews=reviews)
+                      reviews=reviews, defer_stale=args.defer_stale is True)
     print(json.dumps(result, sort_keys=True))
     if result["ok"]:
         print(f"PASS: {result['reason']}")

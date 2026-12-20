@@ -20,6 +20,12 @@ const IDLE_SECONDS = (() => {
   const v = parseInt(process.env.IDLE_SECONDS || "600", 10);
   return Number.isFinite(v) && v >= 10 ? v : 600; // cannot be disabled, min 10s (tests)
 })();
+// Per-request backend timeout. The default matches the production behavior;
+// tests lower it to exercise expiry deterministically.
+const REQUEST_TIMEOUT_MS = (() => {
+  const v = parseInt(process.env.MCP_REQUEST_TIMEOUT_MS || "180000", 10);
+  return Number.isFinite(v) && v > 0 ? v : 180000;
+})();
 
 const log = (...a) => console.error("[bridge]", ...a);
 
@@ -43,6 +49,11 @@ let pending = null;
 let rxBuf = "";
 const queue = [];
 
+function failRequests(err) {
+  if (pending) { const p = pending; pending = null; p.reject(err); }
+  while (queue.length) queue.shift().reject(err);
+}
+
 function pump() {
   if (!child || pending || queue.length === 0) return;
   pending = queue.shift();
@@ -54,17 +65,30 @@ function pump() {
     markDead();
   }
 }
-function mcpRequest(method, params, timeoutMs = 180000) {
+function mcpRequest(method, params, timeoutMs = REQUEST_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const id = ++nextId;
+    const entry = { id, method, params };
     const timer = setTimeout(() => {
-      if (pending?.id === id) pending = null;
-      reject(new Error(`backend timeout on ${method}`));
-      pump();
+      const err = new Error(`backend timeout on ${method}`);
+      if (pending === entry) {
+        // The child may still be executing this request, including a tool
+        // call with side effects. Never dispatch more work onto it: drop it
+        // and fail everything queued behind it instead.
+        pending = null;
+        entry.reject(err);
+        killBackend(`timeout on ${method}`);
+      } else {
+        // Still queued: remove it so pump can never dispatch an expired call.
+        const i = queue.indexOf(entry);
+        if (i !== -1) queue.splice(i, 1);
+        entry.reject(err);
+        pump();
+      }
     }, timeoutMs);
-    queue.push({ id, method, params,
-      resolve: (v) => { clearTimeout(timer); resolve(v); },
-      reject: (e) => { clearTimeout(timer); reject(e); } });
+    entry.resolve = (v) => { clearTimeout(timer); resolve(v); };
+    entry.reject = (e) => { clearTimeout(timer); reject(e); };
+    queue.push(entry);
     pump();
   });
 }
@@ -84,18 +108,19 @@ function onChildData(d) {
     pump();
   }
 }
-function markDead() {
+function markDead(reason = "backend gone") {
   child = null;
   rxBuf = "";
-  if (pending) { const p = pending; pending = null; p.reject(new Error("backend gone")); }
+  failRequests(new Error(reason));
 }
 function killBackend(reason) {
-  if (!child) return;
-  log(`stopping backend (${reason})`);
-  try { child.kill("SIGTERM"); } catch {}
   const dead = child;
-  setTimeout(() => { try { dead.kill("SIGKILL"); } catch {} }, 5000).unref();
-  markDead();
+  if (dead) {
+    log(`stopping backend (${reason})`);
+    try { dead.kill("SIGTERM"); } catch {}
+    setTimeout(() => { try { dead.kill("SIGKILL"); } catch {} }, 5000).unref();
+  }
+  markDead(`backend stopped (${reason})`);
 }
 function ensureBackend(cb) {
   touch();

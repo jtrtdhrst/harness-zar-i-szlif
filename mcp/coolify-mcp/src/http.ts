@@ -21,7 +21,11 @@ import {
   ensureStateFileWritable,
 } from './lib/startup-check.js';
 import { cfAccessConfigFromEnv } from './lib/cf-access.js';
-import { parseMachinePrincipals, type MachinePrincipal } from './lib/machine-auth.js';
+import {
+  machinePrincipalsFromEnv,
+  machinePrincipalWarnings,
+  type MachinePrincipal,
+} from './lib/machine-auth.js';
 import { registryFromEnv, type InstanceRegistry } from './lib/instances.js';
 import type { CoolifyConfig } from './types/coolify.js';
 
@@ -123,7 +127,7 @@ function main(): void {
 
   let machinePrincipals: MachinePrincipal[] = [];
   try {
-    machinePrincipals = parseMachinePrincipals(process.env.MCP_MACHINE_PRINCIPALS_JSON);
+    machinePrincipals = machinePrincipalsFromEnv(process.env);
     if (machinePrincipals.length && process.env.CF_ACCESS_ISSUER) {
       problems.push(
         'MCP_MACHINE_PRINCIPALS_JSON cannot be combined with Cloudflare Access managed OAuth',
@@ -148,6 +152,9 @@ function main(): void {
   // Warnings print even when startup then fails: the operator staring at the
   // deploy log should learn everything in one boot, not one problem per boot.
   for (const warning of check.warnings) console.error(`coolify-mcp: warning: ${warning}`);
+  for (const warning of machinePrincipalWarnings(machinePrincipals)) {
+    console.error(`coolify-mcp: warning: ${warning}`);
+  }
   if (problems.length > 0) {
     console.error('coolify-mcp http mode cannot start:');
     for (const problem of problems) console.error(`  - ${problem}`);

@@ -4,7 +4,7 @@ Owner/orchestrator: CHO. Independent native reviewer: CTO for release infrastruc
 
 ## Release immutable artifact, not an arbitrary branch
 
-Approved **source commit and immutable image digest** (or Cloudflare version ID) is the release identity, never merely a branch name. Each service may have its own integration ref, candidate ref and approved release ref. **Owned Git-backed production applications use protected main; pinned upstream images remain pinned.** A PR merge does not itself deploy a pinned-image service.
+Approved **source commit and immutable image digest** (or Cloudflare version ID) is the release identity, never merely a branch name. Each service may have its own integration ref, candidate ref and approved release ref. **Owned Git-backed production applications use protected main; pinned upstream images remain pinned.** A PR merge does not itself deploy a pinned-image service. Harness-owned Git applications use the narrowed native watch paths described in [operations/native-watch-paths.md](operations/native-watch-paths.md); a matching push, merge or green CI alone is not a deployment or acceptance claim.
 
 ### Product native Git deployment (2026-12-14)
 

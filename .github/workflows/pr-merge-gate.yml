@@ -151,6 +151,9 @@ jobs:
           # Required PR baseline: each of the six authorized Git-backed MCP
           # candidates keeps its service-local startup/auth suite inside its
           # own watch path (no credential, no Coolify call).
+          # Emailens also runs the bridge queue/lifecycle regression, which
+          # needs the service's pinned dependencies (no Emailens credential).
+          npm ci --ignore-scripts --no-audit --no-fund --prefix mcp/emailens-mcp
           python3 -m unittest discover -s scripts -p test_mcp_service_startup_auth.py -v
       - name: Run Opik MCP native Compose contract
         shell: bash
@@ -228,14 +231,31 @@ jobs:
       # Runs after the source checks so a reviewer can still review once they
       # pass even while this step awaits that review. A missing approval is
       # left to the native required-review rule; only an apparent approval that
-      # is stale or names another SHA fails the required baseline.
+      # is stale or names another SHA fails a review-event baseline.
       #
-      # GitHub evaluates only the latest check suite for each workflow, so a
-      # later pull_request_review run supersedes this push run. Never clear an
-      # obsolete failure with a job rerun or an empty commit: both invalidate
-      # the exact-head review the gate exists to protect.
-      - name: Reject stale or mismatched apparent approval
-        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+      # On a pull_request push GitHub has already invalidated the previous
+      # approval (dismiss stale reviews / require approval of the last push),
+      # and the next pull_request_review run is the authoritative decision.
+      # Deferring a stale/mismatched apparent approval here keeps the required
+      # context green: failing it leaves an obsolete failed check that can
+      # block the protected merge even after the review run succeeds. Deferral
+      # never accepts the approval - the review event and COO authorization
+      # remain strict. Never clear an obsolete failure with a job rerun or an
+      # empty commit: both invalidate the exact-head review this gate protects.
+      - name: Defer pre-review approval freshness on push
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pr_review_freshness.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --pull-request "$PR_NUMBER" \
+            --defer-stale
+      - name: Reject stale or mismatched apparent approval on review
+        if: github.event_name == 'pull_request_review'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}

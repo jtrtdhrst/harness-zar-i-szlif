@@ -10,6 +10,7 @@ ENV NODE_ENV=production MCP_TRANSPORT=http
 WORKDIR /app
 RUN mkdir -p /data && chown node:node /data && chmod 0700 /data
 COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=build --chown=node:node /app/config ./config
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/package.json ./package.json
 VOLUME ["/data"]

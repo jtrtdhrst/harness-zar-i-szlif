@@ -21,9 +21,7 @@ EXPECTED_DOCKER_BUILD_JOBS = {
     ("hermes-gateway-image.yml", "candidate-image-plugin-lsp"),
     ("native-coolify-health-ci.yml", "image-health-tools"),
     ("hermes-gateway-image.yml", "validate-hermes-gateway-image"),
-    ("hermes-paperclip-adapter-overlay.yml", "validate-and-publish"),
     ("opik-mcp-access-guard.yml", "jwt-regression"),
-    ("paperclip-core-review-recovery.yml", "validate"),
     ("mcp-images-ghcr.yml", "build-and-push"),
     ("coolify-mcp-ci.yml", "verify"),
     ("playwright-mcp-ci.yml", "docker-browser-smoke"),
@@ -783,6 +781,15 @@ class NonMcpBuildGuardTests(unittest.TestCase):
     def test_retired_paperclip_mcp_ci_stays_absent(self):
         self.assertFalse((WORKFLOWS / "paperclip-mcp-ci.yml").exists(),
                          "Paperclip MCP CI must not re-enter the Multica pipeline")
+
+    def test_retired_paperclip_overlay_workflows_stay_absent(self):
+        # ZARI-601: no active or rollback consumer remains for their published
+        # images, and their publish jobs were unreachable without a declared
+        # workflow_dispatch event. Source and historical evidence stay in Git.
+        for name in ("hermes-paperclip-adapter-overlay.yml",
+                     "paperclip-core-review-recovery.yml"):
+            self.assertFalse((WORKFLOWS / name).exists(),
+                             f"{name} must not re-enter the Multica pipeline")
 
     def test_new_non_mcp_workflow_build_is_rejected(self):
         automatic = "jobs:\n  accidental:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker build .\n"

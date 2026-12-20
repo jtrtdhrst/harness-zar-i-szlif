@@ -7,8 +7,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAP = ROOT / "ops" / "service-build-roots.json"
 REGISTRY = ROOT / "ops" / "compose-migration-candidates.json"
+WORKFLOW = ROOT / ".github" / "workflows" / "owned-compose-candidates.yml"
 IMAGE = re.compile(r"(?m)^\s*image:\s*(.+)$")
 DIGEST = re.compile(r"@sha256:[a-f0-9]{64}\b")
+
+
+def github_paths_match(pattern, path):
+    """Minimal GitHub paths-filter glob: `*` stops at '/', `**` crosses it."""
+    regex, index = [], 0
+    while index < len(pattern):
+        char = pattern[index]
+        if pattern[index:index + 2] == "**":
+            index += 2
+            if pattern[index:index + 1] == "/":
+                regex.append("(?:.*/)?")
+                index += 1
+            else:
+                regex.append(".*")
+        elif char == "*":
+            regex.append("[^/]*")
+            index += 1
+        elif char == "?":
+            regex.append("[^/]")
+            index += 1
+        else:
+            regex.append(re.escape(char))
+            index += 1
+    return re.fullmatch("".join(regex), path) is not None
 
 class HarnessComposeCandidatesTests(unittest.TestCase):
     @classmethod
@@ -91,6 +116,81 @@ class HarnessComposeCandidatesTests(unittest.TestCase):
                 self.assertEqual(set(select_owned_compose.select([path])), expected)
         self.assertEqual(len(select_owned_compose.select(
             ["ops/compose-migration-candidates.json"])), 3)
+
+    def workflow_paths(self, event):
+        lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+        start = lines.index(f"  {event}:") + 1
+        block = []
+        for line in lines[start:]:
+            if line and not line.startswith("    "):
+                break
+            block.append(line)
+        return re.findall(r"(?m)^\s+- '([^']+)'$", "\n".join(block))
+
+    def test_main_push_trigger_is_limited_to_selector_inputs(self):
+        import select_owned_compose
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("  workflow_dispatch:\n", text)
+        self.assertEqual(set(self.workflow_paths("pull_request")), {
+            "ops/service-build-roots.json",
+            "ops/compose-migration-candidates.json",
+            "scripts/select_owned_compose.py",
+            "scripts/test_owned_compose_candidates.py",
+            "scripts/verify_owned_image_digests.py",
+            "scripts/test_verify_owned_image_digests.py",
+            "ops/audits/**",
+            "**/compose.candidate.yml",
+            "**/release-contract.json",
+        }, "existing PR validation must stay intact")
+        push = self.workflow_paths("push")
+        self.assertEqual(set(push), {
+            "apps/plasmic/**",
+            "mcp/hindsight-mcp/**",
+            "mcp/opik-mcp/**",
+            "apps/plasmic/compose.candidate.yml",
+            "apps/plasmic/release-contract.json",
+            "mcp/hindsight-mcp/compose.candidate.yml",
+            "mcp/hindsight-mcp/release-contract.json",
+            "mcp/opik-mcp/compose.candidate.yml",
+            "mcp/opik-mcp/release-contract.json",
+            "ops/service-build-roots.json",
+            "ops/compose-migration-candidates.json",
+            "scripts/select_owned_compose.py",
+            "scripts/test_owned_compose_candidates.py",
+            "scripts/verify_owned_image_digests.py",
+            "scripts/test_verify_owned_image_digests.py",
+            ".github/workflows/owned-compose-candidates.yml",
+        })
+        # Every inventoried source root, candidate, contract and shared input
+        # still schedules validation on main.
+        for row in self.rows:
+            for path in (row["root"] + "/Dockerfile", row["compose"], row["contract"]):
+                with self.subTest(path=path):
+                    self.assertTrue(any(github_paths_match(p, path) for p in push))
+        for path in ("ops/service-build-roots.json",
+                     "ops/compose-migration-candidates.json",
+                     "scripts/select_owned_compose.py",
+                     "scripts/test_owned_compose_candidates.py",
+                     "scripts/verify_owned_image_digests.py",
+                     "scripts/test_verify_owned_image_digests.py",
+                     ".github/workflows/owned-compose-candidates.yml"):
+            self.assertTrue(any(github_paths_match(p, path) for p in push), path)
+        # Unrelated, legacy and renamed-away paths must not schedule it.
+        for path in ("docs/unrelated.md",
+                     "mcp/comfy-mcp/Dockerfile",
+                     "mcp/opik-mcp-legacy/server.py",
+                     "apps/plasmic-upstream/README.md",
+                     "mcp/ubuntu-mcp/compose.candidate.yml",
+                     "ops/audits/old.md"):
+            self.assertFalse(any(github_paths_match(p, path) for p in push), path)
+        # Deleted files and renames inside a watched tree still match.
+        for path in ("apps/plasmic/legacy/removed.py",
+                     "mcp/hindsight-mcp/renamed/new-name.py",
+                     "mcp/opik-mcp/backend/renamed.ts"):
+            self.assertTrue(any(github_paths_match(p, path) for p in push), path)
+        # The shared contract is a selector input and selects every candidate.
+        self.assertEqual(len(select_owned_compose.select(
+            ["ops/service-build-roots.json"])), 3)
 
 if __name__ == "__main__":
     unittest.main()

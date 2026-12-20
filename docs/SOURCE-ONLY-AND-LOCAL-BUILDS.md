@@ -186,10 +186,15 @@ observed startup/auth requirements - fatal missing startup inputs, anonymous
 401, a public health endpoint, runtime-reference-only credentials, constant-time
 token comparison, no token forwarding to child processes, complete tool relay
 and the preserved Ubuntu mounts/alias - and each embeds negative controls that
-must reject an unsafe mutation. `scripts/test_mcp_service_startup_auth.py` runs
-them in the required PR baseline. They are configuration-contract regressions,
-not live authenticated E2E; the latter remains part of the COO cutover and
-independent production QA.
+must reject an unsafe mutation. Emailens also keeps
+`tests/queue-lifecycle.test.mjs` (ZARI-598): it drives the real bridge against a
+local fake stdio backend and proves that an expired queued request is never
+dispatched, that an in-flight timeout or child exit fails pending and queued
+work, that a late response cannot satisfy a later request, and that ordering
+and healthy reads recover - without a credential or a real Emailens server.
+`scripts/test_mcp_service_startup_auth.py` runs them in the required PR
+baseline. They are configuration/queue regressions, not live authenticated
+E2E; the latter remains part of the COO cutover and independent production QA.
 
 ## Native Git cutover of Coolify MCP (ZARI-577)
 

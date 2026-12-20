@@ -26,7 +26,7 @@ MCP_BUILD_CONTEXTS = {
     "ubuntu-mcp": "mcp/ubuntu-mcp",
 }
 # A real change to the shared build recipe (the build-and-push job of the MCP
-# image workflow) must rebuild all nine consumers to recover or validate the
+# image workflow) must rebuild every consumer to recover or validate the
 # shared path. Metadata-only workflow edits and selector edits must not: the
 # ZARI-554 regression published nine unrelated images from exactly that and
 # exhausted the runner disk. `mcp_build_recipe.recipe_changed` performs the
@@ -37,8 +37,11 @@ MCP_BUILD_CONTEXTS = {
 # publisher has no active main-push consumer for them. They stay buildable by
 # explicit workflow_dispatch (rollback recovery) and by PR validation
 # (include_migrated=True), but never automatically from a main push.
+# test_select_mcp_builds.py pins this set to the native_git_migrations in
+# ops/release-lanes.json, so a recorded cutover cannot be omitted here again
+# (Opik was, and main published a duplicate OCI image next to Coolify's build).
 NATIVE_GIT_MIGRATED = frozenset({
-    "comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
+    "comfy-mcp", "emailens-mcp", "mantic-mcp", "opik-mcp", "plasmic-mcp",
     "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
 })
 FIRST_PUSH_PATHS = {
