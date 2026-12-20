@@ -35,6 +35,10 @@ using it. A client session holds real browser state, so:
   `REQUEST_TIMEOUT_MS` (default `120000`, env-overridable for tests). A
   stream that was cut by the proxy used to drop `openStreams` to 0, which then
   let the idle watcher stop a backend whose browser context was still in use;
+- the shared backend session is published only after the backend accepted
+  `notifications/initialized`; a delayed or rejected acceptance is retried a
+  bounded number of times and never serves a session-less request early (MCP
+  2025-06-18 lifecycle);
 - a failed proxy request is returned to that one client and never tears the
   backend down — a single dropped socket must not reset every other client's
   browser context to `about:blank`;

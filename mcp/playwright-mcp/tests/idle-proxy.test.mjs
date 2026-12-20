@@ -37,7 +37,7 @@ async function freePort() {
   return port;
 }
 
-async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, authToken = TEST_TOKEN, rejectClosedToolList = false } = {}) {
+async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, authToken = TEST_TOKEN, rejectClosedToolList = false, requireInit = false, initNotifyDelayMs, initNotifyFail } = {}) {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), "pw-proxy-"));
   const startsFile = join(dir, "backend-starts.log");
@@ -52,6 +52,9 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
       ...(requestTimeoutMs ? { REQUEST_TIMEOUT_MS: String(requestTimeoutMs) } : {}),
       ...(stubSilent ? { STUB_SILENT: "1" } : {}),
       ...(rejectClosedToolList ? { STUB_REJECT_CLOSED_TOOL_LIST: "1" } : {}),
+      ...(requireInit ? { STUB_REQUIRE_INIT: "1" } : {}),
+      ...(initNotifyDelayMs ? { STUB_INIT_NOTIFY_DELAY_MS: String(initNotifyDelayMs) } : {}),
+      ...(initNotifyFail ? { STUB_INIT_NOTIFY_FAIL: String(initNotifyFail) } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -221,6 +224,53 @@ test("one failed shared-session call does not reset the shared session", async (
     const state = payload(afterRes, "shared state");
     assert.equal(state.pid, before.pid, "backend process was replaced after a single failed shared-session call");
     assert.equal(state.url, "http://example.test/shared", "shared browser context was lost after an unrelated failure");
+  } finally {
+    await p.stop();
+  }
+});
+
+// Session-less helper: a bare tools/list, exactly what Paperclip's app check sends.
+const sessionLess = (port, { method = "tools/list", id = 1 } = {}) =>
+  jsonRequest(port, {
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: { jsonrpc: "2.0", id, method },
+  });
+
+test("the first session-less request waits for the initialized notification to be accepted", async () => {
+  // MCP 2025-06-18 lifecycle: the shared session is not usable before the
+  // backend accepted notifications/initialized. The proxy used to send that
+  // notification fire-and-forget, so a slow backend answered the first
+  // tools/list with 409.
+  const p = await startProxy({ requireInit: true, initNotifyDelayMs: 350 });
+  try {
+    const res = await sessionLess(p.port);
+    assert.equal(res.status, 200, `first session-less call raced the initialized notification: ${res.status} ${res.raw.slice(0, 160)}`);
+    assert.ok(Array.isArray(res.json?.result?.tools), "tools/list returned no tool list");
+    assert.equal(p.starts().length, 1, "the shared backend was spawned more than once");
+  } finally {
+    await p.stop();
+  }
+});
+
+test("concurrent session-less requests all wait for one shared initialization", async () => {
+  const p = await startProxy({ requireInit: true, initNotifyDelayMs: 350 });
+  try {
+    const replies = await Promise.all([1, 2, 3, 4].map((id) => sessionLess(p.port, { id })));
+    replies.forEach((r, i) => assert.equal(r.status, 200, `concurrent request ${i + 1} failed: ${r.status} ${r.raw.slice(0, 160)}`));
+    assert.equal(p.starts().length, 1, "concurrent session-less requests spawned more than one backend");
+  } finally {
+    await p.stop();
+  }
+});
+
+test("a rejected initialized notification is retried and never serves the session early", async () => {
+  const p = await startProxy({ requireInit: true, initNotifyFail: 1 });
+  try {
+    const res = await sessionLess(p.port);
+    assert.equal(res.status, 200, `no recovery after a rejected initialized notification: ${res.status} ${res.raw.slice(0, 160)}`);
+    assert.equal(p.starts().length, 1, "recovery spawned a second backend");
+    const again = await sessionLess(p.port, { id: 2 });
+    assert.equal(again.status, 200, `session unusable after recovery: ${again.status}`);
   } finally {
     await p.stop();
   }

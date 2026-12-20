@@ -24,7 +24,14 @@ if (process.env.STUB_STARTS_FILE) {
   }
 }
 
-const sessions = new Map(); // sid -> { url }
+const sessions = new Map(); // sid -> { url, initialized }
+// Lifecycle-ordering controls for the shared-session initialization regression:
+// a delayed acceptance, a rejected notification, and (opt-in) a backend that
+// refuses normal operations until the initialized notification was accepted.
+const requireInit = process.env.STUB_REQUIRE_INIT === "1";
+const initNotifyDelayMs = Number(process.env.STUB_INIT_NOTIFY_DELAY_MS || 0);
+let initNotifyFailures = Number(process.env.STUB_INIT_NOTIFY_FAIL || 0);
+
 const tools = [
   { name: "state", description: "backend pid + session browser url" },
   { name: "navigate", description: "set browser url", inputSchema: { type: "object" } },
@@ -67,7 +74,7 @@ async function handlePost(req, res) {
   }
   if (msg.method === "initialize") {
     const sid = randomUUID();
-    sessions.set(sid, { url: "about:blank" });
+    sessions.set(sid, { url: "about:blank", initialized: false });
     return json(
       res,
       200,
@@ -84,12 +91,22 @@ async function handlePost(req, res) {
     );
   }
   if (msg.method === "notifications/initialized") {
-    res.writeHead(202).end();
-    return;
+    const session = sessions.get(String(req.headers["mcp-session-id"] || ""));
+    if (initNotifyFailures > 0) {
+      initNotifyFailures--;
+      return json(res, 500, { error: "initialized notification rejected" });
+    }
+    const accept = () => {
+      if (session) session.initialized = true;
+      res.writeHead(202).end();
+    };
+    if (initNotifyDelayMs > 0) return void setTimeout(accept, initNotifyDelayMs);
+    return accept();
   }
   const sid = req.headers["mcp-session-id"];
   const session = sid ? sessions.get(String(sid)) : undefined;
   if (!session) return rpcError(res, 404, msg.id, "Session not found");
+  if (requireInit && !session.initialized) return rpcError(res, 409, msg.id, "initialized notification not accepted");
 
   if (msg.method === "tools/list") {
     return json(res, 200, { jsonrpc: "2.0", id: msg.id, result: { tools } });

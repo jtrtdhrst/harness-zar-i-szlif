@@ -97,11 +97,24 @@ async function backendInitialize(be) {
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "content-length": Buffer.byteLength(payload) } }, payload, 60000);
   const sid = r.headers["mcp-session-id"];
   if (!sid) throw new Error("backend gave no session id");
-  // best-effort initialized notification (no response body expected)
+  // MCP lifecycle: the initialized notification must be accepted before the
+  // session serves normal operations. Await it (bounded retries) so a delayed
+  // or failed acceptance never publishes the session to waiting requests.
   const n = JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" });
-  backendRequest(be, { method: "POST", path: "/mcp",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "content-length": Buffer.byteLength(n), "mcp-session-id": sid } }, n, 15000).catch(() => {});
-  return sid;
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const nr = await backendRequest(be, { method: "POST", path: "/mcp",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "content-length": Buffer.byteLength(n), "mcp-session-id": sid } }, n, 15000);
+      if (nr.status >= 200 && nr.status < 300) return sid;
+      lastError = new Error(`initialized notification rejected: HTTP ${nr.status}`);
+    } catch (e) {
+      lastError = e;
+    }
+    log(`initialized notification attempt ${attempt} failed: ${lastError.message}`);
+    if (attempt < 3) await new Promise((r) => setTimeout(r, 250 * attempt));
+  }
+  throw lastError;
 }
 
 function ensureBackend(cb) {
