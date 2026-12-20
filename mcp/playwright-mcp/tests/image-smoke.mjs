@@ -10,36 +10,59 @@ import { chromium } from "playwright";
 accessSync(chromium.executablePath(), constants.X_OK);
 const page = createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html" });
-  res.end("<h1>Browser smoke ready</h1>");
+  res.end(`<h1>Browser smoke ${req.url === "/b" ? "B" : "A"}</h1>`);
 });
 page.listen(0, "127.0.0.1");
 await once(page, "listening");
+const site = "http://127.0.0.1:" + page.address().port;
 const token = randomBytes(32).toString("hex");
 const proxy = spawn(process.execPath, ["idle-proxy.cjs"], {
   env: { ...process.env, LISTEN_PORTS: "8932", MCP_AUTH_TOKEN: token },
   stdio: ["ignore", "ignore", "pipe"],
 });
 const endpoint = "http://127.0.0.1:8932/mcp";
-const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", connection: "close" };
+const baseHeaders = { "content-type": "application/json", accept: "application/json, text/event-stream", connection: "close", authorization: "Bearer " + token };
 let id = 0;
-async function rpc(method, params = {}) {
-  const response = await fetch(endpoint, {
-    method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
-  });
-  assert.equal(response.status, 200, method);
-  if (method === "initialize") {
-    const sid = response.headers.get("mcp-session-id");
-    assert.ok(sid);
-    headers["mcp-session-id"] = sid;
-  }
-  const body = await response.text();
-  const messages = response.headers.get("content-type").includes("text/event-stream")
+
+function messages(response, body) {
+  return response.headers.get("content-type").includes("text/event-stream")
     ? body.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => JSON.parse(line.slice(5)))
     : [JSON.parse(body)];
-  const reply = messages.find(message => message.id === id);
-  assert.ok(reply?.result && !reply.result.isError, JSON.stringify(reply));
+}
+
+async function post(headers, method, params) {
+  const requestId = ++id;
+  const response = await fetch(endpoint, {
+    method: "POST", headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, ...(params === undefined ? {} : { params }) }),
+  });
+  const body = await response.text();
+  return { requestId, response, replies: body ? messages(response, body) : [] };
+}
+
+async function rpc(headers, method, params = {}) {
+  const { requestId, response, replies } = await post(headers, method, params);
+  assert.equal(response.status, 200, method);
+  const reply = replies.find(message => message.id === requestId);
+  assert.ok(reply?.result && !reply.result.isError, `${method}: ${JSON.stringify(reply)}`);
   return reply.result;
 }
+
+async function initialize(name) {
+  const headers = { ...baseHeaders };
+  const { response } = await post(headers, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name, version: "1" } });
+  assert.equal(response.status, 200, "initialize");
+  const sid = response.headers.get("mcp-session-id");
+  assert.ok(sid, "initialize returned no session id");
+  headers["mcp-session-id"] = sid;
+  const initialized = await post(headers, "notifications/initialized");
+  assert.ok([200, 202].includes(initialized.response.status), "initialized notification was rejected");
+  return headers;
+}
+
+const tool = (headers, name, args) => rpc(headers, "tools/call", { name, arguments: args });
+const text = (result) => JSON.stringify(result.content);
+
 try {
   for await (const chunk of proxy.stderr.iterator({ destroyOnReturn: false })) {
     if (chunk.toString().includes("listening on")) break;
@@ -53,16 +76,41 @@ try {
   assert.equal((await fetch(endpoint, { method: "POST", headers: { authorization: "Bearer wrong-" + token } })).status, 401);
   const health = await (await fetch("http://127.0.0.1:8932/healthz")).json();
   assert.equal(health.backend, false);
-  headers.authorization = "Bearer " + token;
-  await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
-  for (let i = 0; i < 8; i++) {
-    const { tools } = await rpc("tools/list");
-    assert.ok(tools.some(tool => tool.name === "browser_navigate"));
-  }
-  await rpc("tools/call", { name: "browser_navigate", arguments: { url: "http://127.0.0.1:" + page.address().port } });
-  const snapshot = await rpc("tools/call", { name: "browser_snapshot", arguments: {} });
-  assert.match(JSON.stringify(snapshot.content), /Browser smoke ready/);
-  console.log("missing/incorrect bearer 401 before backend, 8 session calls, navigation and snapshot passed");
+
+  // Intended shared session: a session-less caller (Paperclip's app check)
+  // uses the proxy-owned backend session and can drive the browser tools.
+  const sharedTools = await rpc(baseHeaders, "tools/list");
+  assert.ok(sharedTools.tools.some(tool => tool.name === "browser_navigate"));
+  await tool(baseHeaders, "browser_tabs", { action: "list" });
+
+  // Two independent MCP clients, like an operator's local session next to the
+  // service's own client. Without --isolated each launches a persistent-profile
+  // browser at the same user-data dir and the second fails with
+  // "Browser is already in use ... use --isolated".
+  const [a, b] = await Promise.all([initialize("client-a"), initialize("client-b")]);
+  await Promise.all([
+    tool(a, "browser_tabs", { action: "list" }),
+    tool(b, "browser_tabs", { action: "list" }),
+  ]);
+
+  // No cross-session state: each client sees only its own page.
+  await Promise.all([
+    tool(a, "browser_navigate", { url: site + "/a" }),
+    tool(b, "browser_navigate", { url: site + "/b" }),
+  ]);
+  const [snapA, snapB] = await Promise.all([
+    tool(a, "browser_snapshot", {}),
+    tool(b, "browser_snapshot", {}),
+  ]);
+  assert.match(text(snapA), /Browser smoke A/);
+  assert.match(text(snapB), /Browser smoke B/);
+
+  // Independent cleanup: closing A's transport must not disturb B's context.
+  const closed = await fetch(endpoint, { method: "DELETE", headers: a });
+  assert.equal(closed.status, 200);
+  assert.match(text(await tool(b, "browser_snapshot", {})), /Browser smoke B/);
+
+  console.log("missing/incorrect bearer 401 before backend, shared session, concurrent independent sessions, isolated state, independent cleanup, navigation and snapshot passed");
 } finally {
   proxy.kill();
   page.close();

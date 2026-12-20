@@ -56,6 +56,21 @@ npm test           # lifecycle regression suite (stub backend, no Chromium)
 ```
 
 
+## Concurrent clients
+
+The backend runs with `--isolated`: one Chromium process serves every HTTP
+client, and each independently initialized MCP session gets its own in-memory
+browser context. The proxy's shared session for session-less callers remains
+one context, so those callers keep sharing it as intended. This is the
+upstream-supported way to run several clients in parallel: without it every
+client launches its own persistent-profile browser at the same user-data
+directory and the second one fails with `Browser is already in use for …,
+use --isolated to run multiple instances of the same browser`.
+
+Tradeoff: the profile lives in memory, so cookies and storage do not survive a
+backend restart or an idle stop. That matches this service's stateless
+contract; use `--storage-state` if a persisted login is ever required.
+
 ## HTTP MCP authentication (candidate hardening, 2026-11-28)
 
 The existing idle proxy previously accepted unauthenticated `POST /mcp`:
