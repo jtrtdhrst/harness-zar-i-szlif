@@ -1,17 +1,158 @@
-FROM python:3.12-slim
+# CPU-only ComfyUI candidate pin set. This is a NEW specification, not a
+# reproduction of the lost local/comfyui-cpu:KOMAA1599-fe26d14f image.
+#
+# Provenance:
+# - Base digest: the python:3.12-slim index recorded by the recovered release build
+#   (3.12.16-slim-trixie), re-checked with `docker buildx imagetools inspect`.
+# - ComfyUI commit: v0.42.1 resolved with `git ls-remote` on 2026-12-20.
+# - Pip versions: the 2026-10-26 resolution recorded in /opt/comfy/build.log;
+#   the recovered release log has only cache hits. Every package is exact.
+# - Node tarball: nodejs.org v22.24.0 linux-x64, pinned by SHA-256.
+# - Codex CLI 0.179.0 is a new choice: the historical version was never recorded.
+# - Patch: the current reviewed patches/arkcodex_image_compat.py, SHA-256 guarded.
+# Dockerfile.comfyui is excluded from the comfy-mcp release-lane watch paths, so
+# this candidate does not change production eligibility or the running service.
+
+ARG PYTHON_BASE=python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54
+FROM ${PYTHON_BASE}
+
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1
-RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 ca-certificates curl gnupg && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /etc/apt/keyrings && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg && echo 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main' > /etc/apt/sources.list.d/nodesource.list && apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
-RUN npm i -g @openai/codex
-RUN pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-RUN git clone --depth 1 --branch v0.42.1 https://github.com/Comfy-Org/ComfyUI.git /app || git clone --depth 1 https://github.com/Comfy-Org/ComfyUI.git /app
+
+# Freeze Debian to a snapshot instead of the mutable trixie repositories.
+ARG DEBIAN_SNAPSHOT=20261026T000000Z
+RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources && \
+    printf '%s\n' \
+      "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} trixie main" \
+      "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT} trixie-security main" \
+      > /etc/apt/sources.list.d/snapshot.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 ca-certificates curl xz-utils && \
+    rm -rf /var/lib/apt/lists/*
+
+# Official Node tarball, pinned by checksum; no mutable NodeSource repository.
+ARG NODE_VERSION=22.24.0
+ARG NODE_SHA256=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+RUN curl -fsSLo /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" && \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - && \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 && \
+    rm /tmp/node.tar.xz && node --version && npm --version
+
+ARG CODEX_VERSION=0.179.0
+RUN npm install -g "@openai/codex@${CODEX_VERSION}" && npm cache clean --force && rm -rf /root/.npm
+
+# Exact ComfyUI commit; no tag lookup and no fallback clone.
+ARG COMFYUI_REPO=https://github.com/Comfy-Org/ComfyUI.git
+ARG COMFYUI_COMMIT=63be2f9b82ad0dac88a7ceaa28a9cf3154125a18
+RUN git init /app && \
+    git -C /app remote add origin "${COMFYUI_REPO}" && \
+    git -C /app fetch --depth 1 origin "${COMFYUI_COMMIT}" && \
+    git -C /app checkout --detach FETCH_HEAD && \
+    test "$(git -C /app rev-parse HEAD)" = "${COMFYUI_COMMIT}"
+
 ENV CODEX_HOME=/app/user/.codex
 WORKDIR /app
-RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install --no-cache-dir httpx
+
+RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+      torch==2.14.1+cpu torchvision==0.29.1+cpu torchaudio==2.11.0+cpu
+
+# Recovered resolution, fully pinned. torch/torchvision/torchaudio are above.
+RUN python -m pip install --no-cache-dir \
+      aiohappyeyeballs==2.7.1 \
+      aiohttp==3.14.5 \
+      aiosignal==1.4.0 \
+      alembic==1.20.1 \
+      annotated-doc==0.0.5 \
+      annotated-types==0.8.0 \
+      anyio==4.15.1 \
+      attrs==26.1.0 \
+      av==19.0.2 \
+      blake3==1.0.11 \
+      certifi==2026.10.23 \
+      charset_normalizer==3.5.2 \
+      click==8.5.0 \
+      comfy-aimdo==0.5.6 \
+      comfy-angle==0.1.1 \
+      comfy-kitchen==0.2.39 \
+      comfyui-embedded-docs==0.5.14 \
+      comfyui-frontend-package==1.55.18 \
+      comfyui-workflow-templates-core==0.3.380 \
+      comfyui-workflow-templates-json==0.1.115 \
+      comfyui-workflow-templates-media-api==0.3.84 \
+      comfyui-workflow-templates-media-assets-01==0.1.48 \
+      comfyui-workflow-templates-media-assets-02==0.1.17 \
+      comfyui-workflow-templates-media-image==0.3.160 \
+      comfyui-workflow-templates-media-other==0.3.229 \
+      comfyui-workflow-templates-media-video==0.3.101 \
+      comfyui-workflow-templates==0.11.89 \
+      einops==0.8.2 \
+      filelock==3.32.3 \
+      frozenlist==1.8.0 \
+      fsspec==2026.7.0 \
+      h11==0.16.0 \
+      hf-xet==1.7.0 \
+      httpcore2==2.16.0 \
+      httpcore==1.0.9 \
+      httpx2==2.16.0 \
+      httpx==0.28.1 \
+      huggingface-hub==2.3.0 \
+      idna==3.20 \
+      jinja2==3.1.6 \
+      kornia-rs==0.2.0 \
+      kornia==0.9.0 \
+      Mako==1.4.3 \
+      markdown-it-py==4.2.0 \
+      MarkupSafe==3.0.3 \
+      mdurl==0.1.2 \
+      mpmath==1.3.0 \
+      multidict==7.2.1 \
+      networkx==3.6.1 \
+      numpy==2.5.2 \
+      packaging==26.3 \
+      pillow==12.3.0 \
+      propcache==0.5.4 \
+      psutil==7.2.2 \
+      pydantic-core==2.50.1 \
+      pydantic-settings==2.16.1 \
+      pydantic==2.14.1 \
+      pygments==2.21.0 \
+      PyOpenGL==3.1.10 \
+      python-dotenv==1.2.4 \
+      pyyaml==6.0.3 \
+      regex==2026.9.29 \
+      requests==2.34.2 \
+      rich==15.0.0 \
+      safetensors==0.8.0 \
+      scipy==1.18.1 \
+      sentencepiece==0.2.2 \
+      setuptools==78.1.0 \
+      shellingham==1.5.4 \
+      simpleeval==1.0.8 \
+      spandrel==0.4.2 \
+      SQLAlchemy==2.1.6 \
+      sympy==1.14.0 \
+      tokenizers==0.23.3 \
+      torchsde==0.2.6 \
+      tqdm==4.70.1 \
+      trampoline==0.1.2 \
+      transformers==5.20.2 \
+      truststore==0.10.5 \
+      typer==0.27.3 \
+      typing-extensions==4.16.0 \
+      typing-inspection==0.4.4 \
+      urllib3==2.8.0 \
+      yarl==1.25.1
+
+# Fail closed if ComfyUI's requirements are missing from the lock.
+RUN python -m pip install --no-cache-dir --dry-run --no-deps -r requirements.txt > /tmp/pip-lock-check.txt && \
+    ! grep -q "Would install" /tmp/pip-lock-check.txt && \
+    rm /tmp/pip-lock-check.txt && \
+    python -m pip check
+
 EXPOSE 8188
 # Apply the reviewed, SHA-guarded compatibility fix to the persisted custom_nodes volume.
 # Fail closed on unknown plugin versions; an exact original is backed up before mutation.
 COPY patches/arkcodex_image_compat.py /opt/comfy-patches/arkcodex_image_compat.py
-RUN python3 -m py_compile /opt/comfy-patches/arkcodex_image_compat.py
+ARG ARKCODEX_PATCH_SHA256=bdb911260845206ad1f518718ebd9fb1fd6bb77e253a2fd5907170e69241e98d
+RUN echo "${ARKCODEX_PATCH_SHA256}  /opt/comfy-patches/arkcodex_image_compat.py" | sha256sum -c - && \
+    python3 -m py_compile /opt/comfy-patches/arkcodex_image_compat.py
 CMD ["sh", "-c", "python3 /opt/comfy-patches/arkcodex_image_compat.py apply && exec python main.py --listen 0.0.0.0 --port 8188 --cpu"]
