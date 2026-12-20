@@ -11,7 +11,10 @@ import { parseScopeInventory } from '../lib/machine-scope-inventory.mjs';
 
 // `npm test` runs with mcp/coolify-mcp as the working directory.
 const INVENTORY = readMachineScopeInventory();
-const REVIEWED_UUIDS = ['gmhjl0et6iq9jqcwyatpmbbb', 'f7smgdueq8frlex9lfhp9iji'];
+const INVENTORY_DOCUMENT = parseScopeInventory(INVENTORY);
+const SCOPES = INVENTORY_DOCUMENT.principals;
+const COOLIFY_UUIDS = ['gmhjl0et6iq9jqcwyatpmbbb', 'f7smgdueq8frlex9lfhp9iji'];
+const UI_QA_UUIDS = SCOPES.get('ui-qa')!;
 
 function token(): string {
   return randomBytes(32).toString('base64url');
@@ -27,11 +30,13 @@ function legacy(ids: readonly string[]): Array<{ id: string; token_sha256: strin
 
 describe('startup application of the reviewed machine scope inventory', () => {
   it('applies the bundled reviewed inventory while preserving ids, fingerprints and unlisted entries', () => {
-    const inventory = parseScopeInventory(INVENTORY);
-    expect(inventory.service).toBe('coolify-mcp');
-    expect([...new Set([...inventory.principals.values()].flat())].sort()).toEqual(
-      [...REVIEWED_UUIDS].sort(),
-    );
+    expect(INVENTORY_DOCUMENT.service).toBe('coolify-mcp');
+    expect(SCOPES.get('coo')).toEqual(COOLIFY_UUIDS);
+    expect(SCOPES.get('harness-engineer')).toEqual(COOLIFY_UUIDS);
+    // UI QA keeps the Coolify pair and adds the approved production targets.
+    expect(UI_QA_UUIDS.slice(0, COOLIFY_UUIDS.length)).toEqual(COOLIFY_UUIDS);
+    expect(UI_QA_UUIDS.length).toBeGreaterThan(COOLIFY_UUIDS.length);
+    expect(new Set(UI_QA_UUIDS).size).toBe(UI_QA_UUIDS.length);
 
     const before = legacy(['coo', 'ui-qa', 'harness-engineer', 'cho']);
     const principals = machinePrincipalsFromEnv(
@@ -49,9 +54,9 @@ describe('startup application of the reviewed machine scope inventory', () => {
       before.map((entry) => entry.token_sha256),
     );
     expect(principals.map((principal) => [...principal.allowedUuids])).toEqual([
-      REVIEWED_UUIDS,
-      REVIEWED_UUIDS,
-      REVIEWED_UUIDS,
+      COOLIFY_UUIDS,
+      UI_QA_UUIDS,
+      COOLIFY_UUIDS,
       [],
     ]);
     // The one unlisted principal stays fail-closed and is surfaced, not guessed.
@@ -78,13 +83,13 @@ describe('startup application of the reviewed machine scope inventory', () => {
     const identical = machinePrincipalsFromEnv(
       {
         MCP_MACHINE_PRINCIPALS_JSON: JSON.stringify([
-          { ...coo, allowed_uuids: [...REVIEWED_UUIDS] },
+          { ...coo, allowed_uuids: [...COOLIFY_UUIDS] },
           ...rest,
         ]),
       },
       INVENTORY,
     );
-    expect([...identical[0].allowedUuids]).toEqual(REVIEWED_UUIDS);
+    expect([...identical[0].allowedUuids]).toEqual(COOLIFY_UUIDS);
     expect(() =>
       machinePrincipalsFromEnv(
         {
@@ -106,7 +111,7 @@ describe('startup application of the reviewed machine scope inventory', () => {
   });
 
   it('rejects a malformed, broadening or unapproved inventory', () => {
-    const uuid = REVIEWED_UUIDS[0];
+    const uuid = COOLIFY_UUIDS[0];
     const base = { schema_version: 1, service: 'coolify-mcp' };
     const principals = JSON.stringify(legacy(['coo', 'ui-qa', 'harness-engineer']));
     const cases = [
@@ -136,7 +141,7 @@ describe('startup application of the reviewed machine scope inventory', () => {
       JSON.stringify([valid, valid]),
       JSON.stringify([valid, { id: 'ui-qa', token_sha256: valid.token_sha256 }]),
       JSON.stringify([{ ...valid, allowed_uuids: ['not a uuid'] }]),
-      JSON.stringify([{ ...valid, allowed_uuids: [REVIEWED_UUIDS[0], REVIEWED_UUIDS[0]] }]),
+      JSON.stringify([{ ...valid, allowed_uuids: [COOLIFY_UUIDS[0], COOLIFY_UUIDS[0]] }]),
     ];
     for (const principals of cases) {
       expect(() => applyMachineScopeInventory(principals, INVENTORY)).toThrow();
@@ -169,13 +174,15 @@ describe('startup application of the reviewed machine scope inventory', () => {
       machinePrincipals,
     });
     const methods: string[] = [];
+    // A production target from the widened UI QA scope must be readable too.
+    const productionTarget = UI_QA_UUIDS[2];
     global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       methods.push(init?.method ?? (input instanceof Request ? input.method : 'GET'));
       const payload = url.pathname.endsWith('/applications')
         ? [
-            { uuid: REVIEWED_UUIDS[0], name: 'own-app', status: 'running:healthy' },
-            { uuid: REVIEWED_UUIDS[1], name: 'own-service', status: 'running:healthy' },
+            { uuid: COOLIFY_UUIDS[0], name: 'own-app', status: 'running:healthy' },
+            { uuid: productionTarget, name: 'own-production-app', status: 'running:healthy' },
             { uuid: 'foreign-owned-0001', name: 'foreign', status: 'running:healthy' },
           ]
         : { message: 'unexpected fixture endpoint' };
@@ -230,8 +237,8 @@ describe('startup application of the reviewed machine scope inventory', () => {
       });
       const ownText = ownRead.json.result?.content?.[0]?.text ?? '';
       expect(ownRead.json.result?.isError).not.toBe(true);
-      expect(ownText).toContain(REVIEWED_UUIDS[0]);
-      expect(ownText).toContain(REVIEWED_UUIDS[1]);
+      expect(ownText).toContain(COOLIFY_UUIDS[0]);
+      expect(ownText).toContain(productionTarget);
       expect(ownText).not.toContain('foreign-owned-0001');
 
       const beforeForeign = methods.length;
@@ -244,7 +251,7 @@ describe('startup application of the reviewed machine scope inventory', () => {
 
       const write = await call(uiQa, 'tools/call', {
         name: 'deploy_application',
-        arguments: { uuid: REVIEWED_UUIDS[0] },
+        arguments: { uuid: COOLIFY_UUIDS[0] },
       });
       expect(write.json.error || write.json.result?.isError).toBeTruthy();
 
