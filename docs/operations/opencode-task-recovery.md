@@ -1,8 +1,8 @@
 # OpenCode task-run recovery when a tool call never returns
 
-Date: 2026-12-20. Scope: read-only runtime evidence from ZARI-646. This is an
-operational limitation record, not a production release approval. Capacity
-ownership stays with ZARI-645.
+Date: 2026-12-20. Scope: read-only runtime evidence from ZARI-646 and ZARI-661.
+This is an operational limitation record, not a production release approval.
+Capacity ownership stays with ZARI-645.
 
 ## Observed failure
 
@@ -50,9 +50,7 @@ ACP client, so the agent waits with no message of its own.
 
 ## Native recovery
 
-- The Multica idle watchdog is the supported recovery. The daemon log arms a
-  10m0s window per task (the profile config currently declares
-  `agent_idle_watchdog` 30m and `agent_tool_watchdog` 1h). With no new agent
+- The Multica idle watchdog is the supported recovery. With no new agent
   message it force-stops the run; the platform records the system comment
   "agent produced no new messages for 10m0s and message queue was empty;
   force-stopped by idle watchdog" and reports the task as blocked with
@@ -63,6 +61,50 @@ ACP client, so the agent waits with no message of its own.
   files are preserved; conversation resume is not guaranteed
   (`resume_session=false` / `resume_reachable=false` were observed). The
   in-flight tool call is never resumed.
+- Real handoff evidence, ZARI-656 task `01a29558-aa3f-7973-a852-43198fb6dfe1`
+  (2026-12-20): last tool result 21:29:23Z, watchdog fired 21:40:52Z
+  (`agent finished status=idle_watchdog`, OpenCode aborted after the 5 s cancel
+  grace), member comment re-admitted it 21:48:42Z
+  (`trigger_comment_id=01a2956d-aa91-76d5-9960-7466b734d7d9`, new run with
+  `resume_session=true reuse_workdir=true`) keeping its branch and PR #245, and
+  the next handoff reached `in_review` at 21:49:22Z.
+
+## Effective watchdog and timeout configuration
+
+- Every OpenCode task invocation is logged as
+  `invoking backend ... provider=opencode ... timeout=0s idle_watchdog_override=10m0s`
+  followed by `idle watchdog armed ... window=10m0s`. The effective OpenCode
+  idle window is therefore 10 minutes, not the profile's
+  `agent_idle_watchdog` (30m).
+- `MULTICA_OPENCODE_IDLE_WATCHDOG` (documented default 10m) sets that window.
+  `MULTICA_AGENT_TOOL_WATCHDOG` (1h here) is the silence ceiling for a single
+  tool call, and `MULTICA_AGENT_TIMEOUT` is unset (`timeout=0s`), so there is no
+  absolute per-run wall-clock cap; the watchdogs are the only stall limit.
+- Configuration precedence is command-line flag, then environment variable,
+  then profile config, then built-in default. `opencode_idle_watchdog` is not an
+  accepted `multica config set` key (`unknown config key`), so the OpenCode
+  window can only be changed through the daemon environment or flags, not the
+  profile file.
+- All five recorded idle firings in the zar-prod daemon log show
+  `threshold=10m0s tool_in_flight=false`: the watchdog ends a run that is
+  silent, not one that is executing a tool.
+
+## Retry and re-admission limits
+
+- The official runs documentation states that a regular run executes at most
+  twice by default and that only transient faults are retried automatically
+  (runtime offline 2, reclaimed after daemon restart 2, platform-judged
+  execution timeout 2, Codex stalled 2, skill bundle download 2, tool network
+  interruption up to 3). `idle_watchdog` is not in that table: the failure is
+  not retried automatically.
+- When no other active run or retry exists, the failure moves an `in_progress`
+  issue back to `todo`; a new run starts only from a native trigger
+  (assignment, comment, persisted wakeup). Manual retry is
+  `multica issue runs <issue-id> --full-id` followed by
+  `multica issue rerun-task <run-id>` (keeps files, may continue the session).
+- No recurring wakeup, controller or retry loop is authorized for this
+  condition; recovery stays a one-shot native trigger after the cause is
+  cleared.
 
 ## Safe recovery condition
 
@@ -77,8 +119,37 @@ ACP client, so the agent waits with no message of its own.
 
 ## Isolated verification
 
-A disposable SQLite fixture using OpenCode's pragmas (WAL,
-`synchronous=NORMAL`, `busy_timeout=5000`) reproduced both failures without
-touching a production database: `SQLITE_FULL` failed immediately with
-`database or disk is full` and `PRAGMA integrity_check` returned `ok`; a second
-WAL writer failed after 5.02s with `database is locked`.
+`scripts/opencode_persistence_fixture.py` reproduces both lost-result modes on
+disposable SQLite databases using OpenCode's pragmas (WAL,
+`synchronous=NORMAL`, `busy_timeout=5000`); `scripts/test_opencode_persistence_fixture.py`
+holds the regressions. Run:
+
+```
+python3 scripts/opencode_persistence_fixture.py
+python3 -m unittest scripts.test_opencode_persistence_fixture -v
+```
+
+- `SQLITE_FULL` via a bounded `max_page_count`: the large result write fails
+  immediately (`database or disk is full`, ~0.004 s), the result is absent, a
+  retry while the database is still full repeats the same error, a retry after
+  space is available succeeds, and `PRAGMA integrity_check` returns `ok`.
+- `SQLITE_BUSY` with a second WAL writer: the write fails after the hardcoded
+  5 s (`database is locked`, ~5.03 s), the result is absent, a retry after the
+  lock is released succeeds, and `integrity_check` returns `ok`.
+
+An idle failure cannot be reproduced deterministically in isolation without
+injecting a fault into the daemon/ACP stream, so its native behavior is
+verified from the recorded daemon log and the official documentation quoted
+above rather than re-simulated.
+
+## Actionable owners
+
+- Multica upstream: `idle_watchdog` is not auto-retried and has no documented
+  native re-admission rule; automatic recovery would be a platform retry-policy
+  or workflow change, not a local Harness configuration.
+- OpenCode upstream: a failed session drain drops the in-flight tool result,
+  and the busy timeout is hardcoded at 5000 ms with no documented setting.
+- Workspace/runtime owner: disk capacity (ZARI-645) and the OpenCode idle
+  window. The profile declares 30m but OpenCode runs with 10m; raising it via
+  `MULTICA_OPENCODE_IDLE_WATCHDOG` would delay stall recovery, so this record
+  makes no such change.
