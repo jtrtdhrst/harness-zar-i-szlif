@@ -23,6 +23,7 @@ test("image uses npm ci and fails closed on an unlaunchable browser", () => {
   assert.match(d, /npm ci --omit=dev/);
   assert.doesNotMatch(d, /npm install --omit=dev/);
   assert.match(d, /npx playwright install --with-deps chromium/);
+  assert.match(d, /apt-get install -y --no-install-recommends curl/);
   assert.match(d, /rm -rf \/var\/lib\/apt\/lists/);
   assert.match(d, /timeout 90s node -e/);
   assert.match(d, /chromium\.launch/);
