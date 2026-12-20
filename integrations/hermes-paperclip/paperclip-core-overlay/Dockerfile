@@ -14,8 +14,8 @@ COPY integrations/hermes-paperclip/paperclip-core-overlay/adapter-runmcp-tests.p
 COPY integrations/hermes-paperclip/paperclip-core-overlay/model-routing.patch /tmp/hermes-model-routing.patch
 COPY integrations/hermes-paperclip/paperclip-core-overlay/model-routing-tests.patch /tmp/hermes-model-routing-tests.patch
 COPY integrations/paperclip-core-review-recovery/reviewer-checkout.patch /tmp/paperclip-reviewer-checkout.patch
-COPY integrations/hermes-paperclip/paperclip-core-overlay/reconciliation-overlay.patch /tmp/h03-reconciliation.patch
-COPY integrations/hermes-paperclip/paperclip-core-overlay/execution-blocker-rework.test.ts /app/server/src/services/execution-blocker-rework.test.ts
+COPY integrations/paperclip-core-review-recovery/reconciliation-overlay.patch /tmp/h03-reconciliation.patch
+COPY integrations/paperclip-core-review-recovery/execution-blocker-rework.test.ts /app/server/src/services/execution-blocker-rework.test.ts
 
 # Apply BOTH source patches; fail closed if either upstream code or expected
 # resulting bytes changed. Keep the native review state machine untouched.
