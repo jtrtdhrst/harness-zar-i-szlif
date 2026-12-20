@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants } from "node:fs";
 import { createServer } from "node:http";
@@ -45,6 +45,10 @@ try {
     if (chunk.toString().includes("listening on")) break;
   }
   proxy.stderr.resume();
+  // Coolify generates `curl … /healthz || wget …` when health_check_command is
+  // unset, so the effective probe needs the HTTP client present in the image.
+  const probe = spawnSync("curl", ["-s", "-X", "GET", "-f", "http://localhost:8932/healthz"], { encoding: "utf8" });
+  assert.equal(probe.status, 0, "effective Coolify healthcheck failed: " + (probe.stderr || probe.error));
   assert.equal((await fetch(endpoint, { method: "POST" })).status, 401);
   assert.equal((await fetch(endpoint, { method: "POST", headers: { authorization: "Bearer wrong-" + token } })).status, 401);
   const health = await (await fetch("http://127.0.0.1:8932/healthz")).json();
