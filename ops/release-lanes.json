@@ -950,7 +950,7 @@
         "legacy_rollback_state": "not_verified",
         "git_rebuild_is_rollback": false,
         "owner": "COO",
-        "reentry_condition": "Next authorized Opik release: with no queued or running deployment, GET /api/v1/applications/mpmmvldtd18vko7ipxyapb6g/rollback-images shows the previous tag and docker images lists mpmmvldtd18vko7ipxyapb6g_{proxy-candidate,opik-mcp-candidate,access-guard-candidate} at the recorded image IDs; otherwise restore the exact set from an immutable publication or record a labeled Git rebuild and rerun positive and negative E2E before any rollback claim."
+        "reentry_condition": "Next authorized Opik release: with no queued or running deployment, GET /api/v1/applications/mpmmvldtd18vko7ipxyapb6g/rollback-images shows the previous tag and docker images lists mpmmvldtd18vko7ipxyapb6g-{proxy-candidate,opik-mcp-candidate,access-guard-candidate} at the recorded image IDs (Coolify's endpoint queries the underscore form); otherwise restore the exact set from an immutable publication or record a labeled Git rebuild and rerun positive and negative E2E before any rollback claim."
       },
       "authenticated_positive": "pass_owner_attested",
       "anonymous_negative": "pass",

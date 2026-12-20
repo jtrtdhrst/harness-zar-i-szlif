@@ -24,10 +24,11 @@ ROW = {
 MANIFEST = {"native_git_migrations": [ROW]}
 
 
-def inventory(*components, tag="u8as9m4bugbctl3otwdldbac", image_id=None):
+def inventory(*components, tag="u8as9m4bugbctl3otwdldbac", image_id=None,
+              separator="-"):
     lines = []
     for name in components:
-        lines.append("#".join([f"{APP}_{SERVICES[name]}", tag,
+        lines.append("#".join([f"{APP}{separator}{SERVICES[name]}", tag,
                                "sha256:" + "a" * 64,
                                (image_id or {}).get(name, IDS[name])]))
     return check.parse_images("\n".join(lines))
@@ -37,8 +38,17 @@ class RollbackSetTests(unittest.TestCase):
     def test_complete_exact_set(self):
         result = check.verify(ROW, inventory("proxy", "backend", "access_guard"))
         self.assertEqual(result["verdict"], "complete_exact")
+        self.assertEqual(result["components"]["proxy"]["repository"],
+                         f"{APP}-proxy-candidate")
         self.assertEqual(result["components"]["proxy"]["tags"],
                          ["u8as9m4bugbctl3otwdldbac"])
+
+    def test_coolify_underscore_repository_also_accepted(self):
+        result = check.verify(ROW, inventory("proxy", "backend", "access_guard",
+                                             separator="_"))
+        self.assertEqual(result["verdict"], "complete_exact")
+        self.assertEqual(result["components"]["proxy"]["repository"],
+                         f"{APP}_proxy-candidate")
 
     def test_cleanup_removed_one_component(self):
         result = check.verify(ROW, inventory("proxy", "backend"))

@@ -194,11 +194,14 @@ HERMES_GATEWAY_AUTO_MAIN = {
 # Coolify 4.7.5 source-audited retention behavior (commit
 # 378ce3735c4522ebb6b68e93b909b0511f278763, app/Actions/Server/CleanupDocker.php
 # and app/Jobs/ApplicationDeploymentJob.php): cleanup keeps N images per
-# *component repository* `{application_uuid}_{service}`, generic prune spares
-# those repositories and container-referenced images, and the rollback-images
-# endpoint lists tags rather than a complete component set. A tag, a healthy
-# current deployment or one surviving component is therefore not rollback proof
-# for a multi-component Git Compose application.
+# *component repository*. Compose v2 names those `{application_uuid}-{service}`
+# (hyphen); Coolify's rollback-images endpoint queries `{application_uuid}_
+# {service}` (underscore), a Coolify-side assumption rather than the Docker
+# naming. Generic prune spares the application repositories and
+# container-referenced images, and the endpoint lists tags rather than a
+# complete component set. A tag, a healthy current deployment or one surviving
+# component is therefore not rollback proof for a multi-component Git Compose
+# application.
 COOLIFY_ROLLBACK_RETENTION = {
     "version": "4.7.5",
     "source_commit": "378ce3735c4522ebb6b68e93b909b0511f278763",
@@ -653,7 +656,7 @@ def mark_opik_rollback_verified(manifest):
         observed_at="2026-12-20T00:00Z", verifier="independent QA")
     contract["retained_component_set"].update(
         state="verified", deployment_state_at_verification="idle",
-        component_image_ids=row["component_runtime_image_ids"])
+        component_image_ids=dict(row["component_runtime_image_ids"]))
 
 
 def positive_cases(manifest):

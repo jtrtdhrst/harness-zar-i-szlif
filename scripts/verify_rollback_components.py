@@ -38,6 +38,17 @@ def parse_images(text):
     return images
 
 
+def component_repositories(application, service):
+    """Actual Compose v2 repository first, Coolify endpoint form second.
+
+    Compose names built images `{project}-{service}` (hyphen) with the project
+    name equal to the application UUID. Coolify's rollback-images endpoint
+    queries `{uuid}_{service}` (underscore); that is a Coolify-side assumption,
+    not the Docker repository name, so both forms are accepted here.
+    """
+    return (f"{application}-{service}", f"{application}_{service}")
+
+
 def verify(row, images, active_deployments=()):
     contract = row["rollback_artifact_contract"]
     application = row["production_coolify_uuid"]
@@ -49,8 +60,10 @@ def verify(row, images, active_deployments=()):
     components = {}
     for name in contract["complete_component_set"]:
         service = contract["component_coolify_service_names"][name]
-        repository = f"{application}_{service}"
-        matches = [image for image in images if image["repository"] == repository]
+        repositories = component_repositories(application, service)
+        matches = [image for image in images
+                   if image["repository"] in repositories]
+        repository = matches[0]["repository"] if matches else repositories[0]
         exact = [image for image in matches if image["id"] == expected[name]]
         if exact:
             components[name] = {"state": "present_exact", "repository": repository,

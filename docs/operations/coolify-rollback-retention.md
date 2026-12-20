@@ -20,8 +20,11 @@ No upstream file is modified by Harness.
 
 ## What 4.7.5 does
 
-1. Compose build images are named `{application_uuid}_{service}:{commit}`. The
-   project name is the application UUID.
+1. Compose build images are named `{application_uuid}-{service}:{commit}`:
+   Compose v2 uses `-` as separator and the project name is the application
+   UUID. Coolify's own code and rollback endpoint use
+   `{application_uuid}_{service}` (underscore) - a Coolify-side assumption,
+   not the Docker repository name.
 2. Per-application cleanup uses the application repository
    (`docker_registry_image_name` when set, otherwise the UUID), groups local
    images by repository and keeps `docker_images_to_keep` (default 2; 0 when the
@@ -32,9 +35,10 @@ No upstream file is modified by Harness.
    and images labeled `coolify.managed=true`. `docker rmi` without `-f` keeps
    images used by containers.
 4. Cleanup is skipped for an application with a queued or running deployment.
-5. The rollback list for a Compose application lists the exact
-   `{application_uuid}_{service}` repositories from its Compose file and
-   deduplicates by tag. Registry-deployment fallback does not apply to Compose.
+5. The rollback list for a Compose application queries the exact
+   `{application_uuid}_{service}` repositories (Coolify's underscore form) from
+   its Compose file and deduplicates by tag. Registry-deployment fallback does
+   not apply to Compose.
 
 ## Why the ZARI-576 receipt was not rollback proof
 
@@ -44,11 +48,11 @@ No upstream file is modified by Harness.
 - The rollback endpoint lists tags. One surviving component makes a tag appear;
   a missing sibling is invisible.
 - Setting `docker_registry_image_name` would make retention and prune protect a
-  different repository name while the Compose images stay `{uuid}_{service}`.
+  different repository name while the Compose images stay `{uuid}-{service}`.
 - Legacy Coolify *service* images are not application images and fall outside
   application retention. They survive only through container references or the
   `coolify.managed` label.
-- Rebuilding the same commit re-tags the same `{uuid}_{service}:{commit}`; the
+- Rebuilding the same commit re-tags the same `{uuid}-{service}:{commit}`; the
   displaced image becomes dangling and `docker image prune -f` removes it. A
   Git rebuild is a new artifact with a new digest, never the original immutable
   artifact, even from the same source SHA.
@@ -97,7 +101,9 @@ absent from the production image store. They are history, not current proof.
    ```
 
    Add `--active-deployment <uuid>` if a deployment is running; the script then
-   returns `deferred_active_deployment` instead of guessing.
+   returns `deferred_active_deployment` instead of guessing. Compose creates
+   `{uuid}-{service}` repositories; the verifier also accepts Coolify's
+   `{uuid}_{service}` form, but always matches the exact recorded image ID.
 
 4. Verdicts: `complete_exact` (all recorded IDs present), `git_rebuild` (a
    repository exists with another ID: rebuilt, not the artifact), `incomplete`
