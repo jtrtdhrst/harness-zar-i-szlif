@@ -1,0 +1,69 @@
+{
+  "package": "/opt/multica-language-tools/lsp-v2-0.2.0-ts-5.9.3/node_modules/@tomdewildt/opencode-lsp",
+  "options": {
+    "servers": {
+      "ansible": {
+        "disabled": true
+      },
+      "clojure-lsp": {
+        "disabled": true
+      },
+      "eslint": {
+        "disabled": true
+      },
+      "gopls": {
+        "disabled": true
+      },
+      "oxlint": {
+        "disabled": true
+      },
+      "pyright": {
+        "disabled": true
+      },
+      "ruff": {
+        "disabled": true
+      },
+      "rust": {
+        "disabled": true
+      },
+      "terraform": {
+        "disabled": true
+      },
+      "tflint": {
+        "disabled": true
+      },
+      "ty": {
+        "disabled": true
+      },
+      "typescript": {
+        "command": [
+          "/opt/multica-language-tools/lsp-v2-0.2.0-ts-5.9.3/node_modules/.bin/typescript-language-server",
+          "--stdio"
+        ],
+        "extensions": [
+          ".ts",
+          ".tsx",
+          ".js",
+          ".jsx",
+          ".mjs",
+          ".cjs",
+          ".mts",
+          ".cts"
+        ],
+        "options": {
+          "tsserver": {
+            "path": "/opt/multica-language-tools/lsp-v2-0.2.0-ts-5.9.3/node_modules/typescript/lib/tsserver.js"
+          },
+          "disableAutomaticTypingAcquisition": true
+        }
+      }
+    },
+    "hooks": {
+      "read": {
+        "disabled": true
+      }
+    },
+    "diagnosticsTimeout": 10000,
+    "idleTimeout": 120000
+  }
+}
