@@ -11,3 +11,5 @@ bash plasmic/bootstrap-source.sh
 ```
 
 This generates `.build/plasmic/`, matching the recorded full source snapshot while avoiding duplication of 221 MB of upstream source. **Do not directly point Coolify at `plasmic/`**: the live build needs a generated complete context, a validated release process, E2E and rollback. This change only migrates source definitions, not deployments or persistent databases. Preserve upstream AGPL-3.0 license obligations.
+
+The submodule is opt-in (`.gitmodules` has `update = none`): a native Coolify recursive clone skips it, and `bootstrap-source.sh` explicitly passes `--checkout` when it needs the pinned upstream. Coolify 4.7.5 also exposes a per-application `is_git_submodules_enabled` setting; set it false for applications that do not build Plasmic where the app configuration is writable.

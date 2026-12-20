@@ -1,3 +1,6 @@
+# Opt-in: only apps/plasmic/bootstrap-source.sh checks out the pinned upstream.
+# A native Coolify recursive clone must not fetch this unrelated monorepo tree.
 [submodule "plasmic-upstream"]
 	path = apps/plasmic/upstream
 	url = https://github.com/plasmicapp/plasmic.git
+	update = none
