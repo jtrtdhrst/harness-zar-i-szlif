@@ -1090,6 +1090,22 @@ describe('elicitation: credential deletes (#315)', () => {
     await h.close();
   });
 
+  it('guards the delete of the Public GitHub app at id 0 instead of refusing it (#433)', async () => {
+    const h = await harness(accept);
+    const client = h.server['client'];
+    jest.spyOn(client, 'listApplications').mockResolvedValue([] as never);
+    jest.spyOn(client, 'listGitHubApps').mockResolvedValue([{ id: 0, name: 'Public' }] as never);
+    const del = jest.spyOn(client, 'deleteGitHubApp').mockResolvedValue({} as never);
+
+    await h.call('github_apps', { action: 'delete', id: 0 });
+
+    // 0 is falsy, but it is the id Coolify gives the built-in Public app, so
+    // the guard must ask about it like any other installation.
+    expect(h.prompts[0]).toContain('Delete GitHub app "Public" (id 0)');
+    expect(del).toHaveBeenCalledWith(0);
+    await h.close();
+  });
+
   it('leaves the routine deletes unguarded, by decision not omission', async () => {
     const h = await harness(accept);
     const client = h.server['client'];
