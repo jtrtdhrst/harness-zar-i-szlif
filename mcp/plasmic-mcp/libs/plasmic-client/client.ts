@@ -152,7 +152,8 @@ export class PlasmicClient {
   }
 
   private csrf?: string;
-  private authenticating = false;
+  /** One shared in-flight login/refresh; cleared when it settles. */
+  private authPromise?: Promise<void>;
 
   private storeCookies(res: Response): void {
     // Zachowaj wszystkie ciasteczka (sesja + CSRF), nie tylko pierwsze.
@@ -171,6 +172,8 @@ export class PlasmicClient {
     path: string,
     init?: RequestInit,
     retriedAuth = false,
+    /** Set only for requests issued by doLogin(), which must never re-authenticate recursively. */
+    insideAuth = false,
   ): Promise<T> {
     const res = await this.fetchImpl(this.base + path, {
       ...init,
@@ -195,12 +198,15 @@ export class PlasmicClient {
       const sessionLost =
         res.status === 401 ||
         (res.status === 403 && /must be a normal user/i.test(body));
-      if (sessionLost && !this.authenticating && !replaySafe) {
+      if (sessionLost && !insideAuth && !replaySafe) {
         throw new Error(
           `Plasmic ${res.status} ${path}: session lost during ${method}; re-authenticate and retry the write explicitly: ${body}`,
         );
       }
-      if (!retriedAuth && !this.authenticating && sessionLost && replaySafe &&
+      // A GET is replay-safe: join any in-flight login/refresh, then retry once
+      // against the resulting consistent session. Requests issued by the login
+      // itself never recurse into another login.
+      if (!retriedAuth && !insideAuth && sessionLost && replaySafe &&
           this.opts.email && this.opts.password) {
         this.loggedIn = false;
         await this.login();
@@ -212,26 +218,36 @@ export class PlasmicClient {
     return (text ? JSON.parse(text) : undefined) as T;
   }
 
+  /**
+   * Authenticate, sharing one in-flight login/refresh between concurrent
+   * callers so cookies, CSRF and loggedIn always describe one session. The
+   * shared promise is cleared on settle, so a failed login can be retried.
+   */
   async login(): Promise<void> {
+    if (!this.authPromise) {
+      const pending = this.doLogin().finally(() => {
+        if (this.authPromise === pending) this.authPromise = undefined;
+      });
+      this.authPromise = pending;
+    }
+    return this.authPromise;
+  }
+
+  private async doLogin(): Promise<void> {
     const { email, password } = this.opts;
     if (!email || !password) {
       throw new Error("PLASMIC_EMAIL/PLASMIC_PASSWORD not configured (read-only mode)");
     }
-    this.authenticating = true;
-    try {
-      // WAB wymaga tokenu CSRF: najpierw pobierz (ustawia też ciasteczka).
-      const csrf = await this.req<{ csrf: string }>("/api/v1/auth/csrf");
-      this.csrf = csrf.csrf;
-      await this.req("/api/v1/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
-      // Serwer rotuje token po zalogowaniu — odśwież.
-      this.csrf = (await this.req<{ csrf: string }>("/api/v1/auth/csrf")).csrf;
-      this.loggedIn = true;
-    } finally {
-      this.authenticating = false;
-    }
+    // WAB wymaga tokenu CSRF: najpierw pobierz (ustawia też ciasteczka).
+    const csrf = await this.req<{ csrf: string }>("/api/v1/auth/csrf", undefined, false, true);
+    this.csrf = csrf.csrf;
+    await this.req("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }, false, true);
+    // Serwer rotuje token po zalogowaniu — odśwież.
+    this.csrf = (await this.req<{ csrf: string }>("/api/v1/auth/csrf", undefined, false, true)).csrf;
+    this.loggedIn = true;
   }
 
   async ensureAuth(): Promise<void> {
