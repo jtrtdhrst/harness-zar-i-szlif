@@ -17,7 +17,7 @@ import { createServer, request } from "node:http";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,6 +26,15 @@ const STUB = join(here, "fixtures", "stub-mcp-backend.mjs");
 const TEST_TOKEN = "playwright-fixture-" + "x".repeat(48);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(predicate, { timeout = 30000, interval = 100, what = "condition" } = {}) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(interval);
+  }
+}
 
 async function freePort() {
   const srv = createServer();
@@ -37,10 +46,11 @@ async function freePort() {
   return port;
 }
 
-async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, authToken = TEST_TOKEN, rejectClosedToolList = false, requireInit = false, initNotifyDelayMs, initNotifyFail } = {}) {
+async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = false, authToken = TEST_TOKEN, rejectClosedToolList = false, requireInit = false, initNotifyDelayMs, initNotifyFail, sigtermHoldMs } = {}) {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), "pw-proxy-"));
   const startsFile = join(dir, "backend-starts.log");
+  const sigtermReleaseFile = join(dir, "sigterm-release");
   const proxy = spawn(process.execPath, [PROXY_FILE], {
     env: {
       ...process.env,
@@ -55,6 +65,7 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
       ...(requireInit ? { STUB_REQUIRE_INIT: "1" } : {}),
       ...(initNotifyDelayMs ? { STUB_INIT_NOTIFY_DELAY_MS: String(initNotifyDelayMs) } : {}),
       ...(initNotifyFail ? { STUB_INIT_NOTIFY_FAIL: String(initNotifyFail) } : {}),
+      ...(sigtermHoldMs ? { STUB_SIGTERM_HOLD_MS: String(sigtermHoldMs), STUB_SIGTERM_RELEASE_FILE: sigtermReleaseFile } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -77,7 +88,9 @@ async function startProxy({ idleSeconds = 600, requestTimeoutMs, stubSilent = fa
     port,
     stderr: () => stderr,
     starts: () => (existsSync(startsFile) ? readFileSync(startsFile, "utf8").trim().split("\n").filter(Boolean) : []),
+    releaseSigterm: () => writeFileSync(sigtermReleaseFile, "release\n"),
     async stop() {
+      writeFileSync(sigtermReleaseFile, "release\n"); // never leave a held stub behind
       proxy.kill("SIGTERM");
       await Promise.race([once(proxy, "exit"), sleep(3000)]);
       try { proxy.kill("SIGKILL"); } catch { /* already gone */ }
@@ -235,6 +248,15 @@ const sessionLess = (port, { method = "tools/list", id = 1 } = {}) =>
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: { jsonrpc: "2.0", id, method },
   });
+
+// Session-less tools/call, served by the shared backend session.
+const sharedCall = (port, name, args = {}) =>
+  jsonRequest(port, {
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+  });
+
+const health = async (port) => (await jsonRequest(port, { method: "GET", path: "/healthz" })).json;
 
 test("the first session-less request waits for the initialized notification to be accepted", async () => {
   // MCP 2025-06-18 lifecycle: the shared session is not usable before the
@@ -457,6 +479,78 @@ test("sessionful tools/list calls reject closed upstream transport across client
     const after = payload(await toolCall(p.port, sid, "state"), "state");
     assert.equal(after.pid, before.pid, "backend process changed between sessionful tools/list calls");
     assert.equal(p.starts().length, 1, "the backend was unnecessarily restarted");
+  } finally {
+    await p.stop();
+  }
+});
+
+// ZARI-637: killBackend() detaches the old child and SIGTERMs it, but a new
+// request can boot a replacement before that child exits. The old child's exit
+// handler used to clear `backend`/`sharedSid` unconditionally, erasing the
+// live replacement: health reported backend=false and the next call spawned a
+// third process. The stub holds SIGTERM until the test releases it.
+test("a replaced backend's delayed exit does not clear the replacement session", async () => {
+  const p = await startProxy({ idleSeconds: 10, sigtermHoldMs: 30000 });
+  try {
+    const first = payload(await sharedCall(p.port, "state"), "first state");
+    await waitFor(async () => (await health(p.port)).backend === false, { timeout: 25000, what: "the idle watcher to stop the first backend" });
+
+    const replacement = payload(await sharedCall(p.port, "state"), "replacement state");
+    assert.notEqual(replacement.pid, first.pid, "no replacement backend was started");
+    assert.equal(p.starts().length, 2);
+
+    p.releaseSigterm(); // the detached child now finishes exiting
+    await sleep(500);
+
+    assert.equal((await health(p.port)).backend, true, "the stale child's exit cleared the replacement backend");
+    const after = payload(await sharedCall(p.port, "state"), "state after the stale exit");
+    assert.equal(after.pid, replacement.pid, "the replacement was discarded after the stale child exited");
+    assert.equal(p.starts().length, 2, "the stale child's exit caused an extra backend spawn");
+
+    // Client-owned sessions keep working on the replacement too.
+    const sid = await initialize(p.port);
+    const clientOwned = payload(await toolCall(p.port, sid, "state"), "client-owned state");
+    assert.equal(clientOwned.pid, replacement.pid, "a client-owned session landed on a different backend");
+    assert.equal(p.starts().length, 2);
+  } finally {
+    await p.stop();
+  }
+});
+
+test("a replaced backend's exit during the replacement boot does not fail the waiting request", async () => {
+  const p = await startProxy({ idleSeconds: 10, sigtermHoldMs: 30000 });
+  try {
+    const first = payload(await sharedCall(p.port, "state"), "first state");
+    await waitFor(async () => (await health(p.port)).backend === false, { timeout: 25000, what: "the idle watcher to stop the first backend" });
+
+    const pending = sharedCall(p.port, "state");
+    // The replacement process has started but is still initializing (the proxy
+    // waits 1.5s before its first init attempt), so releasing the old child
+    // here deterministically lands its exit inside the boot window.
+    await waitFor(() => p.starts().length === 2, { what: "the replacement backend process to start" });
+    p.releaseSigterm();
+
+    const res = await pending;
+    assert.equal(res.status, 200, `the waiting request failed after the stale exit: ${res.status} ${res.raw.slice(0, 160)}`);
+    const replacement = payload(res, "replacement state");
+    assert.notEqual(replacement.pid, first.pid);
+    assert.equal((await health(p.port)).backend, true);
+    assert.equal(p.starts().length, 2, "the stale exit spawned another backend");
+  } finally {
+    await p.stop();
+  }
+});
+
+test("a current backend failure still clears state and recovers", async () => {
+  const p = await startProxy();
+  try {
+    const first = payload(await sharedCall(p.port, "state"), "first state");
+    await sharedCall(p.port, "crash").catch(() => {});
+    await waitFor(async () => (await health(p.port)).backend === false, { timeout: 10000, what: "the crashed backend to be cleared" });
+
+    const after = payload(await sharedCall(p.port, "state"), "recovered state");
+    assert.notEqual(after.pid, first.pid, "recovery reused the dead backend");
+    assert.equal(p.starts().length, 2, "recovery spawned more than one replacement");
   } finally {
     await p.stop();
   }
