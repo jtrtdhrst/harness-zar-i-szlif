@@ -251,7 +251,10 @@ class PrBuildRootSelectionTests(unittest.TestCase):
             with self.subTest(paths=paths):
                 expected = (
                     select_mcp(paths, event_name="push")
-                    + select_owned(paths, event_name="push")
+                    # PR validation builds every affected owned root, including
+                    # services excluded from automatic main publication.
+                    + select_owned(paths, event_name="push",
+                                   include_push_excluded=True)
                 )
                 expected = sorted(expected, key=lambda row: row["service"])
                 self.assertEqual(select_pr_build_roots(paths), expected)

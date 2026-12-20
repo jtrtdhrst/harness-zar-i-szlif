@@ -30,7 +30,8 @@ import harness_native_delivery as delivery  # noqa: E402
 import native_watch_paths as watch_contract  # noqa: E402
 from harness_source_roots import source_path_prefix  # noqa: E402
 from select_mcp_builds import MCP_BUILD_CONTEXTS  # noqa: E402
-from select_owned_runtime_builds import NATIVE_GIT_APPS, SERVICE_ROOTS  # noqa: E402
+from select_owned_runtime_builds import (NATIVE_GIT_APPS,  # noqa: E402
+                                        PUSH_PUBLISH_EXCLUDED, SERVICE_ROOTS)
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 # A source-ready target outside the production release contract must say why.
@@ -151,6 +152,17 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                          "2sganhxhhnioiqh4an9g2f4k-hermes-gateway-poc-v2-data:/opt/data")
         self.assertEqual(lane["release_ticket"], "ZARI-578")
         self.assertEqual(lane["reviewer_role"], "CHO")
+        # The native Git application is the sole automatic production route:
+        # no automatic OCI publication may return for this source root.
+        self.assertIn("hermes-gateway", PUSH_PUBLISH_EXCLUDED)
+        workflow = self.workflow("owned-runtime-images-ghcr.yml")
+        push_block = self.push_paths_block("owned-runtime-images-ghcr.yml")
+        self.assertNotIn(f"'{roots['source_root']}/**'", push_block,
+                         "hermes-gateway: automatic OCI push path returned")
+        pr_block = workflow.split("  pull_request:\n", 1)[1].split(
+            "  push:\n", 1)[0]
+        self.assertIn(f"'{roots['source_root']}/**'", pr_block,
+                      "hermes-gateway: PR source/build regression lost")
 
     def test_route_reconciliation_rejects_mutations(self):
         """Prove the reconciliation is not vacuous for any owned route field."""

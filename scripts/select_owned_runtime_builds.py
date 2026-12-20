@@ -9,6 +9,11 @@ nothing: an image is selected only from an affected source root (deletions and
 renames included), a changed root/Dockerfile inventory mapping, or a changed
 shared publish recipe. Missing comparison evidence keeps the safe full-rebuild
 direction.
+
+Automatic main publication is further narrowed by ``PUSH_PUBLISH_EXCLUDED``:
+a source root whose only production route is a native Coolify Git application
+is still PR-validated and explicitly dispatchable, but a main push never
+publishes its OCI image.
 """
 import json
 import os
@@ -39,6 +44,14 @@ SERVICE_ROOTS = {
                        "integrations/hermes-paperclip/gateway/Dockerfile"),
     "repowise-deployment-publisher-staging": (
         "ops/repowise", "ops/repowise/Dockerfile.publisher"),
+}
+# The active Hermes Gateway Coolify application builds natively from Git and
+# no configured consumer uses harness-hermes-gateway. Its source root stays
+# registered for the PR source/build regression and explicitly authorized
+# workflow_dispatch recovery, but a main push must not publish it
+# automatically. Historical registry artifacts stay untouched.
+PUSH_PUBLISH_EXCLUDED = {
+    "hermes-gateway": "native Coolify Git application with no configured OCI consumer",
 }
 
 
@@ -127,11 +140,15 @@ def comparison_evidence(before, paths):
 
 
 def select(paths, *, event_name, service="all", shared_recipe_changed=None,
-           inventory_services_changed=None):
+           inventory_services_changed=None, include_push_excluded=False):
     """Select owned runtime images from changed paths and comparison evidence.
 
     ``shared_recipe_changed=None`` or ``inventory_services_changed=None``
     means the comparison evidence is missing: keep the safe full rebuild.
+
+    ``include_push_excluded=True`` is only for PR validation builds, which
+    still build every changed source root. Automatic main publication always
+    excludes ``PUSH_PUBLISH_EXCLUDED`` services.
     """
     if event_name == "workflow_dispatch":
         if service == "all":
@@ -142,23 +159,26 @@ def select(paths, *, event_name, service="all", shared_recipe_changed=None,
             raise ValueError("invalid_owned_runtime_service")
     elif event_name == "push":
         paths = set(paths)
+        publishable = set(SERVICE_ROOTS)
+        if not include_push_excluded:
+            publishable -= set(PUSH_PUBLISH_EXCLUDED)
         # Markdown updates are knowledge-only: the directory is also an OCI
         # build context, but documentation bytes are not runtime inputs.
         # A mixed source + docs push still selects the changed source root.
         selected = {
             name for name, (root, _) in SERVICE_ROOTS.items()
-            if _source_changed(paths, root)
+            if name in publishable and _source_changed(paths, root)
         }
         if WORKFLOW in paths and (shared_recipe_changed is None
                                   or shared_recipe_changed):
-            selected.update(SERVICE_ROOTS)
+            selected.update(publishable)
         if INVENTORY in paths:
             if inventory_services_changed is None:
-                selected.update(SERVICE_ROOTS)
+                selected.update(publishable)
             elif not set(inventory_services_changed) <= set(SERVICE_ROOTS):
                 raise ValueError("invalid_inventory_service")
             else:
-                selected.update(inventory_services_changed)
+                selected.update(set(inventory_services_changed) & publishable)
     else:
         raise ValueError("untrusted_event")
     return [
