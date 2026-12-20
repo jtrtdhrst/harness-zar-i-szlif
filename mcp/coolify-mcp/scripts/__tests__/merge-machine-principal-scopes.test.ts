@@ -15,12 +15,54 @@ const INVENTORY = readFileSync(join(ROOT, 'config/machine-principal-scopes.json'
 const RELEASE_LANES = JSON.parse(
   readFileSync(join(ROOT, '../../ops/release-lanes.json'), 'utf8'),
 ) as {
+  lanes: Array<{ id: string; coolify_uuid: string }>;
   native_git_migrations: Array<{
     service: string;
     production_coolify_uuid: string;
     rollback_coolify_uuid: string;
   }>;
+  other_resources: Array<{ id: string; coolify_uuid: string }>;
 };
+
+// Approved production lanes named by ZARI-657. Harness targets come from
+// ops/release-lanes.json; the two Product UUIDs are from the Product delivery
+// manifest in jtrtdhrst/zar-i-szlif (ops/coolify/product-service-delivery.json),
+// which this repository's test run does not check out.
+const APPROVED_HARNESS_LANES = [
+  'github-ops-mcp',
+  'multica-mcp',
+  'emailens-mcp',
+  'plasmic-mcp',
+  'supabase-mcp',
+  'ubuntu-mcp',
+  'mantic-mcp',
+  'playwright-mcp',
+  'coolify-mcp',
+] as const;
+const PRODUCT_PRODUCTION_UUIDS = [
+  'k0vwdsjazxguvgmh4qixjgxn', // product-web
+  'xevk2uwgf7lgbnflyvwkaoqp', // product-mcp-host
+];
+
+function harnessProductionUuid(id: string): string {
+  const migration = RELEASE_LANES.native_git_migrations.find((row) => row.service === id);
+  if (migration) return migration.production_coolify_uuid;
+  const other = RELEASE_LANES.other_resources.find((row) => row.id === id);
+  if (other) return other.coolify_uuid;
+  throw new Error(`approved release lane not found: ${id}`);
+}
+
+const COOLIFY_LANE = RELEASE_LANES.native_git_migrations.find(
+  (row) => row.service === 'coolify-mcp',
+);
+if (!COOLIFY_LANE) throw new Error('coolify-mcp release lane missing');
+const COOLIFY_SCOPE = [COOLIFY_LANE.production_coolify_uuid, COOLIFY_LANE.rollback_coolify_uuid];
+const UI_QA_SCOPE = [
+  ...COOLIFY_SCOPE,
+  ...[...APPROVED_HARNESS_LANES.map(harnessProductionUuid), ...PRODUCT_PRODUCTION_UUIDS].filter(
+    (uuid) => !COOLIFY_SCOPE.includes(uuid),
+  ),
+];
 
 function token(): string {
   return randomBytes(32).toString('base64url');
@@ -35,22 +77,20 @@ function legacy(ids: readonly string[]): Array<{ id: string; token_sha256: strin
 }
 
 describe('machine principal scope inventory and migration', () => {
-  it('pins the checked-in inventory to the reviewed coolify-mcp release lane', () => {
+  it('pins the checked-in inventory to the approved production release targets', () => {
     const inventory = parseScopeInventory(INVENTORY);
     expect(inventory.service).toBe('coolify-mcp');
-    const lane = RELEASE_LANES.native_git_migrations.find((row) => row.service === 'coolify-mcp');
-    expect(lane).toBeDefined();
-    const authorized = new Set([lane!.production_coolify_uuid, lane!.rollback_coolify_uuid]);
-    const used = new Set<string>();
-    for (const [, uuids] of inventory.principals) {
-      expect(uuids.length).toBeGreaterThan(0);
-      for (const uuid of uuids) {
-        expect(authorized.has(uuid)).toBe(true);
-        used.add(uuid);
-      }
-    }
-    // No target beyond the reviewed production/rollback pair, and both are used.
-    expect([...used].sort()).toEqual([...authorized].sort());
+    expect([...inventory.principals.get('coo')!].sort()).toEqual([...COOLIFY_SCOPE].sort());
+    expect([...inventory.principals.get('harness-engineer')!].sort()).toEqual(
+      [...COOLIFY_SCOPE].sort(),
+    );
+    // UI QA reads every approved production application plus the Coolify pair it
+    // already had; other lanes' rollback services and unrelated resources stay out.
+    expect([...inventory.principals.get('ui-qa')!].sort()).toEqual([...UI_QA_SCOPE].sort());
+    // The hard-coded Product Web UUID still matches its reviewed Harness lane.
+    expect(RELEASE_LANES.lanes.find((row) => row.id === 'product-panel')?.coolify_uuid).toBe(
+      PRODUCT_PRODUCTION_UUIDS[0],
+    );
     // The inventory is non-secret: it never carries a fingerprint or bearer.
     expect(INVENTORY).not.toMatch(/token|bearer|secret/i);
   });
@@ -103,9 +143,9 @@ describe('machine principal scope inventory and migration', () => {
       'cho',
     ]);
     expect(parsed.map((principal) => [...principal.allowedUuids])).toEqual([
-      ['gmhjl0et6iq9jqcwyatpmbbb', 'f7smgdueq8frlex9lfhp9iji'],
-      ['gmhjl0et6iq9jqcwyatpmbbb', 'f7smgdueq8frlex9lfhp9iji'],
-      ['gmhjl0et6iq9jqcwyatpmbbb', 'f7smgdueq8frlex9lfhp9iji'],
+      COOLIFY_SCOPE,
+      UI_QA_SCOPE,
+      COOLIFY_SCOPE,
       [],
     ]);
   });
@@ -134,10 +174,7 @@ describe('machine principal scope inventory and migration', () => {
       mergeMachinePrincipalScopes(JSON.stringify(scoped), INVENTORY, { replace: true }),
     ) as Array<Record<string, unknown>>;
     expect(replaced[0].token_sha256).toBe(roles[0].token_sha256);
-    expect(replaced[0].allowed_uuids).toEqual([
-      'gmhjl0et6iq9jqcwyatpmbbb',
-      'f7smgdueq8frlex9lfhp9iji',
-    ]);
+    expect(replaced[0].allowed_uuids).toEqual(COOLIFY_SCOPE);
   });
 
   it('rejects unsafe existing principal shapes instead of guessing', () => {
