@@ -54,8 +54,12 @@ const busy = () => inFlight > 0 || openStreams > 0;
 
 const touch = () => { lastActive = Date.now(); };
 
-function markDead(code, sig) {
-  if (backend) log(`backend exited code=${code} sig=${sig}`);
+function markDead(be, code, sig) {
+  // killBackend() detaches the old child before it exits, and a request may
+  // already have booted a replacement. Only the CURRENT backend may clear the
+  // shared state; a stale child's exit must not erase its successor.
+  if (backend !== be) return;
+  log(`backend exited code=${code} sig=${sig}`);
   backend = null;
   sharedSid = null;
 }
@@ -67,13 +71,14 @@ function spawnBackend() {
   delete env.MCP_AUTH_TOKEN;
   const child = spawn("node", [BACKEND_ENTRY, ...BACKEND_ARGS], { env, stdio: ["ignore", "pipe", "pipe"] });
   let port = 0;
+  const be = { child, get port() { return port; } };
   child.stderr.on("data", (d) => {
     process.stderr.write(`[pw] ${d}`);
     const m = String(d).match(/Listening on http:\/\/[^:]+:(\d+)/);
     if (m) port = Number(m[1]);
   });
-  child.on("exit", (c, s) => { if (!closing) markDead(c, s); });
-  return { child, get port() { return port; } };
+  child.on("exit", (c, s) => { if (!closing) markDead(be, c, s); });
+  return be;
 }
 
 function backendRequest(be, options, body, timeoutMs = 30000) {
