@@ -149,26 +149,42 @@ NATIVE_GIT_CUTOVERS = {
     # owner-attested and QA acceptance stays pending. The anonymous/forged-JWT
     # denial is independently verified. The image service is preserved as
     # rollback only.
+    # ZARI-626: the 2026-12-20T14:21Z owner-authorized Coolify connector
+    # readback (via Caddy; anonymous initialize returned 401) while the
+    # application was idle. The running release and the previous native
+    # deployment are recorded separately: the rollback target is the previous
+    # tag's component set, never the current runtime identities. The preserved
+    # legacy image service stays a separate rollback identity.
     "opik-mcp": {
         "production_uuid": "mpmmvldtd18vko7ipxyapb6g",
         "rollback_uuid": "egasedqaofxnzcqppuxi805h",
-        "source_sha": "061866f8fcb42ef4396c8e29e7fa12e751733ea4",
-        "runtime_image_id": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
+        "source_sha": "4aca2e36236e33a7d629bd42126ce0946f81d824",
+        "runtime_image_id": "sha256:d43051a1803966964cf86d749413f3f6f1c39c3eadf31fa27befac0c75ad31cd",
         "component_runtime_image_ids": {
-            "proxy": "sha256:4cbcf9cbe5bb481e87441ebdd0ba66da5d1655c32c7a00e46f2bc6f8cf73f3b5",
-            "backend": "sha256:ca32f91375d4343b9e259ef20d6400ee792b77804600827a89f4681248227b28",
-            "access_guard": "sha256:2a9ec6860bac2bfafbca031b57b938559de9d99438b7c900278ce185769987d0",
+            "proxy": "sha256:d43051a1803966964cf86d749413f3f6f1c39c3eadf31fa27befac0c75ad31cd",
+            "backend": "sha256:2e9e38cc288dacc263df915bd1fca47552da455abffe4ad94a2f8e67937fcde7",
+            "access_guard": "sha256:0db86e34a67a4f330552edd48ebee59012c974608ec7a7cdf45df845c68fa0ad",
         },
-        "deployment_id": "u8as9m4bugbctl3otwdldbac",
-        "deployment_trigger": "webhook",
-        "post_activation_webhook_verified": True,
-        "runtime_observed_at": "2026-12-17T21:38Z",
+        "deployment_id": "xu7espoiqfekjeexkjzewas7",
+        "deployment_trigger": "not_verified",
+        "post_activation_webhook_verified": False,
+        "runtime_observed_at": "2026-12-20T14:21Z",
         "rollback_image_id": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
         "component_rollback_image_ids": {
             "proxy": "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae",
             "backend": "sha256:e00739ac124fe30a953d232df492f39b84dcc615949c3cca4a012047a1e5838f",
             "access_guard": "sha256:067259608dbe6e46104f32b2e5c8e742b0ee879c80ec06ff65da5ce098606393",
         },
+        "previous_release": {
+            "native_tag": "2f2939276cb149220a1bdad866959cc9e7eca47d",
+            "deployment_id": "vioceun55l55ri8eziwidlvs",
+            "component_image_ids": {
+                "proxy": "sha256:70e4e5f9ef5cd1bf7a30d0ce0abe7bfc0ccea88893caa9126db096e65637e0e0",
+                "backend": "sha256:d8dc529283d50165f55ea572c06d1ac40baa0efbf25c204bbf18b631e78133df",
+                "access_guard": "sha256:b6ea28ed5bc647ad7e68a31d1f552012cfeab1ef5af6db2afeaae0250e807b3c",
+            },
+        },
+        "legacy_rollback_state": "not_verified",
         "auto_main_authorized": True,
         "preserved_template": None,
         "native_compose_candidate": "mcp/opik-mcp/compose.native.yml",
@@ -211,7 +227,7 @@ ROLLBACK_RETRIEVAL_STATES = ("not_verified", "published")
 IMMUTABLE_REF = re.compile(r"[A-Za-z0-9._:/-]+@sha256:[a-f0-9]{64}\Z")
 
 
-def must_rollback_contract(must, service, migration):
+def must_rollback_contract(must, service, migration, expected=None):
     """A multi-component rollback set needs exact, complete, fail-closed proof."""
     contract = migration.get("rollback_artifact_contract")
     must(isinstance(contract, dict),
@@ -227,6 +243,35 @@ def must_rollback_contract(must, service, migration):
          and all(isinstance(v, str) and v and "/" not in v and ":" not in v
                  for v in names.values()),
          f"{service}: rollback component service mapping invalid")
+    # The rollback target is the previous native deployment, recorded and
+    # checked independently of the current runtime identities. A current image,
+    # the current tag/deployment or an incomplete set can never stand in for it.
+    previous = contract.get("previous_release")
+    must(isinstance(previous, dict),
+         f"{service}: previous rollback release identity missing")
+    previous_components = previous.get("component_image_ids")
+    must(isinstance(previous_components, dict)
+         and sorted(previous_components) == sorted(components)
+         and all(isinstance(v, str)
+                 and re.fullmatch(r"sha256:[a-f0-9]{64}", v)
+                 for v in previous_components.values()),
+         f"{service}: previous rollback component identities incomplete")
+    must(all(previous_components[name] != components[name]
+             for name in components),
+         f"{service}: current runtime identity reused as rollback")
+    previous_tag = previous.get("native_tag")
+    must(isinstance(previous_tag, str)
+         and re.fullmatch(r"[0-9a-f]{40}", previous_tag) is not None,
+         f"{service}: native previous tag missing")
+    must(previous_tag != migration.get("source_sha"),
+         f"{service}: previous tag is the current release")
+    previous_deployment = previous.get("deployment_id")
+    must(isinstance(previous_deployment, str) and previous_deployment
+         and previous_deployment != migration.get("deployment_id"),
+         f"{service}: previous deployment is the current deployment")
+    if expected is not None and "previous_release" in expected:
+        must(previous == expected["previous_release"],
+             f"{service}: previous release identity is not the verified readback")
     native = contract.get("coolify_native")
     must(isinstance(native, dict)
          and native.get("version") == COOLIFY_ROLLBACK_RETENTION["version"]
@@ -249,18 +294,31 @@ def must_rollback_contract(must, service, migration):
              f"{service}: {label} state invalid")
     if listed["state"] == "verified":
         must(all(isinstance(listed.get(k), str) and listed[k]
-                 for k in ("observed_tag", "observed_at", "verifier")),
+                 for k in ("observed_tag", "current_tag", "observed_at",
+                           "verifier")),
              f"{service}: rollback list verified without exact evidence")
+        must(listed["observed_tag"] == previous_tag,
+             f"{service}: rollback list tag is not the previous release")
+        must(listed["current_tag"] == migration.get("source_sha"),
+             f"{service}: rollback list current tag is not the running release")
+        must(listed["observed_tag"] != listed["current_tag"],
+             f"{service}: rollback list only shows the current release")
+        must(listed["observed_at"] == migration.get("runtime_observed_at"),
+             f"{service}: rollback list evidence is stale")
     else:
-        must(listed.get("observed_tag") is None,
+        must(listed.get("observed_tag") is None
+             and listed.get("current_tag") is None,
              f"{service}: unverified rollback tag claimed")
     if retained["state"] == "verified":
         must(listed["state"] == "verified",
              f"{service}: retained set verified without the native rollback list")
         must(retained.get("deployment_state_at_verification") == "idle",
              f"{service}: retained set verified during a deployment")
-        must(retained.get("component_image_ids") == components,
-             f"{service}: retained component identities drifted")
+        must(retained.get("component_image_ids") == previous_components,
+             f"{service}: retained identities are not the previous release")
+    else:
+        must(retained.get("component_image_ids") is None,
+             f"{service}: unverified retained identities claimed")
     retrieval = contract.get("immutable_retrieval")
     must(isinstance(retrieval, dict)
          and retrieval.get("state") in ROLLBACK_RETRIEVAL_STATES,
@@ -285,6 +343,10 @@ def must_rollback_contract(must, service, migration):
          f"{service}: legacy rollback service UUID drifted")
     must(contract.get("legacy_rollback_state") in ROLLBACK_STATES,
          f"{service}: legacy rollback state invalid")
+    if expected is not None and "legacy_rollback_state" in expected:
+        must(contract.get("legacy_rollback_state")
+             == expected["legacy_rollback_state"],
+             f"{service}: legacy rollback state is not the verified readback")
     must(contract.get("git_rebuild_is_rollback") is False,
          f"{service}: a Git rebuild cannot be the original artifact")
     must(isinstance(contract.get("owner"), str) and len(contract["owner"]) >= 2,
@@ -581,7 +643,7 @@ def check(data):
         if "component_runtime_image_ids" in migration:
             # Multi-component Git Compose apps need a complete-set retention
             # contract: Coolify's native per-component retention is not one.
-            must_rollback_contract(must, service, migration)
+            must_rollback_contract(must, service, migration, expected)
         must(not migration.get("post_activation_webhook_verified")
              or migration.get("deployment_trigger") == "webhook",
              f"{service}: webhook proof requires a webhook deployment")
@@ -647,16 +709,26 @@ def check(data):
     must(core.get("overlay_source_to_runtime_digest_verified") is False, "unverified source/digest attestation claimed")
     return len(lanes), len(other), len(workers), len(migrations)
 
-def mark_opik_rollback_verified(manifest):
-    """The only accepted proof shape: native list plus the exact retained set."""
+def downgrade_opik_rollback(manifest):
+    """Drop the proof so the positive case exercises the verifying transition."""
     row = next(m for m in manifest["native_git_migrations"] if m["service"] == "opik-mcp")
     contract = row["rollback_artifact_contract"]
+    contract["native_rollback_list"] = {"state": "not_verified"}
+    contract["retained_component_set"] = {"state": "not_verified"}
+
+
+def mark_opik_rollback_verified(manifest):
+    """The only accepted proof shape: native previous tag plus its exact set."""
+    row = next(m for m in manifest["native_git_migrations"] if m["service"] == "opik-mcp")
+    contract = row["rollback_artifact_contract"]
+    previous = contract["previous_release"]
     contract["native_rollback_list"].update(
-        state="verified", observed_tag="u8as9m4bugbctl3otwdldbac",
-        observed_at="2026-12-20T00:00Z", verifier="independent QA")
+        state="verified", observed_tag=previous["native_tag"],
+        current_tag=row["source_sha"], observed_at=row["runtime_observed_at"],
+        verifier="independent QA")
     contract["retained_component_set"].update(
         state="verified", deployment_state_at_verification="idle",
-        component_image_ids=dict(row["component_runtime_image_ids"]))
+        component_image_ids=dict(previous["component_image_ids"]))
 
 
 def positive_cases(manifest):
@@ -698,7 +770,8 @@ def positive_cases(manifest):
            lambda x: migration(x, "coolify-mcp").update(
                promotion_state="hold", auto_deploy_expected=False))
 
-    accept("opik-rollback-complete-set-verified", mark_opik_rollback_verified)
+    accept("opik-rollback-complete-set-verified", mark_opik_rollback_verified,
+           prepare=downgrade_opik_rollback)
     def hermes_lane(x):
         return next(a for a in x["lanes"] if a["id"] == "hermes-gateway")
     accept("hermes-gateway-authorized-auto-main-returned-to-hold",
@@ -863,10 +936,22 @@ def negative_cases(manifest):
     reject("opik-rollback-registry-name-shadows-compose", lambda x: opik_contract(x)["coolify_native"].update(registry_image_name_must_not_replace_compose_repositories=False))
     reject("opik-rollback-cleanup-races-deployment", lambda x: opik_contract(x)["coolify_native"].update(cleanup_skips_active_deployment=False))
     reject("opik-rollback-retention-source-invented", lambda x: opik_contract(x)["coolify_native"].update(source_commit="0" * 40))
-    reject("opik-rollback-list-verified-without-evidence", lambda x: opik_contract(x)["native_rollback_list"].update(state="verified"))
-    reject("opik-rollback-set-verified-without-list", lambda x: opik_contract(x)["retained_component_set"].update(state="verified", deployment_state_at_verification="idle", component_image_ids=migration(x, "opik-mcp")["component_runtime_image_ids"]))
-    reject("opik-rollback-set-verified-during-deployment", lambda x: (mark_opik_rollback_verified(x), opik_contract(x)["retained_component_set"].update(deployment_state_at_verification="active")))
-    reject("opik-rollback-set-verified-id-drift", lambda x: (mark_opik_rollback_verified(x), opik_contract(x)["retained_component_set"]["component_image_ids"].update(proxy="sha256:" + "0" * 64)))
+    reject("opik-rollback-list-verified-without-evidence", lambda x: opik_contract(x)["native_rollback_list"].update(state="verified", observed_tag=None, current_tag=None, observed_at=None, verifier=None))
+    reject("opik-rollback-list-tag-not-previous", lambda x: opik_contract(x)["native_rollback_list"].update(observed_tag="0" * 40))
+    reject("opik-rollback-list-current-only", lambda x: opik_contract(x)["native_rollback_list"].update(observed_tag=opik_contract(x)["native_rollback_list"]["current_tag"]))
+    reject("opik-rollback-list-current-tag-drift", lambda x: opik_contract(x)["native_rollback_list"].update(current_tag="0" * 40))
+    reject("opik-rollback-list-observed-stale", lambda x: opik_contract(x)["native_rollback_list"].update(observed_at="2026-12-17T21:38Z"))
+    reject("opik-rollback-set-verified-without-list", lambda x: (downgrade_opik_rollback(x), opik_contract(x)["retained_component_set"].update(state="verified", deployment_state_at_verification="idle", component_image_ids=opik_contract(x)["previous_release"]["component_image_ids"])))
+    reject("opik-rollback-set-verified-during-deployment", lambda x: opik_contract(x)["retained_component_set"].update(deployment_state_at_verification="active"))
+    reject("opik-rollback-set-uses-current-runtime", lambda x: opik_contract(x)["retained_component_set"].update(component_image_ids=migration(x, "opik-mcp")["component_runtime_image_ids"]))
+    reject("opik-rollback-set-verified-id-drift", lambda x: opik_contract(x)["retained_component_set"]["component_image_ids"].update(proxy="sha256:" + "0" * 64))
+    reject("opik-rollback-previous-tag-missing", lambda x: opik_contract(x)["previous_release"].pop("native_tag"))
+    reject("opik-rollback-previous-tag-is-current", lambda x: opik_contract(x)["previous_release"].update(native_tag=migration(x, "opik-mcp")["source_sha"]))
+    reject("opik-rollback-previous-deployment-is-current", lambda x: opik_contract(x)["previous_release"].update(deployment_id=migration(x, "opik-mcp")["deployment_id"]))
+    reject("opik-rollback-previous-component-incomplete", lambda x: opik_contract(x)["previous_release"]["component_image_ids"].pop("proxy"))
+    reject("opik-rollback-previous-component-reuses-runtime", lambda x: opik_contract(x)["previous_release"]["component_image_ids"].update(proxy=migration(x, "opik-mcp")["component_runtime_image_ids"]["proxy"]))
+    reject("opik-rollback-previous-id-malformed", lambda x: opik_contract(x)["previous_release"]["component_image_ids"].update(proxy="sha256:short"))
+    reject("opik-rollback-legacy-state-invented", lambda x: opik_contract(x).update(legacy_rollback_state="verified"))
     reject("opik-rollback-git-rebuild-equivalent", lambda x: opik_contract(x).update(git_rebuild_is_rollback=True))
     reject("opik-rollback-mutable-retrieval", lambda x: opik_contract(x)["immutable_retrieval"].update(state="published", route=".github/workflows/mcp-images-ghcr.yml", component_refs={name: "ghcr.io/jtrtdhrst/opik:" + name for name in ("access_guard", "backend", "proxy")}))
     reject("opik-rollback-retrieval-invented-publisher", lambda x: opik_contract(x)["immutable_retrieval"].update(state="published", route=".github/workflows/not-a-publisher.yml", component_refs={name: "ghcr.io/jtrtdhrst/opik-" + name + "@sha256:" + "a" * 64 for name in ("access_guard", "backend", "proxy")}))
