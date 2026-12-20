@@ -43,5 +43,43 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Build image with Chromium and live MCP session smoke
-        run: docker build --tag playwright-mcp-e2e:${{ github.sha }} ./mcp/playwright-mcp
+      - name: Build image with Chromium and live MCP session smoke, measuring footprint
+        run: |
+          set -euo pipefail
+          measurements=$(mktemp -d)
+          root_used() { df -B1 --output=used / | tail -1 | tr -d ' '; }
+          root_avail() { df -B1 --output=avail / | tail -1 | tr -d ' '; }
+          image="playwright-mcp-e2e:${{ github.sha }}"
+          root_used > "$measurements/before.bytes"
+          root_avail > "$measurements/before-avail.bytes"
+          docker system df > "$measurements/docker-before.txt"
+          ( while :; do root_used; sleep 5; done ) > "$measurements/samples.bytes" &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          docker build --tag "$image" ./mcp/playwright-mcp
+          kill "$sampler"
+          wait "$sampler" 2>/dev/null || true
+          trap - EXIT
+          root_used > "$measurements/after.bytes"
+          root_avail > "$measurements/after-avail.bytes"
+          docker system df > "$measurements/docker-after.txt"
+          image_bytes=$(docker image inspect --format '{{.Size}}' "$image")
+          compressed_bytes=$(docker save "$image" | gzip -1 | wc -c)
+          before=$(cat "$measurements/before.bytes")
+          after=$(cat "$measurements/after.bytes")
+          peak=$(sort -n "$measurements/samples.bytes" | tail -1)
+          {
+            echo "final image size (uncompressed bytes): $image_bytes"
+            echo "final image size (gzip -1 bytes):      $compressed_bytes"
+            echo "root used before build (bytes):        $before"
+            echo "root used after build (bytes):         $after"
+            echo "incremental build disk usage (bytes):  $((after - before))"
+            echo "root used peak sampled (bytes):        $peak"
+            echo "peak incremental usage (bytes):        $((peak - before))"
+            echo "root available before (bytes):         $(cat "$measurements/before-avail.bytes")"
+            echo "root available after (bytes):          $(cat "$measurements/after-avail.bytes")"
+            echo "--- docker system df before ---"
+            cat "$measurements/docker-before.txt"
+            echo "--- docker system df after ---"
+            cat "$measurements/docker-after.txt"
+          } | tee "$measurements/report.txt"
