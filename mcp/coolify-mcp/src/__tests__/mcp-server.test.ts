@@ -3830,3 +3830,121 @@ describe('coolify_url tool (#342)', () => {
     expect(result.note).toContain('COOLIFY_UI_URL');
   });
 });
+
+// =============================================================================
+// Numeric id 0 (#433)
+// =============================================================================
+
+describe('numeric id 0 is a real id, not a missing one (#433)', () => {
+  let server: CoolifyMcpServer;
+  let registered: Record<
+    string,
+    { handler: (args: Record<string, unknown>, extra: unknown) => Promise<unknown> }
+  >;
+
+  beforeEach(() => {
+    server = new CoolifyMcpServer({ baseUrl: 'http://localhost:3000', accessToken: 't' });
+    registered = (
+      server as unknown as {
+        _registeredTools: Record<
+          string,
+          { handler: (args: Record<string, unknown>, extra: unknown) => Promise<unknown> }
+        >;
+      }
+    )._registeredTools;
+  });
+
+  const call = (tool: string, args: Record<string, unknown>) =>
+    registered[tool].handler(args, {}) as Promise<{ content: Array<{ text: string }> }>;
+
+  it('teams get/get_members pass id 0 through instead of rejecting it', async () => {
+    const client = server['client'];
+    const team = jest
+      .spyOn(client, 'getTeam')
+      .mockResolvedValue({ id: 0, name: 'Root Team' } as never);
+    const members = jest.spyOn(client, 'getTeamMembers').mockResolvedValue([] as never);
+
+    const got = await call('teams', { action: 'get', id: 0 });
+    const listed = await call('teams', { action: 'get_members', id: 0 });
+
+    expect(team).toHaveBeenCalledWith(0);
+    expect(members).toHaveBeenCalledWith(0);
+    expect(got.content[0].text).toContain('Root Team');
+    expect(listed.content[0].text).not.toContain('Error: id required');
+  });
+
+  it('teams get/get_members still reject a missing id', async () => {
+    const team = jest.spyOn(server['client'], 'getTeam').mockResolvedValue({} as never);
+    const members = jest.spyOn(server['client'], 'getTeamMembers').mockResolvedValue([] as never);
+
+    expect((await call('teams', { action: 'get' })).content[0].text).toBe('Error: id required');
+    expect((await call('teams', { action: 'get_members' })).content[0].text).toBe(
+      'Error: id required',
+    );
+    expect(team).not.toHaveBeenCalled();
+    expect(members).not.toHaveBeenCalled();
+  });
+
+  it('github_apps get finds the Public app at id 0 instead of rejecting it', async () => {
+    jest
+      .spyOn(server['client'], 'listGitHubApps')
+      .mockResolvedValue([{ id: 0, name: 'Public' }] as never);
+
+    const result = await call('github_apps', { action: 'get', id: 0 });
+
+    expect(result.content[0].text).toContain('Public');
+    expect(result.content[0].text).not.toContain('Error: id required');
+  });
+
+  it('github_apps update/list_repos/list_branches reach the client with id 0', async () => {
+    const client = server['client'];
+    const update = jest.spyOn(client, 'updateGitHubApp').mockResolvedValue({} as never);
+    const repos = jest.spyOn(client, 'listGitHubAppRepositories').mockResolvedValue([] as never);
+    const branches = jest.spyOn(client, 'listGitHubAppBranches').mockResolvedValue([] as never);
+
+    await call('github_apps', { action: 'update', id: 0, name: 'Public' });
+    await call('github_apps', { action: 'list_repos', id: 0 });
+    await call('github_apps', { action: 'list_branches', id: 0, owner: 'jtrtdhrst', repo: 'repo' });
+
+    expect(update).toHaveBeenCalledWith(0, { name: 'Public' });
+    expect(repos).toHaveBeenCalledWith(0);
+    expect(branches).toHaveBeenCalledWith(0, 'jtrtdhrst', 'repo');
+  });
+
+  it('github_apps get/update/list_repos/list_branches still reject a missing id', async () => {
+    const client = server['client'];
+    const apps = jest.spyOn(client, 'listGitHubApps').mockResolvedValue([] as never);
+    const update = jest.spyOn(client, 'updateGitHubApp').mockResolvedValue({} as never);
+    const repos = jest.spyOn(client, 'listGitHubAppRepositories').mockResolvedValue([] as never);
+    const branches = jest.spyOn(client, 'listGitHubAppBranches').mockResolvedValue([] as never);
+
+    expect((await call('github_apps', { action: 'get' })).content[0].text).toBe(
+      'Error: id required',
+    );
+    expect((await call('github_apps', { action: 'update', name: 'x' })).content[0].text).toBe(
+      'Error: id required',
+    );
+    expect((await call('github_apps', { action: 'list_repos' })).content[0].text).toBe(
+      'Error: id required',
+    );
+    expect(
+      (await call('github_apps', { action: 'list_branches', owner: 'o', repo: 'r' })).content[0]
+        .text,
+    ).toBe('Error: id, owner, repo required');
+    expect(apps).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(repos).not.toHaveBeenCalled();
+    expect(branches).not.toHaveBeenCalled();
+  });
+
+  it('github_apps list_branches still requires owner and repo when id is 0', async () => {
+    const branches = jest
+      .spyOn(server['client'], 'listGitHubAppBranches')
+      .mockResolvedValue([] as never);
+
+    const result = await call('github_apps', { action: 'list_branches', id: 0 });
+
+    expect(result.content[0].text).toBe('Error: id, owner, repo required');
+    expect(branches).not.toHaveBeenCalled();
+  });
+});
