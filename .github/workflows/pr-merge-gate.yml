@@ -132,6 +132,9 @@ jobs:
           python3 -m unittest discover -s scripts -p test_merge_gate_workflow.py -v
           python3 -m unittest discover -s scripts -p test_pr_review_freshness.py -v
           python3 -m unittest discover -s scripts -p test_mcp_build_recipe.py -v
+          # Required PR baseline: a multi-component rollback set is verified by
+          # exact component identity, never by one surviving tag.
+          python3 -m unittest discover -s scripts -p test_verify_rollback_components.py -v
           # Required PR baseline: every owned-source delivery target keeps exactly
           # one recorded build/promotion route (six image services, two Git apps).
           python3 -m unittest discover -s scripts -p test_delivery_inventory_reconciliation.py -v
