@@ -14,6 +14,8 @@ const INVENTORY = readMachineScopeInventory();
 const INVENTORY_DOCUMENT = parseScopeInventory(INVENTORY);
 const SCOPES = INVENTORY_DOCUMENT.principals;
 const COOLIFY_UUIDS = ['gmhjl0et6iq9jqcwyatpmbbb', 'f7smgdueq8frlex9lfhp9iji'];
+const PRODUCT_UUIDS = ['k0vwdsjazxguvgmh4qixjgxn', 'xevk2uwgf7lgbnflyvwkaoqp'];
+const HARNESS_UUIDS = [...COOLIFY_UUIDS, ...PRODUCT_UUIDS];
 const APPROVED_UUIDS = SCOPES.get('coo')!;
 
 function token(): string {
@@ -32,7 +34,7 @@ describe('startup application of the reviewed machine scope inventory', () => {
   it('applies the bundled reviewed inventory while preserving ids, fingerprints and unlisted entries', () => {
     expect(INVENTORY_DOCUMENT.service).toBe('coolify-mcp');
     expect(SCOPES.get('coo')).toEqual(APPROVED_UUIDS);
-    expect(SCOPES.get('harness-engineer')).toEqual(COOLIFY_UUIDS);
+    expect(SCOPES.get('harness-engineer')).toEqual(HARNESS_UUIDS);
     // COO and UI QA keep the Coolify pair and add the approved production targets.
     expect(SCOPES.get('ui-qa')).toEqual(APPROVED_UUIDS);
     expect(APPROVED_UUIDS.slice(0, COOLIFY_UUIDS.length)).toEqual(COOLIFY_UUIDS);
@@ -57,7 +59,7 @@ describe('startup application of the reviewed machine scope inventory', () => {
     expect(principals.map((principal) => [...principal.allowedUuids])).toEqual([
       APPROVED_UUIDS,
       APPROVED_UUIDS,
-      COOLIFY_UUIDS,
+      HARNESS_UUIDS,
       [],
     ]);
     // The one unlisted principal stays fail-closed and is surfaced, not guessed.
@@ -153,11 +155,12 @@ describe('startup application of the reviewed machine scope inventory', () => {
     const originalFetch = global.fetch;
     const coo = token();
     const uiQa = token();
+    const harness = token();
     const cho = token();
     const rawPrincipals = JSON.stringify([
       { id: 'coo', token_sha256: fingerprint(coo) },
       { id: 'ui-qa', token_sha256: fingerprint(uiQa) },
-      { id: 'harness-engineer', token_sha256: fingerprint(token()) },
+      { id: 'harness-engineer', token_sha256: fingerprint(harness) },
       { id: 'cho', token_sha256: fingerprint(cho) },
     ]);
     const machinePrincipals = machinePrincipalsFromEnv(
@@ -175,8 +178,8 @@ describe('startup application of the reviewed machine scope inventory', () => {
       machinePrincipals,
     });
     const methods: string[] = [];
-    // A production target from the widened approved scope must be readable too.
-    const productionTarget = APPROVED_UUIDS[2];
+    // A Product delivery target from the Harness scope must be readable too.
+    const productionTarget = PRODUCT_UUIDS[0];
     global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       methods.push(init?.method ?? (input instanceof Request ? input.method : 'GET'));
@@ -184,6 +187,7 @@ describe('startup application of the reviewed machine scope inventory', () => {
         ? [
             { uuid: COOLIFY_UUIDS[0], name: 'own-app', status: 'running:healthy' },
             { uuid: productionTarget, name: 'own-production-app', status: 'running:healthy' },
+            { uuid: PRODUCT_UUIDS[1], name: 'own-product-mcp-host', status: 'running:healthy' },
             { uuid: 'foreign-owned-0001', name: 'foreign', status: 'running:healthy' },
           ]
         : { message: 'unexpected fixture endpoint' };
@@ -226,13 +230,13 @@ describe('startup application of the reviewed machine scope inventory', () => {
     }
 
     try {
-      const listed = await call(uiQa, 'tools/list', {});
+      const listed = await call(harness, 'tools/list', {});
       const names = (listed.json.result?.tools ?? []).map((tool) => tool.name);
       expect(names).toContain('list_applications');
       expect(names).not.toContain('deploy_application');
       expect(names).not.toContain('delete_application');
 
-      const ownRead = await call(uiQa, 'tools/call', {
+      const ownRead = await call(harness, 'tools/call', {
         name: 'list_applications',
         arguments: {},
       });
@@ -240,11 +244,12 @@ describe('startup application of the reviewed machine scope inventory', () => {
       expect(ownRead.json.result?.isError).not.toBe(true);
       expect(ownText).toContain(COOLIFY_UUIDS[0]);
       expect(ownText).toContain(productionTarget);
+      expect(ownText).toContain(PRODUCT_UUIDS[1]);
       expect(ownText).not.toContain('foreign-owned-0001');
 
       const beforeForeign = methods.length;
-      // Both widened principals deny a foreign UUID before any upstream call.
-      for (const bearer of [coo, uiQa]) {
+      // Both widened principals and Harness Engineer deny a foreign UUID before any upstream call.
+      for (const bearer of [coo, uiQa, harness]) {
         const foreign = await call(bearer, 'tools/call', {
           name: 'observe_application_runtime',
           arguments: { uuid: 'foreign-owned-0001' },
