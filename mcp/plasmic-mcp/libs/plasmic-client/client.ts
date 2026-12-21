@@ -271,6 +271,42 @@ export class PlasmicClient {
     return res.project;
   }
 
+  /**
+   * WAB: GET /api/v1/data-source/sources. Workspace data sources are returned
+   * grouped per workspace; this flattens them. Credentials are omitted by WAB.
+   */
+  async listDataSources(): Promise<Array<Record<string, unknown>>> {
+    await this.ensureAuth();
+    const res = await this.req<unknown>("/api/v1/data-source/sources");
+    const groups = Array.isArray(res) ? res : isObj(res) ? [res] : [];
+    const sources: Array<Record<string, unknown>> = [];
+    for (const group of groups) {
+      if (!isObj(group) || !Array.isArray(group.dataSources)) continue;
+      for (const source of group.dataSources) if (isObj(source)) sources.push(source);
+    }
+    return sources;
+  }
+
+  /**
+   * WAB: POST /api/v1/data-source/sources/:dataSourceId/op-id. The server owns
+   * the operation UUID (it reuses an existing row or creates one), so the
+   * adapter must never compute it locally.
+   */
+  async getDataSourceOperationId(
+    dataSourceId: string,
+    op: { projectId: string; name: string; templates: Record<string, string>; roleId?: string },
+  ): Promise<string> {
+    await this.ensureAuth();
+    const res = await this.req<{ opId?: unknown }>(
+      `/api/v1/data-source/sources/${encodeURIComponent(dataSourceId)}/op-id`,
+      { method: "POST", body: JSON.stringify(op) },
+    );
+    if (!isObj(res) || typeof res.opId !== "string" || !res.opId) {
+      throw new Error("DATA_SOURCE_OP_ID_INVALID: WAB did not return a string opId");
+    }
+    return res.opId;
+  }
+
 
   /**
    * Read Studio comments including element locations and thread replies.
@@ -700,14 +736,14 @@ export class PlasmicClient {
   async mutate(
     projectId: string,
     branchId: string | undefined,
-    mutate: (bundle: BundleDoc) => {
-      map?: Record<string, Record<string, unknown>>;
-      toDeleteIids?: string[];
-    } | null,
+    mutate: (bundle: BundleDoc) =>
+      | { map?: Record<string, Record<string, unknown>>; toDeleteIids?: string[] }
+      | null
+      | Promise<{ map?: Record<string, Record<string, unknown>>; toDeleteIids?: string[] } | null>,
     opts?: { dryRun?: boolean; saveMode?: "incremental" | "full" },
   ): Promise<{ revision: number; dryRun: boolean; changed: string[] }> {
     const rev = await this.getProjectRev(projectId, branchId);
-    const patch = mutate(rev.bundle);
+    const patch = await mutate(rev.bundle);
     const changed = [
       ...Object.keys(patch?.map ?? {}),
       ...(patch?.toDeleteIids ?? []).map((i) => `-${i}`),

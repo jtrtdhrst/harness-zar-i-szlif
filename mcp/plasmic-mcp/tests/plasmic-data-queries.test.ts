@@ -24,30 +24,53 @@ const projectPlain = (): Map => ({
   cardRs: { __type: "RuleSet", values: {} },
 });
 
-const projectWithQuery = (): Map => ({
-  ...projectPlain(),
-  dsTasks: {
-    __type: "DataSource",
-    uuid: "u-ds1",
-    name: "tasks",
-    url: "https://supabase.example.pl/rest/v1/tasks?select=*",
-    method: "GET",
-    headers: { apikey: SECRET },
-    variableName: "tasks",
-  },
-  viewTag: {
-    __type: "TplTag", tag: "div", name: "list",
-    children: [], vsettings: [{ __ref: "cardVs" }],
-    dynamicValueBinding: { __ref: "exprTasks" },
-  },
-  exprTasks: { __type: "CustomCode", code: "$q.tasks", fallback: null },
-  plainTag: { __type: "TplTag", tag: "div", name: "plain", children: [], vsettings: [{ __ref: "cardVs" }] },
-});
+const projectWithQuery = (): Map => {
+  const map = projectPlain();
+  map.card = { ...map.card!, dataQueries: [{ __ref: "dsTasks" }] };
+  return {
+    ...map,
+    dsTasks: {
+      __type: "ComponentDataQuery",
+      uuid: "u-q1",
+      name: "tasks",
+      op: { __ref: "opTasks" },
+    },
+    opTasks: {
+      __type: "DataSourceOpExpr",
+      parent: null,
+      sourceId: "src-main",
+      opId: "op-uuid-tasks",
+      opName: "get",
+      templates: { path: { __ref: "tplPath" }, headers: { __ref: "tplHeaders" } },
+      cacheKey: null,
+      queryInvalidation: null,
+      roleId: null,
+    },
+    tplPath: { __type: "DataSourceTemplate", fieldType: "string", value: "tasks", bindings: null },
+    tplHeaders: {
+      __type: "DataSourceTemplate",
+      fieldType: "dict-string",
+      value: JSON.stringify({ apikey: SECRET }),
+      bindings: null,
+    },
+    viewTag: {
+      __type: "TplTag", tag: "div", name: "list",
+      children: [], vsettings: [{ __ref: "cardVs" }],
+      dynamicValueBinding: { __ref: "exprTasks" },
+    },
+    exprTasks: { __type: "CustomCode", code: "$queries.tasks", fallback: null },
+    plainTag: { __type: "TplTag", tag: "div", name: "plain", children: [], vsettings: [{ __ref: "cardVs" }] },
+  };
+};
 
 const scopeKey = (projectId: string, branchId?: string) =>
   branchId && branchId !== "main" ? `${projectId}@${branchId}` : projectId;
 
-async function setup(options: { capability?: "declared" | "undeclared" | "unreachable" | "none"; failingWrite?: boolean } = {}) {
+async function setup(options: {
+  capability?: "declared" | "undeclared" | "unreachable" | "none";
+  failingWrite?: boolean;
+  omitModelVersion?: boolean;
+} = {}) {
   const bundles: Record<string, Map> = {
     plain: projectPlain(), queries: projectWithQuery(),
     "queries@branch-a": projectWithQuery(), "queries@branch-b": projectWithQuery(),
@@ -56,6 +79,7 @@ async function setup(options: { capability?: "declared" | "undeclared" | "unreac
     plain: 4, queries: 9, "queries@branch-a": 9, "queries@branch-b": 9,
   };
   let mutations = 0;
+  let opIdCalls = 0;
   let failNext = options.failingWrite === true;
   const client = new PlasmicClient({
     baseUrl: "https://wab.fixture.invalid",
@@ -69,13 +93,20 @@ async function setup(options: { capability?: "declared" | "undeclared" | "unreac
       return {
         revision: revisions[key], revId: `rev-${projectId}`,
         project: { id: projectId, name: projectId }, bundle: { map: structuredClone(bundle) },
-        modelVersion: 639587200, hostlessDataVersion: 12,
+        modelVersion: options.omitModelVersion ? undefined : 639587200, hostlessDataVersion: 12,
       };
+    },
+    listDataSources: async () => [
+      { id: "src-main", name: "main", settings: { baseUrl: "https://supabase.example.pl/" } },
+    ],
+    getDataSourceOperationId: async (_sourceId: string, op: { name: string }) => {
+      opIdCalls += 1;
+      return `op-uuid-${op.name}`;
     },
     mutate: async (
       projectId: string,
       branchId: string | undefined,
-      fn: (b: { map: Map }) => { map?: Map; toDeleteIids?: string[] } | null,
+      fn: (b: { map: Map }) => { map?: Map; toDeleteIids?: string[] } | null | Promise<{ map?: Map; toDeleteIids?: string[] } | null>,
       opts?: { dryRun?: boolean },
     ) => {
       const key = scopeKey(projectId, branchId);
@@ -85,7 +116,7 @@ async function setup(options: { capability?: "declared" | "undeclared" | "unreac
         throw new Error(`Plasmic 412 /api/v1/projects/${projectId}/revisions/${revisions[key]! + 1}: revision conflict`);
       }
       const map = bundles[key]!;
-      const patch = fn({ map: structuredClone(map) });
+      const patch = await fn({ map: structuredClone(map) });
       const changed = [...Object.keys(patch?.map ?? {}), ...(patch?.toDeleteIids ?? []).map((i) => `-${i}`)];
       if (!patch || changed.length === 0) return { revision: revisions[key]!, dryRun: true, changed: [] };
       if (opts?.dryRun) return { revision: revisions[key]!, dryRun: true, changed };
@@ -123,6 +154,7 @@ async function setup(options: { capability?: "declared" | "undeclared" | "unreac
     mapNow: (projectId = "queries", branchId?: string) => bundles[scopeKey(projectId, branchId)]!,
     revisionNow: (projectId = "queries", branchId?: string) => revisions[scopeKey(projectId, branchId)]!,
     mutationCount: () => mutations,
+    opIdCount: () => opIdCalls,
   };
 }
 
@@ -148,9 +180,9 @@ test("capabilities: a declared capability plus an observed query model reports s
   assert.deepEqual(caps.wab.probes, [{ path: "/healthcheck", status: 200 }]);
   assert.equal(caps.dataQueries.supported, true);
   assert.equal(caps.dataQueries.documentedApi, true);
-  assert.deepEqual(caps.dataQueries.queryTypes, ["DataSource"]);
+  assert.deepEqual(caps.dataQueries.queryTypes, ["ComponentDataQuery"]);
   assert.equal(caps.dataQueries.modelVersion, 639587200);
-  assert.ok(caps.dataQueries.observedEntryTypes.some((t) => t.startsWith("DataSource:")));
+  assert.ok(caps.dataQueries.observedEntryTypes.some((t) => t.startsWith("ComponentDataQuery:")));
 });
 
 test("capabilities: an unreachable WAB build is UNVERIFIED, never assumed supported", async () => {
@@ -175,7 +207,7 @@ test("capabilities: no capability declaration means no support even with a query
   assert.equal(caps.dataQueries.supported, false);
   assert.equal(caps.dataQueries.documentedApi, false);
   assert.match(caps.dataQueries.reason, /NO_DATA_QUERY_CAPABILITY_DECLARED/);
-  assert.deepEqual(caps.dataQueries.queryTypes, ["DataSource"], "observation is still reported honestly");
+  assert.deepEqual(caps.dataQueries.queryTypes, ["ComponentDataQuery"], "observation is still reported honestly");
 });
 
 test("capabilities: no WAB URL configured is reported, not guessed", async () => {
@@ -191,15 +223,25 @@ test("capabilities: no WAB URL configured is reported, not guessed", async () =>
   assert.match(caps.dataQueries.reason, /WAB_BASE_URL_NOT_CONFIGURED/);
 });
 
-test("capabilities: a revision without any query model reports the observed schema", async () => {
+test("capabilities: a query-less revision with a native modelVersion supports the first query", async () => {
   const { tool } = await setup({ capability: "declared" });
   const caps = await tool("plasmic_get_capabilities").handler({ projectId: "plain" }) as {
     dataQueries: { supported: boolean; reason: string; queryTypes: string[]; observedEntryTypes: string[] };
   };
+  assert.equal(caps.dataQueries.supported, true);
+  assert.match(caps.dataQueries.reason, /first query can be created/);
+  assert.deepEqual(caps.dataQueries.queryTypes, []);
+  assert.ok(caps.dataQueries.observedEntryTypes.includes("Component:1"));
+});
+
+test("capabilities: a revision without a modelVersion stays NO_QUERY_MODEL_IN_REVISION", async () => {
+  const { tool } = await setup({ capability: "declared", omitModelVersion: true });
+  const caps = await tool("plasmic_get_capabilities").handler({ projectId: "plain" }) as {
+    dataQueries: { supported: boolean; reason: string; queryTypes: string[] };
+  };
   assert.equal(caps.dataQueries.supported, false);
   assert.match(caps.dataQueries.reason, /NO_QUERY_MODEL_IN_REVISION/);
   assert.deepEqual(caps.dataQueries.queryTypes, []);
-  assert.ok(caps.dataQueries.observedEntryTypes.includes("Component:1"));
 });
 
 test("list/get: queries are readable and header values never leak", async () => {
@@ -216,9 +258,12 @@ test("list/get: queries are readable and header values never leak", async () => 
   assert.equal(JSON.stringify(listed).includes(SECRET), false, "header values must never be returned");
 
   const one = await tool("plasmic_get_data_query").handler({ projectId: "queries", queryId: "dsTasks" }) as {
-    query: { fields: string[] };
+    query: { fields: string[]; templateFields: string[]; sourceId: string; method: string };
   };
-  assert.ok(one.query.fields.includes("url"));
+  assert.ok(one.query.fields.includes("op"), "the native query points at its DataSourceOpExpr");
+  assert.deepEqual(one.query.templateFields, ["headers", "path"]);
+  assert.equal(one.query.sourceId, "src-main");
+  assert.equal(one.query.method, "get");
   assert.equal(JSON.stringify(one).includes(SECRET), false);
 
   await assert.rejects(
@@ -240,7 +285,7 @@ test("writes are refused while the capability is unverified and nothing reaches 
     );
     await assert.rejects(
       tool("plasmic_update_data_query").handler({
-        projectId: "queries", queryId: "dsTasks", patch: { url: "https://supabase.example.pl/rest/v1/other" }, dryRun: false, idempotencyKey: "dq-2",
+        projectId: "queries", queryId: "dsTasks", patch: { path: "rest/v1/other" }, dryRun: false, idempotencyKey: "dq-2",
       }),
       /DATA_QUERY_API_UNSUPPORTED/,
     );
@@ -261,51 +306,65 @@ test("writes are refused while the capability is unverified and nothing reaches 
   assert.equal(mutationCount(), 0);
 });
 
-test("create: dry-run is the default, live write copies the observed query schema", async () => {
-  const { tool, mapNow, revisionNow } = await setup({ capability: "declared" });
+test("create: dry-run is the default and a first query is created in a query-less draft", async () => {
+  const { tool, mapNow, revisionNow, opIdCount } = await setup({ capability: "declared" });
   await withAllowlist("supabase.example.pl", async () => {
     const planned = await tool("plasmic_create_data_query").handler({
-      projectId: "queries", name: "sessions",
+      projectId: "plain", componentId: "card", name: "sessions",
       url: "https://supabase.example.pl/rest/v1/sessions?select=*",
       method: "GET",
     }) as { dryRun: boolean; id: string };
     assert.equal(planned.dryRun, true);
-    assert.equal(revisionNow(), 9, "dry run must not write");
-    assert.equal(mapNow()[planned.id], undefined);
+    assert.equal(revisionNow("plain"), 4, "dry run must not write");
+    assert.equal(mapNow("plain")[planned.id], undefined);
+    assert.equal(opIdCount(), 0, "dry run must not create a server operation id");
 
     const live = await tool("plasmic_create_data_query").handler({
-      projectId: "queries", name: "sessions",
+      projectId: "plain", componentId: "card", name: "sessions",
       url: "https://supabase.example.pl/rest/v1/sessions?select=*",
       method: "GET", dryRun: false, idempotencyKey: "create-sessions-1",
     }) as { id: string; deduped: boolean; revision: number };
     assert.equal(live.deduped, false);
-    const created = mapNow()[live.id]!;
-    assert.equal(created.__type, "DataSource");
-    assert.equal(created.url, "https://supabase.example.pl/rest/v1/sessions?select=*");
+    const created = mapNow("plain")[live.id]!;
+    assert.equal(created.__type, "ComponentDataQuery");
     assert.equal(created.name, "sessions");
-    // No invented fields: the created entry exposes exactly the template keys.
-    assert.deepEqual(Object.keys(created).sort(), Object.keys(mapNow().dsTasks!).sort());
+    const op = mapNow("plain")[(created.op as { __ref: string }).__ref]!;
+    assert.equal(op.__type, "DataSourceOpExpr");
+    assert.equal(op.sourceId, "src-main");
+    assert.equal(op.opName, "get");
+    assert.equal(op.opId, "op-uuid-get");
+    const templates = op.templates as Record<string, { __ref: string }>;
+    assert.equal(mapNow("plain")[templates.path!.__ref]!.value, "rest/v1/sessions?select=*");
+    assert.deepEqual(mapNow("plain").card!.dataQueries, [{ __ref: live.id }], "the component owns the query");
 
     const replay = await tool("plasmic_create_data_query").handler({
-      projectId: "queries", name: "sessions",
+      projectId: "plain", componentId: "card", name: "sessions",
       url: "https://supabase.example.pl/rest/v1/sessions?select=*",
       method: "GET", dryRun: false, idempotencyKey: "create-sessions-1",
     }) as { deduped: boolean };
     assert.equal(replay.deduped, true);
-    assert.equal(revisionNow(), 10, "replay is a no-op");
+    assert.equal(revisionNow("plain"), 5, "replay is a no-op");
+    assert.equal(opIdCount(), 1, "replay must not resolve another server operation id");
 
     await assert.rejects(
       tool("plasmic_create_data_query").handler({
-        projectId: "queries", url: "https://supabase.example.pl/rest/v1/x", params: { a: 1 },
+        projectId: "plain", componentId: "card", url: "https://supabase.example.pl/rest/v1/x", method: "GET", body: { a: 1 },
       }),
-      /QUERY_FIELD_UNSUPPORTED "params"/,
-      "a field the template does not expose is refused rather than invented",
+      /BODY_NOT_ALLOWED_FOR_READ_METHOD/,
+      "a body on a read operation is refused",
     );
     await assert.rejects(
       tool("plasmic_create_data_query").handler({
-        projectId: "queries", url: "https://supabase.example.pl/rest/v1/x", templateId: "card",
+        projectId: "plain", componentId: "card", url: "https://supabase.example.pl/rest/v1/x", templateId: "card",
       }),
-      /NO_QUERY_TEMPLATE/,
+      /DATA_QUERY_NOT_FOUND/,
+      "a non-query template is refused",
+    );
+    await assert.rejects(
+      tool("plasmic_create_data_query").handler({
+        projectId: "plain", componentId: "card", url: "https://supabase.example.pl/rest/v1/x", dataSourceId: "src-missing",
+      }),
+      /HTTP_DATA_SOURCE_NOT_FOUND/,
     );
   });
 });
@@ -340,6 +399,13 @@ test("create/update: privileged keys, connection strings and non-allowlisted hos
       }),
       /QUERY_FIELD_UNSUPPORTED/,
     );
+    await assert.rejects(
+      tool("plasmic_update_data_query").handler({
+        projectId: "queries", queryId: "dsTasks", patch: { body: { a: 1 }, method: "GET" },
+      }),
+      /BODY_NOT_ALLOWED_FOR_READ_METHOD/,
+      "a body is refused even when the read method arrives later in the same patch",
+    );
   });
   assert.equal(revisionNow(), 9);
 });
@@ -350,14 +416,14 @@ test("update: a stale revision conflict is surfaced, never reported as success",
     await assert.rejects(
       tool("plasmic_update_data_query").handler({
         projectId: "queries", queryId: "dsTasks",
-        patch: { url: "https://supabase.example.pl/rest/v1/tasks?select=id" },
+        patch: { path: "tasks-stale" },
         dryRun: false, idempotencyKey: "update-stale-1",
       }),
       /revision conflict/,
     );
   });
   assert.equal(revisionNow(), 9);
-  assert.equal(mapNow().dsTasks!.url, "https://supabase.example.pl/rest/v1/tasks?select=*");
+  assert.equal(mapNow().tplPath!.value, "tasks");
 });
 
 test("delete: in-use queries need force, and dry-run deletes nothing", async () => {
@@ -379,6 +445,9 @@ test("delete: in-use queries need force, and dry-run deletes nothing", async () 
     }) as { revision: number };
     assert.equal(live.revision, 10);
     assert.equal(mapNow().dsTasks, undefined);
+    assert.equal(mapNow().opTasks, undefined);
+    assert.equal(mapNow().tplPath, undefined);
+    assert.deepEqual(mapNow().card!.dataQueries, [], "the owner no longer references the deleted query");
   });
 });
 
@@ -395,8 +464,6 @@ test("bind: repoints an existing $q dynamic value and refuses to invent a bindin
       projectId: "queries", name: "sessions", url: "https://supabase.example.pl/rest/v1/sessions",
       dryRun: false, idempotencyKey: "bind-setup-1",
     }) as { id: string };
-    // The template carries variableName "tasks"; give the new query its own.
-    mapNow()[created.id]!.variableName = "sessions";
     const bound = await tool("plasmic_bind_data_query").handler({
       projectId: "queries", queryId: created.id, elementId: "viewTag", propName: "items",
       dryRun: false, idempotencyKey: "bind-1",
@@ -405,8 +472,8 @@ test("bind: repoints an existing $q dynamic value and refuses to invent a bindin
     const newExprId = (element.dynamicValueBinding as { __ref: string }).__ref;
     assert.notEqual(newExprId, "exprTasks");
     assert.ok(bound.changed.includes(newExprId));
-    assert.equal((mapNow()[newExprId] as { code: string }).code, "$q.sessions");
-    assert.equal((mapNow().exprTasks as { code: string }).code, "$q.tasks", "the previous expression is untouched");
+    assert.equal((mapNow()[newExprId] as { code: string }).code, "$queries.sessions");
+    assert.equal((mapNow().exprTasks as { code: string }).code, "$queries.tasks", "the previous expression is untouched");
     assert.deepEqual(element.vsettings, [{ __ref: "cardVs" }], "unrelated element fields are preserved");
   });
 });
@@ -447,7 +514,7 @@ test("idempotent data-query writes are branch-scoped with independent readback",
 
     const updateInput = {
       projectId: "queries", queryId: "dsTasks",
-      patch: { url: "https://supabase.example.pl/rest/v1/tasks?select=id" },
+      patch: { path: "rest/v1/tasks?select=id" },
       dryRun: false, idempotencyKey: "dataquery-branch-update-1",
     };
     const updatedA = await update.handler({ ...updateInput, branchId: "branch-a" }) as {
@@ -455,15 +522,15 @@ test("idempotent data-query writes are branch-scoped with independent readback",
     };
     assert.equal(updatedA.deduped, false);
     assert.equal(updatedA.revision, 11);
-    assert.equal(mapNow("queries", "branch-b").dsTasks!.url, "https://supabase.example.pl/rest/v1/tasks?select=*");
+    assert.equal(mapNow("queries", "branch-b").tplPath!.value, "tasks", "the other branch keeps its template value");
 
     const updatedB = await update.handler({ ...updateInput, branchId: "branch-b" }) as {
       deduped: boolean; revision: number;
     };
     assert.equal(updatedB.deduped, false);
     assert.equal(updatedB.revision, 11);
-    assert.equal(mapNow("queries", "branch-a").dsTasks!.url, updateInput.patch.url);
-    assert.equal(mapNow("queries", "branch-b").dsTasks!.url, updateInput.patch.url);
+    assert.equal(mapNow("queries", "branch-a").tplPath!.value, updateInput.patch.path);
+    assert.equal(mapNow("queries", "branch-b").tplPath!.value, updateInput.patch.path);
     assert.equal(mutationCount(), 4);
     const replayUpdate = await update.handler({ ...updateInput, branchId: "branch-b" }) as { deduped: boolean };
     assert.equal(replayUpdate.deduped, true);
