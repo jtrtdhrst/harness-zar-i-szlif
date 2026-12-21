@@ -1,0 +1,60 @@
+# Changes for the Supabase public host's Envoy route table.
+# Replace __AUTH_CLUSTER__ with the existing GoTrue upstream cluster name
+# from the mounted lds.template.yaml.
+#
+# routes: insert at the TOP of the virtual host's route list, before the
+# existing broad `/auth/v1/` prefix route (Envoy matches the first route
+# that fits). These are the only routes opened without the Supabase API key.
+# Consent endpoints (/auth/v1/oauth/authorizations/{id}[/consent]) are
+# deliberately NOT listed: they stay on the existing API-key + user-JWT
+# protected `/auth/v1/` route. No route for /auth/v1/oauth/clients/register
+# exists because dynamic registration is not approved.
+#
+# `path` is an exact match; `prefix_rewrite` replaces the matched path and
+# keeps the query string. GoTrue serves each rewritten target at its root.
+routes:
+  - name: auth-oauth-metadata-rfc8414
+    match:
+      path: /.well-known/oauth-authorization-server/auth/v1
+    route:
+      cluster: __AUTH_CLUSTER__
+      prefix_rewrite: /.well-known/oauth-authorization-server
+  - name: auth-oauth-metadata-oidc
+    match:
+      path: /.well-known/openid-configuration/auth/v1
+    route:
+      cluster: __AUTH_CLUSTER__
+      prefix_rewrite: /.well-known/openid-configuration
+  - name: auth-oauth-authorize
+    match:
+      path: /auth/v1/oauth/authorize
+    route:
+      cluster: __AUTH_CLUSTER__
+      prefix_rewrite: /oauth/authorize
+  - name: auth-oauth-token
+    match:
+      path: /auth/v1/oauth/token
+    route:
+      cluster: __AUTH_CLUSTER__
+      prefix_rewrite: /oauth/token
+  - name: auth-oauth-userinfo
+    match:
+      path: /auth/v1/oauth/userinfo
+    route:
+      cluster: __AUTH_CLUSTER__
+      prefix_rewrite: /oauth/userinfo
+
+# cors_policy: merge into the existing broad `/auth/v1/` route as its
+# per-route config for the `envoy.filters.http.cors` HTTP filter
+# (typed_per_filter_config key "envoy.filters.http.cors"). The legacy
+# `route.cors` field is deprecated in Envoy v1.39 and no longer handles
+# preflight. If the route already has a cors policy, add the exact origin to
+# its allow_origin_string_match list and keep its other fields. Do not use a
+# wildcard origin with credentials.
+cors_policy:
+  allow_origin_string_match:
+    - exact: https://panel.zariszlif.pl
+  allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+  allow_headers: accept,authorization,content-type,apikey,x-client-info,x-client-ip,apiversion,x-supabase-api-version
+  allow_credentials: true
+  max_age: "600"
