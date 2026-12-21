@@ -131,12 +131,25 @@ Local fixture tests prove the contract (`tests/plasmic-catalog-compose.test.ts`)
 They do **not** prove a live WAB write: an authenticated disposable-project
 compose/readback/rollback canary is still required before claiming DOD-05.
 
-## HTTP data queries (`$q.<name>`) — capability-gated (DOD-08)
+## HTTP data queries (`$queries.<name>`) — capability-gated (DOD-08)
 
-Plasmic's legacy backend integrations were removed; the current model is a
-revision-stored **HTTP (Fetch)** data query plus a native `$q.<queryName>`
-dynamic expression. This adapter exposes that only when the deployed build
-proves it supports it:
+Plasmic's project revision stores HTTP data queries in the native WAB model,
+not as a flat `DataSource` entry: a `Component.dataQueries` list holds
+`ComponentDataQuery` entries (`name`, `op`), and `op` points at a
+`DataSourceOpExpr` (`sourceId`, `opId`, `opName`, `templates`) whose
+`templates` are `DataSourceTemplate` values (for HTTP: `path`, `params`,
+`headers`, and `body` on write ops). `opId` is a server-owned UUID: the Studio
+asks WAB for it with `POST /api/v1/data-source/sources/:dataSourceId/op-id`
+(after the project is allowed to use that source); it is never computed from
+the operation locally.
+
+In the current model `$q.<name>` addresses a **server query**
+(`Component.serverQueries`: a custom function or custom code), while a
+revision-stored data query is addressed as `$queries.<name>`. This adapter
+creates and binds the latter; it does not turn a data query into a server query.
+
+The adapter exposes the native model only when the deployed build proves it
+supports it:
 
 - `plasmic_get_capabilities(projectId?, branchId?)` — read-only. Reports the
   configured WAB host, the build/version the server publishes on
@@ -145,8 +158,9 @@ proves it supports it:
   revision. When the build is unreachable or publishes no version it reports
   `versionStatus: "UNVERIFIED"` — it never assumes support.
 - `plasmic_list_data_queries` / `plasmic_get_data_query` — read-only. They list
-  only entries whose type matches a data-query/HTTP-fetch model, and they never
-  return request header **values** (names only), so an `apikey` is not leaked.
+  only native `ComponentDataQuery` entries, resolve their operation and template
+  fields, and never return request header **values** (names only), so an
+  `apikey` is not leaked.
 - `plasmic_create_data_query` / `plasmic_update_data_query` /
   `plasmic_delete_data_query` / `plasmic_bind_data_query` — writes, `dryRun`
   by default, `idempotencyKey` required for live, one revision-safe mutation
@@ -155,30 +169,38 @@ proves it supports it:
 
 **Fail-closed rule:** a write is allowed only when *both* preconditions hold —
 (1) `/healthcheck` declares an HTTP/data-query capability, and (2) the live
-revision exposes a query model. Otherwise the call fails with
-`DATA_QUERY_API_UNSUPPORTED` plus the exact observation that failed
-(`WAB_HEALTHCHECK_UNREACHABLE`, `NO_DATA_QUERY_CAPABILITY_DECLARED`,
-`NO_QUERY_MODEL_IN_REVISION`, `WAB_BASE_URL_NOT_CONFIGURED`,
-`REVISION_READ_FAILED`). No undocumented bundle shape is injected to claim
+revision exposes the native model (`modelVersion`), even when it has no query
+yet. A query-less revision is therefore a valid first-query target; without a
+`modelVersion` it fails with `NO_QUERY_MODEL_IN_REVISION`. Other exact
+observations: `WAB_HEALTHCHECK_UNREACHABLE`,
+`NO_DATA_QUERY_CAPABILITY_DECLARED`, `WAB_BASE_URL_NOT_CONFIGURED`,
+`REVISION_READ_FAILED`. No undocumented bundle shape is injected to claim
 support.
 
-**No schema invention:** `create` copies an existing query entry as its
-structural template and only overwrites fields that template already exposes
-(`QUERY_FIELD_UNSUPPORTED` otherwise); `update` merges into an existing entry;
-`bind` repoints an existing `$q.` expression on an element that already has a
-dynamic-value binding (`DYNAMIC_VALUE_BINDING_FIELD_UNKNOWN` otherwise) and
-never authors an expression shape from scratch.
+**Native construction, no schema invention:** `create` asks WAB for the
+operation id, resolves the HTTP data source (and its `baseUrl`) from the
+workspace data-source list, appends the requested path, and writes only the
+documented `DataSourceTemplate` / `DataSourceOpExpr` / `ComponentDataQuery`
+entries plus the component's `dataQueries` reference. It refuses a `GET` with a
+body, an unsupported HTTP op, an ambiguous or missing data source, and a URL
+that does not belong to the data source base. `update` changes existing
+template values in place; `bind` repoints an existing `$queries.` expression on
+an element that already has a dynamic-value binding
+(`DYNAMIC_VALUE_BINDING_FIELD_UNKNOWN` otherwise) and never authors an
+expression shape from scratch.
 
 **Secret boundary:** `PLASMIC_DATA_QUERY_ALLOWED_HOSTS` (comma-separated) is
 mandatory for writes; non-https URLs, non-allowlisted hosts, `service_role`
 keys, `postgres(ql)://` connection strings and inline `password=`/`secret=`
 values are rejected before any WAB call. Reads expose header names only.
 
-`tests/plasmic-data-queries.test.ts` proves the gate in both directions on a
-fixture: declared-capability + observed model enables writes; an undeclared,
-unreachable or query-less WAB refuses every write with zero mutations. A live
-authenticated run against a disposable TEST project remains a Service Auth
-gate and is **not** claimed here.
+`tests/plasmic-data-queries.test.ts` proves the contract on fixtures: a
+query-less revision with a native `modelVersion` accepts a first query; an
+undeclared, unreachable or model-less WAB refuses every write with zero
+mutations; dry runs make no operation-id call; idempotent replays and
+branch-scoped writes are independent; unsafe targets and header secrets are
+refused. A live authenticated run against a disposable TEST project remains a
+Service Auth gate and is **not** claimed here.
 
 ## Local checks
 

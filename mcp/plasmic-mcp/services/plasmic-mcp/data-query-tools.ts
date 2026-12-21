@@ -119,10 +119,246 @@ function entryTypeHistogram(map: EntryMap): string[] {
     .map(([type, count]) => `${type}:${count}`);
 }
 
+/**
+ * WAB's project-bundle query model. A data query is a ComponentDataQuery on a
+ * Component; its HTTP operation is a referenced DataSourceOpExpr whose argument
+ * values are referenced DataSourceTemplate entries. `DataSource` is a WAB
+ * server entity, not a bundle model class, so it is never accepted here.
+ */
+export const NATIVE_QUERY_TYPE = "ComponentDataQuery";
+export const NATIVE_OP_TYPE = "DataSourceOpExpr";
+export const NATIVE_TEMPLATE_TYPE = "DataSourceTemplate";
+const HTTP_OPS = new Set(["get", "post", "put", "delete", "patch"]);
+const TEMPLATE_FIELD_TYPES: Record<string, string> = {
+  path: "string",
+  params: "dict-string",
+  headers: "dict-string",
+  body: "http-body",
+};
+
+function isQueryEntry(entry: unknown): boolean {
+  return typeOf(entry) === NATIVE_QUERY_TYPE;
+}
+
 export function queryEntries(map: EntryMap): Array<{ iid: string; entry: Entry }> {
   return Object.entries(map)
-    .filter(([, entry]) => QUERY_TYPE_PATTERN.test(typeOf(entry)))
+    .filter(([, entry]) => isQueryEntry(entry))
     .map(([iid, entry]) => ({ iid, entry }));
+}
+
+interface NativeQuery {
+  iid: string;
+  query: Entry;
+  opIid: string | null;
+  op: Entry | null;
+  templates: Record<string, unknown>;
+}
+
+function nativeQuery(map: EntryMap, iid: string): NativeQuery | null {
+  const query = map[iid];
+  if (!query || !isQueryEntry(query)) return null;
+  const opIid = refId(query.op) ?? null;
+  const op = opIid ? map[opIid] ?? null : null;
+  const templates = op && isObj(op.templates) ? op.templates : {};
+  return { iid, query, opIid, op, templates };
+}
+
+function requireNativeQuery(map: EntryMap, iid: string, tool: string): NativeQuery {
+  const found = nativeQuery(map, iid);
+  if (!found) {
+    throw new Error(
+      `DATA_QUERY_NOT_FOUND "${iid}" (${tool}): no ${NATIVE_QUERY_TYPE} entry with that id`,
+    );
+  }
+  if (!found.op || !found.opIid) {
+    throw new Error(
+      `NATIVE_QUERY_OP_MISSING "${iid}": the query has no ${NATIVE_OP_TYPE} operation; configure it in Studio first`,
+    );
+  }
+  return found;
+}
+
+function templateValue(map: EntryMap, templates: Record<string, unknown>, field: string): string | undefined {
+  const entry = map[refId(templates[field]) ?? ""];
+  return entry && typeof entry.value === "string" ? entry.value : undefined;
+}
+
+function templateFieldType(map: EntryMap, templates: Record<string, unknown>, field: string): string {
+  const entry = map[refId(templates[field]) ?? ""];
+  return entry && typeof entry.fieldType === "string"
+    ? entry.fieldType
+    : TEMPLATE_FIELD_TYPES[field] ?? "string";
+}
+
+function jsonObject(value: string | undefined): Record<string, unknown> | null {
+  if (!value) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isObj(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function headerNamesFromTemplate(map: EntryMap, templates: Record<string, unknown>): string[] {
+  return Object.keys(jsonObject(templateValue(map, templates, "headers")) ?? {});
+}
+
+function toVarName(input: string): string {
+  const words = input.trim().split(/[^A-Za-z0-9]+/).filter(Boolean);
+  if (words.length === 0) return "query";
+  const joined = words
+    .map((word, index) => (index === 0 ? word : word[0]!.toUpperCase() + word.slice(1)))
+    .join("");
+  return /^[0-9]/.test(joined) ? `q${joined}` : joined;
+}
+
+function uniqueVarName(existing: string[], desired: string): string {
+  if (!existing.includes(desired)) return desired;
+  let suffix = 2;
+  while (existing.includes(`${desired}${suffix}`)) suffix += 1;
+  return `${desired}${suffix}`;
+}
+
+function componentQueryNames(map: EntryMap, component: Entry): string[] {
+  const refs = Array.isArray(component.dataQueries) ? component.dataQueries : [];
+  return refs
+    .map((ref) => map[refId(ref) ?? ""])
+    .filter((entry): entry is Entry => !!entry && isQueryEntry(entry))
+    .map((entry) => (typeof entry.name === "string" ? entry.name : ""))
+    .filter(Boolean);
+}
+
+function findOwningComponent(map: EntryMap, queryIid: string): { iid: string; component: Entry } | null {
+  for (const [iid, entry] of Object.entries(map)) {
+    if (!typeOf(entry).toLowerCase().includes("component")) continue;
+    const refs = Array.isArray(entry.dataQueries) ? entry.dataQueries : [];
+    if (refs.some((ref) => refId(ref) === queryIid)) return { iid, component: entry };
+  }
+  return null;
+}
+
+function resolveComponent(
+  map: EntryMap,
+  requestedId: string | undefined,
+  templateQueryIid: string | null,
+): { iid: string; component: Entry } {
+  if (requestedId) {
+    const component = map[requestedId];
+    if (!component || !typeOf(component).toLowerCase().includes("component")) {
+      throw new Error(`COMPONENT_NOT_FOUND "${requestedId}": expected a Component entry`);
+    }
+    return { iid: requestedId, component };
+  }
+  if (templateQueryIid) {
+    const owner = findOwningComponent(map, templateQueryIid);
+    if (owner) return owner;
+  }
+  throw new Error(
+    "COMPONENT_ID_REQUIRED: pass componentId (the component that owns the first data query)",
+  );
+}
+
+function httpOpName(input: { opName?: string; method?: string }, templateOpName?: string): string {
+  const opName = (input.opName ?? input.method?.toLowerCase() ?? templateOpName ?? "get").toLowerCase();
+  if (!HTTP_OPS.has(opName)) {
+    throw new Error(`HTTP_OP_UNSUPPORTED "${opName}": expected one of ${[...HTTP_OPS].join(", ")}`);
+  }
+  return opName;
+}
+
+function httpTemplates(input: {
+  path: string;
+  params?: Record<string, unknown>;
+  headers?: Record<string, string>;
+  body?: unknown;
+}): Record<string, string> {
+  const templates: Record<string, string> = { path: input.path };
+  if (input.params !== undefined) templates.params = JSON.stringify(input.params);
+  if (input.headers !== undefined) templates.headers = JSON.stringify(input.headers);
+  if (input.body !== undefined) templates.body = JSON.stringify(input.body);
+  return templates;
+}
+
+interface HttpSource {
+  id: string;
+  baseUrl: string;
+}
+
+async function listHttpSources(client: PlasmicCtx["client"]): Promise<HttpSource[]> {
+  const rows = await client.listDataSources();
+  const sources: HttpSource[] = [];
+  for (const row of rows) {
+    if (typeof row.id !== "string" || !isObj(row.settings)) continue;
+    const baseUrl = typeof row.settings.baseUrl === "string" ? row.settings.baseUrl : undefined;
+    if (!baseUrl) continue;
+    try {
+      const parsed = new URL(baseUrl);
+      if (parsed.protocol !== "https:") continue;
+      sources.push({ id: row.id, baseUrl: baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/` });
+    } catch {
+      // A malformed configured base URL is not a usable HTTP data source.
+    }
+  }
+  return sources;
+}
+
+async function resolveHttpSource(
+  client: PlasmicCtx["client"],
+  requestedId: string | undefined,
+  targetUrl: string | undefined,
+): Promise<HttpSource> {
+  const sources = await listHttpSources(client);
+  if (requestedId) {
+    const found = sources.find((source) => source.id === requestedId);
+    if (!found) {
+      throw new Error(
+        `HTTP_DATA_SOURCE_NOT_FOUND "${requestedId}": configured sources: ${sources.map((s) => s.id).join(", ") || "none"}`,
+      );
+    }
+    return found;
+  }
+  if (targetUrl) {
+    const matches = sources
+      .filter((source) => targetUrl === source.baseUrl.slice(0, -1) || targetUrl.startsWith(source.baseUrl))
+      .sort((a, b) => b.baseUrl.length - a.baseUrl.length);
+    if (matches.length === 1) return matches[0]!;
+    if (matches.length > 1) {
+      throw new Error(
+        `HTTP_DATA_SOURCE_AMBIGUOUS: pass dataSourceId (candidates: ${matches.map((s) => s.id).join(", ")})`,
+      );
+    }
+    let origin = "the requested URL";
+    try {
+      origin = new URL(targetUrl).origin;
+    } catch {
+      // The target is validated separately; keep the message generic here.
+    }
+    throw new Error(
+      `HTTP_DATA_SOURCE_NOT_FOUND: no configured HTTP data source baseUrl matches ${origin} (configured: ${sources.map((s) => s.id).join(", ") || "none"})`,
+    );
+  }
+  if (sources.length === 1) return sources[0]!;
+  throw new Error(
+    `DATA_SOURCE_ID_REQUIRED: pass dataSourceId or an absolute url (configured: ${sources.map((s) => s.id).join(", ") || "none"})`,
+  );
+}
+
+function joinBase(baseUrl: string, path: string): string {
+  return new URL(path.replace(/^\/+/, ""), baseUrl).toString();
+}
+
+function pathFromUrl(url: string, baseUrl: string): string {
+  const target = new URL(url);
+  const base = new URL(baseUrl);
+  if (target.origin !== base.origin) {
+    throw new Error(`URL_NOT_UNDER_DATA_SOURCE_BASE: ${target.origin} != ${base.origin}`);
+  }
+  const basePath = base.pathname.endsWith("/") ? base.pathname : `${base.pathname}/`;
+  if (!target.pathname.startsWith(basePath)) {
+    throw new Error(`URL_NOT_UNDER_DATA_SOURCE_BASE: ${target.pathname} is outside ${base.pathname}`);
+  }
+  return `${target.pathname.slice(basePath.length)}${target.search}`;
 }
 
 /**
@@ -183,13 +419,17 @@ export async function probeCapabilities(
   }
   if (!model) reasons.push("REVISION_MODEL_NOT_PROVIDED");
   if (revisionError) reasons.push(`REVISION_READ_FAILED: ${revisionError}`);
-  if (model && !revisionError && queryTypes.length === 0) {
+  // A query-less draft is the normal state before the first query. The native
+  // model is identified by the revision's modelVersion, so the first query can
+  // be created without copying an existing one.
+  const nativeModelKnown = !!model && !revisionError && modelVersion !== null;
+  if (model && !revisionError && queryTypes.length === 0 && !nativeModelKnown) {
     reasons.push(
-      `NO_QUERY_MODEL_IN_REVISION: no entry type matches a data query/HTTP fetch model (observed types: ${observedEntryTypes.slice(0, 12).join(", ") || "none"})`,
+      `NO_QUERY_MODEL_IN_REVISION: no entry type matches a data query/HTTP fetch model and the revision publishes no modelVersion (observed types: ${observedEntryTypes.slice(0, 12).join(", ") || "none"})`,
     );
   }
 
-  const supported = documentedApi && queryTypes.length > 0;
+  const supported = documentedApi && (queryTypes.length > 0 || nativeModelKnown);
   return {
     versionStatus: version ? "VERIFIED" : "UNVERIFIED",
     wab: {
@@ -202,7 +442,9 @@ export async function probeCapabilities(
       supported,
       documentedApi,
       reason: supported
-        ? `HTTP data queries declared by the server and present in the revision (${queryTypes.join(", ")})`
+        ? queryTypes.length > 0
+          ? `HTTP data queries declared by the server and present in the revision (${queryTypes.join(", ")})`
+          : `HTTP data queries declared by the server; the revision exposes native modelVersion ${modelVersion} with no query yet, so a first query can be created`
         : reasons.join(" | ") || "UNVERIFIED",
       queryTypes,
       observedEntryTypes,
@@ -261,9 +503,26 @@ function assertSafeHeaders(headers: Record<string, string> | undefined): void {
 }
 
 /** Field names the adapter is willing to overwrite on a query entry. */
-const WRITABLE_FIELDS = new Set(["url", "method", "headers", "params", "name", "body"]);
+const WRITABLE_FIELDS = new Set(["url", "path", "method", "opName", "headers", "params", "name", "body"]);
 
-function summarizeQuery(iid: string, entry: Entry) {
+function summarizeQuery(map: EntryMap, iid: string, entry: Entry) {
+  const native = nativeQuery(map, iid);
+  if (native) {
+    const headers = isObj(entry.headers) ? Object.keys(entry.headers) : [];
+    return {
+      id: iid,
+      type: typeOf(entry),
+      name: typeof entry.name === "string" ? entry.name : null,
+      url: null,
+      method: typeof native.op?.opName === "string" ? native.op.opName : null,
+      variableName: typeof entry.name === "string" ? entry.name : null,
+      headerNames: headerNamesFromTemplate(map, native.templates),
+      fields: Object.keys(entry).sort(),
+      sourceId: typeof native.op?.sourceId === "string" ? native.op.sourceId : null,
+      templateFields: Object.keys(native.templates).sort(),
+      ...(headers.length ? { legacyHeaderNames: headers } : {}),
+    };
+  }
   const headers = isObj(entry.headers) ? Object.keys(entry.headers) : [];
   return {
     id: iid,
@@ -328,7 +587,8 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         const branchId = a.branchId as string | undefined;
         const verdict = await probeCapabilities(ctx, { projectId, branchId });
         const rev = await c.getProjectRev(projectId, branchId);
-        const queries = queryEntries(rev.bundle.map as EntryMap).map(({ iid, entry }) => summarizeQuery(iid, entry));
+        const map = rev.bundle.map as EntryMap;
+        const queries = queryEntries(map).map(({ iid, entry }) => summarizeQuery(map, iid, entry));
         return {
           revision: rev.revision,
           supported: verdict.dataQueries.supported,
@@ -353,26 +613,32 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         const rev = await c.getProjectRev(a.projectId as string, a.branchId as string | undefined);
         const map = rev.bundle.map as EntryMap;
         const entry = map[a.queryId as string];
-        if (!entry || !QUERY_TYPE_PATTERN.test(typeOf(entry))) {
+        if (!entry || !isQueryEntry(entry)) {
           throw new Error(`DATA_QUERY_NOT_FOUND "${a.queryId}" — list ids with plasmic_list_data_queries`);
         }
-        return { revision: rev.revision, query: summarizeQuery(a.queryId as string, entry) };
+        return { revision: rev.revision, query: summarizeQuery(map, a.queryId as string, entry) };
       },
     },
     {
       name: "plasmic_create_data_query",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       description:
-        "Create an HTTP Fetch data query by copying the structure of an existing query in the same revision (dryRun default). Refused with DATA_QUERY_API_UNSUPPORTED unless the deployed WAB declares data-query capability and the revision exposes that model; no shape is invented.",
+        "Create an HTTP Fetch data query in the native WAB model (ComponentDataQuery + DataSourceOpExpr + DataSourceTemplate), including the FIRST query in a query-less draft (dryRun default). WAB's data-source op-id endpoint owns the operation UUID. Refused with DATA_QUERY_API_UNSUPPORTED unless the deployed WAB declares data-query capability; the configured HTTP base URL and host allowlist are verified before any write.",
       schema: {
         projectId: z.string().min(1),
         branchId: z.string().optional(),
+        componentId: z.string().optional().describe("Component that owns the query (required for a first query)"),
+        dataSourceId: z.string().optional().describe("Configured WAB HTTP data source; inferred from url when omitted"),
         name: z.string().min(1).max(120).optional(),
-        url: z.string().min(1).max(2000),
-        method: z.enum(["GET", "POST"]).optional(),
+        variableName: z.string().min(1).max(120).optional().describe("$queries.<name> variable; derived from name"),
+        url: z.string().min(1).max(2000).optional(),
+        path: z.string().min(1).max(2000).optional().describe("Path relative to the data source baseUrl"),
+        method: z.enum(["GET", "POST", "PUT", "DELETE", "PATCH"]).optional(),
+        opName: z.string().min(1).max(40).optional(),
         headers: z.record(z.string(), z.string()).optional(),
         params: z.record(z.string(), z.unknown()).optional(),
-        templateId: z.string().optional().describe("Existing query entry to copy the schema from"),
+        body: z.unknown().optional(),
+        templateId: z.string().optional().describe("Existing native query to take field types from"),
         dryRun: z.boolean().optional(),
         idempotencyKey: z.string().min(8).max(120).optional(),
       },
@@ -381,44 +647,100 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         const branchId = a.branchId as string | undefined;
         const preview = a.dryRun !== false;
         if (!preview && !a.idempotencyKey) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
-        assertSafeHttpFetchTarget(a.url as string);
+        const url = a.url as string | undefined;
+        const pathArg = a.path as string | undefined;
+        if (!url && !pathArg) throw new Error("URL_OR_PATH_REQUIRED");
+        if (url) assertSafeHttpFetchTarget(url);
         assertSafeHeaders(a.headers as Record<string, string> | undefined);
+        if (a.params !== undefined && !isObj(a.params)) throw new Error("INVALID_QUERY_PARAMS: expected an object");
         const verdict = await probeCapabilities(ctx, { projectId, branchId });
         requireSupported(verdict, "plasmic_create_data_query");
         const seed = `dataquery:${projectId}@${branchId ?? "main"}:${a.idempotencyKey ?? sha256(JSON.stringify(a))}`;
         const newId = `mcpdq${sha256(seed).slice(0, 14)}`;
-        return write("plasmic_create_data_query", projectId, branchId, a.url as string, a, a.idempotencyKey as string | undefined, preview,
+        return write("plasmic_create_data_query", projectId, branchId, url ?? pathArg ?? "data-query", a, a.idempotencyKey as string | undefined, preview,
           async () => {
-            const out = await c.mutate(projectId, branchId, (bundle: BundleDoc) => {
+            const out = await c.mutate(projectId, branchId, async (bundle: BundleDoc) => {
               const map = bundle.map as EntryMap;
-              const templates = queryEntries(map);
+              if (map[newId]) return null; // deterministic id: replay is a no-op
+              const first = queryEntries(map)[0];
               const template = a.templateId
-                ? templates.find(({ iid }) => iid === a.templateId)
-                : templates[0];
-              if (!template) {
+                ? requireNativeQuery(map, a.templateId as string, "plasmic_create_data_query")
+                : first ? nativeQuery(map, first.iid) : null;
+              const templateOpName = typeof template?.op?.opName === "string" ? template.op.opName : undefined;
+              const opName = httpOpName(
+                { opName: a.opName as string | undefined, method: a.method as string | undefined },
+                templateOpName,
+              );
+              if (opName === "get" && a.body !== undefined) {
+                throw new Error("BODY_NOT_ALLOWED_FOR_READ_METHOD: GET/read operations have no body");
+              }
+              const source = await resolveHttpSource(c, a.dataSourceId as string | undefined, url);
+              const path = pathArg ?? pathFromUrl(url as string, source.baseUrl);
+              if (pathArg && url && joinBase(source.baseUrl, pathArg) !== url) {
                 throw new Error(
-                  "NO_QUERY_TEMPLATE: this revision has no existing data query to copy a schema from; create the first one in Studio and re-run",
+                  `PATH_URL_MISMATCH: path resolves to ${joinBase(source.baseUrl, pathArg)} but url is ${url}`,
                 );
               }
-              if (map[newId]) return null; // deterministic id: replay is a no-op
-              const fields = Object.keys(template.entry);
-              for (const key of Object.keys({ name: a.name, url: a.url, method: a.method, headers: a.headers, params: a.params })) {
-                if ((a as Record<string, unknown>)[key] === undefined) continue;
-                if (!fields.includes(key)) {
-                  throw new Error(
-                    `QUERY_FIELD_UNSUPPORTED "${key}": template ${template.iid} (${typeOf(template.entry)}) exposes only ${fields.join(", ")}`,
-                  );
-                }
+              assertSafeHttpFetchTarget(pathArg ? joinBase(source.baseUrl, pathArg) : url as string);
+              const fieldValues = httpTemplates({
+                path,
+                params: a.params as Record<string, unknown> | undefined,
+                headers: a.headers as Record<string, string> | undefined,
+                body: a.body,
+              });
+              const opId = preview
+                ? "pending-op-id"
+                : await c.getDataSourceOperationId(source.id, { projectId, name: opName, templates: fieldValues });
+              const owner = resolveComponent(map, a.componentId as string | undefined, template?.iid ?? null);
+              const component = owner.component;
+              const variable = uniqueVarName(
+                componentQueryNames(map, component),
+                toVarName(
+                  (a.variableName as string | undefined) ??
+                  (a.name as string | undefined) ??
+                  (template?.query.name as string | undefined) ??
+                  "query",
+                ),
+              );
+              const patch: EntryMap = {};
+              const templateRefs: Entry = {};
+              for (const [field, value] of Object.entries(fieldValues)) {
+                const tplId = `${newId}-tpl-${field}`;
+                patch[tplId] = {
+                  __type: NATIVE_TEMPLATE_TYPE,
+                  fieldType: template
+                    ? templateFieldType(map, template.templates, field)
+                    : TEMPLATE_FIELD_TYPES[field] ?? "string",
+                  value,
+                  bindings: null,
+                };
+                templateRefs[field] = { __ref: tplId };
               }
-              const created: Entry = { ...template.entry };
-              // Only overwrite fields the template already exposes.
-              if (typeof created.uuid === "string") created.uuid = `${newId}-uuid`;
-              if (a.name !== undefined) created.name = a.name;
-              created.url = a.url;
-              if (a.method !== undefined) created.method = a.method;
-              if (a.headers !== undefined) created.headers = a.headers;
-              if (a.params !== undefined) created.params = a.params;
-              return { map: { [newId]: created } };
+              patch[`${newId}-op`] = {
+                __type: NATIVE_OP_TYPE,
+                parent: null,
+                sourceId: source.id,
+                opId,
+                opName,
+                templates: templateRefs,
+                cacheKey: null,
+                queryInvalidation: null,
+                roleId: null,
+              };
+              patch[newId] = {
+                __type: NATIVE_QUERY_TYPE,
+                uuid: `${newId}-uuid`,
+                name: variable,
+                op: { __ref: `${newId}-op` },
+              };
+              patch[owner.iid] = {
+                ...component,
+                dataQueries: [
+                  ...(Array.isArray(component.dataQueries) ? component.dataQueries : []),
+                  { __ref: newId },
+                ],
+              };
+              return { map: patch };
             }, { dryRun: preview, saveMode: "full" });
             return { ...out, id: newId, capability: verdict.dataQueries.reason };
           });
@@ -428,7 +750,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_update_data_query",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       description:
-        "Update an existing HTTP Fetch data query field-by-field in one revision-safe mutation (dryRun default). Only fields the entry already exposes can be written; values are re-read and revision-checked before the write.",
+        "Update a native HTTP Fetch data query's operation templates and variable in one revision-safe mutation (dryRun default). `url` is not writable: an HTTP operation stores a path relative to the data source baseUrl. A rename is refused while $queries references still use the old name.",
       schema: {
         projectId: z.string().min(1),
         queryId: z.string().min(1),
@@ -448,26 +770,89 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         }
         if (typeof patch.url === "string") assertSafeHttpFetchTarget(patch.url);
         if (isObj(patch.headers)) assertSafeHeaders(patch.headers as Record<string, string>);
+        if (patch.url !== undefined) {
+          throw new Error(
+            'QUERY_FIELD_UNSUPPORTED "url": a native HTTP query stores path relative to the data source baseUrl; patch "path" instead',
+          );
+        }
         const verdict = await probeCapabilities(ctx, { projectId, branchId });
         requireSupported(verdict, "plasmic_update_data_query");
-        return write("plasmic_update_data_query", projectId, branchId, a.queryId as string, patch, a.idempotencyKey as string | undefined, preview,
+        const queryId = a.queryId as string;
+        return write("plasmic_update_data_query", projectId, branchId, queryId, patch, a.idempotencyKey as string | undefined, preview,
           async () => {
-            const out = await c.mutate(projectId, branchId, (bundle: BundleDoc) => {
+            const out = await c.mutate(projectId, branchId, async (bundle: BundleDoc) => {
               const map = bundle.map as EntryMap;
-              const entry = map[a.queryId as string];
-              if (!entry || !QUERY_TYPE_PATTERN.test(typeOf(entry))) {
-                throw new Error(`DATA_QUERY_NOT_FOUND "${a.queryId}"`);
-              }
-              for (const key of Object.keys(patch)) {
-                if (!(key in entry)) {
-                  throw new Error(
-                    `QUERY_FIELD_UNSUPPORTED "${key}": ${a.queryId} (${typeOf(entry)}) exposes only ${Object.keys(entry).sort().join(", ")}`,
-                  );
+              const view = requireNativeQuery(map, queryId, "plasmic_update_data_query");
+              const op = view.op!;
+              const opIid = view.opIid!;
+              const updates: EntryMap = {};
+              const templates: Record<string, unknown> = { ...view.templates };
+              const opPatch: Entry = { ...op };
+              const queryPatch: Entry = { ...view.query };
+              const effectiveOpName = httpOpName(
+                {
+                  opName: typeof patch.opName === "string" ? patch.opName : undefined,
+                  method: typeof patch.method === "string" ? patch.method : undefined,
+                },
+                typeof op.opName === "string" ? op.opName : undefined,
+              );
+              for (const [field, value] of Object.entries(patch)) {
+                if (field === "name") {
+                  if (typeof value !== "string" || !value.trim()) throw new Error("INVALID_QUERY_NAME");
+                  const newName = toVarName(value);
+                  const owner = findOwningComponent(map, queryId);
+                  const used = owner
+                    ? componentQueryNames(map, owner.component).filter((name) => name !== view.query.name)
+                    : [];
+                  if (used.includes(newName)) throw new Error(`QUERY_NAME_IN_USE "${newName}"`);
+                  const oldName = typeof view.query.name === "string" ? view.query.name : null;
+                  if (oldName && oldName !== newName) {
+                    const inUse = Object.entries(map).some(
+                      ([iid, other]) => iid !== queryId && JSON.stringify(other).includes(`$queries.${oldName}`),
+                    );
+                    if (inUse) {
+                      throw new Error(
+                        `QUERY_RENAME_IN_USE "$queries.${oldName}": repoint or remove the references first`,
+                      );
+                    }
+                  }
+                  queryPatch.name = newName;
+                } else if (field === "method" || field === "opName") {
+                  opPatch.opName = effectiveOpName;
+                } else {
+                  if (field === "path" && typeof value !== "string") {
+                    throw new Error("INVALID_QUERY_FIELD_VALUE: path must be a string");
+                  }
+                  if ((field === "params" || field === "headers") && !isObj(value)) {
+                    throw new Error(`INVALID_QUERY_FIELD_VALUE: ${field} must be an object`);
+                  }
+                  if (field === "body" && effectiveOpName === "get") {
+                    throw new Error("BODY_NOT_ALLOWED_FOR_READ_METHOD: GET/read operations have no body");
+                  }
+                  const serialized = field === "path" ? String(value) : JSON.stringify(value);
+                  const existingTplId = refId(templates[field]) ?? null;
+                  if (existingTplId && map[existingTplId]) {
+                    updates[existingTplId] = { ...map[existingTplId], value: serialized };
+                  } else {
+                    const tplId = `${queryId}-tpl-${field}`;
+                    updates[tplId] = {
+                      __type: NATIVE_TEMPLATE_TYPE,
+                      fieldType: templateFieldType(map, templates, field),
+                      value: serialized,
+                      bindings: null,
+                    };
+                    templates[field] = { __ref: tplId };
+                  }
                 }
               }
-              return { map: { [a.queryId as string]: { ...entry, ...patch } } };
+              opPatch.templates = templates;
+              updates[opIid] = opPatch;
+              if (Object.keys(queryPatch).some((key) => queryPatch[key] !== view.query[key])) {
+                updates[queryId] = queryPatch;
+              }
+              return Object.keys(updates).length > 0 ? { map: updates } : null;
             }, { dryRun: preview });
-            return { ...out, id: a.queryId, capability: verdict.dataQueries.reason };
+            return { ...out, id: queryId, capability: verdict.dataQueries.reason };
           });
       },
     },
@@ -475,7 +860,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_delete_data_query",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       description:
-        "Delete a data query from the revision. Refuses while other entries still reference it unless force:true. dryRun default; test-only cleanup helper for disposable projects.",
+        "Delete a native data query and, when unreferenced, its DataSourceOpExpr and templates from the revision. Refuses while other entries still reference it unless force:true. dryRun default; test-only cleanup helper for disposable projects.",
       schema: {
         projectId: z.string().min(1),
         queryId: z.string().min(1),
@@ -494,27 +879,57 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         const queryId = a.queryId as string;
         return write("plasmic_delete_data_query", projectId, branchId, queryId, { force: !!a.force }, a.idempotencyKey as string | undefined, preview,
           async () => {
-            const out = await c.mutate(projectId, branchId, (bundle: BundleDoc) => {
+            const out = await c.mutate(projectId, branchId, async (bundle: BundleDoc) => {
               const map = bundle.map as EntryMap;
-              const entry = map[queryId];
-              if (!entry || !QUERY_TYPE_PATTERN.test(typeOf(entry))) {
-                throw new Error(`DATA_QUERY_NOT_FOUND "${queryId}"`);
-              }
-              // A query is in use when another entry references its id OR its
-              // $q.<variableName> expression — the expression is the real usage.
-              const variable = typeof entry.variableName === "string" ? entry.variableName : null;
-              const variableRef = variable ? `$q.${variable}` : null;
+              const view = requireNativeQuery(map, queryId, "plasmic_delete_data_query");
+              const variable = typeof view.query.name === "string" ? view.query.name : null;
+              const opIid = view.opIid;
+              const owners = Object.entries(map).filter(
+                ([, entry]) =>
+                  Array.isArray(entry.dataQueries) &&
+                  entry.dataQueries.some((ref) => refId(ref) === queryId),
+              );
+              const ownerIds = new Set(owners.map(([iid]) => iid));
+              // The owning component is not a consumer: it is patched below.
               const referencedBy = Object.entries(map)
                 .filter(([iid, other]) => {
-                  if (iid === queryId) return false;
+                  if (iid === queryId || iid === opIid || ownerIds.has(iid)) return false;
                   const text = JSON.stringify(other);
-                  return text.includes(queryId) || (variableRef !== null && text.includes(variableRef));
+                  return (
+                    text.includes(queryId) ||
+                    (opIid !== null && text.includes(opIid)) ||
+                    (variable !== null && text.includes(`$queries.${variable}`))
+                  );
                 })
                 .map(([iid]) => iid);
               if (referencedBy.length > 0 && !a.force) {
                 throw new Error(`DATA_QUERY_IN_USE by ${referencedBy.join(", ")} — remove bindings first or pass force:true`);
               }
-              return { toDeleteIids: [queryId] };
+              const patch: EntryMap = {};
+              for (const [iid, owner] of owners) {
+                patch[iid] = {
+                  ...owner,
+                  dataQueries: (owner.dataQueries as unknown[]).filter((ref) => refId(ref) !== queryId),
+                };
+              }
+              const toDeleteIids = [queryId];
+              if (opIid) {
+                const opShared = Object.entries(map).some(
+                  ([iid, other]) => iid !== queryId && iid !== opIid && JSON.stringify(other).includes(opIid),
+                );
+                if (!opShared) {
+                  toDeleteIids.push(opIid);
+                  for (const ref of Object.values(view.templates)) {
+                    const tplId = refId(ref);
+                    if (!tplId) continue;
+                    const tplShared = Object.entries(map).some(
+                      ([iid, other]) => iid !== opIid && JSON.stringify(other).includes(tplId),
+                    );
+                    if (!tplShared) toDeleteIids.push(tplId);
+                  }
+                }
+              }
+              return { map: patch, toDeleteIids };
             }, { dryRun: preview });
             return { ...out, id: queryId, capability: verdict.dataQueries.reason };
           });
@@ -524,7 +939,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_bind_data_query",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       description:
-        "Bind a data query result to an element prop as a native $q.<name> dynamic expression, copying an existing dynamic-expression entry as the structural template. Fails closed when the revision exposes no such model.",
+        "Bind a data query result to an element prop as a native dynamic expression, copying an existing dynamic-expression entry as the structural template and repointing its $queries.<name> reference. Fails closed when the element exposes no existing dynamic-value field.",
       schema: {
         projectId: z.string().min(1),
         branchId: z.string().optional(),
@@ -545,16 +960,14 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         return write("plasmic_bind_data_query", projectId, branchId, a.elementId as string,
           { queryId: a.queryId, propName: a.propName }, a.idempotencyKey as string | undefined, preview,
           async () => {
-            const out = await c.mutate(projectId, branchId, (bundle: BundleDoc) => {
+            const out = await c.mutate(projectId, branchId, async (bundle: BundleDoc) => {
               const map = bundle.map as EntryMap;
-              const query = map[a.queryId as string];
-              if (!query || !QUERY_TYPE_PATTERN.test(typeOf(query))) {
-                throw new Error(`DATA_QUERY_NOT_FOUND "${a.queryId}"`);
-              }
-              const variable = typeof query.variableName === "string" ? query.variableName : null;
+              const view = nativeQuery(map, a.queryId as string);
+              if (!view) throw new Error(`DATA_QUERY_NOT_FOUND "${a.queryId}"`);
+              const variable = typeof view.query.name === "string" ? view.query.name : null;
               if (!variable) {
                 throw new Error(
-                  `QUERY_VARIABLE_UNRESOLVED "${a.queryId}" (${typeOf(query)}) — the entry exposes no variable name for a $q.<name> reference`,
+                  `QUERY_VARIABLE_UNRESOLVED "${a.queryId}" (${typeOf(view.query)}) — the query exposes no variable name for a $queries.<name> reference`,
                 );
               }
               // Rebinding only: the adapter never invents a dynamic-value field
@@ -574,17 +987,20 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
               const template = templateId ? map[templateId] : undefined;
               if (!template) throw new Error(`DYNAMIC_VALUE_TEMPLATE_NOT_FOUND "${templateId}"`);
               const templateText = JSON.stringify(template);
-              const previousVariable = /\$q\.([A-Za-z0-9_]+)/.exec(templateText)?.[1];
+              const previousVariable = /\$queries\.([A-Za-z0-9_]+)/.exec(templateText)?.[1];
               if (!previousVariable) {
                 throw new Error(
-                  `QUERY_REFERENCE_NOT_FOUND_IN_TEMPLATE "${templateId}" (${typeOf(template)}) — the template carries no $q.<name> expression to repoint`,
+                  `QUERY_REFERENCE_NOT_FOUND_IN_TEMPLATE "${templateId}" (${typeOf(template)}) — the template carries no $queries.<name> expression to repoint`,
                 );
               }
               if (previousVariable === variable) return null;
               const exprId = `mcpdv${sha256(`${projectId}@${branchId ?? "main"}:${a.queryId}:${previousVariable}:${templateId}`).slice(0, 14)}`;
               if (map[exprId]) return null;
               const clone = JSON.parse(
-                templateText.replace(new RegExp(`\\$q\\.${previousVariable}(?![A-Za-z0-9_])`, "g"), `$q.${variable}`),
+                templateText.replace(
+                  new RegExp(`\\$queries\\.${previousVariable}(?![A-Za-z0-9_])`, "g"),
+                  `$queries.${variable}`,
+                ),
               ) as Entry;
               const patched: Entry = { ...clone, uuid: `${exprId}-uuid` };
               return {
