@@ -70,10 +70,16 @@ hold`); nothing here is applied by the writer. The release needs independent
 CHO review, required CI and COO approval of the exact HEAD.
 
 1. Read back the current state and take an auth backup (COO scope):
-   - `docker inspect <auth-container> --format '{{json .Config.Env}}'` (names only; never print secrets)
+   - non-secret Auth settings only, from the container environment:
+     `docker inspect <auth-container> --format '{{json .Config.Env}}' \
+       | jq -r '.[] | select(test("^(SITE_URL|(GOTRUE_)?API_EXTERNAL_URL|GOTRUE_SITE_URL|GOTRUE_JWT_ISSUER|GOTRUE_OAUTH_SERVER_(ENABLED|AUTHORIZATION_PATH|ALLOW_DYNAMIC_REGISTRATION))="))'`
+     Never print the rest of the environment.
    - `sha256sum /data/coolify/mission/supabase-staging-config-restore-20261028T2125Z/envoy/lds.template.yaml`
      (expected baseline `9d9a6d6ea0a372be99e165d995f012d383d5cc8473b92a06b7aa0bbd73566c3d`)
-   - `pg_dump` of schema `auth` (OAuth tables are harmless if left behind, but a backup is required before enabling)
+   - `pg_dump` of schema `auth` into restricted storage: an owner-only
+     directory (`umask 077`) outside this repository, never echoed to the
+     terminal, issue or logs. Verify the restore into a disposable database
+     before relying on it. A backup is required before enabling.
 2. In the Coolify service, set the non-secret variables: `SITE_URL`,
    `GOTRUE_JWT_ISSUER`, `GOTRUE_OAUTH_SERVER_ENABLED`,
    `GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH`,
@@ -114,8 +120,10 @@ valid until they expire, about one hour):
 - remove the route fragment and the CORS change from `lds.template.yaml`,
   validate and restart Envoy;
 - Product Host pin back to the previous value;
-- optionally delete rows from `auth.oauth_clients` / `oauth_consents` /
-  `oauth_authorizations` and revoke grants. No signing key is rotated.
+- keep the OAuth tables and issued grants: do not delete
+  `auth.oauth_clients` / `oauth_consents` / `oauth_authorizations` rows as
+  part of rollback. Revocation is a separate owner-authorized action if it
+  is ever needed. No signing key is rotated.
 
 ## Not verified here / limits
 

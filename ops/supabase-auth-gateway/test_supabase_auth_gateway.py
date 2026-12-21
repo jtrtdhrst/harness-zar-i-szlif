@@ -12,6 +12,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -26,6 +27,7 @@ import uuid
 import yaml
 
 OPS_DIR = os.path.dirname(os.path.abspath(__file__))
+README = os.path.join(OPS_DIR, "README.md")
 FIXTURE_DIR = os.path.join(OPS_DIR, "fixtures")
 AUTH_ENV = os.path.join(OPS_DIR, "auth.env")
 ENVOY_ROUTES = os.path.join(OPS_DIR, "envoy-routes.yaml")
@@ -67,6 +69,21 @@ def read_env(path):
 def load_yaml(path):
     with open(path, encoding="utf-8") as handle:
         return yaml.safe_load(handle)
+
+
+def readme_text():
+    with open(README, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def readme_env_readback_filter():
+    match = re.search(
+        r"docker inspect <auth-container> --format '\{\{json \.Config\.Env\}\}' \\\n\s*\| jq -r '([^']+)'",
+        readme_text(),
+    )
+    if not match:
+        raise AssertionError("README must pipe the container env through the whitelist jq filter")
+    return match.group(1)
 
 
 def jwt_claims(token):
@@ -124,6 +141,42 @@ class StaticContracts(unittest.TestCase):
         self.assertEqual(cors["allow_origin_string_match"], [{"exact": PANEL}])
         self.assertTrue(cors["allow_credentials"])
         self.assertNotIn("*", json.dumps(cors))
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the documented filter")
+    def test_readme_auth_env_readback_prints_only_whitelisted_names(self):
+        whitelisted = [
+            "SITE_URL=https://panel.zariszlif.pl",
+            "API_EXTERNAL_URL=http://supabase.internal",
+            "GOTRUE_API_EXTERNAL_URL=http://supabase.internal",
+            "GOTRUE_SITE_URL=https://panel.zariszlif.pl",
+            "GOTRUE_JWT_ISSUER=https://issuer.example/auth/v1",
+            "GOTRUE_OAUTH_SERVER_ENABLED=true",
+            "GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH=/oauth/consent/",
+            "GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION=false",
+        ]
+        not_whitelisted = [
+            "GOTRUE_JWT_SECRET=do-not-print",
+            "GOTRUE_SMTP_PASS=do-not-print",
+            "DATABASE_URL=postgres://user:do-not-print@db/postgres",
+            "GOTRUE_OAUTH_SERVER_ENABLED_EXTRA=do-not-print",
+            "GOTRUE_JWT_ISSUER_EXTRA=do-not-print",
+            "INJECTED=first\nSITE_URL=do-not-print",
+        ]
+        result = subprocess.run(
+            ["jq", "-r", readme_env_readback_filter()],
+            input=json.dumps(whitelisted + not_whitelisted),
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(result.stdout.splitlines(), whitelisted)
+        self.assertNotIn("do-not-print", result.stdout)
+
+    def test_readme_runbook_prints_no_secrets_and_deletes_no_oauth_data(self):
+        text = readme_text()
+        self.assertEqual(text.count("{{json .Config.Env}}"), 1)
+        self.assertIn("restricted storage", text)
+        self.assertIn("Verify the restore into a disposable database", text)
+        self.assertNotIn("delete rows from", text)
+        self.assertNotIn("optionally delete", text)
 
 
 def build_envoy_config():
