@@ -3,10 +3,13 @@
  *
  * Honest capability model:
  *   - The adapter never assumes that a self-hosted WAB build supports HTTP data
- *     queries. Support must be declared by the server itself (capability
- *     feature on /healthcheck) AND the live revision must show a query model
- *     that the adapter can copy structurally.
- *   - When either precondition is missing, every write is refused with a named
+ *     queries. Support is proven by the documented native data-source API
+ *     (GET /api/v1/data-source/sources succeeds for this principal) AND the
+ *     live revision exposing the native query model (modelVersion).
+ *   - /healthcheck is observed but never required to declare a feature: the
+ *     current upstream WAB returns a bare 200 with no version or capability
+ *     flags. A version string is reported when present and never invented.
+ *   - When a precondition is missing, every write is refused with a named
  *     DATA_QUERY_API_UNSUPPORTED reason and the exact observation that failed.
  *     No undocumented bundle shape is ever created to manufacture a PASS.
  *   - Query entries are never authored from scratch: create copies the
@@ -29,8 +32,6 @@ type EntryMap = Record<string, Entry>;
 
 /** Entry types that carry a data query/HTTP fetch definition. */
 const QUERY_TYPE_PATTERN = /(data[-_]?(source|query)|http[-_]?fetch|fetch[-_]?query)/i;
-/** Feature declarations a WAB build must publish before writes are allowed. */
-const CAPABILITY_FEATURE_PATTERN = /(data[-_ ]?quer|http[-_ ]?fetch)/i;
 
 const MAX_TYPES = 40;
 
@@ -391,6 +392,7 @@ export async function probeCapabilities(
   let modelVersion: number | null = null;
   let hostlessDataVersion: number | null = null;
   let revisionError: string | undefined;
+  let nativeApiError: string | undefined;
 
   if (model) {
     try {
@@ -403,18 +405,40 @@ export async function probeCapabilities(
     } catch (err) {
       revisionError = String(err instanceof Error ? err.message : err).slice(0, 200);
     }
+
+    // Version-compatible native evidence: the documented workspace data-source
+    // route exists and this principal may read it. Upstream WAB does not
+    // publish capability flags on /healthcheck, so none are required.
+    try {
+      await ctx.client.listDataSources();
+      probes.push({ path: "/api/v1/data-source/sources", status: 200 });
+    } catch (err) {
+      nativeApiError = String(err instanceof Error ? err.message : err).slice(0, 200);
+      const status = /^Plasmic (\d{3})\b/.exec(nativeApiError)?.[1];
+      probes.push({
+        path: "/api/v1/data-source/sources",
+        ...(status ? { status: Number(status) } : {}),
+        error: nativeApiError,
+      });
+    }
   }
 
-  const documentedApi = features.some((feature) => CAPABILITY_FEATURE_PATTERN.test(feature));
+  const documentedApi = !!model && !nativeApiError;
   const reasons: string[] = [];
   if (!healthOk) {
-    const failed = probes[probes.length - 1];
+    const failed = probes[0];
     reasons.push(
       `WAB_HEALTHCHECK_UNREACHABLE: ${failed?.error ?? `status ${failed?.status ?? "unknown"}`}`,
     );
   } else if (!documentedApi) {
+    const status = /^Plasmic (\d{3})\b/.exec(nativeApiError ?? "")?.[1];
+    const code =
+      status === "401" ? "NATIVE_DATA_SOURCE_API_UNAUTHORIZED"
+        : status === "403" ? "NATIVE_DATA_SOURCE_API_FORBIDDEN"
+          : status === "404" ? "NATIVE_DATA_SOURCE_API_NOT_FOUND"
+            : "NATIVE_DATA_SOURCE_API_UNAVAILABLE";
     reasons.push(
-      `NO_DATA_QUERY_CAPABILITY_DECLARED: /healthcheck does not publish an HTTP/data-query capability (declared features: ${features.join(", ") || "none"})`,
+      `${code}: GET /api/v1/data-source/sources failed (${nativeApiError ?? "not checked"})`,
     );
   }
   if (!model) reasons.push("REVISION_MODEL_NOT_PROVIDED");
@@ -429,7 +453,7 @@ export async function probeCapabilities(
     );
   }
 
-  const supported = documentedApi && (queryTypes.length > 0 || nativeModelKnown);
+  const supported = healthOk && documentedApi && (queryTypes.length > 0 || nativeModelKnown);
   return {
     versionStatus: version ? "VERIFIED" : "UNVERIFIED",
     wab: {
@@ -443,8 +467,8 @@ export async function probeCapabilities(
       documentedApi,
       reason: supported
         ? queryTypes.length > 0
-          ? `HTTP data queries declared by the server and present in the revision (${queryTypes.join(", ")})`
-          : `HTTP data queries declared by the server; the revision exposes native modelVersion ${modelVersion} with no query yet, so a first query can be created`
+          ? `native WAB data-source API verified and the revision contains an HTTP data-query model (${queryTypes.join(", ")})`
+          : `native WAB data-source API verified; the revision exposes native modelVersion ${modelVersion} with no query yet, so a first query can be created`
         : reasons.join(" | ") || "UNVERIFIED",
       queryTypes,
       observedEntryTypes,

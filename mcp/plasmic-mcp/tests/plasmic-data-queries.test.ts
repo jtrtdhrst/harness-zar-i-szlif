@@ -1,9 +1,9 @@
-// ZARI-229 DOD-08: HTTP (Fetch) data-query capability contract over fixtures.
-// The point of this file is the fail-closed behaviour: on a WAB build that does
-// not declare a data-query capability, or a revision that exposes no query
-// model, every write is refused and nothing is written. A declared capability
-// plus an observed model enables the write path, proved here on a fixture so no
-// live/test-only principal is required to validate the contract.
+// ZARI-229/ZARI-680 DOD-08: HTTP (Fetch) data-query capability contract over
+// fixtures. The point of this file is the fail-closed behaviour: when the
+// documented native data-source API is missing/denied, or the revision exposes
+// no native query model, every write is refused and nothing is written. The
+// upstream WAB /healthcheck publishes no version or capability flags; support
+// comes from the native API plus the revision model, proved here on fixtures.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp } from "node:fs/promises";
@@ -67,10 +67,15 @@ const scopeKey = (projectId: string, branchId?: string) =>
   branchId && branchId !== "main" ? `${projectId}@${branchId}` : projectId;
 
 async function setup(options: {
-  capability?: "declared" | "undeclared" | "unreachable" | "none";
+  capability?: "observed" | "declared" | "unreachable" | "none";
+  nativeApi?: "ok" | "forbidden" | "missing";
+  opIdForbidden?: boolean;
+  noDataSources?: boolean;
   failingWrite?: boolean;
   omitModelVersion?: boolean;
 } = {}) {
+  const mode = options.capability ?? "observed";
+  const apiMode = options.nativeApi ?? "ok";
   const bundles: Record<string, Map> = {
     plain: projectPlain(), queries: projectWithQuery(),
     "queries@branch-a": projectWithQuery(), "queries@branch-b": projectWithQuery(),
@@ -96,10 +101,14 @@ async function setup(options: {
         modelVersion: options.omitModelVersion ? undefined : 639587200, hostlessDataVersion: 12,
       };
     },
-    listDataSources: async () => [
-      { id: "src-main", name: "main", settings: { baseUrl: "https://supabase.example.pl/" } },
-    ],
+    listDataSources: async () => {
+      if (apiMode === "forbidden") throw new Error("Plasmic 403 /api/v1/data-source/sources: Forbidden");
+      if (apiMode === "missing") throw new Error("Plasmic 404 /api/v1/data-source/sources: Not Found");
+      if (options.noDataSources) return [];
+      return [{ id: "src-main", name: "main", settings: { baseUrl: "https://supabase.example.pl/" } }];
+    },
     getDataSourceOperationId: async (_sourceId: string, op: { name: string }) => {
+      if (options.opIdForbidden) throw new Error("Plasmic 403 /api/v1/data-source/sources/src-main/op-id: Project not allowed");
       opIdCalls += 1;
       return `op-uuid-${op.name}`;
     },
@@ -127,15 +136,12 @@ async function setup(options: {
       return { revision: revisions[key]!, dryRun: false, changed };
     },
   });
-  const mode = options.capability ?? "declared";
   const probeWab = mode === "none" ? undefined : async () => {
     if (mode === "unreachable") return { error: "fetch failed: getaddrinfo ENOTFOUND plasmic.fixture.invalid" };
-    return {
-      status: 200,
-      json: mode === "declared"
-        ? { version: "wab-2026.10.1", features: ["data-queries/1", "comments"] }
-        : { version: "wab-2026.10.1", features: ["comments"] },
-    };
+    // The installed upstream WAB returns a bare 200 with no version/flags.
+    return mode === "declared"
+      ? { status: 200, json: { version: "wab-2026.10.1", features: ["data-queries/1", "comments"] } }
+      : { status: 200, json: {} };
   };
   const stateDir = await mkdtemp(join(tmpdir(), "zari229-dq-"));
   const tools = plasmicTools({
@@ -167,22 +173,50 @@ function withAllowlist<T>(hosts: string, fn: () => Promise<T>): Promise<T> {
   });
 }
 
-test("capabilities: a declared capability plus an observed query model reports supported", async () => {
-  const { tool } = await setup({ capability: "declared" });
+test("capabilities: the observed bare healthcheck plus the native data-source API and modelVersion supports the first query", async () => {
+  const { tool } = await setup({ capability: "observed" });
   const caps = await tool("plasmic_get_capabilities").handler({ projectId: "queries" }) as {
     versionStatus: string;
     wab: { version: string | null; host: string | null; declaredFeatures: string[]; probes: Array<{ path: string; status?: number }> };
     dataQueries: { supported: boolean; documentedApi: boolean; queryTypes: string[]; modelVersion: number | null; observedEntryTypes: string[] };
   };
-  assert.equal(caps.versionStatus, "VERIFIED");
-  assert.equal(caps.wab.version, "wab-2026.10.1");
+  assert.equal(caps.versionStatus, "UNVERIFIED", "the upstream healthcheck publishes no version");
+  assert.equal(caps.wab.version, null);
   assert.equal(caps.wab.host, "plasmic.fixture.invalid");
-  assert.deepEqual(caps.wab.probes, [{ path: "/healthcheck", status: 200 }]);
+  assert.deepEqual(caps.wab.declaredFeatures, []);
+  assert.deepEqual(caps.wab.probes, [
+    { path: "/healthcheck", status: 200 },
+    { path: "/api/v1/data-source/sources", status: 200 },
+  ]);
   assert.equal(caps.dataQueries.supported, true);
   assert.equal(caps.dataQueries.documentedApi, true);
   assert.deepEqual(caps.dataQueries.queryTypes, ["ComponentDataQuery"]);
   assert.equal(caps.dataQueries.modelVersion, 639587200);
   assert.ok(caps.dataQueries.observedEntryTypes.some((t) => t.startsWith("ComponentDataQuery:")));
+});
+
+test("capabilities: a known WAB version never replaces native data-source API evidence", async () => {
+  const { tool } = await setup({ capability: "declared", nativeApi: "missing" });
+  const caps = await tool("plasmic_get_capabilities").handler({ projectId: "queries" }) as {
+    versionStatus: string; wab: { version: string | null; probes: Array<{ path: string; status?: number }> };
+    dataQueries: { supported: boolean; documentedApi: boolean; reason: string };
+  };
+  assert.equal(caps.versionStatus, "VERIFIED");
+  assert.equal(caps.wab.version, "wab-2026.10.1");
+  assert.equal(caps.dataQueries.supported, false);
+  assert.equal(caps.dataQueries.documentedApi, false);
+  assert.match(caps.dataQueries.reason, /NATIVE_DATA_SOURCE_API_NOT_FOUND/);
+  assert.ok(caps.wab.probes.some((p) => p.path === "/api/v1/data-source/sources" && p.status === 404));
+});
+
+test("capabilities: a forbidden native data-source API is fail-closed", async () => {
+  const { tool } = await setup({ nativeApi: "forbidden" });
+  const caps = await tool("plasmic_get_capabilities").handler({ projectId: "queries" }) as {
+    dataQueries: { supported: boolean; documentedApi: boolean; reason: string };
+  };
+  assert.equal(caps.dataQueries.supported, false);
+  assert.equal(caps.dataQueries.documentedApi, false);
+  assert.match(caps.dataQueries.reason, /NATIVE_DATA_SOURCE_API_FORBIDDEN/);
 });
 
 test("capabilities: an unreachable WAB build is UNVERIFIED, never assumed supported", async () => {
@@ -196,18 +230,6 @@ test("capabilities: an unreachable WAB build is UNVERIFIED, never assumed suppor
   assert.equal(caps.dataQueries.supported, false);
   assert.match(caps.dataQueries.reason, /WAB_HEALTHCHECK_UNREACHABLE/);
   assert.match(String(caps.wab.probes[0]!.error), /ENOTFOUND/);
-});
-
-test("capabilities: no capability declaration means no support even with a query model present", async () => {
-  const { tool } = await setup({ capability: "undeclared" });
-  const caps = await tool("plasmic_get_capabilities").handler({ projectId: "queries" }) as {
-    versionStatus: string; dataQueries: { supported: boolean; documentedApi: boolean; reason: string; queryTypes: string[] };
-  };
-  assert.equal(caps.versionStatus, "VERIFIED");
-  assert.equal(caps.dataQueries.supported, false);
-  assert.equal(caps.dataQueries.documentedApi, false);
-  assert.match(caps.dataQueries.reason, /NO_DATA_QUERY_CAPABILITY_DECLARED/);
-  assert.deepEqual(caps.dataQueries.queryTypes, ["ComponentDataQuery"], "observation is still reported honestly");
 });
 
 test("capabilities: no WAB URL configured is reported, not guessed", async () => {
@@ -224,7 +246,7 @@ test("capabilities: no WAB URL configured is reported, not guessed", async () =>
 });
 
 test("capabilities: a query-less revision with a native modelVersion supports the first query", async () => {
-  const { tool } = await setup({ capability: "declared" });
+  const { tool } = await setup({ capability: "observed" });
   const caps = await tool("plasmic_get_capabilities").handler({ projectId: "plain" }) as {
     dataQueries: { supported: boolean; reason: string; queryTypes: string[]; observedEntryTypes: string[] };
   };
@@ -235,7 +257,7 @@ test("capabilities: a query-less revision with a native modelVersion supports th
 });
 
 test("capabilities: a revision without a modelVersion stays NO_QUERY_MODEL_IN_REVISION", async () => {
-  const { tool } = await setup({ capability: "declared", omitModelVersion: true });
+  const { tool } = await setup({ capability: "observed", omitModelVersion: true });
   const caps = await tool("plasmic_get_capabilities").handler({ projectId: "plain" }) as {
     dataQueries: { supported: boolean; reason: string; queryTypes: string[] };
   };
@@ -273,8 +295,8 @@ test("list/get: queries are readable and header values never leak", async () => 
   );
 });
 
-test("writes are refused while the capability is unverified and nothing reaches WAB", async () => {
-  const { tool, revisionNow, mutationCount } = await setup({ capability: "undeclared" });
+test("writes are refused while the native data-source API is denied and nothing reaches WAB", async () => {
+  const { tool, revisionNow, mutationCount } = await setup({ nativeApi: "forbidden" });
   const before = revisionNow();
   await withAllowlist("supabase.example.pl", async () => {
     await assert.rejects(
@@ -367,6 +389,35 @@ test("create: dry-run is the default and a first query is created in a query-les
       /HTTP_DATA_SOURCE_NOT_FOUND/,
     );
   });
+});
+
+test("create: a denied operation-id call or a missing HTTP data source fails before writing", async () => {
+  const denied = await setup({ capability: "observed", opIdForbidden: true });
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      denied.tool("plasmic_create_data_query").handler({
+        projectId: "plain", componentId: "card", url: "https://supabase.example.pl/rest/v1/sessions",
+        dryRun: false, idempotencyKey: "create-denied-opid",
+      }),
+      /Plasmic 403/,
+      "WAB's native project/source permission check is surfaced",
+    );
+  });
+  assert.equal(denied.revisionNow("plain"), 4);
+  assert.equal(denied.mutationCount(), 0);
+  assert.equal(denied.opIdCount(), 0);
+
+  const noSource = await setup({ capability: "observed", noDataSources: true });
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      noSource.tool("plasmic_create_data_query").handler({
+        projectId: "plain", componentId: "card", url: "https://supabase.example.pl/rest/v1/sessions",
+      }),
+      /HTTP_DATA_SOURCE_NOT_FOUND/,
+    );
+  });
+  assert.equal(noSource.revisionNow("plain"), 4);
+  assert.equal(noSource.mutationCount(), 0);
 });
 
 test("create/update: privileged keys, connection strings and non-allowlisted hosts are refused", async () => {
