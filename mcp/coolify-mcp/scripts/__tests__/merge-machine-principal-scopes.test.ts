@@ -64,6 +64,9 @@ const APPROVED_PRODUCTION_SCOPE = [
     (uuid) => !COOLIFY_SCOPE.includes(uuid),
   ),
 ];
+// Harness Engineer observes the Coolify pair plus the two Product delivery
+// applications; the held Supabase service and other lanes stay out.
+const HARNESS_SCOPE = [...COOLIFY_SCOPE, ...PRODUCT_PRODUCTION_UUIDS];
 
 function token(): string {
   return randomBytes(32).toString('base64url');
@@ -89,9 +92,14 @@ describe('machine principal scope inventory and migration', () => {
     expect([...inventory.principals.get('ui-qa')!].sort()).toEqual(
       [...APPROVED_PRODUCTION_SCOPE].sort(),
     );
-    // Exactly two principals are widened; Harness Engineer keeps the Coolify pair.
+    // Harness Engineer keeps the Coolify pair and adds the Product delivery
+    // applications it must observe for readiness.
     expect([...inventory.principals.get('harness-engineer')!].sort()).toEqual(
-      [...COOLIFY_SCOPE].sort(),
+      [...HARNESS_SCOPE].sort(),
+    );
+    // The held Supabase service is readable by no machine principal.
+    expect([...inventory.principals.values()].flat()).not.toContain(
+      'r2gnunvpkqwmuew1tupbf7lx',
     );
     // The hard-coded Product Web UUID still matches its reviewed Harness lane.
     expect(RELEASE_LANES.lanes.find((row) => row.id === 'product-panel')?.coolify_uuid).toBe(
@@ -151,7 +159,7 @@ describe('machine principal scope inventory and migration', () => {
     expect(parsed.map((principal) => [...principal.allowedUuids])).toEqual([
       APPROVED_PRODUCTION_SCOPE,
       APPROVED_PRODUCTION_SCOPE,
-      COOLIFY_SCOPE,
+      HARNESS_SCOPE,
       [],
     ]);
   });
