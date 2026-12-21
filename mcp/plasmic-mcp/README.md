@@ -152,11 +152,13 @@ The adapter exposes the native model only when the deployed build proves it
 supports it:
 
 - `plasmic_get_capabilities(projectId?, branchId?)` — read-only. Reports the
-  configured WAB host, the build/version the server publishes on
-  `/healthcheck`, its declared capability features, `modelVersion`/
-  `hostlessDataVersion`, and the entry types actually observed in the live
-  revision. When the build is unreachable or publishes no version it reports
-  `versionStatus: "UNVERIFIED"` — it never assumes support.
+  configured WAB host, any version the server publishes on `/healthcheck`
+  (the current upstream WAB publishes none), its declared features as an
+  observation only, the probes actually made (`/healthcheck` and
+  `/api/v1/data-source/sources`), `modelVersion`/`hostlessDataVersion`, and the
+  entry types observed in the live revision. When the build is unreachable or
+  publishes no version it reports `versionStatus: "UNVERIFIED"`; an unknown
+  version is never assumed to support or lack the API.
 - `plasmic_list_data_queries` / `plasmic_get_data_query` — read-only. They list
   only native `ComponentDataQuery` entries, resolve their operation and template
   fields, and never return request header **values** (names only), so an
@@ -167,15 +169,18 @@ supports it:
   each (a stale revision is rejected by WAB and surfaced, never reported as
   success).
 
-**Fail-closed rule:** a write is allowed only when *both* preconditions hold —
-(1) `/healthcheck` declares an HTTP/data-query capability, and (2) the live
-revision exposes the native model (`modelVersion`), even when it has no query
-yet. A query-less revision is therefore a valid first-query target; without a
-`modelVersion` it fails with `NO_QUERY_MODEL_IN_REVISION`. Other exact
-observations: `WAB_HEALTHCHECK_UNREACHABLE`,
-`NO_DATA_QUERY_CAPABILITY_DECLARED`, `WAB_BASE_URL_NOT_CONFIGURED`,
-`REVISION_READ_FAILED`. No undocumented bundle shape is injected to claim
-support.
+**Fail-closed rule:** a write is allowed only when *all* preconditions hold —
+(1) `/healthcheck` is reachable, (2) the documented native data-source API
+answers this principal (`GET /api/v1/data-source/sources` succeeds), and
+(3) the live revision exposes the native model (`modelVersion`), even when it
+has no query yet. Version strings and capability features are **not**
+required: upstream WAB returns a bare 200 from `/healthcheck` with neither.
+A query-less revision is therefore a valid first-query target; without a
+`modelVersion` it fails with `NO_QUERY_MODEL_IN_REVISION`. Exact observations:
+`WAB_HEALTHCHECK_UNREACHABLE`, `NATIVE_DATA_SOURCE_API_UNAUTHORIZED` /
+`..._FORBIDDEN` / `..._NOT_FOUND` / `..._UNAVAILABLE`,
+`WAB_BASE_URL_NOT_CONFIGURED`, `REVISION_READ_FAILED`. No undocumented bundle
+shape is injected to claim support.
 
 **Native construction, no schema invention:** `create` asks WAB for the
 operation id, resolves the HTTP data source (and its `baseUrl`) from the
@@ -194,13 +199,16 @@ mandatory for writes; non-https URLs, non-allowlisted hosts, `service_role`
 keys, `postgres(ql)://` connection strings and inline `password=`/`secret=`
 values are rejected before any WAB call. Reads expose header names only.
 
-`tests/plasmic-data-queries.test.ts` proves the contract on fixtures: a
-query-less revision with a native `modelVersion` accepts a first query; an
-undeclared, unreachable or model-less WAB refuses every write with zero
-mutations; dry runs make no operation-id call; idempotent replays and
-branch-scoped writes are independent; unsafe targets and header secrets are
-refused. A live authenticated run against a disposable TEST project remains a
-Service Auth gate and is **not** claimed here.
+`tests/plasmic-data-queries.test.ts` proves the contract on fixtures: the
+observed bare `/healthcheck` plus the native data-source API and a
+`modelVersion` accepts a first query in a query-less revision; a known WAB
+version without the native API, a forbidden API, an unreachable WAB or a
+revision without `modelVersion` refuses every write with zero mutations; a
+denied operation-id call and a missing data source fail before writing; dry
+runs make no operation-id call; idempotent replays and branch-scoped writes are
+independent; unsafe targets and header secrets are refused. A live
+authenticated run against a disposable TEST project remains a Service Auth
+gate and is **not** claimed here.
 
 ## Local checks
 
