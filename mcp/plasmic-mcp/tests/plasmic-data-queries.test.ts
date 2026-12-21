@@ -420,6 +420,35 @@ test("create: a denied operation-id call or a missing HTTP data source fails bef
   assert.equal(noSource.mutationCount(), 0);
 });
 
+test("create: componentId must be an exact Component and dataQueries must be an array", async () => {
+  const { tool, mapNow, revisionNow, mutationCount, opIdCount } = await setup();
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      tool("plasmic_create_data_query").handler({
+        projectId: "queries", componentId: "dsTasks", url: "https://supabase.example.pl/rest/v1/x",
+        dryRun: false, idempotencyKey: "component-guard-1",
+      }),
+      /COMPONENT_NOT_FOUND/,
+      "a ComponentDataQuery is not a Component even though its type contains 'component'",
+    );
+    assert.equal(opIdCount(), 0, "the component type is checked before requesting a server operation id");
+
+    const card = mapNow("plain").card!;
+    card.dataQueries = { bad: true };
+    await assert.rejects(
+      tool("plasmic_create_data_query").handler({
+        projectId: "plain", componentId: "card", url: "https://supabase.example.pl/rest/v1/x",
+        dryRun: false, idempotencyKey: "component-guard-2",
+      }),
+      /COMPONENT_DATA_QUERIES_INVALID/,
+    );
+    assert.deepEqual(mapNow("plain").card!.dataQueries, { bad: true }, "the unknown shape is preserved, not replaced");
+  });
+  assert.equal(revisionNow("plain"), 4);
+  assert.equal(revisionNow("queries"), 9);
+  assert.equal(mutationCount(), 0);
+});
+
 test("create/update: privileged keys, connection strings and non-allowlisted hosts are refused", async () => {
   const { tool, revisionNow } = await setup({ capability: "declared" });
   await withAllowlist("supabase.example.pl", async () => {

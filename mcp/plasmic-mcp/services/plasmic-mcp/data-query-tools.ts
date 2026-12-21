@@ -232,11 +232,21 @@ function componentQueryNames(map: EntryMap, component: Entry): string[] {
 
 function findOwningComponent(map: EntryMap, queryIid: string): { iid: string; component: Entry } | null {
   for (const [iid, entry] of Object.entries(map)) {
-    if (!typeOf(entry).toLowerCase().includes("component")) continue;
+    if (typeOf(entry) !== "Component") continue;
     const refs = Array.isArray(entry.dataQueries) ? entry.dataQueries : [];
     if (refs.some((ref) => refId(ref) === queryIid)) return { iid, component: entry };
   }
   return null;
+}
+
+function nativeComponentDataQueries(component: Entry, iid: string): unknown[] {
+  if (component.dataQueries === undefined) return [];
+  if (!Array.isArray(component.dataQueries)) {
+    throw new Error(
+      `COMPONENT_DATA_QUERIES_INVALID "${iid}" (${typeOf(component)}): dataQueries must be an array of query references, found ${typeof component.dataQueries}`,
+    );
+  }
+  return component.dataQueries;
 }
 
 function resolveComponent(
@@ -246,9 +256,10 @@ function resolveComponent(
 ): { iid: string; component: Entry } {
   if (requestedId) {
     const component = map[requestedId];
-    if (!component || !typeOf(component).toLowerCase().includes("component")) {
+    if (!component || typeOf(component) !== "Component") {
       throw new Error(`COMPONENT_NOT_FOUND "${requestedId}": expected a Component entry`);
     }
+    nativeComponentDataQueries(component, requestedId);
     return { iid: requestedId, component };
   }
   if (templateQueryIid) {
@@ -712,11 +723,12 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
                 headers: a.headers as Record<string, string> | undefined,
                 body: a.body,
               });
+              const owner = resolveComponent(map, a.componentId as string | undefined, template?.iid ?? null);
+              const component = owner.component;
+              const existingQueries = nativeComponentDataQueries(component, owner.iid);
               const opId = preview
                 ? "pending-op-id"
                 : await c.getDataSourceOperationId(source.id, { projectId, name: opName, templates: fieldValues });
-              const owner = resolveComponent(map, a.componentId as string | undefined, template?.iid ?? null);
-              const component = owner.component;
               const variable = uniqueVarName(
                 componentQueryNames(map, component),
                 toVarName(
@@ -760,7 +772,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
               patch[owner.iid] = {
                 ...component,
                 dataQueries: [
-                  ...(Array.isArray(component.dataQueries) ? component.dataQueries : []),
+                  ...existingQueries,
                   { __ref: newId },
                 ],
               };
