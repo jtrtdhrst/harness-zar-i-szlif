@@ -124,7 +124,6 @@ describe('non-interactive machine principal isolation', () => {
     const catalogDir = mkdtempSync(join(tmpdir(), 'zis-machine-release-'));
     const catalogFile = join(catalogDir, 'catalog.json');
     const oldCatalogFile = process.env.COOLIFY_RELEASE_CATALOG_FILE;
-    const oldReleaseTools = process.env.COOLIFY_ZIS_RELEASE_TOOLS;
     writeFileSync(catalogFile, JSON.stringify({
       schema_version: 1,
       targets: [{
@@ -137,7 +136,7 @@ describe('non-interactive machine principal isolation', () => {
       }],
     }), { mode: 0o600 });
     process.env.COOLIFY_RELEASE_CATALOG_FILE = catalogFile;
-    process.env.COOLIFY_ZIS_RELEASE_TOOLS = 'true';
+    // No COOLIFY_ZIS_RELEASE_TOOLS: the scoped machine observer must register on its own.
     const app = createHttpApp({
       coolify: { baseUrl: 'http://127.0.0.1:1', accessToken: 'unusable-test-token' },
       publicUrl: 'https://mcp.example.com',
@@ -339,8 +338,6 @@ describe('non-interactive machine principal isolation', () => {
       app.provider.flush();
       if (oldCatalogFile === undefined) delete process.env.COOLIFY_RELEASE_CATALOG_FILE;
       else process.env.COOLIFY_RELEASE_CATALOG_FILE = oldCatalogFile;
-      if (oldReleaseTools === undefined) delete process.env.COOLIFY_ZIS_RELEASE_TOOLS;
-      else process.env.COOLIFY_ZIS_RELEASE_TOOLS = oldReleaseTools;
       rmSync(catalogDir, { recursive: true, force: true });
     }
   });
