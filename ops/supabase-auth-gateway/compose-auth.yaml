@@ -1,0 +1,16 @@
+# Merge these keys into the `auth` service `environment:` mapping of the
+# Coolify service's docker_compose_raw (service r2gnunvpkqwmuew1tupbf7lx).
+#
+# The existing generated Compose maps:
+#   GOTRUE_SITE_URL: ${SITE_URL}
+#   GOTRUE_JWT_ISSUER: ${API_EXTERNAL_URL}
+# Keep the SITE_URL mapping; set the Coolify variable SITE_URL to
+# https://panel.zariszlif.pl. Replace the JWT issuer mapping shown below:
+# API_EXTERNAL_URL must stay untouched for email/provider callbacks.
+#
+# The matching Coolify service variables (non-secret) must hold the same
+# values as auth.env.
+GOTRUE_JWT_ISSUER: ${GOTRUE_JWT_ISSUER}
+GOTRUE_OAUTH_SERVER_ENABLED: ${GOTRUE_OAUTH_SERVER_ENABLED}
+GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH: ${GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH}
+GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION: ${GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION}

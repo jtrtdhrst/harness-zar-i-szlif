@@ -1,0 +1,33 @@
+name: Supabase Auth gateway contract
+
+on:
+  pull_request:
+    paths:
+      - "ops/supabase-auth-gateway/**"
+      - ".github/workflows/supabase-auth-gateway.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ops/supabase-auth-gateway/**"
+      - ".github/workflows/supabase-auth-gateway.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  auth-gateway-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned YAML parser
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+      # The Docker fixture is opt-in (ZARI667_DOCKER_FIXTURE=1) and is not
+      # pulled into hosted CI; static contracts validate the exact committed
+      # values here.
+      - name: Test Auth env, Compose mapping, Envoy routes and CORS contracts
+        run: python3 -m unittest discover -s ops/supabase-auth-gateway -p 'test_*.py' -v

@@ -1,0 +1,66 @@
+# Disposable fixture for ops/supabase-auth-gateway/test_supabase_auth_gateway.py
+# (runs only with ZARI667_DOCKER_FIXTURE=1). Pinned to the installed versions.
+# No data volume: the database lives in the container for the fixture's
+# lifetime, so recreating only `auth` preserves sessions for the rollback test.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: testpass
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  db-init:
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: testpass
+    volumes:
+      - ./db-init.sql:/db-init.sql:ro
+    entrypoint: ["sh", "-c", "psql -h db -U postgres -d postgres -v ON_ERROR_STOP=1 -f /db-init.sql"]
+  auth:
+    image: supabase/gotrue:v2.189.0
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    env_file:
+      - ${AUTH_ENV_FILE:?AUTH_ENV_FILE must point at auth.env or a rollback env file}
+    environment:
+      GOTRUE_DB_DRIVER: postgres
+      DATABASE_URL: postgres://postgres:testpass@db:5432/postgres?search_path=auth&sslmode=disable
+      API_EXTERNAL_URL: http://localhost:9999
+      GOTRUE_JWT_SECRET: zari667-fixture-secret-0123456789abcdef
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      PORT: "9999"
+      GOTRUE_HOST: 0.0.0.0
+    command: ["sh", "-c", "auth migrate && auth serve"]
+  envoy:
+    image: envoyproxy/envoy:v1.39.0
+    depends_on:
+      - auth
+    volumes:
+      - ${ENVOY_CONFIG:?ENVOY_CONFIG must point at the generated Envoy config}:/etc/envoy/envoy.json:ro
+    command: ["-c", "/etc/envoy/envoy.json"]
+    ports:
+      - "127.0.0.1::10000"
+      - "127.0.0.1::10001"
+  postgrest:
+    image: postgrest/postgrest:v14.12
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      PGRST_DB_URI: postgres://postgres:testpass@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: zari667-fixture-secret-0123456789abcdef
+    ports:
+      - "127.0.0.1::3000"
