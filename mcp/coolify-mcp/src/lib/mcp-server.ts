@@ -1261,6 +1261,13 @@ export class CoolifyMcpServer extends McpServer {
     this.auditing = auditEnabled(options?.auditByDefault === true);
     this.registerTools();
     if (process.env.COOLIFY_ZIS_RELEASE_TOOLS === 'true') this.registerReleaseTools();
+    // Scoped machine identities get the one read-only runtime observer without
+    // the operator-wide release toolset; the fixed allowlist still gates it.
+    else if (
+      this.serverOptions.machineScope &&
+      this.serverOptions.allowedTools?.includes('observe_application_runtime')
+    )
+      this.registerObserveApplicationRuntime();
     // Order matters: prompts describe workflows in terms of the tools that
     // actually registered above, and `definePrompt` reads that set.
     this.registerPrompts();
@@ -1826,20 +1833,7 @@ export class CoolifyMcpServer extends McpServer {
       ),
     );
     registerIfAllowed("observe_application_runtime", () =>
-      this.registerTool(
-        "observe_application_runtime",
-        {
-          title: "Observe application runtime",
-          description:
-            "Read one cataloged application/service UUID. Coolify rollback image and deployment history are not proof of the actually running image digest or source revision, so runtime provenance remains NOT_VERIFIED. No secrets, environment variables, logs, or release authorization.",
-          inputSchema: z.object({ uuid: z.string().min(8).max(64) }),
-          annotations: readonly,
-        },
-        async ({ uuid }) => respond(async () => {
-          this.assertMachineUuid(uuid);
-          return observeRuntime(this.client, uuid);
-        }),
-      ),
+      this.registerObserveApplicationRuntime(),
     );
     registerIfAllowed("release_drift", () =>
       this.registerTool(
@@ -1871,6 +1865,33 @@ export class CoolifyMcpServer extends McpServer {
         async (candidate) =>
           respond(() => releasePreflight(this.client, candidate)),
       ),
+    );
+  }
+
+  /**
+   * The read-only runtime observer shared by the opt-in release toolset and
+   * scoped machine identities. Coolify's read API proves neither the running
+   * image digest nor the source revision, so provenance stays NOT_VERIFIED.
+   */
+  private registerObserveApplicationRuntime(): void {
+    this.registerTool(
+      "observe_application_runtime",
+      {
+        title: "Observe application runtime",
+        description:
+          "Read one cataloged application/service UUID. Coolify rollback image and deployment history are not proof of the actually running image digest or source revision, so runtime provenance remains NOT_VERIFIED. No secrets, environment variables, logs, or release authorization.",
+        inputSchema: z.object({ uuid: z.string().min(8).max(64) }),
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      async ({ uuid }) =>
+        wrap(async () => {
+          this.assertMachineUuid(uuid);
+          return observeRuntime(this.client, uuid);
+        }),
     );
   }
 

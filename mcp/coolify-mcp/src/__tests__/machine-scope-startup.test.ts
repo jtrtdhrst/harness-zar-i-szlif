@@ -164,8 +164,7 @@ describe('startup application of the reviewed machine scope inventory', () => {
       { MCP_MACHINE_PRINCIPALS_JSON: rawPrincipals },
       INVENTORY,
     );
-    const oldReleaseTools = process.env.COOLIFY_ZIS_RELEASE_TOOLS;
-    process.env.COOLIFY_ZIS_RELEASE_TOOLS = 'true';
+    // No COOLIFY_ZIS_RELEASE_TOOLS: the scoped machine observer must register on its own.
     const app = createHttpApp({
       coolify: { baseUrl: 'http://127.0.0.1:1', accessToken: 'unusable-test-token' },
       publicUrl: 'https://mcp.example.com',
@@ -270,8 +269,6 @@ describe('startup application of the reviewed machine scope inventory', () => {
     } finally {
       global.fetch = originalFetch;
       app.provider.flush();
-      if (oldReleaseTools === undefined) delete process.env.COOLIFY_ZIS_RELEASE_TOOLS;
-      else process.env.COOLIFY_ZIS_RELEASE_TOOLS = oldReleaseTools;
     }
   });
 });

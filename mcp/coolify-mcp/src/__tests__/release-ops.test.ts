@@ -363,6 +363,8 @@ describe('MCP E2E in-memory (real tools/list and tools/call)', () => {
       await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
       const tools = await client.listTools();
       expect(tools.tools.some((t) => t.name.startsWith('release_'))).toBe(false);
+      // The scoped observer belongs to machine identities, not the operator surface.
+      expect(tools.tools.some((t) => t.name === 'observe_application_runtime')).toBe(false);
     } finally {
       await Promise.all([client.close(), server.close()]);
     }
