@@ -197,6 +197,7 @@ export async function observeRuntime(
   client: CoolifyClient,
   uuid: string,
   filename?: string,
+  allowUncataloged = false,
 ): Promise<RuntimeObservation> {
   const unknown = (reason: string): RuntimeObservation => ({
     requested_uuid: uuid,
@@ -208,6 +209,44 @@ export async function observeRuntime(
     production_e2e_verified: false as const,
   });
   if (!UUID.test(uuid)) return unknown("invalid_uuid");
+
+  // A scoped machine identity has already passed the exact-UUID guard, and the
+  // catalog is provenance, not the access boundary. With no catalog configured,
+  // return only the sanitized native observation; a configured-but-invalid
+  // catalog still fails closed through readReleaseCatalog below.
+  if (!(filename ?? process.env.COOLIFY_RELEASE_CATALOG_FILE) && allowUncataloged) {
+    let runtime: ApplicationRuntimeObservation;
+    try {
+      runtime = await client.observeApplicationRuntime(uuid);
+      if (runtime.application_uuid !== uuid) return unknown("resource_mismatch");
+    } catch {
+      return unknown("coolify_runtime_read_failed");
+    }
+    const applicationHealthy = runtime.application.status === "running:healthy";
+    const gaps: string[] = [...runtime.observation_gaps];
+    if (!gaps.includes("release_catalog_not_mounted"))
+      gaps.unshift("release_catalog_not_mounted");
+    if (!gaps.includes("actual_runtime_image_unavailable"))
+      gaps.push("actual_runtime_image_unavailable");
+    if (!applicationHealthy && !gaps.includes("application_not_running_healthy"))
+      gaps.push("application_not_running_healthy");
+    if (!gaps.includes("runtime_source_sha_unavailable"))
+      gaps.push("runtime_source_sha_unavailable");
+    return {
+      requested_uuid: uuid,
+      application: runtime.application,
+      coolify_reported_rollback_image_reference: runtime.reported_rollback_image_reference,
+      runtime_image_reference: null,
+      runtime_image_digest: null,
+      runtime_source_sha: null,
+      latest_deployments: runtime.latest_deployments,
+      provenance_status: "NOT_VERIFIED",
+      provenance_verified: false,
+      observation_gaps: gaps,
+      release_authorized: false,
+      production_e2e_verified: false,
+    };
+  }
 
   let target: ReleaseTarget;
   let evidence: ConfigEvidence;
@@ -270,7 +309,7 @@ export async function observeRuntime(
     coolify_reported_rollback_image_reference: runtime.reported_rollback_image_reference,
     runtime_image_reference: null,
     runtime_image_digest: runtimeDigest,
-    runtime_source_sha: null,
+    runtime_source_sha: runtimeSourceSha,
     latest_deployments: runtime.latest_deployments,
     provenance_status: provenanceStatus,
     provenance_verified: false,

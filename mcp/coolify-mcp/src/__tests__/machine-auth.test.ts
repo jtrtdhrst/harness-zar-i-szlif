@@ -323,6 +323,104 @@ describe('non-interactive machine principal isolation', () => {
       );
       expect(upstreamUrls).toHaveLength(6);
 
+      // No catalog configured: the scoped machine still gets only the
+      // sanitized native observation, with every unproven field reported.
+      delete process.env.COOLIFY_RELEASE_CATALOG_FILE;
+      upstreamResponses.push(
+        {
+          id: 1,
+          uuid: componentUuid,
+          name: 'harness-coolify-mcp',
+          status: 'running:healthy',
+          git_branch: 'main',
+          git_commit_sha: 'a'.repeat(40),
+          base_directory: '/mcp/coolify-mcp',
+          watch_paths: 'mcp/coolify-mcp/**',
+          manual_webhook_secret_github: 'must-not-leak',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-02T00:00:00Z',
+        },
+        {
+          count: 1,
+          deployments: [
+            {
+              id: 2,
+              uuid: 'deployment-row-1',
+              deployment_uuid: 'deployment-1',
+              application_uuid: componentUuid,
+              status: 'finished',
+              commit: 'a'.repeat(40),
+              force_rebuild: false,
+              is_webhook: true,
+              is_api: false,
+              restart_only: false,
+              created_at: '2026-01-03T00:00:00Z',
+              updated_at: '2026-01-03T00:05:00Z',
+              logs: 'must-not-leak-either',
+            },
+          ],
+        },
+        { current: approvedImage, images: [] },
+      );
+      const native = await call(uiQa, 'tools/call', {
+        name: 'observe_application_runtime',
+        arguments: { uuid: componentUuid },
+      });
+      expect(native.status).toBe(200);
+      expect(native.json.result?.isError).not.toBe(true);
+      const nativeData = JSON.parse(native.json.result?.content?.[0]?.text ?? 'null') as {
+        provenance_status: string;
+        provenance_verified: boolean;
+        release_authorized: boolean;
+        production_e2e_verified: boolean;
+        coolify_reported_rollback_image_reference: string | null;
+        runtime_image_digest: string | null;
+        runtime_source_sha: string | null;
+        observation_gaps: string[];
+        application: { name: string };
+        latest_deployments: unknown[];
+      };
+      expect(nativeData.provenance_status).toBe('NOT_VERIFIED');
+      expect(nativeData.provenance_verified).toBe(false);
+      expect(nativeData.release_authorized).toBe(false);
+      expect(nativeData.production_e2e_verified).toBe(false);
+      expect(nativeData.coolify_reported_rollback_image_reference).toBe(approvedImage);
+      expect(nativeData.runtime_image_digest).toBeNull();
+      expect(nativeData.runtime_source_sha).toBeNull();
+      expect(nativeData.observation_gaps).toContain('release_catalog_not_mounted');
+      expect(nativeData.observation_gaps).toContain('actual_runtime_image_unavailable');
+      expect(nativeData.observation_gaps).toContain('runtime_source_sha_unavailable');
+      expect(nativeData.application.name).toBe('harness-coolify-mcp');
+      expect(nativeData.latest_deployments).toHaveLength(1);
+      expect(JSON.stringify(nativeData)).not.toContain('must-not-leak');
+      expect(upstreamUrls.slice(-3)).toEqual([
+        '/api/v1/applications/' + componentUuid,
+        '/api/v1/deployments/applications/' + componentUuid + '?skip=0&take=5',
+        '/api/v1/applications/' + componentUuid + '/rollback-images',
+      ]);
+      expect(upstreamUrls).toHaveLength(9);
+
+      // A foreign UUID stays denied before any upstream call without a catalog.
+      const foreignWithoutCatalog = await call(uiQa, 'tools/call', {
+        name: 'observe_application_runtime',
+        arguments: { uuid: 'z'.repeat(24) },
+      });
+      expect(foreignWithoutCatalog.json.result?.content?.[0]?.text).toContain(
+        'outside this machine principal UUID scope',
+      );
+      expect(upstreamUrls).toHaveLength(9);
+
+      // A configured-but-missing catalog stays fail-closed: no native read.
+      process.env.COOLIFY_RELEASE_CATALOG_FILE = join(catalogDir, 'missing.json');
+      const invalidCatalog = await call(uiQa, 'tools/call', {
+        name: 'observe_application_runtime',
+        arguments: { uuid: componentUuid },
+      });
+      expect(invalidCatalog.json.result?.content?.[0]?.text).toContain(
+        'release_catalog_missing',
+      );
+      expect(upstreamUrls).toHaveLength(9);
+
       const write = await call(uiQa, 'tools/call', {
         name: 'deploy_application',
         arguments: { uuid: 'aaaaaaaaaaaaaaaaaaaa' },

@@ -1890,7 +1890,12 @@ export class CoolifyMcpServer extends McpServer {
       async ({ uuid }) =>
         wrap(async () => {
           this.assertMachineUuid(uuid);
-          return observeRuntime(this.client, uuid);
+          return observeRuntime(
+            this.client,
+            uuid,
+            undefined,
+            this.serverOptions.machineScope !== undefined,
+          );
         }),
     );
   }

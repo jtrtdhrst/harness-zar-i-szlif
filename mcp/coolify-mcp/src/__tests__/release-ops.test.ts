@@ -142,6 +142,33 @@ describe('release catalog security: negative cases', () => {
   });
 });
 
+describe('uncataloged machine observation', () => {
+  it('reads only the sanitized native metadata when no catalog is configured', async () => {
+    delete process.env.COOLIFY_RELEASE_CATALOG_FILE;
+    const observed = await observeRuntime(runtimeClient(), UUID, undefined, true);
+    expect(observed.provenance_status).toBe('NOT_VERIFIED');
+    expect(observed.provenance_verified).toBe(false);
+    expect(observed.release_authorized).toBe(false);
+    expect(observed.production_e2e_verified).toBe(false);
+    expect(observed.observation_gaps).toContain('release_catalog_not_mounted');
+    expect(observed.observation_gaps).toContain('actual_runtime_image_unavailable');
+    expect(observed.observation_gaps).toContain('runtime_source_sha_unavailable');
+    expect(observed.runtime_image_digest).toBeNull();
+    expect(observed.runtime_source_sha).toBeNull();
+    expect(observed.coolify_reported_rollback_image_reference).toBe(IMAGE);
+  });
+  it('keeps the catalog requirement for the operator surface', async () => {
+    delete process.env.COOLIFY_RELEASE_CATALOG_FILE;
+    const observed = await observeRuntime(runtimeClient(), UUID);
+    expect(observed.observation_gaps).toEqual(['release_catalog_not_mounted']);
+  });
+  it('fails closed on an invalid catalog even for a machine identity', async () => {
+    writeFileSync(file, '{broken');
+    const observed = await observeRuntime(runtimeClient(), UUID, file, true);
+    expect(observed.observation_gaps).toEqual(['release_catalog_invalid_json']);
+  });
+});
+
 describe('release evidence: never declare production verified without runtime SHA/E2E', () => {
   it('shows CONFIG_MATCH_ONLY_NOT_DONE even when healthy', async () => {
     const status = await releaseStatus(fakeClient(), UUID, file);
