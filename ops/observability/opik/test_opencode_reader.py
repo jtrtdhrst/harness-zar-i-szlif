@@ -52,14 +52,14 @@ def message(mid, seq, created, completed, *, mtype='assistant', usage=None, firs
 
 
 def tool(message_id, ordinal, created, ran, completed, *, status='completed', name='bash',
-         session=SESSION, part_id=None):
+         session=SESSION, part_id=None, call_id='call_1'):
     data = {'type': 'tool', 'id': part_id or 'prt_%s' % ordinal, 'name': name,
             'state': {'status': status,
                       'input': {'command': SECRET, 'workdir': '/private/path'},
                       'content': [{'text': SECRET}],
                       'metadata': {'status': status, 'truncated': False, 'exit': 0}},
             'time': {'created': created, 'ran': ran, 'completed': completed}}
-    return (message_id, session, ordinal, 'tool', 'call_1', created, completed, json.dumps(data))
+    return (message_id, session, ordinal, 'tool', call_id, created, completed, json.dumps(data))
 
 
 def write_db(path, messages=(), parts=()):
@@ -184,6 +184,38 @@ class ReaderTest(unittest.TestCase):
         result = self.read()
         self.assertEqual(result['state'], 'ambiguous')
         self.assertIn('duplicate_message_identity', result['reasons'])
+
+    def test_shared_provider_call_id_across_messages_keeps_distinct_span_keys(self):
+        # Provider call/part IDs are not proven globally unique: tool span
+        # identity must include the native message identity.
+        write_db(self.db,
+                 [message('msg_a', 1, START_MS + 1000, START_MS + 3000, usage=tokens()),
+                  message('msg_b', 2, START_MS + 4000, START_MS + 6000, usage=tokens())],
+                 [tool('msg_a', 0, START_MS + 1100, START_MS + 1200, START_MS + 1300,
+                       part_id='call_shared', call_id='call_shared'),
+                  tool('msg_b', 0, START_MS + 4100, START_MS + 4200, START_MS + 4300,
+                       part_id='call_shared', call_id='call_shared')])
+        result = self.read()
+        self.assertEqual(result['state'], 'verified')
+        self.assertEqual(len(result['tools']), 2)
+        self.assertEqual(len({span['span_key'] for span in result['tools']}), 2)
+
+    def test_within_message_duplicate_tool_identity_is_ambiguous(self):
+        write_db(self.db, [message('msg_1', 1, START_MS + 1000, START_MS + 5000, usage=tokens())],
+                 [tool('msg_1', 0, START_MS + 1100, START_MS + 1200, START_MS + 1300, part_id='prt_dup'),
+                  tool('msg_1', 0, START_MS + 1500, START_MS + 1600, START_MS + 1700, part_id='prt_dup')])
+        result = self.read()
+        self.assertEqual(result['state'], 'ambiguous')
+        self.assertIn('duplicate_tool_identity', result['reasons'])
+        self.assertEqual(result['tools'], [])
+
+    def test_within_message_repeated_part_id_is_ambiguous(self):
+        write_db(self.db, [message('msg_1', 1, START_MS + 1000, START_MS + 5000, usage=tokens())],
+                 [tool('msg_1', 0, START_MS + 1100, START_MS + 1200, START_MS + 1300, part_id='prt_dup'),
+                  tool('msg_1', 1, START_MS + 1500, START_MS + 1600, START_MS + 1700, part_id='prt_dup')])
+        result = self.read()
+        self.assertEqual(result['state'], 'ambiguous')
+        self.assertIn('duplicate_tool_identity', result['reasons'])
 
     def test_message_limit_is_fail_closed(self):
         write_db(self.db, [message('msg_%d' % i, i, START_MS + i * 1000, START_MS + i * 1000 + 500,

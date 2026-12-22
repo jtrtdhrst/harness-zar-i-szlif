@@ -313,6 +313,7 @@ def _read_parts(con, run, message_id, scan):
     if len(rows) > MAX_PARTS_PER_MESSAGE:
         scan.hard.add('part_limit_exceeded')
         return
+    seen_ordinals, seen_part_ids = set(), set()
     for ordinal, ptype, time_created, time_updated, raw in rows:
         data = _payload(raw)
         if data is None:
@@ -321,6 +322,15 @@ def _read_parts(con, run, message_id, scan):
             continue
         if (data.get('type') or ptype) != 'tool':
             continue
+        # Provider part/call IDs are not proven globally unique, and an ordinal
+        # repeats only when the native rows themselves are ambiguous.
+        part_id = data.get('id') if isinstance(data.get('id'), str) and data.get('id') else None
+        if ordinal in seen_ordinals or (part_id is not None and part_id in seen_part_ids):
+            scan.hard.add('duplicate_tool_identity')
+            continue
+        seen_ordinals.add(ordinal)
+        if part_id is not None:
+            seen_part_ids.add(part_id)
         state = data.get('state')
         if not isinstance(state, dict):
             state = {}
@@ -346,7 +356,7 @@ def _read_parts(con, run, message_id, scan):
             scan.soft.add('unknown_tool_status')
         if status == 'running':
             scan.soft.add('tool_still_running')
-        identity = data.get('id') if isinstance(data.get('id'), str) and data.get('id') else '%s:%s' % (message_id, ordinal)
+        identity = '%s:%s:%s' % (message_id, ordinal, part_id or 'none')
         scan.tools.append(dict(
             span_key=_span_key(run['run_id'], 'tool', identity),
             kind='tool',
