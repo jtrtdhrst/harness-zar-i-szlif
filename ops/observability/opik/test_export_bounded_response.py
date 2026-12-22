@@ -125,6 +125,32 @@ def test_fresh_index_resumes_from_fetched_offset_after_midway_overflow():
     assert calls == [(100, 1), (100, 2), (50, 3), (50, 4), (50, 5), (50, 6)], calls
 
 
+def test_fresh_index_recovers_from_a_real_over_bound_page_through_api():
+    # The persisted host condition: a size=100 page is valid JSON over 400,000
+    # bytes. Only urlopen is faked, so the real api() read bound and the real
+    # fresh_index pagination are exercised end to end.
+    total = 250
+    requested = []
+
+    def urlopen(request, timeout=None):
+        query = parse_qs(urlsplit(request.full_url).query)
+        size, page = int(query['size'][0]), int(query['page'][0])
+        requested.append((size, page))
+        start = (page - 1) * size
+        records = [{'id': run_uuid(i), 'project_id': PROJECT,
+                    'metadata': {'pad': 'v' * 4000}}
+                   for i in range(start, min(total, start + size))]
+        body = json.dumps({'total': total, 'content': records}).encode()
+        if (size, page) == (100, 1):
+            assert len(body) > export.MAX_RESPONSE_BYTES, len(body)
+        return FakeResponse(body)
+
+    with mock.patch.object(export.urllib.request, 'urlopen', side_effect=urlopen):
+        ids, complete = export.fresh_index(PROJECT, NOW, 7200)
+    assert complete and ids == {run_uuid(i) for i in range(total)}, (complete, len(ids))
+    assert requested == [(100, 1)] + [(50, page) for page in range(1, 6)], requested
+
+
 def test_fresh_index_persistent_overflow_is_incomplete_and_bounded():
     calls = []
 
@@ -208,8 +234,9 @@ if __name__ == '__main__':
     test_malformed_cli_output_is_not_reported_as_api_truncation()
     test_fresh_index_halves_page_size_and_keeps_exact_offsets()
     test_fresh_index_resumes_from_fetched_offset_after_midway_overflow()
+    test_fresh_index_recovers_from_a_real_over_bound_page_through_api()
     test_fresh_index_persistent_overflow_is_incomplete_and_bounded()
     test_fresh_index_malformed_page_is_incomplete()
     test_destination_overflow_fails_closed()
     test_export_one_falls_back_to_per_run_reads_when_index_overflows()
-    print('BOUNDED_OPIK_RESPONSE_TESTS PASS (11)')
+    print('BOUNDED_OPIK_RESPONSE_TESTS PASS (12)')
