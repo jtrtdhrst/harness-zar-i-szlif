@@ -22,6 +22,7 @@ SAFE_PR_URL=re.compile(r'^https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.
 REQUIRED_USAGE=('input_tokens','output_tokens','cache_read_tokens','cache_write_tokens')
 SCHEMA_VERSION=2
 FINAL={'completed','failed','cancelled'}
+FRESH_DESTINATION_CHECK_LIMIT=200
 
 def rotation_offset(total,limit,slot):
   """Return a bounded rotating start so later batches cannot starve."""
@@ -88,6 +89,40 @@ def prioritized_batch_indices(total,limit,when,fresh):
     start=(slot*remaining)%len(rest)
     chosen.extend(rest[(start+i)%len(rest)] for i in range(remaining))
   return chosen
+
+def destination_state(item,old,project_id):
+  """Verified Opik state for one source run: missing, stale, current or conflict.
+
+  A trace ID that already exists under another project or source run is a
+  conflict, never an update target.
+  """
+  if old is None:return 'missing'
+  if not isinstance(old,dict):raise ValueError('invalid_destination_record')
+  meta=old.get('metadata') if isinstance(old.get('metadata'),dict) else {}
+  if old.get('project_id')!=project_id or meta.get('source_run_id')!=item['id']:return 'conflict'
+  if any(meta.get(key)!=value for key,value in item['metadata'].items()):return 'stale'
+  expected=set(objective_scores(item['metadata'])) | set(admission_scores(item['metadata']))
+  have={s.get('name') for s in (old.get('feedback_scores') or []) if isinstance(s,dict)}
+  return 'current' if expected<=have else 'stale'
+
+def prioritized_fresh_indices(items,fresh,project_id,lookup,check_limit=FRESH_DESTINATION_CHECK_LIMIT):
+  """Missing and stale fresh runs first; already up-to-date runs are dropped.
+
+  Only the first check_limit candidates are read back. Anything unchecked is
+  kept as missing so a burst cannot hide work behind the bounded budget.
+  """
+  if type(check_limit)!=int or check_limit<1:raise ValueError('invalid_check_limit')
+  missing=[];stale=[]
+  for position,index in enumerate(fresh):
+    if type(index) is not int or not 0<=index<len(items):continue
+    if position>=check_limit:
+      missing.append(index);continue
+    state=destination_state(items[index],lookup(index),project_id)
+    if state=='conflict':raise RuntimeError('trace_id_conflict')
+    if state=='missing':missing.append(index)
+    elif state=='stale':stale.append(index)
+    elif state!='current':raise ValueError('invalid_destination_state')
+  return missing+stale
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
@@ -414,17 +449,28 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
       if pid is not None and pid not in catalog:
         raise RuntimeError('source_project_not_visible')
       item['metadata']['source_project_name']=catalog.get(pid) if pid else None
+  proj=None
   if offset is None:
     # Newest completed runs go first; a rotating bounded backfill keeps older
     # eligible runs from starving as the backlog changes size.
     fresh=fresh_run_indices(collected,now,fresh_window_minutes*60)
+    if not dry:
+      # Verified destination state: runs already exported up to date must not
+      # keep occupying every fresh slot on each timer tick.
+      proj=ensure_project(workspace['project'])
+      def destination(index):
+        status,old=api('GET','/traces/'+urllib.parse.quote(collected[index]['id'],safe=''))
+        if status==404:return None
+        if status!=200:raise RuntimeError('opik_trace_read_http_'+str(status))
+        return old
+      fresh=prioritized_fresh_indices(collected,fresh,proj,destination)
     batch_indices=prioritized_batch_indices(len(collected),limit,now,fresh)
   else:
     batch_indices=range(offset,min(len(collected),offset+limit))
   if dry:
     print('DRY_RUN',profile,'eligible',len(collected),'planned_max',limit)
     return 0
-  proj=ensure_project(workspace['project'])
+  if proj is None:proj=ensure_project(workspace['project'])
   count=0;already=0
   session_frequency={}
   for entry in collected:

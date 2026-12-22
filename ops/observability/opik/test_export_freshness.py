@@ -135,6 +135,191 @@ def test_export_one_dispatches_fresh_run_before_rotation():
     assert [p['id'] for p in posted] == [fresh['id']], posted
 
 
+PROJECT = '01a1c0be-8b89-7135-9f01-bfb16d3334d8'
+
+
+def run_item(run_id, completed):
+    return {'id': run_id, 'end_time': at(completed),
+            'metadata': {'source_run_id': run_id, 'run_status': 'completed',
+                         'usage_token_counts': []}}
+
+
+def trace_for(item, project=PROJECT):
+    scores = export.objective_scores(item['metadata'])
+    return {'project_id': project, 'metadata': dict(item['metadata']),
+            'feedback_scores': [{'name': name, 'value': value} for name, value in scores.items()]}
+
+
+def test_destination_state_separates_missing_stale_current_conflict():
+    item = run_item('run-1', NOW - datetime.timedelta(minutes=1))
+    assert export.destination_state(item, None, PROJECT) == 'missing'
+    current = trace_for(item)
+    assert export.destination_state(item, current, PROJECT) == 'current'
+    stale_meta = trace_for(item)
+    stale_meta['metadata'].pop('run_status')
+    assert export.destination_state(item, stale_meta, PROJECT) == 'stale'
+    no_scores = trace_for(item)
+    no_scores['feedback_scores'] = []
+    assert export.destination_state(item, no_scores, PROJECT) == 'stale'
+    wrong_project = trace_for(item, project='01a1c0be-8b89-7135-9f01-bfb16d3334d9')
+    assert export.destination_state(item, wrong_project, PROJECT) == 'conflict'
+    wrong_run = trace_for(item)
+    wrong_run['metadata']['source_run_id'] = 'run-2'
+    assert export.destination_state(item, wrong_run, PROJECT) == 'conflict'
+    try:
+        export.destination_state(item, 'not-a-trace', PROJECT)
+    except ValueError as exc:
+        assert str(exc) == 'invalid_destination_record'
+    else:
+        raise AssertionError('accepted an invalid destination record')
+
+
+def test_prioritized_fresh_orders_missing_then_stale_and_drops_current():
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(5)]
+    states = {0: trace_for(items[0]), 1: trace_for(items[1]), 2: trace_for(items[2]),
+              3: None, 4: trace_for(items[4])}
+    for index in (1, 4):
+        states[index]['metadata']['run_status'] = 'failed'
+    ordered = export.prioritized_fresh_indices(items, [0, 1, 2, 3, 4], PROJECT, states.get)
+    assert ordered == [3, 1, 4], ordered
+
+
+def test_prioritized_fresh_bounds_destination_reads_on_burst():
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(500)]
+    reads = []
+
+    def lookup(index):
+        reads.append(index)
+        return trace_for(items[index])
+
+    result = export.prioritized_fresh_indices(items, list(range(500)), PROJECT, lookup, check_limit=10)
+    assert reads == list(range(10)), len(reads)
+    assert result == list(range(10, 500)), len(result)
+
+
+def test_prioritized_fresh_fails_closed_on_conflict_and_invalid_input():
+    item = run_item('run-1', NOW)
+    conflict = trace_for(item)
+    conflict['metadata']['source_run_id'] = 'run-2'
+    try:
+        export.prioritized_fresh_indices([item], [0], PROJECT, lambda index: conflict)
+    except RuntimeError as exc:
+        assert str(exc) == 'trace_id_conflict'
+    else:
+        raise AssertionError('accepted a destination identity conflict')
+    for args in (dict(check_limit=0), dict(check_limit=True)):
+        try:
+            export.prioritized_fresh_indices([item], [0], PROJECT, lambda index: None, **args)
+        except ValueError as exc:
+            assert str(exc) == 'invalid_check_limit'
+        else:
+            raise AssertionError(f'accepted invalid check limit: {args!r}')
+
+
+def test_fresh_selection_advances_across_ticks_with_unchanged_fresh_set():
+    total, limit = 1060, 8
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(total)]
+    fresh = list(range(70))
+    store = {}
+    exported = []
+    for tick in range(10):
+        when = NOW + datetime.timedelta(minutes=5 * tick)
+        ordered = export.prioritized_fresh_indices(items, fresh, PROJECT, store.get)
+        batch = export.prioritized_batch_indices(total, limit, when, ordered)
+        assert len(batch) == limit == len(set(batch)), (tick, batch)
+        prefix = batch[:min(max(1, limit - 1), len(ordered))]
+        assert all(index not in store for index in prefix), (tick, prefix)
+        for index in batch:
+            if index in fresh and index not in store:
+                exported.append(index)
+            store[index] = trace_for(items[index])
+    assert sorted(exported) == fresh, (len(exported), sorted(set(fresh) - set(exported)))
+
+
+def test_burst_and_moving_backlog_do_not_starve_old_fresh():
+    total, limit = 300, 8
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(total + 20)]
+    fresh = list(range(40))
+    store = {}
+    exported = set()
+    for tick in range(30):
+        if tick == 3:
+            fresh = list(range(total, total + 20)) + fresh  # burst shifts the backlog
+            total += 20
+        when = NOW + datetime.timedelta(minutes=5 * tick)
+        ordered = export.prioritized_fresh_indices(items, fresh, PROJECT, store.get)
+        batch = export.prioritized_batch_indices(total, limit, when, ordered)
+        assert len(batch) <= limit == len(set(batch)), (tick, batch)
+        for index in batch:
+            store[index] = trace_for(items[index])
+            if index in fresh:
+                exported.add(index)
+    expected = set(range(40)) | set(range(300, 320))
+    assert expected <= exported, (len(exported), sorted(expected - exported))
+
+
+def test_failed_fresh_export_is_retried_on_next_tick():
+    items = [run_item('run-1', NOW - datetime.timedelta(minutes=1))]
+    store = {}
+    assert export.prioritized_fresh_indices(items, [0], PROJECT, store.get) == [0]
+    # The first export failed, so the destination still has no trace.
+    assert export.prioritized_fresh_indices(items, [0], PROJECT, store.get) == [0]
+
+
+def test_restart_reuses_destination_state_without_memory():
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(3)]
+    store = {0: trace_for(items[0])}
+    first = export.prioritized_fresh_indices(items, [0, 1, 2], PROJECT, store.get)
+    second = export.prioritized_fresh_indices(items, [0, 1, 2], PROJECT, store.get)
+    assert first == second == [1, 2], (first, second)
+
+
+def test_export_one_uses_destination_state_to_reach_unexported_fresh():
+    workspace = export.WORKSPACES['test']
+    issue = {'id': '01a20e40-20ac-7818-af55-dafd9af4cc83', 'identifier': 'ZARI-301',
+             'workspace_id': workspace['workspace_id'], 'project_id': None, 'status': 'todo'}
+    base = {'agent_id': 'c1c8b457-e602-4eda-8ac7-67b994348878',
+            'workspace_id': workspace['workspace_id'], 'status': 'completed'}
+    old = dict(base, id='01a22854-afd7-7e53-8387-097357b24601',
+               started_at='2026-12-22T09:00:00Z', completed_at='2026-12-22T09:01:00Z')
+    exported_fresh = dict(base, id='01a22854-afd7-7e53-8387-097357b24602',
+                          started_at='2026-12-22T11:00:00Z', completed_at=at(datetime.datetime.now(UTC)))
+    missing_fresh = dict(base, id='01a22854-afd7-7e53-8387-097357b24603',
+                         started_at='2026-12-22T10:00:00Z', completed_at=at(datetime.datetime.now(UTC) - datetime.timedelta(minutes=1)))
+    posted = []
+
+    def cli(_workspace, *args):
+        if args[:2] == ('workspace', 'list'):
+            return [{'id': workspace['workspace_id']}]
+        if args[:2] == ('issue', 'list'):
+            return {'issues': [issue], 'has_more': False}
+        if args[:2] == ('issue', 'runs'):
+            return [exported_fresh, missing_fresh, old]
+        if args[:2] == ('project', 'list'):
+            return []
+        raise AssertionError(f'unexpected CLI call: {args!r}')
+
+    def api(method, path, body=None):
+        if method == 'GET' and path.startswith('/traces?'):
+            return 200, {'total': 0, 'content': []}
+        if method == 'GET' and path == '/traces/' + exported_fresh['id']:
+            return 200, {'project_id': PROJECT, 'metadata': {'source_run_id': exported_fresh['id']}}
+        if method == 'GET' and path == '/traces/' + missing_fresh['id']:
+            return (200, {'project_id': PROJECT, 'thread_id': issue['id']}) if posted else (404, {})
+        if method == 'POST' and path == '/traces':
+            posted.append(body)
+            return 201, {}
+        raise AssertionError(f'unexpected API call: {method} {path}')
+
+    import unittest.mock as mock
+    with mock.patch.object(export, 'cli', side_effect=cli), \
+         mock.patch.object(export, 'api', side_effect=api), \
+         mock.patch.object(export, 'ensure_project', return_value=PROJECT), \
+         mock.patch.object(export, 'sync_objective_scores'):
+        export.export_one('test', 1, False, quality_items=0, offset=None)
+    assert [p['id'] for p in posted] == [missing_fresh['id']], posted
+
+
 if __name__ == '__main__':
     test_fresh_runs_order_by_completion_not_list_position()
     test_fresh_window_excludes_old_invalid_naive_and_future()
@@ -145,4 +330,13 @@ if __name__ == '__main__':
     test_prioritized_backfill_rotates_fairly_across_ticks()
     test_prioritized_batch_bounds_small_sets()
     test_export_one_dispatches_fresh_run_before_rotation()
-    print('FRESHNESS_FIRST_BOUNDED_DISPATCH_TESTS PASS (9)')
+    test_destination_state_separates_missing_stale_current_conflict()
+    test_prioritized_fresh_orders_missing_then_stale_and_drops_current()
+    test_prioritized_fresh_bounds_destination_reads_on_burst()
+    test_prioritized_fresh_fails_closed_on_conflict_and_invalid_input()
+    test_fresh_selection_advances_across_ticks_with_unchanged_fresh_set()
+    test_burst_and_moving_backlog_do_not_starve_old_fresh()
+    test_failed_fresh_export_is_retried_on_next_tick()
+    test_restart_reuses_destination_state_without_memory()
+    test_export_one_uses_destination_state_to_reach_unexported_fresh()
+    print('FRESHNESS_FIRST_BOUNDED_DISPATCH_TESTS PASS (18)')
