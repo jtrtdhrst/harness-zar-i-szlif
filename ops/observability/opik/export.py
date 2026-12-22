@@ -27,6 +27,7 @@ FINAL={'completed','failed','cancelled'}
 FRESH_DESTINATION_CHECK_LIMIT=200
 FRESH_INDEX_PAGE_SIZE=100
 FRESH_INDEX_PAGE_LIMIT=10
+OPENCODE_ENRICHMENT_VERSION=1
 LEGACY_ISSUE_SEGMENT_KEYS=('source_issue_status','source_issue_stage')
 
 def rotation_offset(total,limit,slot):
@@ -260,7 +261,7 @@ def opencode_evidence(run,workspace_root):
   except Exception:
     return {'opencode_reader_state':'unavailable','opencode_reader_reasons':['reader_failed']}
   return {'opencode_reader_state':evidence['state'],
-          'opencode_enrichment_version':1,
+          'opencode_enrichment_version':OPENCODE_ENRICHMENT_VERSION,
           'opencode_reader_reasons':evidence['reasons'],
           'opencode_session_reuse_observed':evidence['session']['reuse_observed'],
           'opencode_out_of_bounds_messages':evidence['session']['out_of_bounds_messages'],
@@ -399,6 +400,11 @@ def run_payload(run,issue,workspace):
   meta.update(price_usage(meta,created))
   meta.update(classify_run(run))
   meta['sdk_session_kind']=session_kind(sdk_thread_id)
+  if meta['sdk_session_kind']=='multica_opencode':
+    # Selection runs before the bounded reader enrichment. Without this key an
+    # existing unenriched trace matches the pre-enrichment metadata and is
+    # classified current, so it is never backfilled.
+    meta['opencode_enrichment_version']=OPENCODE_ENRICHMENT_VERSION
   if sdk_thread_id:
     # The lifecycle trace continues to group by ISSUE; SDK roots use session IDs.
     # This safe, non-secret join key enables exact run->SDK correlation.

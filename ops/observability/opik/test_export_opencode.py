@@ -177,18 +177,42 @@ class HandoffEvidenceTest(unittest.TestCase):
 
 
 class ExportIntegrationTest(TempWorkspaceTest):
-    def test_trace_without_enrichment_version_is_stale(self):
-        write_runtime_db(self.db)
-        meta = export.opencode_evidence(self.run_record(), self.root)
-        self.assertEqual(meta['opencode_enrichment_version'], 1)
-        item = {'id': RUN_ID, 'metadata': meta}
-        expected = sorted(set(export.objective_scores(meta)) | set(export.admission_scores(meta)))
-        old = {'project_id': OPIK_ID,
-               'metadata': dict(meta, source_run_id=RUN_ID),
-               'feedback_scores': [{'name': name, 'value': 0.0} for name in expected]}
-        self.assertEqual(export.destination_state(item, old, OPIK_ID), 'current')
-        del old['metadata']['opencode_enrichment_version']
-        self.assertEqual(export.destination_state(item, old, OPIK_ID), 'stale')
+    def payload(self, run):
+        issue = {'id': ISSUE_ID, 'identifier': 'ZARI-301', 'workspace_id': WORKSPACE_ID,
+                 'project_id': PROJECT_ID, 'status': 'in_review', 'stage': None}
+        return export.run_payload(run, issue, export.WORKSPACES['zar'])
+
+    def old_trace(self, metadata):
+        expected = sorted(set(export.objective_scores(metadata)) | set(export.admission_scores(metadata)))
+        return {'project_id': OPIK_ID, 'metadata': dict(metadata, source_run_id=RUN_ID),
+                'feedback_scores': [{'name': name, 'value': 0.0} for name in expected]}
+
+    def test_run_payload_version_makes_unenriched_trace_stale(self):
+        # The real selection path compares pre-enrichment run_payload metadata:
+        # the version must already be there or an old trace looks current.
+        run = self.run_record()
+        item = self.payload(run)
+        self.assertEqual(item['metadata']['sdk_session_kind'], 'multica_opencode')
+        self.assertEqual(item['metadata']['opencode_enrichment_version'], 1)
+        old_meta = {key: value for key, value in item['metadata'].items() if not key.startswith('opencode_')}
+        self.assertEqual(export.destination_state(item, self.old_trace(old_meta), OPIK_ID), 'stale')
+        enriched_meta = dict(old_meta)
+        enriched_meta.update(export.opencode_evidence(run, self.root))
+        self.assertEqual(export.destination_state(item, self.old_trace(enriched_meta), OPIK_ID), 'current')
+
+    def test_missing_source_backfills_once_without_claiming_verified(self):
+        run = self.run_record()  # no runtime database
+        item = self.payload(run)
+        evidence = export.opencode_evidence(run, self.root)
+        self.assertEqual(evidence['opencode_reader_state'], 'unavailable')
+        enriched_meta = {key: value for key, value in item['metadata'].items() if not key.startswith('opencode_')}
+        enriched_meta.update(evidence)
+        self.assertEqual(export.destination_state(item, self.old_trace(enriched_meta), OPIK_ID), 'current')
+        self.assertNotEqual(enriched_meta['opencode_reader_state'], 'verified')
+
+    def test_non_opencode_run_has_no_enrichment_version(self):
+        run = self.run_record(result={'session_id': 'local-' + 'a' * 64})
+        self.assertNotIn('opencode_enrichment_version', self.payload(run)['metadata'])
 
     def source(self):
         issue = {'id': ISSUE_ID, 'identifier': 'ZARI-301', 'workspace_id': WORKSPACE_ID,
