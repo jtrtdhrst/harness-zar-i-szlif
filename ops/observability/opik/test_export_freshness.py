@@ -180,21 +180,66 @@ def test_prioritized_fresh_orders_missing_then_stale_and_drops_current():
               3: None, 4: trace_for(items[4])}
     for index in (1, 4):
         states[index]['metadata']['run_status'] = 'failed'
-    ordered = export.prioritized_fresh_indices(items, [0, 1, 2, 3, 4], PROJECT, states.get)
+    ordered = export.prioritized_fresh_indices(items, [0, 1, 2, 3, 4], PROJECT, states.get, NOW)
     assert ordered == [3, 1, 4], ordered
 
 
 def test_prioritized_fresh_bounds_destination_reads_on_burst():
     items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(500)]
-    reads = []
+    fresh = list(range(500))
+    checked = set()
+    for tick in range(50):
+        when = NOW + datetime.timedelta(minutes=5 * tick)
+        reads = []
 
-    def lookup(index):
-        reads.append(index)
-        return trace_for(items[index])
+        def lookup(index):
+            reads.append(index)
+            checked.add(index)
+            return trace_for(items[index])
 
-    result = export.prioritized_fresh_indices(items, list(range(500)), PROJECT, lookup, check_limit=10)
-    assert reads == list(range(10)), len(reads)
-    assert result == list(range(10, 500)), len(result)
+        result = export.prioritized_fresh_indices(items, fresh, PROJECT, lookup, when, check_limit=10)
+        assert len(reads) == 10, (tick, len(reads))
+        # Every read was current, so nothing is assumed missing.
+        assert result == [], (tick, result[:5])
+    assert checked == set(fresh), (len(checked), sorted(set(fresh) - checked)[:5])
+
+
+def test_over_budget_burst_rotates_checks_and_never_repeats_current():
+    # Exact counterexample: 1,000 items, 500 fresh, 207 current, 293 missing,
+    # batch 8. A fixed first-200 window kept choosing 200..206 forever.
+    total, limit, ticks = 1000, 8, 24
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(total)]
+    fresh = list(range(500))
+    store = {index: trace_for(items[index]) for index in range(207)}
+    checked = set()
+    covered_at = None
+    exported_missing = []
+    for tick in range(ticks):
+        when = NOW + datetime.timedelta(minutes=5 * tick)
+
+        def lookup(index):
+            checked.add(index)
+            return store.get(index)
+
+        ordered = export.prioritized_fresh_indices(items, fresh, PROJECT, lookup, when)
+        batch = export.prioritized_batch_indices(total, limit, when, ordered)
+        prefix_size = min(max(1, limit - 1), len(ordered))
+        prefix = batch[:prefix_size]
+        assert all(index not in store for index in prefix), (tick, [i for i in prefix if i in store])
+        for index in batch:
+            if index in fresh and index not in store:
+                exported_missing.append(index)
+            store[index] = trace_for(items[index])
+        if covered_at is None and set(fresh) <= checked:
+            covered_at = tick
+    # The bounded check rotation completes a full pass well before the
+    # 120-minute (24-tick) freshness window expires.
+    assert covered_at is not None and covered_at <= 5, covered_at
+    assert len(exported_missing) == len(set(exported_missing)), 'a missing run was chosen twice'
+    # Capacity is 24 ticks x 8 = 192, so the 293 missing runs cannot all fit in
+    # one window; the fix must reach most slots with missing runs, not 24.
+    assert 160 <= len(exported_missing) <= ticks * limit, len(exported_missing)
+    assert set(range(207, 500)) - set(exported_missing), 'all missing runs completed is impossible at this capacity'
 
 
 def test_prioritized_fresh_fails_closed_on_conflict_and_invalid_input():
@@ -202,14 +247,14 @@ def test_prioritized_fresh_fails_closed_on_conflict_and_invalid_input():
     conflict = trace_for(item)
     conflict['metadata']['source_run_id'] = 'run-2'
     try:
-        export.prioritized_fresh_indices([item], [0], PROJECT, lambda index: conflict)
+        export.prioritized_fresh_indices([item], [0], PROJECT, lambda index: conflict, NOW)
     except RuntimeError as exc:
         assert str(exc) == 'trace_id_conflict'
     else:
         raise AssertionError('accepted a destination identity conflict')
     for args in (dict(check_limit=0), dict(check_limit=True)):
         try:
-            export.prioritized_fresh_indices([item], [0], PROJECT, lambda index: None, **args)
+            export.prioritized_fresh_indices([item], [0], PROJECT, lambda index: None, NOW, **args)
         except ValueError as exc:
             assert str(exc) == 'invalid_check_limit'
         else:
@@ -224,7 +269,7 @@ def test_fresh_selection_advances_across_ticks_with_unchanged_fresh_set():
     exported = []
     for tick in range(10):
         when = NOW + datetime.timedelta(minutes=5 * tick)
-        ordered = export.prioritized_fresh_indices(items, fresh, PROJECT, store.get)
+        ordered = export.prioritized_fresh_indices(items, fresh, PROJECT, store.get, when)
         batch = export.prioritized_batch_indices(total, limit, when, ordered)
         assert len(batch) == limit == len(set(batch)), (tick, batch)
         prefix = batch[:min(max(1, limit - 1), len(ordered))]
@@ -247,7 +292,7 @@ def test_burst_and_moving_backlog_do_not_starve_old_fresh():
             fresh = list(range(total, total + 20)) + fresh  # burst shifts the backlog
             total += 20
         when = NOW + datetime.timedelta(minutes=5 * tick)
-        ordered = export.prioritized_fresh_indices(items, fresh, PROJECT, store.get)
+        ordered = export.prioritized_fresh_indices(items, fresh, PROJECT, store.get, when)
         batch = export.prioritized_batch_indices(total, limit, when, ordered)
         assert len(batch) <= limit == len(set(batch)), (tick, batch)
         for index in batch:
@@ -261,16 +306,16 @@ def test_burst_and_moving_backlog_do_not_starve_old_fresh():
 def test_failed_fresh_export_is_retried_on_next_tick():
     items = [run_item('run-1', NOW - datetime.timedelta(minutes=1))]
     store = {}
-    assert export.prioritized_fresh_indices(items, [0], PROJECT, store.get) == [0]
+    assert export.prioritized_fresh_indices(items, [0], PROJECT, store.get, NOW) == [0]
     # The first export failed, so the destination still has no trace.
-    assert export.prioritized_fresh_indices(items, [0], PROJECT, store.get) == [0]
+    assert export.prioritized_fresh_indices(items, [0], PROJECT, store.get, NOW) == [0]
 
 
 def test_restart_reuses_destination_state_without_memory():
     items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(3)]
     store = {0: trace_for(items[0])}
-    first = export.prioritized_fresh_indices(items, [0, 1, 2], PROJECT, store.get)
-    second = export.prioritized_fresh_indices(items, [0, 1, 2], PROJECT, store.get)
+    first = export.prioritized_fresh_indices(items, [0, 1, 2], PROJECT, store.get, NOW)
+    second = export.prioritized_fresh_indices(items, [0, 1, 2], PROJECT, store.get, NOW)
     assert first == second == [1, 2], (first, second)
 
 
@@ -333,10 +378,11 @@ if __name__ == '__main__':
     test_destination_state_separates_missing_stale_current_conflict()
     test_prioritized_fresh_orders_missing_then_stale_and_drops_current()
     test_prioritized_fresh_bounds_destination_reads_on_burst()
+    test_over_budget_burst_rotates_checks_and_never_repeats_current()
     test_prioritized_fresh_fails_closed_on_conflict_and_invalid_input()
     test_fresh_selection_advances_across_ticks_with_unchanged_fresh_set()
     test_burst_and_moving_backlog_do_not_starve_old_fresh()
     test_failed_fresh_export_is_retried_on_next_tick()
     test_restart_reuses_destination_state_without_memory()
     test_export_one_uses_destination_state_to_reach_unexported_fresh()
-    print('FRESHNESS_FIRST_BOUNDED_DISPATCH_TESTS PASS (18)')
+    print('FRESHNESS_FIRST_BOUNDED_DISPATCH_TESTS PASS (19)')

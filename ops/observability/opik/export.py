@@ -106,24 +106,33 @@ def destination_state(item,old,project_id):
   have={s.get('name') for s in (old.get('feedback_scores') or []) if isinstance(s,dict)}
   return 'current' if expected<=have else 'stale'
 
-def prioritized_fresh_indices(items,fresh,project_id,lookup,check_limit=FRESH_DESTINATION_CHECK_LIMIT):
-  """Missing and stale fresh runs first; already up-to-date runs are dropped.
+def prioritized_fresh_indices(items,fresh,project_id,lookup,when,check_limit=FRESH_DESTINATION_CHECK_LIMIT):
+  """Missing and stale fresh runs first from a rotating bounded check.
 
-  Only the first check_limit candidates are read back. Anything unchecked is
-  kept as missing so a burst cannot hide work behind the bounded budget.
+  Only check_limit candidates are read back per tick, starting at a window
+  that advances with the timer slot so every candidate is verified within a
+  bounded number of ticks. Unchecked candidates are not assumed missing: they
+  stay eligible for the fair backfill rotation until a later tick verifies them.
   """
   if type(check_limit)!=int or check_limit<1:raise ValueError('invalid_check_limit')
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  total=len(fresh)
+  if not total:return []
+  if total<=check_limit:
+    positions=range(total)
+  else:
+    start=(int(when.timestamp()//300)*check_limit)%total
+    positions=((start+i)%total for i in range(check_limit))
   missing=[];stale=[]
-  for position,index in enumerate(fresh):
+  for position in positions:
+    index=fresh[position]
     if type(index) is not int or not 0<=index<len(items):continue
-    if position>=check_limit:
-      missing.append(index);continue
     state=destination_state(items[index],lookup(index),project_id)
     if state=='conflict':raise RuntimeError('trace_id_conflict')
-    if state=='missing':missing.append(index)
-    elif state=='stale':stale.append(index)
-    elif state!='current':raise ValueError('invalid_destination_state')
-  return missing+stale
+    if state=='missing':missing.append((position,index))
+    elif state=='stale':stale.append((position,index))
+  missing.sort();stale.sort()
+  return [index for _,index in missing]+[index for _,index in stale]
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
@@ -467,7 +476,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
         if status==404:return None
         if status!=200:raise RuntimeError('opik_trace_read_http_'+str(status))
         return old
-      fresh=prioritized_fresh_indices(collected,fresh,proj,destination)
+      fresh=prioritized_fresh_indices(collected,fresh,proj,destination,now)
     batch_indices=prioritized_batch_indices(len(collected),limit,now,fresh)
   else:
     batch_indices=range(offset,min(len(collected),offset+limit))
