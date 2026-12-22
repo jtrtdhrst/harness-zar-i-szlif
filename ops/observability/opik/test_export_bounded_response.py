@@ -125,6 +125,19 @@ def test_fresh_index_resumes_from_fetched_offset_after_midway_overflow():
     assert calls == [(100, 1), (100, 2), (50, 3), (50, 4), (50, 5), (50, 6)], calls
 
 
+def test_fresh_index_odd_halving_never_inflates_completeness():
+    # Independent review counterexample: 25 -> 12 restarts before the cursor
+    # (175 -> page 15 starts at 168), so summed page lengths would claim
+    # complete after 180 distinct ids. The cursor must only count coverage.
+    overflow = {(100, 100), (50, 150), (25, 175)}
+    api, calls = page_api(187, lambda size, start: (size, start) in overflow)
+    with mock.patch.object(export, 'api', side_effect=api):
+        ids, complete = export.fresh_index(PROJECT, NOW, 7200)
+    assert complete and ids == {run_uuid(i) for i in range(187)}, (complete, len(ids))
+    assert calls == [(100, 1), (100, 2), (50, 3), (50, 4), (25, 7), (25, 8),
+                     (12, 15), (12, 16)], calls
+
+
 def test_fresh_index_recovers_from_a_real_over_bound_page_through_api():
     # The persisted host condition: a size=100 page is valid JSON over 400,000
     # bytes. Only urlopen is faked, so the real api() read bound and the real
@@ -234,9 +247,10 @@ if __name__ == '__main__':
     test_malformed_cli_output_is_not_reported_as_api_truncation()
     test_fresh_index_halves_page_size_and_keeps_exact_offsets()
     test_fresh_index_resumes_from_fetched_offset_after_midway_overflow()
+    test_fresh_index_odd_halving_never_inflates_completeness()
     test_fresh_index_recovers_from_a_real_over_bound_page_through_api()
     test_fresh_index_persistent_overflow_is_incomplete_and_bounded()
     test_fresh_index_malformed_page_is_incomplete()
     test_destination_overflow_fails_closed()
     test_export_one_falls_back_to_per_run_reads_when_index_overflows()
-    print('BOUNDED_OPIK_RESPONSE_TESTS PASS (12)')
+    print('BOUNDED_OPIK_RESPONSE_TESTS PASS (13)')

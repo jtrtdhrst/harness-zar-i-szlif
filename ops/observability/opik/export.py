@@ -147,19 +147,22 @@ def fresh_index(project_id,when,window_seconds):
   callers must never treat it as missing. This is the same authenticated Opik
   traces query already used for SDK evidence, not a new scheduler.
 
-  A page over MAX_RESPONSE_BYTES is retried with half the native page size at
-  the exact offset already fetched (Opik pages are 1-based by size), so a large
-  enriched page becomes several bounded pages instead of a truncated parse. If
-  even one record cannot fit, the index is reported incomplete and the caller
-  falls back to the rotating per-run reads.
+  A page over MAX_RESPONSE_BYTES is retried with half the native page size, so
+  a large enriched page becomes several bounded pages instead of a truncated
+  parse. Progress is an absolute cursor over the contiguous covered prefix, not
+  the sum of page lengths: after an odd halving (25 -> 12) the restart page can
+  begin before the cursor and re-read records, which must never inflate
+  completeness. If even one record cannot fit, the index is incomplete and the
+  caller falls back to the rotating per-run reads.
   """
   if when.tzinfo is None:raise ValueError('naive_timer_clock')
   if type(window_seconds)!=int or window_seconds<1:raise ValueError('invalid_fresh_window')
   start=(when-datetime.timedelta(seconds=window_seconds)).astimezone(datetime.timezone.utc).isoformat().replace('+00:00','Z')
   filters=json.dumps([dict(field='end_time',type='date_time',operator='>=',value=start)],separators=(',',':'))
-  ids=set();fetched=0;total=None;size=FRESH_INDEX_PAGE_SIZE;pages=0
+  ids=set();cursor=0;total=None;size=FRESH_INDEX_PAGE_SIZE;pages=0
   while pages<FRESH_INDEX_PAGE_LIMIT:
-    page=fetched//size+1
+    page=cursor//size+1
+    page_start=(page-1)*size
     query=urllib.parse.urlencode(dict(project_id=project_id,size=size,page=page,
                                      filters=filters,truncate='true',strip_attachments='true'))
     try:
@@ -181,10 +184,13 @@ def fresh_index(project_id,when,window_seconds):
       try:ids.add(str(uuid.UUID(record.get('id'))))
       except (ValueError,TypeError,AttributeError):return ids,False
     pages+=1
-    fetched+=len(content)
-    if fetched>=total or not content:break
+    if not content:break
+    page_end=page_start+len(content)
+    if page_end<=cursor:return ids,False
+    cursor=page_end
+    if cursor>=total:break
     if len(content)<size:return ids,False
-  return ids,total is not None and fetched>=total
+  return ids,total is not None and cursor>=total
 
 def prioritize_indexed_missing(fresh,present,complete,id_of):
   """Newest fresh indices whose trace is provably absent from the destination.
