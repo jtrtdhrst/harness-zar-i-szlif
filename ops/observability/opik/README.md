@@ -1,5 +1,14 @@
 # Multica ↔ Opik: verified telemetry and operator source
 
+## Current 2026-12-22 evidence: freshness and SDK join
+
+- Freshness cause (verified on the production Opik project `multica-zar-i-szlif`, 44,315 traces): the timer rotation advanced by one whole batch per 5-minute tick over a backlog that changes size, so the newest completed runs were only revisited after a full cycle. A real 1-day scan produced 509 eligible runs, 70 completed within two hours; the plain rotation picked runs from ~20 hours earlier, while the prioritized batch picked the seven newest completed runs plus one rotating backfill run. `export.py` now orders the batch by native `completed_at` inside `--fresh-window-minutes` (default 120), keeps at least one backfill slot while a backlog remains, and falls back to the exact legacy rotation when no run is fresh.
+- SDK join cause: Multica `run.result.session_id` on the OpenCode runtime is `ses_...`, but no Opik trace uses a `ses_...` thread (0 of 44,315). SDK span trees present are `codex-app-server` (thread = issue identifier, metadata `multica_task_id` = native run UUID), `hermes-otel-plugin` (thread = `local-<64 hex>` Hermes session), `mcp-python-sdk` and `acp.telemetry` (no thread or run identity). Sessions are heavily reused (25-issue sample: 260 session runs, 84 unique sessions, 225 runs sharing a session), so a session-only join is correctly ambiguous.
+- Exact native run identity does exist on codex SDK spans. Opik metadata filters (`{"field":"metadata","key":"multica_task_id",...}`) return 215 spans inside one real run interval, matching the native run UUID. The exporter records this bounded count (`sdk_native_task_id_state`, `sdk_native_task_id_trace_count`) and does not rewrite those SDK traces, so no partial span tree is mutated.
+- Join states are now explicit: `no_session_id`, `ambiguous_native_session`, `native_bounds_unavailable`, `sdk_thread_absent`, `too_many_or_truncated`, `outside_native_run_bounds`, `no_verified_sdk_integration`, `conflicting_prior_attribution`, `matched`. A zero result is recorded as absent, never as pending.
+- Pricing stays unavailable for the current models (`opencode-go/iceman-contributor-free`, `opencode-go/subq-savant-1.4-free`) and now carries `go_quota_pricing_reason` (`unknown_model`, `incomplete_usage`, `cache_write_unpriced`, `invalid_start_time`, `usage_unavailable`). Quota-equivalent estimates remain distinct from unknown provider charges.
+- Added segmentation: `export_schema_version`, `source_issue_status`, `source_issue_stage`, `run_kind`, `run_trigger_kind`, `run_attribution_source`, `priority`, `max_attempts`, validated `source_pr_url`, `usage_state`/`usage_entry_count`, `sdk_session_kind`, and fixed tool-category counts (calls, results, paired, truncated results, paired duration). Unknown is null/absent; measured zero stays zero.
+
 ## Current 2026-11-29 production evidence and release gap
 
 ### Hermes SDK cost attribution (verified November 29)

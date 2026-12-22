@@ -16,6 +16,11 @@ WORKSPACES={
 }
 SAFE_ID=re.compile(r'^[A-Z][A-Z0-9-]{1,30}-[0-9]{1,8}$')
 SAFE_SESSION=re.compile(r'^(?:local-[0-9a-f]{64}|ses_[A-Za-z0-9_-]{6,100})$')
+SAFE_NATIVE_VALUE=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$')
+SAFE_PROVIDER=re.compile(r'^[A-Za-z0-9_./:+-]{1,64}$')
+SAFE_PR_URL=re.compile(r'^https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[0-9]{1,10}$')
+REQUIRED_USAGE=('input_tokens','output_tokens','cache_read_tokens','cache_write_tokens')
+SCHEMA_VERSION=2
 FINAL={'completed','failed','cancelled'}
 
 def rotation_offset(total,limit,slot):
@@ -38,6 +43,51 @@ def timer_batch_indices(total,limit,when):
   if total<0 or limit<1:raise ValueError('invalid_backfill_window')
   start=timer_rotation_offset(total,limit,when)
   return [(start+i)%total for i in range(min(total,limit))] if total else []
+
+def fresh_run_indices(items,when,window_seconds):
+  """Indices of runs completed inside the freshness window, newest first.
+
+  Freshness is keyed on native completed_at, not list position: a long run may
+  finish after newer short ones. Invalid, naive or future timestamps are not fresh.
+  """
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  if type(window_seconds)!=int or window_seconds<1:raise ValueError('invalid_fresh_window')
+  fresh=[]
+  for index,item in enumerate(items):
+    end=item.get('end_time') if isinstance(item,dict) else None
+    try:
+      completed=datetime.datetime.fromisoformat(end.replace('Z','+00:00'))
+    except (ValueError,TypeError,AttributeError):
+      continue
+    if completed.tzinfo is None:continue
+    age=(when-completed.astimezone(datetime.timezone.utc)).total_seconds()
+    if 0<=age<=window_seconds:fresh.append((completed,index))
+  fresh.sort(key=lambda pair:(pair[0],-pair[1]),reverse=True)
+  return [index for _,index in fresh]
+
+def prioritized_batch_indices(total,limit,when,fresh):
+  """Newest fresh runs first, then one rotating bounded backfill batch.
+
+  At least one slot stays on backfill while runs outside the fresh set remain,
+  so a burst cannot starve the backlog. With no fresh run this is the plain
+  timer rotation and keeps its full-coverage guarantee.
+  """
+  if type(total)!=int or type(limit)!=int or total<0 or limit<1:raise ValueError('invalid_backfill_window')
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  if total==0:return []
+  chosen=[]
+  for index in fresh or ():
+    if type(index) is int and 0<=index<total and index not in chosen:chosen.append(index)
+  fresh_cap=limit if total<=limit else max(1,limit-1)
+  chosen=chosen[:fresh_cap]
+  if not chosen:return timer_batch_indices(total,limit,when)
+  rest=[index for index in range(total) if index not in set(chosen)]
+  remaining=min(limit-len(chosen),len(rest))
+  if remaining>0:
+    slot=int(when.timestamp()//300)
+    start=(slot*remaining)%len(rest)
+    chosen.extend(rest[(start+i)%len(rest)] for i in range(remaining))
+  return chosen
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
@@ -76,6 +126,35 @@ def ensure_project(name):
   have=projects()
   if name not in have:raise RuntimeError('opik_project_create_readback_failed')
   return have[name]
+def safe_native_value(value):
+  return value if isinstance(value,str) and SAFE_NATIVE_VALUE.fullmatch(value) else None
+def attribution_value(run,key):
+  attribution=run.get('attribution')
+  if not isinstance(attribution,dict):return None
+  if key=='source':return safe_native_value(attribution.get('source'))
+  evidence=attribution.get('evidence')
+  return safe_native_value(evidence.get('kind')) if isinstance(evidence,dict) else None
+def session_kind(session):
+  if not session:return 'none'
+  if re.fullmatch(r'local-[0-9a-f]{64}',session):return 'hermes_local'
+  if session.startswith('ses_'):return 'multica_opencode'
+  return 'other'
+def usage_state(entries,usage):
+  """Preserve missing versus partial versus complete native token usage."""
+  if not isinstance(entries,list) or not entries:return 'unavailable'
+  if len(usage)!=len(entries):return 'partial'
+  for entry in usage:
+    if any(type(entry.get(key)) is not int for key in REQUIRED_USAGE):return 'partial'
+  return 'measured'
+def needs_quality_audit(meta):
+  """Sampling is bounded: a terminal failure must not consume every future slot."""
+  if not isinstance(meta,dict):return True
+  state=meta.get('tool_flow_state')
+  if state in ('unavailable','identity_mismatch'):return False
+  if state!='measured':return True
+  return ('repeated_tool_name_calls' not in meta
+          or meta.get('retrieval_telemetry_version')!=1
+          or meta.get('tool_category_taxonomy_version')!=1)
 def run_payload(run,issue,workspace):
   if run.get('status') not in FINAL or not run.get('completed_at'):return None
   if run.get('workspace_id')!=workspace['workspace_id'] or issue.get('workspace_id')!=workspace['workspace_id']:raise RuntimeError('cross_workspace_run_rejected')
@@ -95,14 +174,35 @@ def run_payload(run,issue,workspace):
     model=entry.get('model')
     if isinstance(model,str) and re.fullmatch(r'[A-Za-z0-9_./:+-]{1,128}',model):
       d['model']=model
+    provider=entry.get('provider')
+    if isinstance(provider,str) and SAFE_PROVIDER.fullmatch(provider):
+      d['provider']=provider
     if d:usage.append(d)
   attempt=run.get('attempt')
   result=run.get('result')
   candidate=result.get('session_id') if isinstance(result,dict) else None
   sdk_thread_id=candidate if isinstance(candidate,str) and SAFE_SESSION.fullmatch(candidate) else None
+  pr_url=result.get('pr_url') if isinstance(result,dict) else None
+  pr_url=pr_url if isinstance(pr_url,str) and SAFE_PR_URL.fullmatch(pr_url) else None
+  stage=issue.get('stage')
+  priority=run.get('priority')
+  max_attempts=run.get('max_attempts')
   meta=dict(origin='multica',source='official_cli',payload_exported=False,source_workspace_id=workspace['workspace_id'],
-     source_issue_id=issue_id,source_run_id=run_id,source_project_id=project_id,agent_id=agent_id,runtime_id=runtime_id,
-     run_status=status,attempt=attempt if type(attempt)==int else None,
+     export_schema_version=SCHEMA_VERSION,
+     source_issue_id=issue_id,source_run_id=run_id,source_project_id=project_id,
+     source_project_state='assigned' if project_id else 'unassigned',
+     source_issue_status=safe_native_value(issue.get('status')),
+     source_issue_stage=stage if type(stage) is int and 0<=stage<1000 else None,
+     agent_id=agent_id,runtime_id=runtime_id,
+     run_status=status,run_kind=safe_native_value(run.get('kind')),
+     run_trigger_kind=attribution_value(run,'evidence'),
+     run_attribution_source=attribution_value(run,'source'),
+     attempt=attempt if type(attempt)==int else None,
+     max_attempts=max_attempts if type(max_attempts) is int and 0<=max_attempts<100 else None,
+     priority=priority if type(priority) is int and 0<=priority<100 else None,
+     source_pr_url=pr_url,
+     usage_state=usage_state(run.get('usage'),usage),
+     usage_entry_count=len(run['usage']) if isinstance(run.get('usage'),list) else 0,
      usage_token_counts=usage)
   for key,first,last in (
       ('queue_wait_seconds',run.get('created_at'),run.get('started_at')),
@@ -112,6 +212,7 @@ def run_payload(run,issue,workspace):
     if delta is not None:meta[key]=delta
   meta.update(price_usage(meta,created))
   meta.update(classify_run(run))
+  meta['sdk_session_kind']=session_kind(sdk_thread_id)
   if sdk_thread_id:
     # The lifecycle trace continues to group by ISSUE; SDK roots use session IDs.
     # This safe, non-secret join key enables exact run->SDK correlation.
@@ -143,7 +244,8 @@ def correlate_sdk_traces(item,proj,session_unique=True):
   Refuse ambiguous or conflicting attribution rather than guessing by time.
   """
   session=item['metadata'].get('sdk_thread_id')
-  if not session:return {}
+  if not session:
+    return dict(sdk_join_state='no_session_id',sdk_joined_trace_count=0)
   if not session_unique:
     return dict(sdk_join_state='ambiguous_native_session',sdk_joined_trace_count=0)
   if 'run_elapsed_seconds' not in item['metadata']:
@@ -156,13 +258,15 @@ def correlate_sdk_traces(item,proj,session_unique=True):
   total=page.get('total');candidates=page.get('content')
   if type(total)!=int or not isinstance(candidates,list) or total<0:
     raise RuntimeError('opik_sdk_lookup_invalid')
+  if total==0:
+    return dict(sdk_join_state='sdk_thread_absent',sdk_joined_trace_count=0)
   if total>50 or len(candidates)!=total:
     return dict(sdk_join_state='too_many_or_truncated',sdk_joined_trace_count=0)
   expected={key:item['metadata'].get(key) for key in (
     'source_workspace_id','source_project_id','source_project_name',
     'source_issue_id','source_run_id','agent_id','runtime_id')}
   # Two-phase validation: a late conflicting record must not cause partial writes.
-  validated=[]
+  validated=[];in_interval=0
   for record in candidates:
     if record.get('project_id')!=proj or record.get('thread_id')!=session:
       raise RuntimeError('opik_sdk_filter_identity_mismatch')
@@ -178,6 +282,7 @@ def correlate_sdk_traces(item,proj,session_unique=True):
       raise RuntimeError('opik_sdk_full_record_identity_mismatch')
     if not sdk_within_native_run(item,full):
       continue
+    in_interval+=1
     old=full.get('metadata') or {}
     if not isinstance(old,dict):raise RuntimeError('opik_sdk_metadata_invalid')
     if old.get('integration')!='hermes-otel-plugin':
@@ -201,8 +306,33 @@ def correlate_sdk_traces(item,proj,session_unique=True):
       if any((verify.get('metadata') or {}).get(key)!=value for key,value in expected.items()) or not (verify.get('metadata') or {}).get('multica_correlated'):
         raise RuntimeError('opik_sdk_attribution_readback_mismatch')
     attributed+=1
-  return dict(sdk_join_state='matched' if attributed else 'pending',
-              sdk_joined_trace_count=attributed)
+  if attributed:
+    return dict(sdk_join_state='matched',sdk_joined_trace_count=attributed)
+  if in_interval==0:
+    return dict(sdk_join_state='outside_native_run_bounds',sdk_joined_trace_count=0)
+  return dict(sdk_join_state='no_verified_sdk_integration',sdk_joined_trace_count=0)
+
+def sdk_task_evidence(item,proj):
+  """Exact native run attribution already present on some SDK span trees.
+
+  Codex app-server spans carry metadata.multica_task_id equal to the native run
+  UUID (verified against a real run). This bounded lookup records availability
+  without rewriting those SDK traces or inventing per-call spans.
+  """
+  start=item.get('start_time');end=item.get('end_time')
+  if not isinstance(start,str) or not isinstance(end,str):
+    return dict(sdk_native_task_id_state='bounds_unavailable',sdk_native_task_id_trace_count=None)
+  filters=json.dumps([
+    dict(field='metadata',key='multica_task_id',type='string',operator='=',value=item['id']),
+    dict(field='start_time',type='date_time',operator='>=',value=start),
+    dict(field='end_time',type='date_time',operator='<=',value=end)],separators=(',',':'))
+  query=urllib.parse.urlencode(dict(project_id=proj,size=1,filters=filters,truncate='true',strip_attachments='true'))
+  status,page=api('GET','/traces?'+query)
+  if status!=200 or not isinstance(page,dict):raise RuntimeError('opik_sdk_task_lookup_failed')
+  total=page.get('total')
+  if type(total)!=int or total<0:raise RuntimeError('opik_sdk_task_lookup_invalid')
+  return dict(sdk_native_task_id_state='available' if total else 'absent',
+              sdk_native_task_id_trace_count=total)
 
 def sync_objective_scores(item,record,proj):
   if record.get('project_id')!=proj:
@@ -241,7 +371,7 @@ def sync_objective_scores(item,record,proj):
       raise RuntimeError('opik_score_readback_failed')
     previous=have
 
-def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0):
+def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,fresh_window_minutes=120):
   workspace=WORKSPACES[profile]
   try:
     visible=cli(workspace,'workspace','list')
@@ -250,16 +380,16 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     return 0
   if not any(x.get('id')==workspace['workspace_id'] for x in native_items(visible)):raise RuntimeError('wrong_workspace_auth')
   collected=[]
+  now=datetime.datetime.now(datetime.timezone.utc)
   # Stable bounds across pagination. A later update is picked up next timer cycle.
   filters=[]
   if scan_window_days is not None:
-    now=datetime.datetime.now(datetime.timezone.utc)
     since=now-datetime.timedelta(days=scan_window_days)
     filters=['--updated-since',since.isoformat().replace('+00:00','Z'),
              '--updated-until',now.isoformat().replace('+00:00','Z')]
   for page in range(6):
     d=cli(workspace,'issue','list','--limit','100','--offset',str(page*100),
-          *filters,'--fields','id,identifier,workspace_id,status,project_id')
+          *filters,'--fields','id,identifier,workspace_id,status,stage,project_id')
     for issue in d.get('issues',[]):
       if issue.get('workspace_id')!=workspace['workspace_id']:raise RuntimeError('cross_workspace_issue_rejected')
       for run in native_items(cli(workspace,'issue','runs',issue['id'])):
@@ -285,9 +415,10 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
         raise RuntimeError('source_project_not_visible')
       item['metadata']['source_project_name']=catalog.get(pid) if pid else None
   if offset is None:
-    # A five-minute timer tick advances by a whole batch; avoid reprocessing
-    # almost the same run IDs and starving older eligible runs.
-    batch_indices=timer_batch_indices(len(collected),limit,datetime.datetime.now(datetime.timezone.utc))
+    # Newest completed runs go first; a rotating bounded backfill keeps older
+    # eligible runs from starving as the backlog changes size.
+    fresh=fresh_run_indices(collected,now,fresh_window_minutes*60)
+    batch_indices=prioritized_batch_indices(len(collected),limit,now,fresh)
   else:
     batch_indices=range(offset,min(len(collected),offset+limit))
   if dry:
@@ -308,7 +439,8 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0)
     prior_meta=old.get('metadata') or {} if status==200 else {}
     thread=item['metadata'].get('sdk_thread_id')
     item['metadata'].update(correlate_sdk_traces(item,proj,session_unique=(not thread or session_frequency.get(thread,0)==1)))
-    if quality_remaining and (prior_meta.get('tool_flow_state')!='measured' or 'repeated_tool_name_calls' not in prior_meta or prior_meta.get('retrieval_telemetry_version')!=1):
+    item['metadata'].update(sdk_task_evidence(item,proj))
+    if quality_remaining and needs_quality_audit(prior_meta):
       quality_remaining-=1
       try:
         # Only aggregate locally; never export message content.
@@ -352,14 +484,16 @@ def main():
   p.add_argument('--dry-run',action='store_true')
   p.add_argument('--scan-window-days',type=int)
   p.add_argument('--quality-items',type=int,default=0)
+  p.add_argument('--fresh-window-minutes',type=int,default=120,help='Completed runs newer than this are dispatched before backfill')
   p.add_argument('--offset',type=int,help='Explicit bounded backfill offset; default rotates on each timer interval')
   args=p.parse_args()
   if args.max_items<1 or args.max_items>250:raise RuntimeError('invalid_limit')
   if args.scan_window_days is not None and not 1<=args.scan_window_days<=30:raise RuntimeError('invalid_scan_window')
   if args.quality_items<0 or args.quality_items>args.max_items:raise RuntimeError('invalid_quality_items')
+  if not 1<=args.fresh_window_minutes<=1440:raise RuntimeError('invalid_fresh_window')
   if args.offset is not None and args.offset<0:raise RuntimeError('invalid_offset')
   for profile in ['test','zar'] if args.profile=='both' else [args.profile]:
-    export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset)
+    export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset,args.fresh_window_minutes)
 if __name__=='__main__':
   try:main()
   except Exception as e:
