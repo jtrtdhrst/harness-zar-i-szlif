@@ -177,6 +177,19 @@ class HandoffEvidenceTest(unittest.TestCase):
 
 
 class ExportIntegrationTest(TempWorkspaceTest):
+    def test_trace_without_enrichment_version_is_stale(self):
+        write_runtime_db(self.db)
+        meta = export.opencode_evidence(self.run_record(), self.root)
+        self.assertEqual(meta['opencode_enrichment_version'], 1)
+        item = {'id': RUN_ID, 'metadata': meta}
+        expected = sorted(set(export.objective_scores(meta)) | set(export.admission_scores(meta)))
+        old = {'project_id': OPIK_ID,
+               'metadata': dict(meta, source_run_id=RUN_ID),
+               'feedback_scores': [{'name': name, 'value': 0.0} for name in expected]}
+        self.assertEqual(export.destination_state(item, old, OPIK_ID), 'current')
+        del old['metadata']['opencode_enrichment_version']
+        self.assertEqual(export.destination_state(item, old, OPIK_ID), 'stale')
+
     def source(self):
         issue = {'id': ISSUE_ID, 'identifier': 'ZARI-301', 'workspace_id': WORKSPACE_ID,
                  'project_id': PROJECT_ID, 'status': 'in_review', 'stage': None}
@@ -237,6 +250,7 @@ class ExportIntegrationTest(TempWorkspaceTest):
         self.assertEqual(len(timeline_calls), 1)
         meta = saved[0]['metadata']
         self.assertEqual(meta['opencode_reader_state'], 'verified')
+        self.assertEqual(meta['opencode_enrichment_version'], 1)
         self.assertEqual(meta['opencode_aggregates']['message_count'], 1)
         self.assertEqual(meta['source_run_handoff_state'], 'verified')
         self.assertEqual(meta['source_run_handoff_from_status'], 'in_progress')

@@ -260,6 +260,7 @@ def opencode_evidence(run,workspace_root):
   except Exception:
     return {'opencode_reader_state':'unavailable','opencode_reader_reasons':['reader_failed']}
   return {'opencode_reader_state':evidence['state'],
+          'opencode_enrichment_version':1,
           'opencode_reader_reasons':evidence['reasons'],
           'opencode_session_reuse_observed':evidence['session']['reuse_observed'],
           'opencode_out_of_bounds_messages':evidence['session']['out_of_bounds_messages'],

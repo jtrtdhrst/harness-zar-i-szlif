@@ -309,6 +309,57 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(result['tools'][0]['status'], 'failed')
         self.assertEqual(result['aggregates']['tool_status_counts'], {'failed': 1})
 
+    def test_identical_totals_with_distinct_mixtures_remain_distinct(self):
+        write_db(self.db, [message('msg_a', 1, START_MS + 1000, START_MS + 3000, usage=tokens(),
+                                   first=START_MS + 1500,
+                                   model={'id': 'model-a', 'providerID': 'opencode-go', 'variant': 'free'})],
+                 [tool('msg_a', 0, START_MS + 1100, START_MS + 1200, START_MS + 1300, name='bash')])
+        first = self.read()
+        self.db.unlink()
+        write_db(self.db, [message('msg_b', 1, START_MS + 1000, START_MS + 3000, usage=tokens(),
+                                   first=START_MS + 2500,
+                                   model={'id': 'model-b', 'providerID': 'opencode-go', 'variant': 'free'})],
+                 [tool('msg_b', 0, START_MS + 1100, START_MS + 1200, START_MS + 1300, name='read')])
+        second = self.read()
+        self.assertEqual(first['aggregates']['tokens'], second['aggregates']['tokens'])
+        self.assertEqual(first['aggregates']['message_count'], second['aggregates']['message_count'])
+        self.assertNotEqual(first['aggregates']['by_model'], second['aggregates']['by_model'])
+        self.assertEqual(first['aggregates']['by_model'][0]['model']['id'], 'model-a')
+        self.assertNotEqual(first['aggregates']['ttft_seconds_sum'],
+                            second['aggregates']['ttft_seconds_sum'])
+        self.assertEqual(sorted(first['aggregates']['by_tool_category']), ['shell'])
+        self.assertEqual(sorted(second['aggregates']['by_tool_category']), ['retrieval'])
+
+    def test_zero_latency_is_distinct_from_missing(self):
+        write_db(self.db, [
+            message('msg_zero', 1, START_MS + 1000, START_MS + 2000, usage=tokens(), first=START_MS + 1000),
+            message('msg_missing', 2, START_MS + 3000, START_MS + 4000, usage={'input': 5}),
+        ])
+        result = self.read()
+        aggregate = result['aggregates']
+        self.assertEqual(aggregate['ttft_measured'], 1)
+        self.assertEqual(aggregate['ttft_seconds_sum'], 0.0)
+        self.assertEqual(result['messages'][0]['ttft_seconds'], 0.0)
+        self.assertIsNone(result['messages'][1]['ttft_seconds'])
+        model = aggregate['by_model'][0]
+        self.assertEqual(model['message_count'], 2)
+        self.assertEqual(model['token_missing']['output'], 1)
+
+    def test_tool_segments_split_by_category_and_status(self):
+        write_db(self.db, [message('msg_1', 1, START_MS + 1000, START_MS + 9000, usage=tokens())],
+                 [tool('msg_1', 0, START_MS + 1100, START_MS + 1200, START_MS + 1300, name='bash'),
+                  tool('msg_1', 1, START_MS + 2100, START_MS + 2200, START_MS + 2300, name='read'),
+                  tool('msg_1', 2, START_MS + 3100, START_MS + 3200, START_MS + 3300, name='read',
+                       status='error', part_id='prt_err')])
+        result = self.read()
+        categories = result['aggregates']['by_tool_category']
+        self.assertEqual(categories['shell']['count'], 1)
+        self.assertEqual(categories['retrieval']['count'], 2)
+        self.assertEqual(categories['retrieval']['status_counts'], {'completed': 1, 'failed': 1})
+        statuses = result['aggregates']['by_tool_status']
+        self.assertEqual(statuses['failed']['count'], 1)
+        self.assertEqual(statuses['completed']['duration_measured'], 2)
+
     def test_session_absent_is_explicit(self):
         write_db(self.db, [message('msg_other', 1, START_MS + 1000, START_MS + 2000,
                                    usage=tokens(), session='ses_other123456')])

@@ -443,7 +443,7 @@ def _read_session(con, run):
     return scan
 
 
-def _aggregates(messages, tools, rejected_messages, rejected_tools):
+def _token_totals(messages):
     keys = [name for name, _ in TOKEN_FIELDS]
     sums = {key: 0 for key in keys}
     measured = {key: 0 for key in keys}
@@ -454,23 +454,83 @@ def _aggregates(messages, tools, rejected_messages, rejected_tools):
                 sums[key] += value
                 measured[key] += 1
     missing = {key: len(messages) - measured[key] for key in keys}
+    return ({key: (sums[key] if measured[key] else None) for key in keys}, measured, missing)
+
+
+def _latency(values):
+    """Measured count and sum; no measurement is unknown, a measured zero is 0."""
+    measured = [value for value in values if value is not None]
+    return len(measured), (round(sum(measured), 6) if measured else None)
+
+
+def _model_segments(messages):
+    groups = {}
+    for message in messages:
+        model = message['model']
+        groups.setdefault((model.get('id') or '', model.get('provider') or '',
+                           model.get('variant') or ''), []).append(message)
+    segments = []
+    for key in sorted(groups):
+        entries = groups[key]
+        tokens, measured, missing = _token_totals(entries)
+        ttft_count, ttft_sum = _latency([entry['ttft_seconds'] for entry in entries])
+        duration_count, duration_sum = _latency([entry['duration_seconds'] for entry in entries])
+        segments.append(dict(
+            model=dict(id=key[0] or None, provider=key[1] or None, variant=key[2] or None),
+            message_count=len(entries), tokens=tokens, token_measured=measured,
+            token_missing=missing, ttft_measured=ttft_count, ttft_seconds_sum=ttft_sum,
+            duration_measured=duration_count, duration_seconds_sum=duration_sum))
+    return segments
+
+
+def _tool_segment(tools):
+    duration_count, duration_sum = _latency([tool['duration_seconds'] for tool in tools])
+    wait_count, wait_sum = _latency([tool['wait_seconds'] for tool in tools])
+    return dict(
+        count=len(tools),
+        status_counts={status: sum(1 for tool in tools if tool['status'] == status)
+                       for status in sorted({tool['status'] for tool in tools})},
+        duration_measured=duration_count, duration_seconds_sum=duration_sum,
+        duration_missing=len(tools) - duration_count,
+        wait_measured=wait_count, wait_seconds_sum=wait_sum,
+        wait_missing=len(tools) - wait_count)
+
+
+def _aggregates(messages, tools, rejected_messages, rejected_tools):
+    tokens, measured, missing = _token_totals(messages)
     costs = [message['cost_reported'] for message in messages if message['cost_reported'] is not None]
-    durations = [tool['duration_seconds'] for tool in tools if tool['duration_seconds'] is not None]
+    ttft_count, ttft_sum = _latency([message['ttft_seconds'] for message in messages])
+    duration_count, duration_sum = _latency([message['duration_seconds'] for message in messages])
+    tool_summary = _tool_segment(tools)
+    categories = sorted({tool['category'] for tool in tools})
     statuses = sorted({tool['status'] for tool in tools})
     return dict(
         message_count=len(messages),
         tool_count=len(tools),
         rejected_message_count=rejected_messages,
         rejected_tool_count=rejected_tools,
-        tokens={key: (sums[key] if measured[key] else None) for key in keys},
+        tokens=tokens,
         token_measured=measured,
         token_missing=missing,
         tokens_complete=(all(value == 0 for value in missing.values()) if messages else None),
         cost_reported_sum=sum(costs) if costs else None,
         cost_measured=len(costs),
-        tool_status_counts={status: sum(1 for tool in tools if tool['status'] == status) for status in statuses},
-        tool_duration_seconds_sum=sum(durations) if durations else None,
-        tool_duration_measured=len(durations))
+        ttft_measured=ttft_count,
+        ttft_seconds_sum=ttft_sum,
+        duration_measured=duration_count,
+        duration_seconds_sum=duration_sum,
+        by_model=_model_segments(messages),
+        tool_status_counts=tool_summary['status_counts'],
+        tool_duration_seconds_sum=tool_summary['duration_seconds_sum'],
+        tool_duration_measured=tool_summary['duration_measured'],
+        tool_duration_missing=tool_summary['duration_missing'],
+        tool_wait_seconds_sum=tool_summary['wait_seconds_sum'],
+        tool_wait_measured=tool_summary['wait_measured'],
+        tool_wait_missing=tool_summary['wait_missing'],
+        by_tool_category={category: _tool_segment([tool for tool in tools if tool['category'] == category])
+                          for category in categories},
+        by_tool_status={status: _tool_segment([tool for tool in tools if tool['status'] == status])
+                        for status in statuses})
 
 
 def compare_native_usage(aggregates, native_usage):
