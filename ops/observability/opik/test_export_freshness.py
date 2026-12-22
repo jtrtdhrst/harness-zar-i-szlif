@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Freshness-first bounded dispatch regressions; no external services required."""
 import datetime
+import json
 import export
 
 UTC = datetime.timezone.utc
@@ -346,7 +347,8 @@ def test_export_one_uses_destination_state_to_reach_unexported_fresh():
 
     def api(method, path, body=None):
         if method == 'GET' and path.startswith('/traces?'):
-            return 200, {'total': 0, 'content': []}
+            # The exact fresh index contains the already exported run.
+            return 200, {'total': 1, 'content': [{'id': exported_fresh['id'], 'project_id': PROJECT}]}
         if method == 'GET' and path == '/traces/' + exported_fresh['id']:
             return 200, {'project_id': PROJECT, 'metadata': {'source_run_id': exported_fresh['id']}}
         if method == 'GET' and path == '/traces/' + missing_fresh['id']:
@@ -365,6 +367,120 @@ def test_export_one_uses_destination_state_to_reach_unexported_fresh():
     assert [p['id'] for p in posted] == [missing_fresh['id']], posted
 
 
+def run_uuid(value):
+    import uuid
+    return str(uuid.UUID(f'01a22854-afd7-7e53-8387-{value:012d}'))
+
+
+def test_fresh_index_pages_bounded_and_reports_completeness():
+    import unittest.mock as mock
+    seen = []
+
+    def api(method, path, body=None):
+        from urllib.parse import parse_qs, urlsplit
+        query = parse_qs(urlsplit(path).query)
+        seen.append(query)
+        page = int(query['page'][0])
+        start = (page - 1) * 100
+        count = max(0, min(100, 250 - start))
+        return 200, {'total': 250,
+                     'content': [{'id': run_uuid(start + i), 'project_id': PROJECT} for i in range(count)]}
+
+    with mock.patch.object(export, 'api', side_effect=api):
+        ids, complete = export.fresh_index(PROJECT, NOW, 7200)
+    assert complete and len(ids) == 250, (complete, len(ids))
+    assert [query['page'][0] for query in seen] == ['1', '2', '3'], len(seen)
+    assert seen[0]['project_id'] == [PROJECT] and seen[0]['size'] == ['100']
+    filters = json.loads(seen[0]['filters'][0])
+    assert filters == [{'field': 'end_time', 'type': 'date_time', 'operator': '>=',
+                        'value': at(NOW - datetime.timedelta(seconds=7200))}], filters
+
+    def too_many(method, path, body=None):
+        from urllib.parse import parse_qs, urlsplit
+        page = int(parse_qs(urlsplit(path).query)['page'][0])
+        return 200, {'total': 5000,
+                     'content': [{'id': run_uuid(page * 100 + i), 'project_id': PROJECT} for i in range(100)]}
+
+    with mock.patch.object(export, 'api', side_effect=too_many):
+        ids, complete = export.fresh_index(PROJECT, NOW, 7200)
+    assert not complete and len(ids) == 1000, (complete, len(ids))
+    with mock.patch.object(export, 'api', return_value=(503, {})):
+        assert export.fresh_index(PROJECT, NOW, 7200) == (set(), False)
+    with mock.patch.object(export, 'api', return_value=(200, {'total': 1, 'content': [
+            {'id': run_uuid(1), 'project_id': '01a1c0be-8b89-7135-9f01-bfb16d3334d9'}]})):
+        assert export.fresh_index(PROJECT, NOW, 7200) == (set(), False)
+    for args in ((NOW.replace(tzinfo=None), 7200), (NOW, 0)):
+        try:
+            export.fresh_index(PROJECT, *args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f'accepted invalid index input: {args!r}')
+
+
+def test_indexed_missing_is_exact_only_when_index_complete():
+    fresh = [4, 2, 7]
+    present = {2, 7}
+    assert export.prioritize_indexed_missing(fresh, present, True, lambda index: index) == [4]
+    assert export.prioritize_indexed_missing(fresh, present, False, lambda index: index) == []
+    assert export.prioritize_indexed_missing([], present, True, lambda index: index) == []
+
+
+def test_hundred_missing_of_five_hundred_completes_with_exact_index():
+    # Documented tradeoff: rotation alone can leave a residual for a clustered
+    # 100-missing burst of 500 fresh runs at 120 minutes. The bounded exact
+    # index removes the selection-order dependence and completes it in <=15 ticks.
+    total, limit, ticks = 1000, 8, 24
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(total)]
+    fresh = list(range(500))
+
+    def simulate(missing, complete):
+        store = {index: trace_for(items[index]) for index in range(500) if index not in missing}
+        done_at = None
+        for tick in range(ticks):
+            when = NOW + datetime.timedelta(minutes=5 * tick)
+            indexed = export.prioritize_indexed_missing(fresh, set(store), complete, lambda index: index)
+            ordered = indexed if indexed else \
+                export.prioritized_fresh_indices(items, fresh, PROJECT, store.get, when)
+            batch = export.prioritized_batch_indices(total, limit, when, ordered)
+            for index in batch:
+                store[index] = trace_for(items[index])
+            if done_at is None and missing <= set(store):
+                done_at = tick
+        return done_at, missing - set(store)
+
+    clustered = set(range(400, 500))
+    interleaved = set(range(0, 500, 5))
+    done_at, left = simulate(clustered, True)
+    assert done_at is not None and done_at <= 15 and not left, (done_at, len(left))
+    assert not simulate(interleaved, True)[1]
+    assert simulate(clustered, False)[1], 'rotation-only residual must stay documented, not hidden'
+
+
+def test_burst_with_exact_index_measures_capacity_and_remaining():
+    # 293 missing runs cannot fit in 24 ticks of 8 (capacity 192); record the
+    # measured distinct exports and the remaining work instead of claiming more.
+    total, limit, ticks = 1000, 8, 24
+    items = [run_item(f'run-{i}', NOW - datetime.timedelta(minutes=i)) for i in range(total)]
+    fresh = list(range(500))
+    store = {index: trace_for(items[index]) for index in range(207)}
+    exported = []
+    for tick in range(ticks):
+        when = NOW + datetime.timedelta(minutes=5 * tick)
+        indexed = export.prioritize_indexed_missing(fresh, set(store), True, lambda index: index)
+        batch = export.prioritized_batch_indices(total, limit, when, indexed)
+        for index in batch:
+            if index in fresh and index not in store:
+                exported.append(index)
+            store[index] = trace_for(items[index])
+    capacity = ticks * limit
+    remaining = set(range(207, 500)) - set(exported)
+    assert len(exported) == len(set(exported)), 'a missing run was chosen twice'
+    assert len(exported) >= 7 * ticks, len(exported)
+    assert len(exported) + len(remaining) == 293
+    assert len(exported) <= capacity
+
+
 if __name__ == '__main__':
     test_fresh_runs_order_by_completion_not_list_position()
     test_fresh_window_excludes_old_invalid_naive_and_future()
@@ -379,10 +495,14 @@ if __name__ == '__main__':
     test_prioritized_fresh_orders_missing_then_stale_and_drops_current()
     test_prioritized_fresh_bounds_destination_reads_on_burst()
     test_over_budget_burst_rotates_checks_and_never_repeats_current()
+    test_fresh_index_pages_bounded_and_reports_completeness()
+    test_indexed_missing_is_exact_only_when_index_complete()
+    test_hundred_missing_of_five_hundred_completes_with_exact_index()
+    test_burst_with_exact_index_measures_capacity_and_remaining()
     test_prioritized_fresh_fails_closed_on_conflict_and_invalid_input()
     test_fresh_selection_advances_across_ticks_with_unchanged_fresh_set()
     test_burst_and_moving_backlog_do_not_starve_old_fresh()
     test_failed_fresh_export_is_retried_on_next_tick()
     test_restart_reuses_destination_state_without_memory()
     test_export_one_uses_destination_state_to_reach_unexported_fresh()
-    print('FRESHNESS_FIRST_BOUNDED_DISPATCH_TESTS PASS (19)')
+    print('FRESHNESS_FIRST_BOUNDED_DISPATCH_TESTS PASS (23)')

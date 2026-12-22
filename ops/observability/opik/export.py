@@ -23,6 +23,8 @@ REQUIRED_USAGE=('input_tokens','output_tokens','cache_read_tokens','cache_write_
 SCHEMA_VERSION=2
 FINAL={'completed','failed','cancelled'}
 FRESH_DESTINATION_CHECK_LIMIT=200
+FRESH_INDEX_PAGE_SIZE=100
+FRESH_INDEX_PAGE_LIMIT=10
 LEGACY_ISSUE_SEGMENT_KEYS=('source_issue_status','source_issue_stage')
 
 def rotation_offset(total,limit,slot):
@@ -133,6 +135,44 @@ def prioritized_fresh_indices(items,fresh,project_id,lookup,when,check_limit=FRE
     elif state=='stale':stale.append((position,index))
   missing.sort();stale.sort()
   return [index for _,index in missing]+[index for _,index in stale]
+
+def fresh_index(project_id,when,window_seconds):
+  """Bounded exact set of trace IDs already present for the fresh window.
+
+  Returns (ids,complete). Absence from an incomplete page set is unknown, so
+  callers must never treat it as missing. This is the same authenticated Opik
+  traces query already used for SDK evidence, not a new scheduler.
+  """
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  if type(window_seconds)!=int or window_seconds<1:raise ValueError('invalid_fresh_window')
+  start=(when-datetime.timedelta(seconds=window_seconds)).astimezone(datetime.timezone.utc).isoformat().replace('+00:00','Z')
+  filters=json.dumps([dict(field='end_time',type='date_time',operator='>=',value=start)],separators=(',',':'))
+  ids=set();fetched=0;total=None
+  for page in range(1,FRESH_INDEX_PAGE_LIMIT+1):
+    query=urllib.parse.urlencode(dict(project_id=project_id,size=FRESH_INDEX_PAGE_SIZE,page=page,
+                                     filters=filters,truncate='true',strip_attachments='true'))
+    status,response=api('GET','/traces?'+query)
+    if status!=200 or not isinstance(response,dict):return ids,False
+    page_total=response.get('total');content=response.get('content')
+    if type(page_total)!=int or page_total<0 or not isinstance(content,list):return ids,False
+    total=page_total
+    for record in content:
+      if not isinstance(record,dict):return ids,False
+      if record.get('project_id') not in (None,project_id):return ids,False
+      try:ids.add(str(uuid.UUID(record.get('id'))))
+      except (ValueError,TypeError,AttributeError):return ids,False
+    fetched+=len(content)
+    if fetched>=total or not content:break
+  return ids,total is not None and fetched>=total
+
+def prioritize_indexed_missing(fresh,present,complete,id_of):
+  """Newest fresh indices whose trace is provably absent from the destination.
+
+  Absence is only evidence when the bounded index is complete; otherwise an
+  empty result sends the caller back to the rotating per-run check.
+  """
+  if not complete:return []
+  return [index for index in fresh if id_of(index) not in present]
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
@@ -471,12 +511,20 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
       # Verified destination state: runs already exported up to date must not
       # keep occupying every fresh slot on each timer tick.
       proj=ensure_project(workspace['project'])
-      def destination(index):
-        status,old=api('GET','/traces/'+urllib.parse.quote(collected[index]['id'],safe=''))
-        if status==404:return None
-        if status!=200:raise RuntimeError('opik_trace_read_http_'+str(status))
-        return old
-      fresh=prioritized_fresh_indices(collected,fresh,proj,destination,now)
+      present,complete=fresh_index(proj,now,fresh_window_minutes*60)
+      missing=prioritize_indexed_missing(fresh,present,complete,
+                                         lambda index:collected[index]['id'])
+      if missing:
+        # Provable absence: dispatch it before any possibly current candidate.
+        fresh=missing
+      else:
+        # Incomplete index or nothing absent: refine with bounded per-run reads.
+        def destination(index):
+          status,old=api('GET','/traces/'+urllib.parse.quote(collected[index]['id'],safe=''))
+          if status==404:return None
+          if status!=200:raise RuntimeError('opik_trace_read_http_'+str(status))
+          return old
+        fresh=prioritized_fresh_indices(collected,fresh,proj,destination,now)
     batch_indices=prioritized_batch_indices(len(collected),limit,now,fresh)
   else:
     batch_indices=range(offset,min(len(collected),offset+limit))
