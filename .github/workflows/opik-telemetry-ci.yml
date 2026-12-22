@@ -39,3 +39,4 @@ jobs:
           python ops/observability/opik/test_export_freshness.py
           python ops/observability/opik/test_export_segmentation.py
           python ops/observability/opik/test_opencode_reader.py
+          python ops/observability/opik/test_export_opencode.py

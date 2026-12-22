@@ -359,6 +359,7 @@ def _read_parts(con, run, message_id, scan):
         identity = '%s:%s:%s' % (message_id, ordinal, part_id or 'none')
         scan.tools.append(dict(
             span_key=_span_key(run['run_id'], 'tool', identity),
+            parent_span_key=_span_key(run['run_id'], 'llm', message_id),
             kind='tool',
             category=_tool_category(data.get('name')),
             status=status,

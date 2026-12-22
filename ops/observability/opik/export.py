@@ -8,8 +8,10 @@ from pathlib import Path
 from value_metrics import price_usage, objective_scores
 from admission_metrics import classify_run, admission_scores
 from execution_hygiene import pairing_metrics, native_items, elapsed, scores as tool_flow_scores
+from opencode_reader import read_run as read_opencode_run, ReaderError
 CLI='/usr/local/bin/multica'
 BASE='http://127.0.0.1:5173/api/v1/private'
+WORKSPACE_ROOT='/srv/multica-zar/workspaces'
 WORKSPACES={
  'test':dict(user='multica-poc',profile=None,workspace_id='f45460f5-76a8-4c2f-b3eb-5d025a8f8726',project='multica-brutal-e2e'),
  'zar':dict(user='multica-zar',profile='zar-prod',workspace_id='28378cc8-2c3a-4f8e-af1c-63e308407b17',project='multica-zar-i-szlif')
@@ -231,6 +233,101 @@ def usage_state(entries,usage):
   for entry in usage:
     if any(type(entry.get(key)) is not int for key in REQUIRED_USAGE):return 'partial'
   return 'measured'
+
+def parse_time(value):
+  """Aware UTC timestamp from a native ISO string, else None."""
+  if not isinstance(value,str):return None
+  try:parsed=datetime.datetime.fromisoformat(value.replace('Z','+00:00'))
+  except ValueError:return None
+  return parsed.astimezone(datetime.timezone.utc) if parsed.tzinfo else None
+
+def opencode_evidence(run,workspace_root):
+  """Bounded read-only OpenCode segments for one selected run, if applicable.
+
+  Only allowlisted numerical/timing/category aggregates leave the reader; the
+  work_dir, message text, tool arguments and results never enter metadata.
+  Child spans are not emitted: no verified idempotent Opik span API exists, so
+  the segmented aggregates are the accurate bounded evidence.
+  """
+  if not isinstance(run,dict):return {}
+  result=run.get('result')
+  session=result.get('session_id') if isinstance(result,dict) else None
+  if not isinstance(session,str) or not session.startswith('ses_'):return {}
+  if not isinstance(run.get('work_dir'),str):return {}
+  try:evidence=read_opencode_run(run,workspace_root)
+  except ReaderError as e:
+    return {'opencode_reader_state':'unavailable','opencode_reader_reasons':[str(e)[:80]]}
+  except Exception:
+    return {'opencode_reader_state':'unavailable','opencode_reader_reasons':['reader_failed']}
+  return {'opencode_reader_state':evidence['state'],
+          'opencode_reader_reasons':evidence['reasons'],
+          'opencode_session_reuse_observed':evidence['session']['reuse_observed'],
+          'opencode_out_of_bounds_messages':evidence['session']['out_of_bounds_messages'],
+          'opencode_aggregates':evidence['aggregates'],
+          'opencode_native_usage':evidence['native_usage'],
+          'opencode_child_spans':'not_emitted_no_verified_idempotent_api'}
+
+def handoff_event(event):
+  """Validated agent handoff fields from one native timeline activity, else None.
+
+  Only status keys and event identity are read; handoff notes are dropped here.
+  """
+  if not isinstance(event,dict) or event.get('action')!='status_changed':return None
+  if event.get('actor_type')!='agent':return None
+  details=event.get('details')
+  if not isinstance(details,dict) or details.get('handoff_run') not in (True,'true'):return None
+  source,target=details.get('from'),details.get('to')
+  if not isinstance(source,str) or not SAFE_NATIVE_VALUE.fullmatch(source):return None
+  if not isinstance(target,str) or not SAFE_NATIVE_VALUE.fullmatch(target):return None
+  try:event_id=str(uuid.UUID(event.get('id')));actor_id=str(uuid.UUID(event.get('actor_id')))
+  except (ValueError,TypeError,AttributeError):return None
+  when=parse_time(event.get('created_at'))
+  if when is None:return None
+  return dict(id=event_id,actor_id=actor_id,created_at=when,from_status=source,to_status=target)
+
+def handoff_evidence(events,runs,run_id):
+  """Status handoff at the unique native run window containing the event.
+
+  The event has no literal run ID, so a unique same-agent/same-issue run window
+  is required. Overlaps, ambiguous events, manual changes and absent evidence
+  stay unknown. A handoff status is not QA success or an inferred run stage.
+  """
+  if not isinstance(events,list) or not isinstance(runs,list):
+    return dict(state='unknown',reason='timeline_unavailable')
+  target=next((run for run in runs if isinstance(run,dict) and run.get('id')==run_id),None)
+  if target is None:return dict(state='unknown',reason='run_absent')
+  agent_id,issue_id=target.get('agent_id'),target.get('issue_id')
+  matched=[]
+  for event in events:
+    parsed=handoff_event(event)
+    if parsed is None or parsed['actor_id']!=agent_id:continue
+    windows=[]
+    for run in runs:
+      if not isinstance(run,dict) or run.get('agent_id')!=agent_id or run.get('issue_id')!=issue_id:continue
+      started=parse_time(run.get('started_at'));completed=parse_time(run.get('completed_at'))
+      if not isinstance(started,datetime.datetime) or not isinstance(completed,datetime.datetime):continue
+      when=parsed['created_at']
+      if not isinstance(when,datetime.datetime):continue
+      if started<=when<=completed:windows.append(run.get('id'))
+    if len(windows)==1 and windows[0]==run_id:matched.append(parsed)
+  if len(matched)==1:
+    return dict(state='verified',from_status=matched[0]['from_status'],
+                to_status=matched[0]['to_status'],event_id=matched[0]['id'],
+                basis='timeline_status_changed_unique_run_window')
+  if not matched:return dict(state='unknown',reason='no_unique_handoff_event')
+  return dict(state='unknown',reason='ambiguous_multiple_handoff_events')
+
+def handoff_metadata(evidence):
+  meta={'source_run_handoff_state':evidence['state']}
+  if evidence['state']=='verified':
+    meta.update(source_run_handoff_from_status=evidence['from_status'],
+                source_run_handoff_to_status=evidence['to_status'],
+                source_run_handoff_event_id=evidence['event_id'],
+                source_run_handoff_basis=evidence['basis'])
+  else:
+    meta['source_run_handoff_reason']=evidence.get('reason','unknown')
+  return meta
+
 def needs_quality_audit(meta):
   """Sampling is bounded: a terminal failure must not consume every future slot."""
   if not isinstance(meta,dict):return True
@@ -459,7 +556,7 @@ def sync_objective_scores(item,record,proj):
       raise RuntimeError('opik_score_readback_failed')
     previous=have
 
-def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,fresh_window_minutes=120):
+def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,fresh_window_minutes=120,workspace_root=WORKSPACE_ROOT):
   workspace=WORKSPACES[profile]
   try:
     visible=cli(workspace,'workspace','list')
@@ -467,7 +564,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
     print('SKIP',profile,'reason=owner_auth_unavailable' if profile=='zar' else 'reason=test_cli_unavailable')
     return 0
   if not any(x.get('id')==workspace['workspace_id'] for x in native_items(visible)):raise RuntimeError('wrong_workspace_auth')
-  collected=[]
+  collected=[];native_runs={};runs_by_issue={}
   now=datetime.datetime.now(datetime.timezone.utc)
   # Stable bounds across pagination. A later update is picked up next timer cycle.
   filters=[]
@@ -482,7 +579,10 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
       if issue.get('workspace_id')!=workspace['workspace_id']:raise RuntimeError('cross_workspace_issue_rejected')
       for run in native_items(cli(workspace,'issue','runs',issue['id'])):
         item=run_payload(run,issue,workspace)
-        if item:collected.append(item)
+        if item:
+          collected.append(item)
+          native_runs[item['id']]=run
+          runs_by_issue.setdefault(run.get('issue_id') or issue['id'],[]).append(run)
     if not d.get('has_more'):break
   collected.sort(key=lambda x:x['start_time'],reverse=True)
   # Derive display labels from the authenticated native Multica project catalog.
@@ -538,6 +638,7 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
     thread=entry['metadata'].get('sdk_thread_id')
     if thread:session_frequency[thread]=session_frequency.get(thread,0)+1
   quality_remaining=quality_items
+  timeline_cache={}
   for index in batch_indices:
     item=collected[index]
     status,old=api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
@@ -547,6 +648,20 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
     thread=item['metadata'].get('sdk_thread_id')
     item['metadata'].update(correlate_sdk_traces(item,proj,session_unique=(not thread or session_frequency.get(thread,0)==1)))
     item['metadata'].update(sdk_task_evidence(item,proj))
+    native=native_runs.get(item['id'])
+    if native is not None:
+      item['metadata'].update(opencode_evidence(native,workspace_root))
+      issue_id=native.get('issue_id')
+      issue_runs=runs_by_issue.get(issue_id,[]) if isinstance(issue_id,str) else []
+      if issue_runs:
+        # Bounded native timeline evidence for selected runs only.
+        if issue_id not in timeline_cache:
+          try:timeline_cache[issue_id]=native_items(cli(workspace,'issue','timeline',issue_id,'--activity-only','--action','status_changed'))
+          except Exception:timeline_cache[issue_id]=None
+        events=timeline_cache[issue_id]
+        item['metadata'].update(handoff_metadata(
+          handoff_evidence(events,issue_runs,item['id']) if events is not None
+          else dict(state='unknown',reason='timeline_unavailable')))
     if quality_remaining and needs_quality_audit(prior_meta):
       quality_remaining-=1
       try:
@@ -596,6 +711,7 @@ def main():
   p.add_argument('--quality-items',type=int,default=0)
   p.add_argument('--fresh-window-minutes',type=int,default=120,help='Completed runs newer than this are dispatched before backfill')
   p.add_argument('--offset',type=int,help='Explicit bounded backfill offset; default rotates on each timer interval')
+  p.add_argument('--workspace-root',default=WORKSPACE_ROOT,help='Configured root every native task work_dir must stay under')
   args=p.parse_args()
   if args.max_items<1 or args.max_items>250:raise RuntimeError('invalid_limit')
   if args.scan_window_days is not None and not 1<=args.scan_window_days<=30:raise RuntimeError('invalid_scan_window')
@@ -603,7 +719,7 @@ def main():
   if not 1<=args.fresh_window_minutes<=1440:raise RuntimeError('invalid_fresh_window')
   if args.offset is not None and args.offset<0:raise RuntimeError('invalid_offset')
   for profile in ['test','zar'] if args.profile=='both' else [args.profile]:
-    export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset,args.fresh_window_minutes)
+    export_one(profile,args.max_items,args.dry_run,args.scan_window_days,args.quality_items,args.offset,args.fresh_window_minutes,args.workspace_root)
 if __name__=='__main__':
   try:main()
   except Exception as e:

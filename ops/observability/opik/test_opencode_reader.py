@@ -120,6 +120,7 @@ class ReaderTest(unittest.TestCase):
         tool_span = result['tools'][0]
         self.assertEqual(tool_span['category'], 'shell')
         self.assertEqual(tool_span['status'], 'completed')
+        self.assertEqual(tool_span['parent_span_key'], span['span_key'])
         self.assertEqual(tool_span['wait_seconds'], 0.5)
         self.assertEqual(tool_span['duration_seconds'], 3.4)
         aggregate = result['aggregates']
@@ -199,6 +200,7 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(result['state'], 'verified')
         self.assertEqual(len(result['tools']), 2)
         self.assertEqual(len({span['span_key'] for span in result['tools']}), 2)
+        self.assertEqual(len({span['parent_span_key'] for span in result['tools']}), 2)
 
     def test_within_message_duplicate_tool_identity_is_ambiguous(self):
         write_db(self.db, [message('msg_1', 1, START_MS + 1000, START_MS + 5000, usage=tokens())],
