@@ -196,8 +196,10 @@ class SegmentationTest(unittest.TestCase):
                            "pr_url": "https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/480"})
         item = export.run_payload(run, issue, export.WORKSPACES["zar"])
         meta = item["metadata"]
-        self.assertEqual(meta["source_issue_status"], "in_review")
-        self.assertEqual(meta["source_issue_stage"], 2)
+        self.assertEqual(meta["source_issue_status_snapshot"], "in_review")
+        self.assertEqual(meta["source_issue_stage_snapshot"], 2)
+        self.assertIsNone(meta["source_run_stage"])
+        self.assertEqual(meta["source_run_stage_state"], "unknown")
         self.assertEqual(meta["run_kind"], "comment")
         self.assertEqual(meta["run_trigger_kind"], "comment")
         self.assertEqual(meta["run_attribution_source"], "trigger_owner")
@@ -220,13 +222,72 @@ class SegmentationTest(unittest.TestCase):
                    attribution={"source": "owner@example.com", "evidence": {"kind": "x" * 200}})
         item = export.run_payload(run, issue, export.WORKSPACES["zar"])
         meta = item["metadata"]
-        self.assertIsNone(meta["source_issue_status"])
-        self.assertIsNone(meta["source_issue_stage"])
+        self.assertIsNone(meta["source_issue_status_snapshot"])
+        self.assertIsNone(meta["source_issue_stage_snapshot"])
         self.assertIsNone(meta["run_kind"])
         self.assertIsNone(meta["run_attribution_source"])
         self.assertIsNone(meta["run_trigger_kind"])
         self.assertIsNone(meta["priority"])
         self.assertNotIn("owner@example.com", json.dumps(item))
+
+    def test_current_issue_values_are_snapshots_not_run_history(self):
+        # One issue now at stage 3 after several historical runs: every run gets
+        # the same labeled snapshot, and none claims it as the run's stage.
+        issue, run = source_data()
+        issue.update(status="blocked", stage=3)
+        runs = [
+            dict(run, id="01a22854-afd7-7e53-8387-097357b24601"),
+            dict(run, id="01a22854-afd7-7e53-8387-097357b24602",
+                 result={"pr_url": "https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/480"}),
+            dict(run, id="01a22854-afd7-7e53-8387-097357b24603"),
+        ]
+        for run_entry in runs:
+            meta = export.run_payload(run_entry, issue, export.WORKSPACES["zar"])["metadata"]
+            self.assertEqual(meta["source_issue_status_snapshot"], "blocked")
+            self.assertEqual(meta["source_issue_stage_snapshot"], 3)
+            self.assertIsNone(meta["source_run_stage"])
+            self.assertEqual(meta["source_run_stage_state"], "unknown")
+            self.assertNotIn("source_issue_status", meta)
+            self.assertNotIn("source_issue_stage", meta)
+
+    def test_legacy_snapshot_keys_are_removed_on_metadata_patch(self):
+        issue, run = source_data()
+        store = {run["id"]: {"project_id": OPIK_ID, "thread_id": ISSUE_ID,
+                             "metadata": {"source_run_id": run["id"], "keep": "yes",
+                                          "source_issue_status": "in_review",
+                                          "source_issue_stage": 2}}}
+        patched = []
+        def cli(_workspace, *args):
+            if args[:2] == ("workspace", "list"):
+                return [{"id": WORKSPACE_ID}]
+            if args[:2] == ("issue", "list"):
+                return {"issues": [issue], "has_more": False}
+            if args[:2] == ("issue", "runs"):
+                return [run]
+            if args[:2] == ("project", "list"):
+                return [{"id": PROJECT_ID, "title": LABEL, "workspace_id": WORKSPACE_ID}]
+            raise AssertionError(args)
+        def api(method, path, body=None):
+            if method == "GET" and path.startswith("/traces?"):
+                return 200, {"total": 0, "content": []}
+            if method == "GET" and path.startswith("/traces/"):
+                return 200, dict(store[run["id"]])
+            if method == "PATCH" and path.startswith("/traces/"):
+                patched.append(body)
+                store[run["id"]]["metadata"] = body["metadata"]
+                return 204, {}
+            raise AssertionError((method, path))
+        with patch.object(export, "cli", side_effect=cli), patch.object(export, "api", side_effect=api), \
+             patch.object(export, "ensure_project", return_value=OPIK_ID), \
+             patch.object(export, "sync_objective_scores"):
+            export.export_one("zar", 1, False, quality_items=0, offset=0)
+        self.assertEqual(len(patched), 1)
+        meta = patched[0]["metadata"]
+        self.assertEqual(meta["keep"], "yes")
+        self.assertNotIn("source_issue_status", meta)
+        self.assertNotIn("source_issue_stage", meta)
+        self.assertIsNone(meta["source_run_stage"])
+        self.assertEqual(meta["source_run_stage_state"], "unknown")
 
     def test_pr_url_must_be_an_exact_github_pull_url(self):
         issue, run = source_data()

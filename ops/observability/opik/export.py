@@ -23,6 +23,7 @@ REQUIRED_USAGE=('input_tokens','output_tokens','cache_read_tokens','cache_write_
 SCHEMA_VERSION=2
 FINAL={'completed','failed','cancelled'}
 FRESH_DESTINATION_CHECK_LIMIT=200
+LEGACY_ISSUE_SEGMENT_KEYS=('source_issue_status','source_issue_stage')
 
 def rotation_offset(total,limit,slot):
   """Return a bounded rotating start so later batches cannot starve."""
@@ -226,8 +227,11 @@ def run_payload(run,issue,workspace):
      export_schema_version=SCHEMA_VERSION,
      source_issue_id=issue_id,source_run_id=run_id,source_project_id=project_id,
      source_project_state='assigned' if project_id else 'unassigned',
-     source_issue_status=safe_native_value(issue.get('status')),
-     source_issue_stage=stage if type(stage) is int and 0<=stage<1000 else None,
+     source_issue_status_snapshot=safe_native_value(issue.get('status')),
+     # Issue values are read at export time, not when this run executed. The
+     # native run record carries no workflow stage, so historical stage is unknown.
+     source_issue_stage_snapshot=stage if type(stage) is int and 0<=stage<1000 else None,
+     source_run_stage=None,source_run_stage_state='unknown',
      agent_id=agent_id,runtime_id=runtime_id,
      run_status=status,run_kind=safe_native_value(run.get('kind')),
      run_trigger_kind=attribution_value(run,'evidence'),
@@ -506,6 +510,9 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
       if any(current_meta.get(k)!=v for k,v in requested_meta.items()):
         updated=dict(current_meta)
         updated.update(requested_meta)
+        # Drop the old unlabeled snapshot keys: they presented current issue
+        # values as this run's historical status/stage.
+        for key in LEGACY_ISSUE_SEGMENT_KEYS:updated.pop(key,None)
         patch_status,_=api('PATCH','/traces/'+urllib.parse.quote(item['id'],safe=''),{'project_id':proj,'metadata':updated})
         if patch_status not in (200,204):raise RuntimeError('opik_trace_metadata_patch_http_'+str(patch_status))
         verify_status,verify=api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
