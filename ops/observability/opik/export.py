@@ -22,6 +22,10 @@ SAFE_PR_URL=re.compile(r'^https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.
 REQUIRED_USAGE=('input_tokens','output_tokens','cache_read_tokens','cache_write_tokens')
 SCHEMA_VERSION=2
 FINAL={'completed','failed','cancelled'}
+FRESH_DESTINATION_CHECK_LIMIT=200
+FRESH_INDEX_PAGE_SIZE=100
+FRESH_INDEX_PAGE_LIMIT=10
+LEGACY_ISSUE_SEGMENT_KEYS=('source_issue_status','source_issue_stage')
 
 def rotation_offset(total,limit,slot):
   """Return a bounded rotating start so later batches cannot starve."""
@@ -88,6 +92,87 @@ def prioritized_batch_indices(total,limit,when,fresh):
     start=(slot*remaining)%len(rest)
     chosen.extend(rest[(start+i)%len(rest)] for i in range(remaining))
   return chosen
+
+def destination_state(item,old,project_id):
+  """Verified Opik state for one source run: missing, stale, current or conflict.
+
+  A trace ID that already exists under another project or source run is a
+  conflict, never an update target.
+  """
+  if old is None:return 'missing'
+  if not isinstance(old,dict):raise ValueError('invalid_destination_record')
+  meta=old.get('metadata') if isinstance(old.get('metadata'),dict) else {}
+  if old.get('project_id')!=project_id or meta.get('source_run_id')!=item['id']:return 'conflict'
+  if any(meta.get(key)!=value for key,value in item['metadata'].items()):return 'stale'
+  expected=set(objective_scores(item['metadata'])) | set(admission_scores(item['metadata']))
+  have={s.get('name') for s in (old.get('feedback_scores') or []) if isinstance(s,dict)}
+  return 'current' if expected<=have else 'stale'
+
+def prioritized_fresh_indices(items,fresh,project_id,lookup,when,check_limit=FRESH_DESTINATION_CHECK_LIMIT):
+  """Missing and stale fresh runs first from a rotating bounded check.
+
+  Only check_limit candidates are read back per tick, starting at a window
+  that advances with the timer slot so every candidate is verified within a
+  bounded number of ticks. Unchecked candidates are not assumed missing: they
+  stay eligible for the fair backfill rotation until a later tick verifies them.
+  """
+  if type(check_limit)!=int or check_limit<1:raise ValueError('invalid_check_limit')
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  total=len(fresh)
+  if not total:return []
+  if total<=check_limit:
+    positions=range(total)
+  else:
+    start=(int(when.timestamp()//300)*check_limit)%total
+    positions=((start+i)%total for i in range(check_limit))
+  missing=[];stale=[]
+  for position in positions:
+    index=fresh[position]
+    if type(index) is not int or not 0<=index<len(items):continue
+    state=destination_state(items[index],lookup(index),project_id)
+    if state=='conflict':raise RuntimeError('trace_id_conflict')
+    if state=='missing':missing.append((position,index))
+    elif state=='stale':stale.append((position,index))
+  missing.sort();stale.sort()
+  return [index for _,index in missing]+[index for _,index in stale]
+
+def fresh_index(project_id,when,window_seconds):
+  """Bounded exact set of trace IDs already present for the fresh window.
+
+  Returns (ids,complete). Absence from an incomplete page set is unknown, so
+  callers must never treat it as missing. This is the same authenticated Opik
+  traces query already used for SDK evidence, not a new scheduler.
+  """
+  if when.tzinfo is None:raise ValueError('naive_timer_clock')
+  if type(window_seconds)!=int or window_seconds<1:raise ValueError('invalid_fresh_window')
+  start=(when-datetime.timedelta(seconds=window_seconds)).astimezone(datetime.timezone.utc).isoformat().replace('+00:00','Z')
+  filters=json.dumps([dict(field='end_time',type='date_time',operator='>=',value=start)],separators=(',',':'))
+  ids=set();fetched=0;total=None
+  for page in range(1,FRESH_INDEX_PAGE_LIMIT+1):
+    query=urllib.parse.urlencode(dict(project_id=project_id,size=FRESH_INDEX_PAGE_SIZE,page=page,
+                                     filters=filters,truncate='true',strip_attachments='true'))
+    status,response=api('GET','/traces?'+query)
+    if status!=200 or not isinstance(response,dict):return ids,False
+    page_total=response.get('total');content=response.get('content')
+    if type(page_total)!=int or page_total<0 or not isinstance(content,list):return ids,False
+    total=page_total
+    for record in content:
+      if not isinstance(record,dict):return ids,False
+      if record.get('project_id') not in (None,project_id):return ids,False
+      try:ids.add(str(uuid.UUID(record.get('id'))))
+      except (ValueError,TypeError,AttributeError):return ids,False
+    fetched+=len(content)
+    if fetched>=total or not content:break
+  return ids,total is not None and fetched>=total
+
+def prioritize_indexed_missing(fresh,present,complete,id_of):
+  """Newest fresh indices whose trace is provably absent from the destination.
+
+  Absence is only evidence when the bounded index is complete; otherwise an
+  empty result sends the caller back to the rotating per-run check.
+  """
+  if not complete:return []
+  return [index for index in fresh if id_of(index) not in present]
 
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
@@ -191,8 +276,11 @@ def run_payload(run,issue,workspace):
      export_schema_version=SCHEMA_VERSION,
      source_issue_id=issue_id,source_run_id=run_id,source_project_id=project_id,
      source_project_state='assigned' if project_id else 'unassigned',
-     source_issue_status=safe_native_value(issue.get('status')),
-     source_issue_stage=stage if type(stage) is int and 0<=stage<1000 else None,
+     source_issue_status_snapshot=safe_native_value(issue.get('status')),
+     # Issue values are read at export time, not when this run executed. The
+     # native run record carries no workflow stage, so historical stage is unknown.
+     source_issue_stage_snapshot=stage if type(stage) is int and 0<=stage<1000 else None,
+     source_run_stage=None,source_run_stage_state='unknown',
      agent_id=agent_id,runtime_id=runtime_id,
      run_status=status,run_kind=safe_native_value(run.get('kind')),
      run_trigger_kind=attribution_value(run,'evidence'),
@@ -414,17 +502,36 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
       if pid is not None and pid not in catalog:
         raise RuntimeError('source_project_not_visible')
       item['metadata']['source_project_name']=catalog.get(pid) if pid else None
+  proj=None
   if offset is None:
     # Newest completed runs go first; a rotating bounded backfill keeps older
     # eligible runs from starving as the backlog changes size.
     fresh=fresh_run_indices(collected,now,fresh_window_minutes*60)
+    if not dry:
+      # Verified destination state: runs already exported up to date must not
+      # keep occupying every fresh slot on each timer tick.
+      proj=ensure_project(workspace['project'])
+      present,complete=fresh_index(proj,now,fresh_window_minutes*60)
+      missing=prioritize_indexed_missing(fresh,present,complete,
+                                         lambda index:collected[index]['id'])
+      if missing:
+        # Provable absence: dispatch it before any possibly current candidate.
+        fresh=missing
+      else:
+        # Incomplete index or nothing absent: refine with bounded per-run reads.
+        def destination(index):
+          status,old=api('GET','/traces/'+urllib.parse.quote(collected[index]['id'],safe=''))
+          if status==404:return None
+          if status!=200:raise RuntimeError('opik_trace_read_http_'+str(status))
+          return old
+        fresh=prioritized_fresh_indices(collected,fresh,proj,destination,now)
     batch_indices=prioritized_batch_indices(len(collected),limit,now,fresh)
   else:
     batch_indices=range(offset,min(len(collected),offset+limit))
   if dry:
     print('DRY_RUN',profile,'eligible',len(collected),'planned_max',limit)
     return 0
-  proj=ensure_project(workspace['project'])
+  if proj is None:proj=ensure_project(workspace['project'])
   count=0;already=0
   session_frequency={}
   for entry in collected:
@@ -460,6 +567,9 @@ def export_one(profile,limit,dry,scan_window_days=None,quality_items=0,offset=0,
       if any(current_meta.get(k)!=v for k,v in requested_meta.items()):
         updated=dict(current_meta)
         updated.update(requested_meta)
+        # Drop the old unlabeled snapshot keys: they presented current issue
+        # values as this run's historical status/stage.
+        for key in LEGACY_ISSUE_SEGMENT_KEYS:updated.pop(key,None)
         patch_status,_=api('PATCH','/traces/'+urllib.parse.quote(item['id'],safe=''),{'project_id':proj,'metadata':updated})
         if patch_status not in (200,204):raise RuntimeError('opik_trace_metadata_patch_http_'+str(patch_status))
         verify_status,verify=api('GET','/traces/'+urllib.parse.quote(item['id'],safe=''))
