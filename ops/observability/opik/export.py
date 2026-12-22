@@ -27,6 +27,7 @@ FINAL={'completed','failed','cancelled'}
 FRESH_DESTINATION_CHECK_LIMIT=200
 FRESH_INDEX_PAGE_SIZE=100
 FRESH_INDEX_PAGE_LIMIT=10
+MAX_RESPONSE_BYTES=400000
 OPENCODE_ENRICHMENT_VERSION=1
 LEGACY_ISSUE_SEGMENT_KEYS=('source_issue_status','source_issue_stage')
 
@@ -145,27 +146,44 @@ def fresh_index(project_id,when,window_seconds):
   Returns (ids,complete). Absence from an incomplete page set is unknown, so
   callers must never treat it as missing. This is the same authenticated Opik
   traces query already used for SDK evidence, not a new scheduler.
+
+  A page over MAX_RESPONSE_BYTES is retried with half the native page size at
+  the exact offset already fetched (Opik pages are 1-based by size), so a large
+  enriched page becomes several bounded pages instead of a truncated parse. If
+  even one record cannot fit, the index is reported incomplete and the caller
+  falls back to the rotating per-run reads.
   """
   if when.tzinfo is None:raise ValueError('naive_timer_clock')
   if type(window_seconds)!=int or window_seconds<1:raise ValueError('invalid_fresh_window')
   start=(when-datetime.timedelta(seconds=window_seconds)).astimezone(datetime.timezone.utc).isoformat().replace('+00:00','Z')
   filters=json.dumps([dict(field='end_time',type='date_time',operator='>=',value=start)],separators=(',',':'))
-  ids=set();fetched=0;total=None
-  for page in range(1,FRESH_INDEX_PAGE_LIMIT+1):
-    query=urllib.parse.urlencode(dict(project_id=project_id,size=FRESH_INDEX_PAGE_SIZE,page=page,
+  ids=set();fetched=0;total=None;size=FRESH_INDEX_PAGE_SIZE;pages=0
+  while pages<FRESH_INDEX_PAGE_LIMIT:
+    page=fetched//size+1
+    query=urllib.parse.urlencode(dict(project_id=project_id,size=size,page=page,
                                      filters=filters,truncate='true',strip_attachments='true'))
-    status,response=api('GET','/traces?'+query)
+    try:
+      status,response=api('GET','/traces?'+query)
+    except ResponseTooLarge:
+      if size<=1:return ids,False
+      size//=2
+      continue
+    except ResponseMalformed:
+      return ids,False
     if status!=200 or not isinstance(response,dict):return ids,False
     page_total=response.get('total');content=response.get('content')
     if type(page_total)!=int or page_total<0 or not isinstance(content,list):return ids,False
+    if len(content)>size:return ids,False
     total=page_total
     for record in content:
       if not isinstance(record,dict):return ids,False
       if record.get('project_id') not in (None,project_id):return ids,False
       try:ids.add(str(uuid.UUID(record.get('id'))))
       except (ValueError,TypeError,AttributeError):return ids,False
+    pages+=1
     fetched+=len(content)
     if fetched>=total or not content:break
+    if len(content)<size:return ids,False
   return ids,total is not None and fetched>=total
 
 def prioritize_indexed_missing(fresh,present,complete,id_of):
@@ -177,22 +195,41 @@ def prioritize_indexed_missing(fresh,present,complete,id_of):
   if not complete:return []
   return [index for index in fresh if id_of(index) not in present]
 
+class ResponseTooLarge(RuntimeError):
+  """The bounded Opik response exceeded MAX_RESPONSE_BYTES; nothing was parsed."""
+
+class ResponseMalformed(RuntimeError):
+  """The bounded Opik response was not valid JSON."""
+
 def cli(workspace,*args):
   command=['runuser','-u',workspace['user'],'--',CLI]
   if workspace['profile']:command+=['--profile',workspace['profile']]
   command+=list(args)+['--output','json']
   p=subprocess.run(command,capture_output=True,text=True,timeout=35)
   if p.returncode!=0:raise RuntimeError('multica_auth_or_cli_unavailable')
-  return json.loads(p.stdout)
+  try:return json.loads(p.stdout)
+  except ValueError:raise RuntimeError('multica_cli_invalid_json')
 def api(method,path,body=None):
+  """One bounded Opik request.
+
+  Never parses a truncated body: reading MAX_RESPONSE_BYTES+1 distinguishes an
+  oversized response from valid JSON that merely ends at the limit. Callers
+  that can paginate (fresh_index) shrink the native page size on overflow;
+  every other caller fails closed with an explicit error instead of silently
+  using an incomplete body.
+  """
   data=None if body is None else json.dumps(body,separators=(',',':')).encode()
   req=urllib.request.Request(BASE+path,data=data,method=method,headers={'Content-Type':'application/json','Accept':'application/json'})
   try:
     with urllib.request.urlopen(req,timeout=12) as r:
-      raw=r.read(400000)
-      return r.status,json.loads(raw) if raw else {}
+      status=r.status
+      raw=r.read(MAX_RESPONSE_BYTES+1)
   except urllib.error.HTTPError as e:
     e.close();return e.code,{}
+  if len(raw)>MAX_RESPONSE_BYTES:raise ResponseTooLarge('opik_response_too_large')
+  if not raw:return status,{}
+  try:return status,json.loads(raw)
+  except ValueError:raise ResponseMalformed('opik_response_malformed')
 def iso(value):
   try:
     d=datetime.datetime.fromisoformat(value.replace('Z','+00:00'))
