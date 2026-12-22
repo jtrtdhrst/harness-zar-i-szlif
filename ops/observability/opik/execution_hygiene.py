@@ -49,6 +49,19 @@ def retrieval_category(name):
     service,op=match.groups()
     return service, RETRIEVAL_OPS[service].get(op,'other')
 
+# Fixed coarse taxonomy. Raw tool names never leave this module.
+TOOL_CATEGORIES={'bash':'shell','shell':'shell',
+                 'read':'filesystem','write':'filesystem','edit':'filesystem',
+                 'glob':'filesystem','grep':'filesystem','list':'filesystem',
+                 'webfetch':'network','task':'delegation'}
+CATEGORY_NAMES=('shell','filesystem','network','delegation','mcp','other')
+def tool_category(name):
+    if not isinstance(name,str):
+        return 'other'
+    if name.startswith('mcp__'):
+        return 'mcp'
+    return TOOL_CATEGORIES.get(name,'other')
+
 def pairing_metrics(messages:Any, start=None, expected_run_id=None, expected_issue_id=None)->dict[str,Any]:
     try:
         messages = native_items(messages)
@@ -58,6 +71,8 @@ def pairing_metrics(messages:Any, start=None, expected_run_id=None, expected_iss
     first = None
     retrieval_uses, retrieval_results = {}, {}
     retrieval_counts = Counter()
+    category_counts = Counter()
+    use_categories, result_categories = {}, {}
     malformed = 0
     for m in messages:
         if not isinstance(m,dict):
@@ -79,6 +94,9 @@ def pairing_metrics(messages:Any, start=None, expected_run_id=None, expected_iss
             name = m.get('tool')
             if isinstance(name,str) and 0 < len(name) <= 256:
                 names[name] += 1
+                category = tool_category(name)
+                category_counts[(category,'calls')] += 1
+                use_categories.setdefault(call_id,(category,m.get('created_at')))
                 cat=retrieval_category(name)
                 if cat:
                     retrieval_counts[(cat[0],'calls')] += 1
@@ -89,6 +107,9 @@ def pairing_metrics(messages:Any, start=None, expected_run_id=None, expected_iss
                 first = delay if first is None else min(first,delay)
         else:
             results[call_id] += 1
+            category = tool_category(m.get('tool'))
+            category_counts[(category,'results')] += 1
+            result_categories[call_id]=(category,m.get('created_at'),m.get('output_truncated') is True)
             cat=retrieval_category(m.get('tool'))
             if cat:
                 retrieval_results[call_id]=(cat,m.get('created_at'),m.get('output_truncated') is True)
@@ -113,6 +134,19 @@ def pairing_metrics(messages:Any, start=None, expected_run_id=None, expected_iss
         duration=elapsed(started,result[1])
         if duration is not None:
             out[f'{service}_paired_duration_ms']+=round(duration*1000)
+    for call,(category,started) in use_categories.items():
+        result=result_categories.get(call)
+        if not result or result[0]!=category or uses[call]!=1 or results[call]!=1:
+            continue
+        category_counts[(category,'paired')]+=1
+        category_counts[(category,'truncated_results')]+=int(result[2])
+        duration=elapsed(started,result[1])
+        if duration is not None:
+            category_counts[(category,'paired_duration_ms')]+=round(duration*1000)
+    for category in CATEGORY_NAMES:
+        for key in ('calls','results','paired','truncated_results','paired_duration_ms'):
+            out[f'tool_category_{category}_{key}']=category_counts[(category,key)]
+    out['tool_category_taxonomy_version']=1
     out['retrieval_telemetry_version']=1
     if max(u,r):
         out['tool_pairing_ratio'] = round(matched/max(u,r),6)
@@ -136,6 +170,12 @@ def scores(metrics:dict[str,Any])->dict[str,float]:
         for service in RETRIEVAL_OPS:
             for key in ('calls','retrieval','analysis','discovery','write','other','paired','truncated_results','paired_duration_ms'):
                 field=f'{service}_{key}'
+                if field in metrics:
+                    out[f'multica_{field}']=float(metrics[field])
+    if metrics.get('tool_category_taxonomy_version')==1:
+        for category in CATEGORY_NAMES:
+            for key in ('calls','paired','truncated_results'):
+                field=f'tool_category_{category}_{key}'
                 if field in metrics:
                     out[f'multica_{field}']=float(metrics[field])
     return out
@@ -167,4 +207,15 @@ if __name__=='__main__':
     assert m['hindsight_calls']==m['hindsight_retrieval']==1 and m['hindsight_paired']==0
     assert scores(m)['multica_repowise_paired']==1
     assert rw not in str(m) and hs not in str(m) and 'MUST_NOT_EXPORT' not in str(m)
+    cat=pairing_metrics([e('tool_use','call-c1',tool='shell',created_at=t0),
+                         e('tool_result','call-c1',tool='shell',created_at=t1,output_truncated=True),
+                         e('tool_use','call-c2',tool='read'),
+                         e('tool_use','call-c3',tool='mcp__private_server_do_thing'),
+                         e('tool_use','call-c4',tool='private-unknown-name')])
+    assert cat['tool_category_shell_calls']==cat['tool_category_shell_paired']==1
+    assert cat['tool_category_shell_truncated_results']==1 and cat['tool_category_shell_paired_duration_ms']==2000
+    assert cat['tool_category_filesystem_calls']==1 and cat['tool_category_mcp_calls']==1
+    assert cat['tool_category_other_calls']==1 and cat['tool_category_network_calls']==0
+    assert scores(cat)['multica_tool_category_shell_calls']==1
+    assert 'private_server' not in str(cat) and 'private-unknown-name' not in str(cat)
     print('TOOL_PAIRING_NO_PAYLOAD_UNIT_TESTS PASS')

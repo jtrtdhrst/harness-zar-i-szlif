@@ -136,6 +136,128 @@ class SegmentationTest(unittest.TestCase):
             self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID, session_unique=False),
                              {"sdk_join_state": "ambiguous_native_session", "sdk_joined_trace_count": 0})
 
+    def test_no_session_records_explicit_missing_state(self):
+        issue, run = source_data()
+        item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+        self.assertEqual(item["metadata"]["sdk_session_kind"], "none")
+        with patch.object(export, "api", side_effect=AssertionError("no session must not be queried")):
+            self.assertEqual(export.correlate_sdk_traces(item, OPIK_ID),
+                             {"sdk_join_state": "no_session_id", "sdk_joined_trace_count": 0})
+
+    def test_absent_session_thread_is_explicit_not_pending(self):
+        item, record = self.sdk_fixture()
+        with patch.object(export, "api", return_value=(200, {"total": 0, "content": []})):
+            result = export.correlate_sdk_traces(item, OPIK_ID)
+        self.assertEqual(result, {"sdk_join_state": "sdk_thread_absent", "sdk_joined_trace_count": 0})
+
+    def test_sdk_task_evidence_uses_exact_native_metadata_filter(self):
+        issue, run = source_data()
+        item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+        seen = {}
+        def api(method, path, body=None):
+            self.assertEqual(method, "GET")
+            self.assertTrue(path.startswith("/traces?"))
+            from urllib.parse import parse_qs, urlsplit
+            query = parse_qs(urlsplit(path).query)
+            self.assertEqual(query["project_id"], [OPIK_ID])
+            filters = json.loads(query["filters"][0])
+            seen["filters"] = filters
+            return 200, {"total": 7, "content": []}
+        with patch.object(export, "api", side_effect=api):
+            result = export.sdk_task_evidence(item, OPIK_ID)
+        self.assertEqual(result, {"sdk_native_task_id_state": "available",
+                                  "sdk_native_task_id_trace_count": 7})
+        self.assertEqual(seen["filters"][0], {"field": "metadata", "key": "multica_task_id",
+                                             "type": "string", "operator": "=", "value": RUN_ID})
+        self.assertEqual(seen["filters"][1]["field"], "start_time")
+        self.assertEqual(seen["filters"][2]["field"], "end_time")
+
+    def test_sdk_task_evidence_absent_is_zero_not_unknown(self):
+        issue, run = source_data()
+        item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+        with patch.object(export, "api", return_value=(200, {"total": 0, "content": []})):
+            self.assertEqual(export.sdk_task_evidence(item, OPIK_ID),
+                             {"sdk_native_task_id_state": "absent",
+                              "sdk_native_task_id_trace_count": 0})
+
+    def test_native_segments_are_bounded_and_usage_state_is_explicit(self):
+        issue, run = source_data()
+        issue.update(status="in_review", stage=2)
+        run.update(kind="comment", attempt=2, max_attempts=3, priority=1,
+                   attribution={"source": "trigger_owner",
+                                "evidence": {"kind": "comment"},
+                                "initiator": {"email": "PRIVATE@EXAMPLE"}},
+                   usage=[{"input_tokens": 10, "output_tokens": 2,
+                           "cache_read_tokens": 5, "cache_write_tokens": 0,
+                           "model": "opencode-go/iceman-contributor-free",
+                           "provider": "opencode"}],
+                   result={"session_id": "ses_abcdef123456", "output": "DO NOT EXPORT",
+                           "work_dir": "/private/path",
+                           "pr_url": "https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/480"})
+        item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+        meta = item["metadata"]
+        self.assertEqual(meta["source_issue_status"], "in_review")
+        self.assertEqual(meta["source_issue_stage"], 2)
+        self.assertEqual(meta["run_kind"], "comment")
+        self.assertEqual(meta["run_trigger_kind"], "comment")
+        self.assertEqual(meta["run_attribution_source"], "trigger_owner")
+        self.assertEqual(meta["max_attempts"], 3)
+        self.assertEqual(meta["priority"], 1)
+        self.assertEqual(meta["usage_state"], "measured")
+        self.assertEqual(meta["usage_entry_count"], 1)
+        self.assertEqual(meta["usage_token_counts"][0]["provider"], "opencode")
+        self.assertEqual(meta["sdk_session_kind"], "multica_opencode")
+        self.assertEqual(meta["source_pr_url"],
+                         "https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/480")
+        rendered = json.dumps(item)
+        for private in ("PRIVATE@EXAMPLE", "DO NOT EXPORT", "/private/path"):
+            self.assertNotIn(private, rendered)
+
+    def test_invalid_native_segments_become_unknown_not_exported(self):
+        issue, run = source_data()
+        issue.update(status="secret status text", stage="not-an-int")
+        run.update(kind="bad kind\nwith newline", priority="high",
+                   attribution={"source": "owner@example.com", "evidence": {"kind": "x" * 200}})
+        item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+        meta = item["metadata"]
+        self.assertIsNone(meta["source_issue_status"])
+        self.assertIsNone(meta["source_issue_stage"])
+        self.assertIsNone(meta["run_kind"])
+        self.assertIsNone(meta["run_attribution_source"])
+        self.assertIsNone(meta["run_trigger_kind"])
+        self.assertIsNone(meta["priority"])
+        self.assertNotIn("owner@example.com", json.dumps(item))
+
+    def test_pr_url_must_be_an_exact_github_pull_url(self):
+        issue, run = source_data()
+        for value in ("https://evil.example/pull/1",
+                      "https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/1?token=secret",
+                      "PRIVATE"):
+            run["result"] = {"pr_url": value}
+            item = export.run_payload(run, issue, export.WORKSPACES["zar"])
+            self.assertIsNone(item["metadata"]["source_pr_url"])
+            self.assertNotIn(value, json.dumps(item))
+
+    def test_partial_and_unavailable_usage_stay_distinct(self):
+        issue, run = source_data()
+        run["usage"] = [{"input_tokens": 10}]
+        self.assertEqual(export.run_payload(run, issue, export.WORKSPACES["zar"])["metadata"]["usage_state"], "partial")
+        run["usage"] = []
+        self.assertEqual(export.run_payload(run, issue, export.WORKSPACES["zar"])["metadata"]["usage_state"], "unavailable")
+        del run["usage"]
+        self.assertEqual(export.run_payload(run, issue, export.WORKSPACES["zar"])["metadata"]["usage_state"], "unavailable")
+
+    def test_bounded_quality_sampling_skips_terminal_failures(self):
+        self.assertFalse(export.needs_quality_audit({"tool_flow_state": "unavailable"}))
+        self.assertFalse(export.needs_quality_audit({"tool_flow_state": "identity_mismatch"}))
+        self.assertTrue(export.needs_quality_audit({}))
+        self.assertTrue(export.needs_quality_audit({"tool_flow_state": "not_sampled"}))
+        self.assertTrue(export.needs_quality_audit({"tool_flow_state": "measured"}))
+        complete = {"tool_flow_state": "measured", "repeated_tool_name_calls": 0,
+                    "retrieval_telemetry_version": 1, "tool_category_taxonomy_version": 1}
+        self.assertFalse(export.needs_quality_audit(complete))
+        self.assertTrue(export.needs_quality_audit(dict(complete, tool_category_taxonomy_version=None)))
+
     def test_reused_session_outside_scan_window_cannot_get_sdk_cost(self):
         # The historical run is deliberately NOT in collected native issue pages.
         # Its SDK trace shares the session but lies outside this run's real bounds.
@@ -150,7 +272,8 @@ class SegmentationTest(unittest.TestCase):
             raise AssertionError("must not patch old run SDK trace")
         with patch.object(export, "api", side_effect=api):
             result = export.correlate_sdk_traces(item, OPIK_ID, session_unique=True)
-        self.assertEqual(result, {"sdk_join_state": "pending", "sdk_joined_trace_count": 0})
+        self.assertEqual(result, {"sdk_join_state": "outside_native_run_bounds",
+                                  "sdk_joined_trace_count": 0})
 
     def test_incomplete_native_bounds_refuse_sdk_attribution(self):
         item, record = self.sdk_fixture()
@@ -171,7 +294,7 @@ class SegmentationTest(unittest.TestCase):
             raise AssertionError((method,path))
         with patch.object(export, "api", side_effect=api):
             result = export.correlate_sdk_traces(item, OPIK_ID)
-        self.assertEqual(result, {"sdk_join_state": "pending",
+        self.assertEqual(result, {"sdk_join_state": "no_verified_sdk_integration",
                                   "sdk_joined_trace_count": 0})
 
     def test_unassigned_issue_has_explicit_segment(self):
@@ -206,6 +329,8 @@ class SegmentationTest(unittest.TestCase):
                 return [{"id": PROJECT_ID, "title": LABEL, "workspace_id": WORKSPACE_ID}]
             raise AssertionError("unexpected CLI invocation " + str(args))
         def api(method, path, body=None):
+            if method == "GET" and path.startswith("/traces?"):
+                return 200, {"total": 0, "content": []}
             if method == "GET" and path.startswith("/traces/"):
                 return (200, {"project_id": OPIK_ID, "thread_id": ISSUE_ID}) if saved else (404, {})
             if method == "POST" and path == "/traces":

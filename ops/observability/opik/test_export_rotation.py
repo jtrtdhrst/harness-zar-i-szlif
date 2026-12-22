@@ -64,10 +64,9 @@ def test_timer_batch_advances_and_covers_backlog():
 def test_main_default_offset_reaches_rotation_without_network():
     workspace = export.WORKSPACES['test']
     calls = []
-    real_batch = export.timer_batch_indices
-    def observed_batch(total, limit, when):
+    def observed_batch(total, limit, when, fresh):
         calls.append((total, limit))
-        return real_batch(total, limit, when)
+        return []
     def fake_cli(_workspace, *args):
         if args[:2] == ('workspace', 'list'):
             return [{'id': workspace['workspace_id']}]
@@ -76,7 +75,7 @@ def test_main_default_offset_reaches_rotation_without_network():
         raise AssertionError(f'unexpected CLI call: {args!r}')
     with patch.object(export.sys, 'argv', ['export.py', '--profile', 'test', '--max-items', '1', '--dry-run']), \
          patch.object(export, 'cli', side_effect=fake_cli), \
-         patch.object(export, 'timer_batch_indices', side_effect=observed_batch), \
+         patch.object(export, 'prioritized_batch_indices', side_effect=observed_batch), \
          redirect_stdout(StringIO()):
         export.main()
     assert calls == [(0, 1)]
