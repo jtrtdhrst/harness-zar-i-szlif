@@ -49,26 +49,21 @@ NATIVE_GIT_CUTOVERS = {
         "auto_main_authorized": True,
         "runtime_observed_at": "2026-12-22T21:19Z",
     },
-    # ZARI-720: webhook khpuljv3 deployed f1d1c604 (native webhook, finished)
-    # and the 2026-12-23 root readbacks report image 839d7445... on that exact
-    # source tree. The authorized user-session positive passed in ZARI-639 via
-    # the scoped QA probe; service_role HTTP JWT admission remains
-    # NOT_VERIFIED and is pinned as such. rollback_image_id stays the canonical
-    # old-service image 7479c75f..., distinct from the immediately previous
-    # native image bf8491e3... recorded in zari-716-runtime.json.
+    # ZARI-715: webhook dexo0bfa deployed 03ffa9c3 (QA independently observed
+    # the webhook) and the operator's 2026-12-22T21:19Z readback reports image
+    # 9c4d0d6a.... The synthetic JWT is NOT the authorized user-session
+    # positive (ZARI-639), and the rollback identity 7479c75f... is unchanged.
     "supabase-mcp": {
         "production_uuid": "j2cgtpvno54pjdchn9jvmte0",
         "rollback_uuid": "tjit4c8m0kjh8brkmdhyvkde",
-        "source_sha": "f1d1c604109ad1ca1e25ce120680a9d4c94a336f",
-        "runtime_image_id": "sha256:839d744558fc6d2553fb6142614ae3caeeeba6e97cf7dff0a17951081adbe2fe",
-        "deployment_id": "khpuljv3muejw80n1k0d4uji",
+        "source_sha": "03ffa9c37cc801713cb13eed5f5419a74635cdda",
+        "runtime_image_id": "sha256:9c4d0d6a309629d2bc27f39e307dc96a18a2e3cdbf5bf2958b3a0cdd02159691",
+        "deployment_id": "dexo0bfagspkr044uhydxbwp",
         "deployment_trigger": "webhook",
         "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:7479c75f55348913d34ed59062841547ac464d2afbce79140cc08d61f4599ccc",
         "auto_main_authorized": True,
-        "runtime_observed_at": "2026-12-23T13:17Z",
-        "authenticated_positive": "pass",
-        "service_role_http_admission": "not_verified",
+        "runtime_observed_at": "2026-12-22T21:19Z",
     },
     # ZARI-607: the native Coolify webhook for the ZARI-600 Ubuntu OAuth fix
     # deployed merge 9ca2c347. GitHub deployment 8691691348 finished success
@@ -647,8 +642,7 @@ def check(data):
         must(migration.get("runtime_observed_at") == expected.get(
                  "runtime_observed_at", "2026-12-17T19:36Z"),
              f"{service}: runtime identity observation is not the verified readback")
-        for field in ("authenticated_positive_scope", "project_oauth_verified",
-                      "service_role_http_admission"):
+        for field in ("authenticated_positive_scope", "project_oauth_verified"):
             if field in expected:
                 must(migration.get(field) == expected[field],
                      f"{service}: {field} does not match the verified scope")
@@ -673,7 +667,9 @@ def check(data):
         must(migration.get("anonymous_negative") == "pass",
              f"{service}: anonymous/invalid negative not verified")
         positive = migration.get("authenticated_positive")
-        expected_positive = expected.get("authenticated_positive", "pass")
+        expected_positive = expected.get(
+            "authenticated_positive",
+            "pass_synthetic_jwt" if service == "supabase-mcp" else "pass")
         must(positive == expected_positive,
              f"{service}: authenticated positive evidence mismatch")
         must(migration.get("coo_acceptance") in ("accepted", "open"),
@@ -949,10 +945,8 @@ def negative_cases(manifest):
         reject(f"{service}-deployment-drift", lambda x, s=service, v=stale_deployment: migration(x, s).update(deployment_id=v))
         reject(f"{service}-runtime-observed-stale", lambda x, s=service: migration(x, s).update(runtime_observed_at="2026-12-17T19:36Z"))
         reject(f"{service}-webhook-without-trigger", lambda x, s=service: migration(x, s).update(deployment_trigger="manual"))
-    # ZARI-639 verified the authorized user-session positive, but service_role
-    # HTTP JWT admission was explicitly NOT_VERIFIED. A manifest-only edit
-    # cannot turn that boundary into a pass.
-    reject("native-git-supabase-service-role-http-invented", lambda x: migration(x, "supabase-mcp").update(service_role_http_admission="pass"))
+    # The synthetic JWT is not the authorized user-session positive (ZARI-639).
+    reject("native-git-supabase-authorized-positive-invented", lambda x: migration(x, "supabase-mcp").update(authenticated_positive="pass"))
     # The Opik MCP cutover (ZARI-576): exact target, component evidence and the
     # open QA acceptance, with the owner-attested positive never broadened.
     reject("native-git-opik-production-is-rollback", lambda x: migration(x, "opik-mcp").update(production_coolify_uuid=migration(x, "opik-mcp")["rollback_coolify_uuid"]))
