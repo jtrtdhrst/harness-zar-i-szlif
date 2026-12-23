@@ -342,7 +342,7 @@
         "package.json",
         "src/**",
         "tsconfig.json",
-        "tests/startup-auth.test.mjs"
+        "tests/**"
       ],
       "non_inputs": [
         "*.md",
@@ -354,7 +354,8 @@
       "evidence": [
         "The native application builds Dockerfile.http (observed dockerfile_location /Dockerfile.http): COPY package*.json, tsconfig.json and src/; npm ci and npm run build.",
         "The bridge stage copies bridge-package.json, bridge.mjs and bridge-auth.mjs.",
-        "Dockerfile (stdio variant) is not the deployed build; worker/ is a separate Cloudflare Worker; tests/ and volumes/ are not copied."
+        "Dockerfile (stdio variant) is not the deployed build; worker/ is a separate Cloudflare Worker; volumes/ is not copied.",
+        "tests/ is not copied into the image, but the tests are executed verification inputs (npm test locally, the startup/auth suite in PR baseline), so they stay classified as inputs and keep triggering the native build; ZARI-727 added the contact/tag/identity regressions with the owner's authorization for this declarative classification."
       ]
     },
     {

@@ -10,6 +10,7 @@ import * as content from './content.js';
 import * as business from './business.js';
 import * as advanced from './advanced.js';
 import * as integration from './integration.js';
+import * as instance from './instance.js';
 import * as projects from './projects.js';
 
 const modules = [
@@ -22,6 +23,7 @@ const modules = [
   business,
   advanced,
   integration,
+  instance,
   projects,
 ];
 
