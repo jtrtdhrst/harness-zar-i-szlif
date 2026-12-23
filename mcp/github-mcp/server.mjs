@@ -33,7 +33,8 @@ const TOOLS = [
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
   ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
-  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native review protection and current-head approval (write gate)', ['repo', 'pr_number', 'expected_sha']],
+  ['github_convert_pr_to_draft', 'Convert an exact-head open PR to draft; a native HOLD with no ready or merge operation (write gate)', ['repo', 'pr_number', 'expected_sha']],
+  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native protection, current-head approval, current COO release status and no draft/changes-requested hold (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
 // Branches a live Coolify application tracks. Deletion is refused for any of
@@ -319,19 +320,21 @@ export function makeServer(config={}) {
 
   // REST PATCH checks fast-forward ancestry only. GraphQL updateRefs.beforeOid
   // binds the ref to its exact previous SHA, even after an ancestor rewind.
-  const writerGraphql=async input=>{
+  const writerGraphqlRequest=async(query,variables,{denied='CAS_PROVIDER_DENIED',invalid='CAS_RESPONSE_INVALID'}={})=>{
     const token=await readWriterToken();
-    const operation='mutation BGHUpdateRefs($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }';
     const response=await (config.fetchImpl??fetch)('https://api.github.com/graphql',{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
       headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+token,
         'Content-Type':'application/json','X-GitHub-Api-Version':'2026-03-10',
         'User-Agent':'github-ops-mcp/1.0'},
-      body:JSON.stringify({query:operation,variables:{input}})
+      body:JSON.stringify({query,variables})
     });
-    if(!response.ok)throw error('CAS_PROVIDER_DENIED','Atomic GitHub ref update request was refused');
-    let payload;
-    try{payload=await response.json();}catch{throw error('CAS_RESPONSE_INVALID','Invalid GitHub GraphQL response');}
+    if(!response.ok)throw error(denied,'Atomic GitHub GraphQL request was refused');
+    try{return await response.json();}catch{throw error(invalid,'Invalid GitHub GraphQL response');}
+  };
+  const writerGraphql=async input=>{
+    const operation='mutation BGHUpdateRefs($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }';
+    const payload=await writerGraphqlRequest(operation,{input});
     if(!payload || !Array.isArray(payload.errors??[]) || payload.errors?.length)
       throw error('STALE_SHA','Exact ref SHA condition failed or atomic update was denied');
     if(payload.data?.updateRefs?.clientMutationId!==input.clientMutationId)
@@ -437,6 +440,42 @@ export function makeServer(config={}) {
   // closed instead of trusting an unread ruleset.
   const REVIEW_DECISIVE=new Set(['APPROVED','CHANGES_REQUESTED','DISMISSED']);
   const reviewTime=value=>{const t=typeof value==='string'?Date.parse(value):NaN;return Number.isFinite(t)?t:null;};
+  // The COO release authorization is a required commit status, not a comment.
+  // The ruleset pins each context to its publishing App, so a missing or
+  // re-pinned context is a weakened protection, not a configuration variant.
+  const REQUIRED_RELEASE_STATUSES=[
+    ['PR baseline',15368],
+    ['Verify GitHub PR and main checkout',15368],
+    ['COO release approval',5774969],
+  ];
+  const COO_RELEASE_CONTEXT='COO release approval';
+  // GitHub evaluates only the newest status per context. A HOLD is published
+  // as a non-success status on the same required context, so an earlier
+  // approval must be re-read as superseded rather than trusted as still green.
+  async function mergeReleaseStatus(root,sha){
+    const statuses=[];
+    for(let page=1;page<=10;page++){
+      let batch;
+      try{batch=await api('GET',`${root}/commits/${sha}/statuses?per_page=100&page=${page}`);}
+      catch(e){throw error('MERGE_RELEASE_AUTHORIZATION_UNVERIFIED',`Cannot read commit statuses (${e.code??'unknown'})`);}
+      if(!Array.isArray(batch))throw error('MERGE_RELEASE_STATUS_INVALID','GitHub commit status list is invalid');
+      statuses.push(...batch);
+      if(batch.length<100)break;
+      if(page===10)throw error('MERGE_RELEASE_STATUS_INVALID','Commit status pagination is unbounded');
+    }
+    const matching=statuses.filter(s=>s?.context===COO_RELEASE_CONTEXT);
+    if(matching.length===0)throw error('MERGE_RELEASE_AUTHORIZATION_MISSING','No COO release approval status exists on the exact head');
+    let latest=null;
+    for(const status of matching){
+      const at=reviewTime(status.created_at);
+      if(at===null||!Number.isSafeInteger(status.id)||typeof status.state!=='string')
+        throw error('MERGE_RELEASE_STATUS_INVALID','COO release approval status is malformed');
+      if(!latest||at>latest.at||(at===latest.at&&status.id>latest.status.id))latest={at,status};
+    }
+    if(latest.status.state!=='success')
+      throw error('MERGE_RELEASE_AUTHORIZATION_REVOKED',`Newest COO release approval status is ${latest.status.state}, not success`);
+    return {context:COO_RELEASE_CONTEXT,state:latest.status.state,status_id:latest.status.id,created_at:latest.status.created_at};
+  }
   async function mergeApprovalEvidence(root,pr,sha){
     if(typeof pr.user?.login!=='string')throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR author unavailable');
     let rules;
@@ -447,6 +486,14 @@ export function makeServer(config={}) {
     if(!params||!Number.isSafeInteger(params.required_approving_review_count)||params.required_approving_review_count<1||
        params.dismiss_stale_reviews_on_push!==true||params.require_last_push_approval!==true)
       throw error('MERGE_NATIVE_RULES_UNVERIFIED','Native current-head review protection is not effective on main');
+    const statusParams=rules.find(r=>r?.type==='required_status_checks')?.parameters;
+    const requiredStatuses=statusParams?.required_status_checks;
+    if(statusParams?.strict_required_status_checks_policy!==true||!Array.isArray(requiredStatuses))
+      throw error('MERGE_NATIVE_RULES_UNVERIFIED','Required exact-head status checks are not effective on main');
+    for(const [context,integrationId] of REQUIRED_RELEASE_STATUSES){
+      if(!requiredStatuses.some(c=>c?.context===context&&c?.integration_id===integrationId))
+        throw error('MERGE_NATIVE_RULES_UNVERIFIED',`Required status ${context} is not pinned to its authorized GitHub App`);
+    }
     const reviews=[];
     for(let page=1;page<=20;page++){
       const batch=await api('GET',`${root}/pulls/${pr.number}/reviews?per_page=100&page=${page}`);
@@ -465,17 +512,23 @@ export function makeServer(config={}) {
       if(!prior||order[0]>prior.order[0]||(order[0]===prior.order[0]&&order[1]>=prior.order[1]))
         latest.set(login,{order,review:r});
     }
+    // GitHub refuses a merge while any reviewer's latest decisive review is
+    // CHANGES_REQUESTED, whatever another reviewer approved earlier. Mirror it
+    // so a hold expressed as a review cannot be outlived by a stale approval.
+    const requesting=[...latest.values()].map(x=>x.review).filter(r=>r.state==='CHANGES_REQUESTED');
+    if(requesting.length)
+      throw error('MERGE_REVIEW_CHANGES_REQUESTED',`Changes requested by ${requesting.map(r=>r.user.login).sort().join(', ')}`);
     const approvals=[...latest.values()].map(x=>x.review).filter(r=>r.state==='APPROVED');
     if(approvals.length===0)throw error('MERGE_REVIEW_MISSING','No approving review is recorded');
-    for(const r of approvals){
-      if(r.user.login===pr.user.login)continue;
-      if(r.commit_id?.toLowerCase()!==sha)continue;
-      return {review_id:r.id,reviewer:r.user.login,head_sha:sha};
-    }
-    throw error(approvals.every(r=>r.user.login===pr.user.login)?'MERGE_REVIEW_SELF':'MERGE_REVIEW_STALE',
-      approvals.every(r=>r.user.login===pr.user.login)
-        ?'The approving review is the PR author\'s own'
-        :'No approval is bound to the exact head');
+    const approval=approvals.find(r=>r.user.login!==pr.user.login&&r.commit_id?.toLowerCase()===sha);
+    if(!approval)
+      throw error(approvals.every(r=>r.user.login===pr.user.login)?'MERGE_REVIEW_SELF':'MERGE_REVIEW_STALE',
+        approvals.every(r=>r.user.login===pr.user.login)
+          ?'The approving review is the PR author\'s own'
+          :'No approval is bound to the exact head');
+    // Read the release status last: this is the authority a later HOLD revokes.
+    const release=await mergeReleaseStatus(root,sha);
+    return {review_id:approval.id,reviewer:approval.user.login,head_sha:sha,coo_release_status:release};
   }
   async function execute(name,p={}){
     const repo=assertRepo(p.repo);
@@ -685,6 +738,33 @@ export function makeServer(config={}) {
       }
       return {created:true,repo,number:created.number,head,head_sha:sha,base:'main',url:created.html_url};
     }
+    if(name==='github_convert_pr_to_draft'){
+      // One-way HOLD projection only: there is deliberately no operation
+      // that marks a PR ready or merges it, so a HOLD cannot be undone by
+      // the same credential that records it.
+      const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
+      ensureWrite();
+      const pr=await api('GET',`${root}/pulls/${number}`);
+      if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha||
+         pr.head?.repo?.full_name!==repo)
+        throw error('STALE_SHA','PR missing or current head/base/repository has moved');
+      if(pr.draft===true)return {repo,number,head_sha:sha,draft:true,changed:false};
+      if(typeof pr.node_id!=='string'||!/^[A-Za-z0-9_=-]{8,256}$/.test(pr.node_id))
+        throw error('PR_IDENTITY_INVALID','Cannot bind the draft transition to a verified pull request');
+      const payload=await writerGraphqlRequest(
+        'mutation($input: ConvertPullRequestToDraftInput!) { convertPullRequestToDraft(input: $input) { pullRequest { number isDraft } } }',
+        {input:{pullRequestId:pr.node_id}},
+        {denied:'DRAFT_PROVIDER_DENIED',invalid:'DRAFT_RESPONSE_INVALID'});
+      if(!payload || (Array.isArray(payload.errors)&&payload.errors.length))
+        throw error('DRAFT_PROVIDER_DENIED','GitHub refused the draft transition');
+      const converted=payload.data?.convertPullRequestToDraft?.pullRequest;
+      if(converted?.number!==number||converted?.isDraft!==true)
+        throw error('DRAFT_UNCONFIRMED','GitHub did not confirm the draft transition');
+      const readback=await api('GET',`${root}/pulls/${number}`);
+      if(readback.draft!==true||readback.head?.sha?.toLowerCase()!==sha)
+        throw error('DRAFT_READBACK_MISMATCH','Draft readback does not match the exact head');
+      return {repo,number,head_sha:sha,draft:true,changed:true};
+    }
     if(name==='github_merge_pull_request'){
       const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
       const method=p.merge_method??'squash';
@@ -694,6 +774,9 @@ export function makeServer(config={}) {
       const pr=await api('GET',`${root}/pulls/${number}`);
       if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha)
         throw error('STALE_SHA','PR missing or current head/base has moved');
+      // A draft is a structured, owner-controlled hold that no status can
+      // override. GitHub refuses to merge it; refuse before any other read.
+      if(pr.draft===true)throw error('MERGE_PR_DRAFT','Draft pull request is held; mark it ready only after the HOLD is cleared');
       const approval=await mergeApprovalEvidence(root,pr,sha);
       const current=await api('GET',`${root}/pulls/${number}`);
       if(current.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed during review verification');
