@@ -1,6 +1,12 @@
 import { ErrorCode, McpError } from '../errors.js';
 import type { MauticApiClient } from '../api/client.js';
 import type { ToolDefinition, ToolHandler } from '../types/index.js';
+import { flattenContactPayload, normalizeTagList, verifyContactTags } from '../lib/contact-payload.js';
+
+const CUSTOM_FIELDS_DESCRIPTION =
+  'Custom field values keyed by Mautic field alias. Each entry is flattened into the top-level contact body ' +
+  '(for example {"company_size": "3"} is sent as "company_size": "3"); explicit top-level arguments win on ' +
+  'collision. firstName/lastName are mapped to the Mautic aliases firstname/lastname.';
 
 export const toolDefinitions: ToolDefinition[] = [
   {
@@ -15,14 +21,15 @@ export const toolDefinitions: ToolDefinition[] = [
         phone: { type: 'string', description: 'Phone number' },
         company: { type: 'string', description: 'Company name' },
         position: { type: 'string', description: 'Job position' },
-        customFields: { type: 'object', description: 'Custom field values' },
+        customFields: { type: 'object', description: CUSTOM_FIELDS_DESCRIPTION },
       },
       required: ['email'],
     },
   },
   {
     name: 'update_contact',
-    description: 'Update an existing contact',
+    description:
+      'Update an existing contact. A provided tags list replaces the full tag set; use add_contact_tags to merge',
     inputSchema: {
       type: 'object',
       properties: {
@@ -33,7 +40,7 @@ export const toolDefinitions: ToolDefinition[] = [
         phone: { type: 'string', description: 'Phone number' },
         company: { type: 'string', description: 'Company name' },
         position: { type: 'string', description: 'Job position' },
-        customFields: { type: 'object', description: 'Custom field values' },
+        customFields: { type: 'object', description: CUSTOM_FIELDS_DESCRIPTION },
       },
       required: ['id'],
     },
@@ -92,17 +99,65 @@ export const toolDefinitions: ToolDefinition[] = [
 
 export const toolHandlers: Record<string, ToolHandler> = {
   async create_contact(client: MauticApiClient, args: any) {
-    const response = await client.v1.post('/contacts/new', args);
+    const payload = flattenContactPayload(args);
+    if (typeof payload.email !== 'string' || payload.email.trim() === '') {
+      throw new McpError(ErrorCode.InvalidParams, 'create_contact: email is required');
+    }
+    const requestedTags = normalizeTagList(payload.tags);
+
+    const response = await client.v1.post('/contacts/new', payload);
+    const contact = response?.data?.contact ?? {};
+    const contactId = contact?.id;
+
+    let confirmedTags: string[] = [];
+    if (requestedTags.length > 0) {
+      if (contactId === undefined || contactId === null) {
+        throw new McpError(
+          ErrorCode.InternalError,
+          'create_contact: the provider created the contact but returned no id, so the requested tags could not be ' +
+            'verified by read-back. Do not report this as success.',
+        );
+      }
+      confirmedTags = await verifyContactTags(client, contactId, requestedTags, 'create_contact');
+    }
+
+    const tagLine =
+      requestedTags.length > 0 ? `\nConfirmed tags (read back): ${JSON.stringify(confirmedTags)}` : '';
     return {
-      content: [{ type: 'text', text: `Contact created successfully:\n${JSON.stringify(response.data.contact, null, 2)}` }],
+      content: [{ type: 'text', text: `Contact created successfully:\n${JSON.stringify(contact, null, 2)}${tagLine}` }],
     };
   },
 
   async update_contact(client: MauticApiClient, args: any) {
-    const { id, ...updateData } = args;
-    const response = await client.v1.patch(`/contacts/${id}/edit`, updateData);
+    const { id } = args ?? {};
+    if (id === undefined || id === null) {
+      throw new McpError(ErrorCode.InvalidParams, 'update_contact: id is required');
+    }
+    const payload = flattenContactPayload(args, { omit: ['id'] });
+    if (Object.keys(payload).length === 0) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'update_contact: at least one field besides id must be provided',
+      );
+    }
+    const requestedTags = normalizeTagList(payload.tags);
+
+    const response = await client.v1.patch(`/contacts/${id}/edit`, payload);
+
+    let confirmedTags: string[] = [];
+    if (requestedTags.length > 0) {
+      confirmedTags = await verifyContactTags(client, id, requestedTags, 'update_contact');
+    }
+
+    const tagLine =
+      requestedTags.length > 0 ? `\nConfirmed tags (read back): ${JSON.stringify(confirmedTags)}` : '';
     return {
-      content: [{ type: 'text', text: `Contact updated successfully:\n${JSON.stringify(response.data.contact, null, 2)}` }],
+      content: [
+        {
+          type: 'text',
+          text: `Contact updated successfully:\n${JSON.stringify(response?.data?.contact, null, 2)}${tagLine}`,
+        },
+      ],
     };
   },
 

@@ -46,6 +46,11 @@ export class MauticApiClient {
     this.setupInterceptors(this.v2);
   }
 
+  /** Configured Mautic base URL, for read-only identity reporting. */
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
   private setupInterceptors(instance: AxiosInstance) {
     // Request interceptor to add authorization header
     instance.interceptors.request.use(async (config) => {
