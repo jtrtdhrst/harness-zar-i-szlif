@@ -1,5 +1,6 @@
-// ZARI-755: published-revision read and guarded publish against a stateful
-// WAB REST fixture. No network, credentials or real Plasmic mutation.
+// ZARI-755/756: published-revision read and guarded publish (main and one
+// design branch) against a stateful WAB REST fixture. No network, credentials
+// or real Plasmic mutation.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp } from "node:fs/promises";
@@ -69,6 +70,7 @@ function mockWab(opts: {
     revisionId: opts.unmappedPublished ? null : "rev-20",
     createdAt: "2026-12-01T00:00:00.000Z",
   }];
+  const branches = new Map<string, { revision: number; revId: string; bundle: ReturnType<typeof bundle> }>();
   let hasPkg = opts.hasPkg ?? true;
   let nextVersion = 1;
 
@@ -79,6 +81,27 @@ function mockWab(opts: {
     revisions.set(mainRevId, { id: mainRevId, revision, data: JSON.stringify(b) });
   };
   setMain(bundle(), 22);
+
+  /** Add or advance a design branch; its revision numbers are branch-local. */
+  const setBranch = (id: string, b: ReturnType<typeof bundle>, revision?: number) => {
+    const rev = revision ?? (branches.get(id)?.revision ?? 0) + 1;
+    const revId = `${id}-rev-${rev}`;
+    branches.set(id, { revision: rev, revId, bundle: b });
+    revisions.set(revId, { id: revId, revision: rev, data: JSON.stringify(b) });
+    return { revision: rev, revId };
+  };
+  const addVersion = (branchId: string | null, revisionId: string) => {
+    const pkg = {
+      id: `pkgv-new-${++nextVersion}`,
+      version: branchId ? `0.0.${nextVersion}` : `1.${nextVersion}.0`,
+      branchId,
+      revisionId,
+      createdAt: `2026-12-23T00:0${nextVersion}:00.000Z`,
+    };
+    versions.push(pkg);
+    hasPkg = true;
+    return pkg;
+  };
 
   const json = (data: unknown, status = 200) =>
     new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
@@ -100,11 +123,27 @@ function mockWab(opts: {
         hostlessDataVersion: 1,
       });
     }
+    // The client percent-encodes the "@" project/branch separator in the path.
+    const branchMatch = url.pathname.match(/^\/api\/v1\/projects\/project-1(?:%40|@)([^/]+)$/);
+    if (branchMatch && method === "GET") {
+      const branch = branches.get(decodeURIComponent(branchMatch[1]!));
+      if (!branch) return json({ error: { message: "branch not found" } }, 404);
+      return json({
+        project,
+        rev: { id: branch.revId, revision: branch.revision, data: JSON.stringify(branch.bundle) },
+        modelVersion: 1,
+        hostlessDataVersion: 1,
+      });
+    }
     if (url.pathname === base + "/pkg" && method === "GET") {
       return json({ pkg: hasPkg ? { id: "pkg-1", name: "Panel" } : null });
     }
     if (url.pathname === "/api/v1/pkgs/pkg-1/versions-without-data" && method === "GET") {
-      return json({ pkgVersions: versions });
+      const rawBranch = url.searchParams.get("branchId");
+      const filterBranch = rawBranch ? (JSON.parse(rawBranch) as string) : null;
+      return json({
+        pkgVersions: versions.filter((v) => (v.branchId ?? null) === filterBranch),
+      });
     }
     const revMatch = url.pathname.match(/^\/api\/v1\/projects\/project-1\/revs\/([^/]+)$/);
     if (revMatch && method === "GET") {
@@ -114,18 +153,16 @@ function mockWab(opts: {
     }
     if (url.pathname === base + "/publish" && method === "POST") {
       if (opts.publishResponse) return json(opts.publishResponse);
-      const revisionId = opts.readbackRevisionId ??
-        [...revisions.values()].find((r) => r.revision === body?.revisionNum)?.id ??
-        mainRevId;
-      const pkg = {
-        id: `pkgv-new-${++nextVersion}`,
-        version: `1.${nextVersion}.0`,
-        branchId: null,
-        revisionId,
-        createdAt: `2026-12-23T00:0${nextVersion}:00.000Z`,
-      };
-      versions.push(pkg);
-      hasPkg = true;
+      const branchId = typeof body?.branchId === "string" ? body.branchId : null;
+      let revisionId: string;
+      if (branchId) {
+        const branch = branches.get(branchId);
+        revisionId = opts.readbackRevisionId ??
+          (branch && branch.revision === body?.revisionNum ? branch.revId : "unexpected-branch-revision");
+      } else {
+        revisionId = opts.readbackRevisionId ?? mainRevId;
+      }
+      const pkg = addVersion(branchId, revisionId);
       return json({ paywall: "pass", response: { pkg } });
     }
     return json({ error: { message: "unmocked route", path: url.pathname } }, 404);
@@ -136,7 +173,7 @@ function mockWab(opts: {
     teamToken: "test-token",
     fetchImpl,
   });
-  return { client, requests, setMain };
+  return { client, requests, setMain, setBranch, versions };
 }
 
 async function ctxFor(client: PlasmicClient): Promise<PlasmicCtx> {
@@ -425,4 +462,221 @@ test("the first publish needs an explicit site-entry allowlist", async () => {
   assert.equal(result.status, "published");
   assert.equal(result.previousPublished, null);
   assert.equal(requests.filter((r) => r.method === "POST").length, 1);
+});
+
+// ZARI-756: publishing an isolated design branch that was created from the
+// published main baseline. The main draft and the published main version must
+// never be part of the write or of the guard's baseline.
+
+test("branch publish ships only the expected component and leaves main untouched", async () => {
+  const { client, requests, setBranch, versions } = mockWab();
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle({ codeA: '"published"' }));
+  setBranch("branch-1", bundle({ codeA: '"published"', codeB: '"new-b"' }));
+
+  const result = live(await publishProjectRevision(ctx, {
+    projectId: "project-1",
+    branchId: "branch-1",
+    expectedComponents: ["Google CTA"],
+    confirm: true,
+    description: "Google CTA on isolated branch",
+  }));
+  assert.equal(result.status, "published");
+  assert.equal(result.branchId, "branch-1");
+  assert.equal(result.revision, 2);
+  assert.ok(!JSON.stringify(result).includes("test-token"), "no token in the result");
+
+  const posts = requests.filter((r) => r.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0]!.body, {
+    projectId: "project-1",
+    revisionNum: 2,
+    branchId: "branch-1",
+    tags: [],
+    description: "Google CTA on isolated branch",
+    hostLessPackage: false,
+    waitPrefill: false,
+  });
+  // The main draft revision is never read, and no main PkgVersion is created.
+  assert.equal(
+    requests.filter((r) => r.method === "GET" && r.path === "/api/v1/projects/project-1").length,
+    0,
+    "the main draft revision must not be read",
+  );
+  assert.equal(versions.filter((v) => v.branchId === null).length, 1);
+
+  // Main keeps its published baseline and its unrelated draft revision.
+  const main = await readPublishedRevision(client, "project-1");
+  assert.equal(main.published?.version, "1.0.0");
+  assert.equal(main.published?.revisionId, "rev-20");
+  assert.equal(main.current.revision, 22);
+});
+
+test("branch publish refuses a branch with an unrelated component change", async () => {
+  const { client, requests, setBranch } = mockWab();
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle({ codeA: '"published"' }));
+  setBranch("branch-1", bundle({
+    codeA: '"published"',
+    codeB: '"new-b"',
+    extra: { "new-page": { __type: "Component", name: "NewPage", tplTree: { __ref: "new-tag" } }, "new-tag": { __type: "TplTag", name: "div" } },
+  }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      branchId: "branch-1",
+      expectedComponents: ["Google CTA"],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*unexpectedComponents=\[NewPage:added\]/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("branch publish refuses a site-level change even when components are expected", async () => {
+  const { client, requests, setBranch } = mockWab();
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle({ codeA: '"published"' }));
+  setBranch("branch-1", bundle({
+    codeA: '"published"',
+    codeB: '"new-b"',
+    extra: { tok: { __type: "StyleToken", name: "Brand", value: "#fff" } },
+  }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      branchId: "branch-1",
+      expectedComponents: ["Google CTA"],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*siteChanges=\[tok:StyleToken:added\]/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("branch publish refuses when main has published past the branch baseline", async () => {
+  const { client, requests, setBranch, setMain, versions } = mockWab();
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle({ codeA: '"published"' }));
+  setBranch("branch-1", bundle({ codeA: '"published"', codeB: '"new-b"' }));
+  // Main published a newer revision after the branch was created.
+  setMain(bundle({ codeA: '"published-v2"' }), 21);
+  versions.push({
+    id: "pkgv-2",
+    version: "1.1.0",
+    branchId: null,
+    revisionId: "rev-21",
+    createdAt: "2026-12-20T00:00:00.000Z",
+  });
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      branchId: "branch-1",
+      expectedComponents: ["Google CTA"],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*Panel użytkownika:modified/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("branch publish retry is idempotent: already-published, no second POST", async () => {
+  const { client, requests, setBranch } = mockWab();
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle({ codeA: '"published"' }));
+  setBranch("branch-1", bundle({ codeA: '"published"', codeB: '"new-b"' }));
+  const args = {
+    projectId: "project-1",
+    branchId: "branch-1",
+    expectedComponents: ["Google CTA"],
+    confirm: true as const,
+  };
+  await publishProjectRevision(ctx, args);
+  const retry = live(await publishProjectRevision(ctx, args));
+  assert.equal(retry.status, "already-published");
+  assert.equal(retry.deduped, true);
+  assert.equal(retry.branchId, "branch-1");
+  assert.equal(requests.filter((r) => r.method === "POST").length, 1);
+});
+
+test("branch publish dry-run reports the diff against published main and publishes nothing", async () => {
+  const { client, requests, setBranch } = mockWab();
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle({ codeA: '"published"' }));
+  setBranch("branch-1", bundle({ codeA: '"published"', codeB: '"new-b"' }));
+  const plan = await publishProjectRevision(ctx, {
+    projectId: "project-1",
+    branchId: "branch-1",
+    expectedComponents: ["Google CTA"],
+    dryRun: true,
+  });
+  assert.ok("dryRun" in plan);
+  assert.equal(plan.branchId, "branch-1");
+  assert.deepEqual(plan.diff.changedComponents, [{ name: "Google CTA", change: "modified" }]);
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("branch publish readback on the wrong revision is not accepted", async () => {
+  const { client, setBranch } = mockWab({ readbackRevisionId: "rev-20" });
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle({ codeA: '"published"' }));
+  setBranch("branch-1", bundle({ codeA: '"published"', codeB: '"new-b"' }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      branchId: "branch-1",
+      expectedComponents: ["Google CTA"],
+      confirm: true,
+    }),
+    /PUBLISH_READBACK_UNVERIFIED: expected branch branch-1 revision 2/,
+  );
+});
+
+test("branch publish needs a published main baseline", async () => {
+  const { client, requests, setBranch } = mockWab({ hasPkg: false });
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle());
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      branchId: "branch-1",
+      expectedComponents: ["Google CTA"],
+      confirm: true,
+    }),
+    /BRANCH_PUBLISH_BASELINE_MISSING/,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("branch publish refuses an unmapped published main revision", async () => {
+  const { client, requests, setBranch } = mockWab({ unmappedPublished: true });
+  const ctx = await ctxFor(client);
+  setBranch("branch-1", bundle());
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      branchId: "branch-1",
+      expectedComponents: ["Google CTA"],
+      confirm: true,
+    }),
+    /BRANCH_PUBLISH_BASELINE_UNMAPPED: published version 1\.0\.0 \(pkgv-1\)/,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("branch id validation rejects main, separators and empty values before any request", async () => {
+  const { client, requests } = mockWab();
+  const ctx = await ctxFor(client);
+  for (const branchId of ["main", "main@x", " ", " branch-1"]) {
+    await assert.rejects(
+      publishProjectRevision(ctx, {
+        projectId: "project-1",
+        branchId,
+        expectedComponents: ["Google CTA"],
+        confirm: true,
+      }),
+      /INVALID_BRANCH_ID/,
+    );
+  }
+  assert.equal(requests.length, 0);
 });
