@@ -6,15 +6,18 @@ two read-only tools and nothing else:
 
 * ``product_readiness`` - reads one Coolify application for an exact UUID from
   the owner-approved Product set (Product Web, Product MCP Host).
-* ``supabase_qa_probe`` - invokes the existing fixed, table-free
-  ``qa_authorization_probe`` on the deployed supabase-mcp through its own HTTP
-  backend. It never accepts SQL, a tool name or a credential from the caller.
+* ``supabase_qa_probe`` - resolves the one running container of the approved
+  Supabase MCP Coolify application by its exact ``coolify.serviceUuid`` label,
+  then runs the fixed table-free ``--qa-probe`` mode of the supabase-mcp CLI
+  inside that container. The caller cannot pass SQL, a tool name, a target or a
+  credential.
 
 It is meant to be installed root-owned and invoked through one narrow sudoers
-rule (see ``harness-scoped-mcp.sudoers``). It holds the Coolify read token and
-the bounded QA identity token in root-only files; agents never see them. There
-is no write tool, no shell, no subprocess and no caller-controlled
-configuration or command line.
+rule (see ``harness-scoped-mcp.sudoers``). It holds the Coolify read token in a
+root-only file; agents never see it, and no QA JWT is needed because the
+container's own backend credentials never leave the container. There is no
+write tool, no shell, no caller-controlled command line and no
+caller-controlled configuration.
 
 Stdlib only: the process runs as root with a minimal environment and must not
 depend on an agent-owned package tree.
@@ -22,22 +25,19 @@ depend on an agent-owned package tree.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
 from typing import Any, Callable, IO, Mapping, Protocol
 
 SERVER_NAME = "harness-scoped-mcp"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -51,15 +51,25 @@ APPROVED_PRODUCT_UUIDS: tuple[str, ...] = (
 
 COOLIFY_API_BASE = "http://127.0.0.1:8001"
 CONFIG_DIR = "/etc/harness-scoped-mcp"
-CONFIG_PATH = CONFIG_DIR + "/config.json"
 COOLIFY_TOKEN_PATH = CONFIG_DIR + "/coolify-token"
-SUPABASE_QA_TOKEN_PATH = CONFIG_DIR + "/supabase-qa-token"
 
+# The exact Coolify application whose container may answer the QA probe. The
+# container is resolved at call time; nothing about it comes from the caller.
+SUPABASE_MCP_APPLICATION_UUID = "j2cgtpvno54pjdchn9jvmte0"
+SUPABASE_MCP_IDENTITY_LABEL = "coolify.serviceUuid"
+DOCKER_EXECUTABLE = "/usr/bin/docker"
+DOCKER_HOST = "unix:///var/run/docker.sock"
+DOCKER_ENV = {"PATH": "/usr/bin:/bin", "DOCKER_HOST": DOCKER_HOST}
+SUPABASE_QA_EXEC = ("bun", "run", "dist/index.js", "--qa-probe")
+SUPABASE_QA_WORKDIR = "/app"
 SUPABASE_QA_TOOL = "qa_authorization_probe"
 
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_SECRET_BYTES = 4096
+MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024
+
+CONTAINER_ID_RE = re.compile(r"^[a-f0-9]{12,64}$")
 
 # Scalars only: a backend object can never smuggle a nested secret through.
 APPLICATION_FIELDS = ("uuid", "name", "status", "fqdn", "created_at", "updated_at")
@@ -79,20 +89,12 @@ class ScopeDenied(OperatorError):
         super().__init__("scope_denied")
 
 
-class ConfigError(OperatorError):
-    pass
+class ToolSurface(Protocol):
+    """The only two operations the transport can reach."""
 
+    def product_readiness(self, uuid: Any) -> dict[str, Any]: ...
 
-@dataclass(frozen=True)
-class OperatorConfig:
-    """Validated runtime configuration.
-
-    ``coolify_api_base`` is fixed in production and only varied by tests.
-    """
-
-    coolify_api_base: str
-    supabase_mcp_url: str
-    timeout_seconds: float = 10.0
+    def supabase_qa_probe(self) -> dict[str, Any]: ...
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -102,85 +104,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-class ToolSurface(Protocol):
-    """The only two operations the transport can reach."""
-
-    def product_readiness(self, uuid: Any) -> dict[str, Any]: ...
-
-    def supabase_qa_probe(self) -> dict[str, Any]: ...
-
-
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-
-
-def load_config(path: str = CONFIG_PATH) -> OperatorConfig:
-    """Strictly validate the root-only configuration file. Fails closed."""
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            raw = handle.read(MAX_SECRET_BYTES + 1)
-    except OSError:
-        raise ConfigError("config_unavailable") from None
-    if len(raw) > MAX_SECRET_BYTES:
-        raise ConfigError("config_too_large")
-    try:
-        document = json.loads(raw)
-    except ValueError:
-        raise ConfigError("config_invalid_json") from None
-    if not isinstance(document, dict):
-        raise ConfigError("config_invalid")
-    if set(document) - {"supabase_mcp_url", "timeout_seconds"}:
-        raise ConfigError("config_unknown_key")
-    url = document.get("supabase_mcp_url")
-    if not isinstance(url, str) or not _valid_https_url(url):
-        raise ConfigError("config_invalid_supabase_url")
-    timeout = document.get("timeout_seconds", 10.0)
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
-        raise ConfigError("config_invalid_timeout")
-    if not 1 <= float(timeout) <= 30:
-        raise ConfigError("config_invalid_timeout")
-    return OperatorConfig(
-        coolify_api_base=COOLIFY_API_BASE,
-        supabase_mcp_url=url,
-        timeout_seconds=float(timeout),
-    )
-
-
-def _valid_https_url(value: str) -> bool:
-    try:
-        parsed = urllib.parse.urlsplit(value)
-    except ValueError:
-        return False
-    return (
-        parsed.scheme == "https"
-        and bool(parsed.hostname)
-        and parsed.username is None
-        and parsed.password is None
-        and not parsed.fragment
-    )
-
-
-def jwt_expiry(token: str) -> float | None:
-    """The unverified JWT ``exp`` claim, if the value states one.
-
-    The token is operator-supplied from a root-only file, so this is only a
-    fail-closed preflight against an expired credential; the MCP backend still
-    verifies the bearer. It never returns or logs the token.
-    """
-    parts = token.split(".")
-    if len(parts) != 3:
-        return None
-    payload = parts[1]
-    try:
-        decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
-        document = json.loads(decoded)
-    except (ValueError, binascii.Error):
-        return None
-    if not isinstance(document, dict):
-        return None
-    exp = document.get("exp")
-    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
-        return None
-    return float(exp)
 
 
 def read_secret(path: str) -> str:
@@ -242,6 +166,31 @@ def http_request(
         raise OperatorError("transport_failure") from None
 
 
+CommandRunner = Callable[[list[str], float], "tuple[int, str, str]"]
+
+
+def run_fixed_command(argv: list[str], timeout: float) -> tuple[int, str, str]:
+    """Run one fixed argv without a shell, with a fixed environment.
+
+    The caller never contributes an element of ``argv`` beyond validated
+    identifiers, and ``DOCKER_ENV`` drops every inherited variable.
+    """
+    try:
+        completed = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=DOCKER_ENV,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise OperatorError("docker_unavailable") from None
+    stdout = completed.stdout[:MAX_COMMAND_OUTPUT_BYTES]
+    stderr = completed.stderr[:MAX_COMMAND_OUTPUT_BYTES]
+    return completed.returncode, stdout, stderr
+
+
 def _project(document: Mapping[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
     projected: dict[str, Any] = {}
     for field in fields:
@@ -266,61 +215,49 @@ def _project_probe(payload: Mapping[str, Any]) -> dict[str, Any]:
     return projected
 
 
-def _parse_rpc_payload(body: bytes) -> dict[str, Any]:
-    """Parse a JSON or SSE JSON-RPC payload and return the last response object."""
-    text = body.decode("utf-8", "replace").strip()
-    if not text:
-        raise OperatorError("empty_response")
-    candidates: list[str] = []
-    try:
-        json.loads(text)
-        candidates.append(text)
-    except ValueError:
-        # SSE framing: one event per blank-line separated block of data: lines.
-        for block in re.split(r"\r?\n\r?\n", text):
-            data_lines = [
-                line[5:].lstrip() for line in block.splitlines() if line.startswith("data:")
-            ]
-            if data_lines:
-                candidates.append("\n".join(data_lines))
-    parsed: list[Any] = []
-    for candidate in candidates:
+def _last_json_object(text: str) -> dict[str, Any]:
+    """The last complete JSON object line, ignoring any surrounding log noise."""
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
         try:
-            parsed.append(json.loads(candidate))
+            value = json.loads(line)
         except ValueError:
             continue
-    for item in reversed(parsed):
-        if isinstance(item, list):
-            item = item[-1] if item else None
-        if isinstance(item, dict) and ("result" in item or "error" in item):
-            return item
-    raise OperatorError("invalid_response")
+        if isinstance(value, dict):
+            return value
+    raise OperatorError("qa_probe_invalid_result")
 
 
 class ScopedOperator:
-    """The fixed read surface. Every dependency is injectable for tests."""
+    """The fixed read surface. Every external dependency is injectable for tests."""
 
     def __init__(
         self,
-        config: OperatorConfig,
         *,
+        coolify_api_base: str = COOLIFY_API_BASE,
         secret_reader: Callable[[str], str] = read_secret,
         request: HttpRequest = http_request,
+        runner: CommandRunner = run_fixed_command,
+        timeout_seconds: float = 10.0,
     ):
-        self.config = config
+        self.coolify_api_base = coolify_api_base
+        self.timeout_seconds = timeout_seconds
         self._read_secret = secret_reader
         self._request = request
+        self._run = runner
 
     def product_readiness(self, uuid: Any) -> dict[str, Any]:
         if not isinstance(uuid, str) or uuid not in APPROVED_PRODUCT_UUIDS:
             raise ScopeDenied()
         token = self._read_secret(COOLIFY_TOKEN_PATH)
-        url = f"{self.config.coolify_api_base}/api/v1/applications/{urllib.parse.quote(uuid, safe='')}"
+        url = f"{self.coolify_api_base}/api/v1/applications/{urllib.parse.quote(uuid, safe='')}"
         status, _headers, body = self._request(
             url,
             {"Authorization": f"Bearer {token}", "Accept": "application/json"},
             None,
-            self.config.timeout_seconds,
+            self.timeout_seconds,
         )
         if status != 200:
             raise OperatorError(f"coolify_http_{status}")
@@ -332,75 +269,57 @@ class ScopedOperator:
             raise OperatorError("coolify_identity_mismatch")
         return _project(document, APPLICATION_FIELDS)
 
-    def supabase_qa_probe(self) -> dict[str, Any]:
-        token = self._read_secret(SUPABASE_QA_TOKEN_PATH)
-        expiry = jwt_expiry(token)
-        if expiry is not None and expiry <= time.time():
-            # No refresh, no fallback: after the bounded QA window the tool is
-            # unusable until an authorized operator supplies a fresh token.
-            raise OperatorError("qa_token_expired")
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        }
-        initialize = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": DEFAULT_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            },
-        }
-        status, _headers, body = self._request(
-            self.config.supabase_mcp_url,
-            headers,
-            json.dumps(initialize, separators=(",", ":")).encode(),
-            self.config.timeout_seconds,
+    def _approved_container(self) -> str:
+        """Resolve exactly one running container whose Coolify identity is approved."""
+        code, stdout, _stderr = self._run(
+            [
+                DOCKER_EXECUTABLE,
+                "ps",
+                "--filter",
+                f"label={SUPABASE_MCP_IDENTITY_LABEL}={SUPABASE_MCP_APPLICATION_UUID}",
+                "--format",
+                "{{.ID}}",
+            ],
+            self.timeout_seconds,
         )
-        if status != 200:
-            raise OperatorError(f"supabase_mcp_http_{status}")
-        if "error" in _parse_rpc_payload(body):
-            raise OperatorError("supabase_mcp_initialize_error")
-
-        call = {
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {"name": SUPABASE_QA_TOOL, "arguments": {}},
-        }
-        status, _headers, body = self._request(
-            self.config.supabase_mcp_url,
-            headers,
-            json.dumps(call, separators=(",", ":")).encode(),
-            self.config.timeout_seconds,
+        if code != 0:
+            raise OperatorError("docker_unavailable")
+        ids = [line.strip() for line in stdout.splitlines() if line.strip()]
+        if len(ids) != 1 or not CONTAINER_ID_RE.fullmatch(ids[0]):
+            raise OperatorError("container_missing_or_ambiguous")
+        container = ids[0]
+        code, stdout, _stderr = self._run(
+            [DOCKER_EXECUTABLE, "inspect", container, "--format", "{{json .Config.Labels}}"],
+            self.timeout_seconds,
         )
-        if status != 200:
-            raise OperatorError(f"supabase_mcp_http_{status}")
-        response = _parse_rpc_payload(body)
-        if "error" in response:
-            raise OperatorError("supabase_mcp_tool_error")
-        result = response.get("result")
-        if not isinstance(result, dict):
-            raise OperatorError("supabase_mcp_invalid_result")
-        if result.get("isError") is True:
-            raise OperatorError("supabase_mcp_tool_failed")
-        content = result.get("content")
-        text = None
-        if isinstance(content, list) and content and isinstance(content[0], dict):
-            candidate = content[0].get("text")
-            if isinstance(candidate, str):
-                text = candidate
-        if text is None:
-            raise OperatorError("supabase_mcp_invalid_result")
+        if code != 0:
+            raise OperatorError("container_inspect_failed")
         try:
-            payload = json.loads(text)
+            labels = json.loads(stdout)
         except ValueError:
-            raise OperatorError("supabase_mcp_invalid_result") from None
-        if not isinstance(payload, dict) or payload.get("probe") != SUPABASE_QA_TOOL:
-            raise OperatorError("supabase_mcp_invalid_result")
+            raise OperatorError("container_identity_invalid") from None
+        if not isinstance(labels, dict) or labels.get(SUPABASE_MCP_IDENTITY_LABEL) != SUPABASE_MCP_APPLICATION_UUID:
+            raise OperatorError("container_identity_mismatch")
+        return container
+
+    def supabase_qa_probe(self) -> dict[str, Any]:
+        container = self._approved_container()
+        code, stdout, _stderr = self._run(
+            [
+                DOCKER_EXECUTABLE,
+                "exec",
+                "-w",
+                SUPABASE_QA_WORKDIR,
+                container,
+                *SUPABASE_QA_EXEC,
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            raise OperatorError("qa_probe_exec_failed")
+        payload = _last_json_object(stdout)
+        if payload.get("probe") != SUPABASE_QA_TOOL:
+            raise OperatorError("qa_probe_invalid_result")
         return _project_probe(payload)
 
 
@@ -429,9 +348,9 @@ TOOL_DEFINITIONS = (
     {
         "name": "supabase_qa_probe",
         "description": (
-            "Runs the existing fixed, table-free qa_authorization_probe on the deployed "
-            "supabase-mcp backend as the bounded QA identity. Takes no input: no SQL, no "
-            "tool name and no credential can be supplied by the caller."
+            "Runs the fixed, table-free qa probe inside the approved Supabase MCP container. "
+            "Takes no input: no SQL, no tool name, no target and no credential can be "
+            "supplied by the caller."
         ),
         "inputSchema": {
             "type": "object",
@@ -441,6 +360,7 @@ TOOL_DEFINITIONS = (
         },
     },
 )
+
 
 def _response(request_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -550,29 +470,8 @@ def serve(stdin: IO[bytes], stdout: IO[bytes], operator: ToolSurface) -> None:
 
 
 def main() -> int:
-    try:
-        config = load_config()
-    except ConfigError:
-        # Keep the MCP handshake available so the failure is observable and
-        # every tool call is denied with a fixed category, never a stack trace.
-        config = None
-    if config is None:
-        operator_config = OperatorConfig(coolify_api_base=COOLIFY_API_BASE, supabase_mcp_url="")
-        operator = _MissingConfigOperator(operator_config)
-    else:
-        operator = ScopedOperator(config)
-    serve(sys.stdin.buffer, sys.stdout.buffer, operator)
+    serve(sys.stdin.buffer, sys.stdout.buffer, ScopedOperator())
     return 0
-
-
-class _MissingConfigOperator(ScopedOperator):
-    """Fail closed: no backend is reachable without a valid configuration."""
-
-    def product_readiness(self, uuid: Any) -> dict[str, Any]:
-        raise ConfigError("config_unavailable")
-
-    def supabase_qa_probe(self) -> dict[str, Any]:
-        raise ConfigError("config_unavailable")
 
 
 if __name__ == "__main__":

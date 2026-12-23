@@ -47,7 +47,7 @@ import { listEdgeFunctionLogsTool } from './tools/list_edge_function_logs.js';
 import { getIndexStatsTool } from './tools/get_index_stats.js';
 import { getVectorIndexStatsTool } from './tools/get_vector_index_stats.js';
 import { explainQueryTool } from './tools/explain_query.js';
-import { qaAuthorizationProbeTool } from './tools/qa_authorization_probe.js';
+import { qaAuthorizationProbeTool, runLocalQaProbe } from './tools/qa_authorization_probe.js';
 
 // Node.js built-in modules
 import * as fs from 'node:fs';
@@ -68,6 +68,7 @@ async function main() {
         .option('--workspace-path <path>', 'Workspace root path (for file operations)', process.cwd())
         .option('--tools-config <path>', 'Path to a JSON file specifying which tools to enable (e.g., { "enabledTools": ["tool1", "tool2"] }). If omitted, all tools are enabled.')
         .option('--transport <type>', 'Transport mode: stdio or http (default: stdio)', 'stdio')
+        .option('--qa-probe', 'Run the fixed table-free QA probe through this deployment\'s privileged backend and exit (root-operated local mode, no transport)')
         .option('--port <number>', 'HTTP server port (default: 3000)', '3000')
         .option('--host <string>', 'HTTP server host (default: 127.0.0.1)', '127.0.0.1')
         .option('--cors-origins <origins>', 'Comma-separated list of allowed CORS origins (default: localhost only)')
@@ -112,6 +113,15 @@ async function main() {
         });
 
         console.error('Supabase client initialized successfully.');
+
+        // Fixed local QA mode: no transport, no caller input, no tool name.
+        // Reached only through the root-owned no-argument operator inside the
+        // exact deployed container; never served over HTTP.
+        if (options.qaProbe) {
+            const result = await runLocalQaProbe(selfhostedClient);
+            process.stdout.write(`${JSON.stringify(result)}\n`);
+            return;
+        }
 
         // Use Map for tool registration to avoid object injection patterns
         const availableTools = new Map<string, AppTool>([

@@ -12,6 +12,7 @@ COPY Dockerfile ./Dockerfile
 COPY tests ./tests
 RUN bun run build
 RUN bun tests/runtime-http-auth.mjs
+RUN bun tests/runtime-qa-probe.mjs
 
 FROM docker.io/oven/bun:1.1.45-alpine
 RUN addgroup -S mcp && adduser -S -G mcp mcp

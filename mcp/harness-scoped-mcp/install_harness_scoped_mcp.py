@@ -3,8 +3,7 @@
 
 This is the operator half of ZARI-716: it installs the root-owned fixed stdio
 MCP and its one narrow sudoers rule, or removes exactly what it installed. It
-never creates the Product/Supabase credentials and never overwrites an
-existing configuration or token.
+never creates the Coolify read token and never overwrites an existing one.
 
 Run as root on the real host:
 
@@ -35,9 +34,7 @@ SUDOERS_SOURCE = HERE / "harness-scoped-mcp.sudoers"
 INSTALLED_SERVER = "/usr/local/libexec/harness_scoped_mcp.py"
 SUDOERS_PATH = "/etc/sudoers.d/harness-scoped-mcp"
 CONFIG_DIR = "/etc/harness-scoped-mcp"
-CONFIG_PATH = CONFIG_DIR + "/config.json"
 COOLIFY_TOKEN_PATH = CONFIG_DIR + "/coolify-token"
-SUPABASE_QA_TOKEN_PATH = CONFIG_DIR + "/supabase-qa-token"
 
 SERVER_MODE = 0o755
 SUDOERS_MODE = 0o440
@@ -147,12 +144,8 @@ def check(root: str = "/") -> dict[str, Any]:
 
     if not config_dir.is_dir():
         result["pending"].append("config_dir")
-    if _secret_state(_target(root, CONFIG_PATH)) != "present":
-        result["pending"].append("config")
     if _secret_state(_target(root, COOLIFY_TOKEN_PATH)) != "present":
         result["pending"].append("coolify_token")
-    if _secret_state(_target(root, SUPABASE_QA_TOKEN_PATH)) != "present":
-        result["pending"].append("supabase_qa_token")
 
     result["ok"] = not result["errors"]
     return result
@@ -174,15 +167,9 @@ def install(root: str = "/") -> dict[str, Any]:
         if _write_atomic(target, payload, mode, root):
             changed.append(name)
 
-    pending = [
-        name
-        for name, fixed in (
-            ("config", CONFIG_PATH),
-            ("coolify_token", COOLIFY_TOKEN_PATH),
-            ("supabase_qa_token", SUPABASE_QA_TOKEN_PATH),
-        )
-        if _secret_state(_target(root, fixed)) != "present"
-    ]
+    pending = []
+    if _secret_state(_target(root, COOLIFY_TOKEN_PATH)) != "present":
+        pending.append("coolify_token")
     return {
         "action": "install",
         "root": root,
@@ -192,7 +179,7 @@ def install(root: str = "/") -> dict[str, Any]:
     }
 
 
-def rollback(root: str = "/", purge_config: bool = False) -> dict[str, Any]:
+def rollback(root: str = "/", purge_credentials: bool = False) -> dict[str, Any]:
     if root == "/" and os.geteuid() != 0:
         raise InstallError("rollback on the real host requires root")
     sudoers = SUDOERS_SOURCE.read_bytes()
@@ -216,17 +203,12 @@ def rollback(root: str = "/", purge_config: bool = False) -> dict[str, Any]:
             server_target.unlink()
             changed.append("server")
 
-    if purge_config:
-        for name, fixed in (
-            ("config", CONFIG_PATH),
-            ("coolify_token", COOLIFY_TOKEN_PATH),
-            ("supabase_qa_token", SUPABASE_QA_TOKEN_PATH),
-        ):
-            target = _target(root, fixed)
-            if target.exists() or target.is_symlink():
-                _read_regular(target)
-                target.unlink()
-                changed.append(name)
+    if purge_credentials:
+        token = _target(root, COOLIFY_TOKEN_PATH)
+        if token.exists() or token.is_symlink():
+            _read_regular(token)
+            token.unlink()
+            changed.append("coolify_token")
         config_dir = _target(root, CONFIG_DIR)
         if config_dir.is_dir() and not any(config_dir.iterdir()):
             config_dir.rmdir()
@@ -238,7 +220,7 @@ def rollback(root: str = "/", purge_config: bool = False) -> dict[str, Any]:
         "ok": not errors,
         "changed": changed,
         "errors": errors,
-        "purged_config": purge_config,
+        "purged_credentials": purge_credentials,
     }
 
 
@@ -248,20 +230,20 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--check", action="store_true")
     action.add_argument("--install", action="store_true")
     action.add_argument("--rollback", action="store_true")
-    parser.add_argument("--purge-config", action="store_true", help="with --rollback: remove operator-supplied config and tokens")
+    parser.add_argument("--purge-credentials", action="store_true", help="with --rollback: remove the operator-supplied Coolify token")
     parser.add_argument("--root", default="/", help="filesystem root (tests only; default /)")
     parser.add_argument("--output", choices=("json", "table"), default="json")
     args = parser.parse_args(argv)
 
-    if args.purge_config and not args.rollback:
-        parser.error("--purge-config requires --rollback")
+    if args.purge_credentials and not args.rollback:
+        parser.error("--purge-credentials requires --rollback")
     try:
         if args.check:
             result = check(args.root)
         elif args.install:
             result = install(args.root)
         else:
-            result = rollback(args.root, purge_config=args.purge_config)
+            result = rollback(args.root, purge_credentials=args.purge_credentials)
     except (InstallError, OSError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 1

@@ -67,12 +67,22 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         self.assertEqual(classify_mcp_root("mcp/comfy-mcp"), "native-git-application")
         self.assertEqual(classify_mcp_root("mcp/coolify-mcp"), "native-git-application")
         self.assertEqual(classify_mcp_root("mcp/qdrant-mcp"), "retired")
+        self.assertEqual(classify_mcp_root("mcp/harness-scoped-mcp"), "host-installed-operator")
         self.assertEqual(classify_mcp_root("mcp/unregistered-fixture-mcp"),
                          "unregistered")
         for invalid in ("", "mcp", "other/root", "mcp/a/b"):
             with self.subTest(root=invalid):
                 with self.assertRaisesRegex(ValueError, "invalid_mcp_source_root"):
                     classify_mcp_root(invalid)
+
+    def test_host_installed_operator_root_is_registered_without_a_build(self):
+        # A root-operated stdio MCP has no image and no Coolify resource. It is
+        # still registered explicitly, and it must never select a Docker build.
+        self.assertEqual(select_pr_build_roots([
+            "mcp/harness-scoped-mcp/harness_scoped_mcp.py",
+            "mcp/harness-scoped-mcp/tests/test_harness_scoped_mcp.py",
+            ".github/workflows/harness-scoped-mcp-ci.yml",
+        ]), [])
 
     def test_native_git_state_wins_for_a_root_in_both_sets(self):
         # Opik is in MCP_BUILD_CONTEXTS and in native_git_migrations. The
