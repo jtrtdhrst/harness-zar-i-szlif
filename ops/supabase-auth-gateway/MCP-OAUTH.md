@@ -83,8 +83,10 @@ Same Supabase public host and Envoy route table as
 
 No route for `/auth/v1/oauth/clients/register` while dynamic registration is
 disabled. The CORS policy must allow `Origin: https://panel.zariszlif.pl`.
-If Google sign-in is enabled too, `/auth/v1/callback` must reach GoTrue
-without an API key (see `google-provider.yaml`).
+If Google sign-in is enabled too, Google redirects to
+`https://panel.zariszlif.pl/auth/v1/callback`; the Product Worker proxies that
+exact route to the Supabase `/auth/v1/callback`, which must reach GoTrue (see
+`google-provider.yaml`).
 
 ## Rollback
 

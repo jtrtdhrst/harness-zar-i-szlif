@@ -37,7 +37,7 @@ MCP_OAUTH = os.path.join(OPS_DIR, "MCP-OAUTH.md")
 
 PANEL = "https://panel.zariszlif.pl"
 ISSUER = "https://supabase-staging.51.89.174.58.sslip.io/auth/v1"
-GOOGLE_CALLBACK = "https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback"
+GOOGLE_CALLBACK = "https://panel.zariszlif.pl/auth/v1/callback"
 REDIRECT = "http://127.0.0.1:8765/callback"
 
 EXPECTED_AUTH_ENV = {
@@ -206,17 +206,21 @@ class GoogleProviderContracts(unittest.TestCase):
         for preserved in ("API_EXTERNAL_URL", "SITE_URL", "GOTRUE_JWT_ISSUER", "GOTRUE_JWT_SECRET", "PGRST_JWT_SECRET"):
             self.assertNotIn(preserved, text)
 
-    def test_google_callback_is_exact_https_and_matches_issuer_host(self):
+    def test_google_callback_is_exact_https_and_matches_site_host(self):
         contract = self.contract()
         callback = contract["auth_env"]["GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI"]
         self.assertEqual(callback, GOOGLE_CALLBACK)
         parsed = urllib.parse.urlparse(callback)
         self.assertEqual(parsed.scheme, "https")
-        self.assertEqual(parsed.netloc, urllib.parse.urlparse(ISSUER).netloc)
+        self.assertEqual(parsed.netloc, urllib.parse.urlparse(PANEL).netloc)
         self.assertEqual(parsed.path, "/auth/v1/callback")
         self.assertEqual((parsed.query, parsed.fragment), ("", ""))
         self.assertFalse(callback.endswith("/"))
         self.assertEqual(contract["google_console_authorized_redirect_uri"], callback)
+        upstream = urllib.parse.urlparse(contract["gotrue_callback_upstream"])
+        self.assertEqual(upstream.scheme, "https")
+        self.assertEqual(upstream.netloc, urllib.parse.urlparse(ISSUER).netloc)
+        self.assertEqual(upstream.path, "/auth/v1/callback")
 
     def test_google_compose_mapping_mirrors_auth_env(self):
         contract = self.contract()
@@ -262,6 +266,9 @@ class GoogleProviderContracts(unittest.TestCase):
         self.assertIn(GOOGLE_CALLBACK, text)
         self.assertIn("Google Cloud Console", text)
         self.assertIn("Coolify **secret** variable", text)
+        self.assertIn("Product Worker", text)
+        self.assertIn("ZARI-736", text)
+        self.assertIn("must not appear in logs", text)
         self.assertIn("HOLD", text)
         self.assertIn("Rollback:", text)
         self.assertIn("recreate only Auth", text)
@@ -274,6 +281,7 @@ class GoogleProviderContracts(unittest.TestCase):
         self.assertIn("/oauth/consent/", text)
         self.assertIn("MCP_OAUTH_CLIENT_IDS", text)
         self.assertIn("https://mcp.zariszlif.pl/mcp", text)
+        self.assertIn(GOOGLE_CALLBACK, text)
         self.assertIn("custom access-token hook", text)
         self.assertIn("asymmetric signing", text)
         self.assertIn("## Rollback", text)

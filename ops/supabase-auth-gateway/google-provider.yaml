@@ -9,9 +9,17 @@ auth_env:
   GOTRUE_EXTERNAL_GOOGLE_ENABLED: "true"
   GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID: ${GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID}
   GOTRUE_EXTERNAL_GOOGLE_SECRET: ${GOTRUE_EXTERNAL_GOOGLE_SECRET}
-  # Explicit HTTPS callback: API_EXTERNAL_URL stays the existing HTTP origin,
-  # and Google rejects a non-localhost HTTP redirect URI.
-  GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI: https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback
+  # Explicit HTTPS callback on the Product panel host (owner decision
+  # 2026-12-23). API_EXTERNAL_URL stays the existing HTTP origin and Google
+  # rejects a non-localhost HTTP redirect URI. The Product Worker proxies this
+  # exact route to the Supabase GoTrue callback; the separate Product issue
+  # implements that proxy.
+  GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI: https://panel.zariszlif.pl/auth/v1/callback
+
+# Upstream the Product Worker proxy must reach: the existing Supabase GoTrue
+# callback, which Envoy forwards to GoTrue /callback. The proxy preserves the
+# OAuth query and response and must not log code/state values.
+gotrue_callback_upstream: https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback
 
 # Environment mapping for docker_compose_raw, same pattern as
 # compose-auth.yaml. Do not map API_EXTERNAL_URL or any existing key here.
@@ -23,7 +31,7 @@ compose_mapping:
 
 # Exact value registered on the owner's Google Cloud Console OAuth client
 # (type: Web application). Google requires an exact match and HTTPS.
-google_console_authorized_redirect_uri: https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback
+google_console_authorized_redirect_uri: https://panel.zariszlif.pl/auth/v1/callback
 
 # Product pages a user may return to after the callback. GoTrue already
 # accepts any URL on the SITE_URL host (panel.zariszlif.pl), so no
@@ -33,8 +41,9 @@ product_return_urls:
   - https://panel.zariszlif.pl/oauth/consent/
 
 # Insert before the broad /auth/v1/ route only if that route enforces the
-# Supabase API key: the browser redirect from Google carries no API key.
-# If /auth/v1/callback already reaches GoTrue unauthenticated, do not add it.
+# Supabase API key and the Product Worker proxy cannot present it: the proxy
+# target is the GoTrue callback. If /auth/v1/callback already reaches GoTrue
+# unauthenticated, do not add it.
 envoy_callback_route:
   name: auth-external-callback
   match:

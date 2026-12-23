@@ -77,31 +77,41 @@ Non-secret mapping (`auth_env` in `google-provider.yaml`):
 | `GOTRUE_EXTERNAL_GOOGLE_ENABLED` | `true` |
 | `GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID` | `${GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID}` (Coolify variable) |
 | `GOTRUE_EXTERNAL_GOOGLE_SECRET` | `${GOTRUE_EXTERNAL_GOOGLE_SECRET}` (Coolify **secret** variable) |
-| `GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI` | `https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback` |
+| `GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI` | `https://panel.zariszlif.pl/auth/v1/callback` |
 
-The callback is set explicitly because `API_EXTERNAL_URL` stays the existing
-HTTP origin (preserved for email links and existing provider callbacks) and
-Google rejects a non-localhost HTTP redirect URI. `GOTRUE_EXTERNAL_GOOGLE_URL`
-is not set: GoTrue v2.189.0 ignores it for Google and always uses
-`accounts.google.com`.
+The callback is on the Product panel host (owner decision 2026-12-23): the
+Product Worker proxies that exact route to the existing Supabase GoTrue
+callback `https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback`,
+preserving the OAuth query and response and never logging code/state values.
+The separate Product issue implements the proxy. The URI is set explicitly
+because `API_EXTERNAL_URL` stays the existing HTTP origin (preserved for email
+links and existing provider callbacks) and Google rejects a non-localhost HTTP
+redirect URI. `GOTRUE_EXTERNAL_GOOGLE_URL` is not set: GoTrue v2.189.0 ignores
+it for Google and always uses `accounts.google.com`.
 
 Owner action for the Google client (this role cannot read it): in the owner's
 Google Cloud Console, create or verify a Web application OAuth client, add the
-exact redirect URI above (no wildcard, no other URI), and place the client id
-and secret only in the Coolify service variables named above, marking the
-secret as a secret. Never put them in this repository, an issue, a log or a
-fixture. Whether a Google client already exists is NOT_VERIFIED.
+exact panel redirect URI above (no wildcard, no other URI), and place the
+client id and secret only in the Coolify service variables named above,
+marking the secret as a secret. Never put them in this repository, an issue, a
+log or a fixture. Whether a Google client already exists is NOT_VERIFIED.
 
 Product return URLs after the callback are `https://panel.zariszlif.pl` and
 `https://panel.zariszlif.pl/oauth/consent/`. GoTrue accepts any URL on the
 `SITE_URL` host, so no `GOTRUE_URI_ALLOW_LIST` entry is needed for them.
 
-Gateway condition: if the broad `/auth/v1/` route enforces the Supabase API
-key, the browser redirect from Google to `/auth/v1/callback` needs the exact
-open route in `envoy_callback_route` (before the broad route). Verify with
-`curl -si https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback`:
-GoTrue's own 400 for a missing state is the expected result, not the
-gateway's 401. If the path is already open, do not add the route.
+Gateway condition: the public redirect lands on the Product panel, so the
+panel `/auth/v1/callback` proxy is Product scope (ZARI-736) and must forward
+to the Supabase callback preserving path, query and response without logging
+sensitive values. Verify it with the same synthetic error query on both sides
+(for example `?error=access_denied&state=probe`): the panel response must match
+the Supabase GoTrue response and the query must not appear in logs. On the
+Supabase side, `curl -si
+https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback` must reach
+GoTrue (its own 400 for a missing state), not the gateway's 401. If the broad
+`/auth/v1/` route enforces the API key and the proxy cannot present it, add
+the exact open route in `envoy_callback_route`; if the path is already open,
+do not add it.
 
 Preserved unchanged: `SITE_URL`, `GOTRUE_JWT_ISSUER`, `API_EXTERNAL_URL`, the
 JWT secret, the Envoy OAuth routes and CORS policy, and PostgREST. Existing
@@ -109,9 +119,11 @@ password login, refresh and PostgREST token acceptance are covered by the
 fixture tests.
 
 Tests: the static Google contract runs in the same command as the rest of the
-suite. The opt-in Docker fixture additionally enables Google from this
-mapping, checks `GET /auth/v1/settings` reports `external.google: true`,
-disables it again and checks `false` while password login keeps working.
+suite and checks the exact panel callback, the Supabase upstream, symbolic
+secrets and the conditional route. The opt-in Docker fixture additionally
+enables Google from this mapping, checks `GET /auth/v1/settings` reports
+`external.google: true`, disables it again and checks `false` while password
+login keeps working.
 
 Rollback: remove the four Google keys, recreate only Auth
 (`docker compose up -d --no-deps --force-recreate auth`), and confirm
