@@ -12,7 +12,7 @@ CI checks belong to GitHub MCP.
 
 | Server | Command | Port | Function |
 | --- | --- | --- | --- |
-| Plasmic MCP | `node services/plasmic-mcp/server.ts` | 8091 | 42 agent-visible tools (projects, branches, catalog, composition, data queries, design reading/editing, validation, anchored Studio comments) |
+| Plasmic MCP | `node services/plasmic-mcp/server.ts` | 8091 | 44 agent-visible tools (projects, branches, catalog, composition, data queries, design reading/editing, validation, anchored Studio comments) |
 | OpenDesign bridge MCP | `node services/opendesign-bridge-mcp/server.ts` | 8092 | OpenDesign brand/design sync |
 
 The Plasmic tool catalog is asserted against a real **local stdio MCP server**
@@ -72,7 +72,7 @@ review. Attachment metadata is never downloaded or proxied.
 
 Before considering production E2E complete, verify a real disposable Studio
 project with one pinned element comment, a reply, an edited own reply and a
-resolved thread, then check `tools/list` returns 42 tools, project+branch
+resolved thread, then check `tools/list` returns 44 tools, project+branch
 isolation, author/subject data, 401/403 and the same comment texts as Studio.
 Local contract tests use fixtures and do not establish a live WAB read or write.
 
@@ -81,7 +81,7 @@ save a complete WAB bundle to preserve cross-entry references; tests reject
 dangling fixture references. Verify live disposable-project readback before
 claiming 23/23 E2E.
 
-The MCP catalog has 42 tools. E2E branch cleanup is an opt-in support
+The MCP catalog has 44 tools. E2E branch cleanup is an opt-in support
 script: set `PLASMIC_ALLOW_E2E_BRANCH_DELETE=true` and
 `PLASMIC_E2E_PROJECT_ID`, then run `npm run cleanup:e2e-branch -- <branchId>`.
 It deletes only an existing `mcp-e2e-` branch and verifies its removal; use a
@@ -252,7 +252,7 @@ host release lane remain required):
    `IMAGE_TAG=<verified-main-SHA>`, snapshot state, pull/recreate the service
    and confirm the resulting image digest. Cloudflare routing alone cannot
    deploy the container.
-5. Run authenticated `initialize`/`tools/list` for all 42 tools, WAB API
+5. Run authenticated `initialize`/`tools/list` for all 44 tools, WAB API
    read and isolated disposable project/branch create/write/readback/rollback,
    plus an unauthorized 401 negative case. **The `base:latest` design
    branch requires a published package in the disposable WAB project;
@@ -306,6 +306,45 @@ is the existing approved project read token, never a new one, and it is never
 logged or returned. The WAB published routes answer \`401\` without a token and
 \`401\` for an invalid token; a positive read requires the real token plus an
 authorized Multica MCP binding for the QA role.
+
+## Published revision read and guarded publish (ZARI-755)
+
+Two editor-catalog tools cover the WAB publish lifecycle without adding a
+credential, permission or host:
+
+- `plasmic_get_published_revision(projectId, branchId?)` is read-only. It reads
+  the latest published `PkgVersion` of the branch (`branchId` omitted = main),
+  maps its `revisionId` to the exact published `ProjectRevision`, and diffs that
+  bundle against the current branch revision. The result reports
+  `published {version, revisionId, revision, pkgVersionId}` (or `null` before
+  the first publish), the current revision, and the diff attributed per
+  component (`changedComponents`) and per non-component entry
+  (`siteChanges`).
+- `plasmic_publish_project(projectId, expectedComponents, confirm, description?, tags?, dryRun?)`
+  publishes main only. `confirm: true` is required for a live call. It refuses,
+  before any publish request, when any changed/added/removed component is not
+  listed in `expectedComponents`, when a site-level entry changed, when the
+  published and current bundle versions differ (entries may be incomparable
+  after a WAB upgrade), or on the first publish when the list does not cover
+  every component.
+
+The publish request (`POST /api/v1/projects/:projectId/publish`) always carries
+the pinned `revisionNum` that was diffed, so a concurrent Studio save is never
+included implicitly; `version` is omitted so WAB computes the next semver from
+the real diff. Only a `paywall: "pass"` WAB response committed a version - any
+other paywall value means WAB rolled it back and is reported as a refusal. The
+tool then reads the new `PkgVersion` back and requires its `revisionId` to equal
+the pinned revision, so a mismatched readback is an error, not a success. A
+retry after success returns `already-published` without a second publish. The
+previous published version, revision and `pkgVersionId` are returned for
+rollback (WAB keeps version history; the editor's `revert-to-version` route is
+the owner action, not automated here).
+
+Negative behavior covered by `tests/plasmic-publish.test.ts`: missing
+confirmation, unrelated component diff, site-level diff, bundle-version
+mismatch, WAB paywall refusal, readback mismatch, and an unauthorized project
+denied by WAB (`403`) with no token in the error. Nothing is published by the
+tests.
 
 ## State volume ownership (/state)
 

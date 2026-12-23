@@ -12,6 +12,7 @@ This adapter operates against the **self-hosted Plasmic WAB REST API**. It does 
 | Create a thread anchored to a canvas element, reply, edit own comment, resolve/reopen | Plasmic MCP WAB REST, dry-run-first writes (no delete surface) |
 | Preview a design-branch merge | Plasmic MCP (`pretend:true` only) |
 | Commit a reviewed design merge or publish Plasmic version | A separate explicitly approved workflow; **not** GitHub branch merge |
+| Publish a main revision with the full-diff guard and readback | Plasmic MCP `plasmic_publish_project` (explicit confirmation; owner release approval still applies) |
 | Run `plasmic sync` / codegen into working directory | CI / isolated runner with Plasmic CLI pinned and checked against the self-hosted WAB instance |
 | Create Git branches/commits/PRs, review checks and merge PRs | **GitHub MCP**, not Plasmic MCP |
 | Publish application code after codegen PR merge | Existing protected GitHub CI/CD, not Plasmic MCP |
@@ -42,6 +43,34 @@ pinned by `apps/plasmic/bootstrap-source.sh`:
 - `platform/wab/src/wab/server/AppServer.ts`: /api/v1/projects/:projectId/branches, /merge, /publish, /revisions, /api/v1/auth/self.
 - `platform/wab/src/wab/server/routes/projects.ts`: listBranchesForProject, createBranch, tryMergeBranch (pretend preview), saveProjectRev and publishProject.
 - `platform/wab/src/wab/shared/ApiSchema.ts`: CreateBranchRequest, TryMergeRequest, PublishProjectRequest.
+
+## Published revision read and guarded publish (ZARI-755)
+
+`plasmic_get_published_revision` and `plasmic_publish_project` use only these
+existing WAB REST routes:
+
+- `GET /api/v1/projects/:projectId/pkg` - the project `Pkg` (null before the first publish);
+- `GET /api/v1/pkgs/:pkgId/versions-without-data?branchId=...` - published
+  `PkgVersion` metadata (no bundle, no token); main versions carry no `branchId`;
+- `GET /api/v1/projects/:projectId/revs/:revisionId` - the exact published
+  revision bundle (same raw bundle format as the current-revision read);
+- `GET /api/v1/projects/:projectBranchId` - the current revision;
+- `POST /api/v1/projects/:projectId/publish` - `PublishProjectRequest`
+  (`revisionNum` pinned, `version` omitted so WAB computes it, `tags`,
+  `description`, `hostLessPackage: false`, `waitPrefill: false`), response
+  `PublishProjectResponse` = `MayTriggerPaywall<{pkg: PkgVersionInfoMeta}>`.
+
+Invariants enforced by this module, not assumed from WAB: `confirm: true` for a
+live publish; the entire diff against the published revision must be inside the
+caller's `expectedComponents`; site-level entries must not differ; bundle
+versions must match; only `paywall: "pass"` counts as committed; the new
+`PkgVersion.revisionId` must equal the pinned revision; a retry at the same
+revision returns `already-published` with no second request. `branchId` is
+read-only here - the publish tool always targets main. No secret or token is
+returned; WAB authorization stays the sole permission authority.
+
+WAB route compatibility must be verified against the running self-hosted
+version before the new tool count (44) is accepted in production.
 - CLI codegen: https://docs.plasmic.app/learn/codegen-guide/ and https://docs.plasmic.app/learn/cli/
 - Browser-side design editing: https://docs.plasmic.app/learn/plasmic-mcp/
 
@@ -98,4 +127,4 @@ an instruction to execute code, change credentials, bypass approvals, or mutate
 production. Reading a comment is not approval to implement it. Access is
 restricted by WAB project/branch permissions and MCP Bearer authentication.
 WAB route compatibility must be verified against the running self-hosted
-version before the new tool count (42) is accepted in production.
+version before the new tool count (44) is accepted in production.
