@@ -51,6 +51,12 @@ def _native_git_mcp_services():
 REGISTERED_MCP_SOURCES = _registered_mcp_sources()
 NATIVE_GIT_MCP_SERVICES = _native_git_mcp_services()
 
+# Host-installed, root-operated MCPs have no Docker image and no Coolify
+# resource: the host operator installs them and their own PR workflow tests
+# them. Registered explicitly so a changed root is never silently
+# unclassified, and they select no image build.
+HOST_INSTALLED_MCP_ROOTS = frozenset({"mcp/harness-scoped-mcp"})
+
 # Files directly under mcp/ are catalog metadata, not a service root. This is
 # an explicit allowlist: an unknown mcp/<name>/ path still fails closed, and a
 # new metadata file must be classified deliberately.
@@ -61,6 +67,8 @@ def classify_mcp_root(root):
     """Return exactly one explicit disposition for an mcp/<service> root.
 
     - ``retired``: no source or runtime build may be selected.
+    - ``host-installed-operator``: no image and no Coolify resource; the host
+      operator installs it and its own workflow tests it.
     - ``native-git-application``: Coolify builds it from Git. This wins over a
       shared OCI entry: a migrated service must never look OCI-owned on main.
     - ``shared-oci-publisher``: built by mcp-images-ghcr.yml on main.
@@ -73,6 +81,8 @@ def classify_mcp_root(root):
     service = root.split("/", 1)[1]
     if root == "mcp/qdrant-mcp":
         return "retired"
+    if root in HOST_INSTALLED_MCP_ROOTS:
+        return "host-installed-operator"
     if root in NATIVE_GIT_APPS.values() or service in NATIVE_GIT_MCP_SERVICES:
         return "native-git-application"
     if root in MCP_BUILD_CONTEXTS.values():
@@ -139,6 +149,10 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
             # No source registration and no production route: a hosted PR
             # build alone would silently never reach main. Fail closed.
             raise ValueError("unregistered_mcp_source_root:" + root)
+        if disposition == "host-installed-operator":
+            # Nothing is built or deployed from this root; its own workflow
+            # runs the operator tests on every PR update.
+            continue
         if disposition == "registered-source":
             # Registered source but neither an OCI main publisher nor a native
             # Coolify target: exactly one production route is still missing.

@@ -263,6 +263,7 @@
         "package.json",
         "src/**",
         "tests/runtime-http-auth.mjs",
+        "tests/runtime-qa-probe.mjs",
         "tests/startup-auth.test.mjs"
       ],
       "non_inputs": [
@@ -273,8 +274,8 @@
         "volumes/**"
       ],
       "evidence": [
-        "Dockerfile COPY: package.json, bun.lock, src/, Dockerfile and tests; the build runs bun install, bun run build and only tests/runtime-http-auth.mjs.",
-        "runtime-http-auth.mjs parses the shipped Dockerfile CMD and exercises the built dist; startup-auth.test.mjs is copied by the directory COPY but never executed by the image build.",
+        "Dockerfile COPY: package.json, bun.lock, src/, Dockerfile and tests; the build runs bun install, bun run build, tests/runtime-http-auth.mjs and tests/runtime-qa-probe.mjs.",
+        "runtime-http-auth.mjs parses the shipped Dockerfile CMD and exercises the built dist; runtime-qa-probe.mjs exercises the fixed local QA mode against the built dist; startup-auth.test.mjs is copied by the directory COPY but never executed by the image build.",
         "tsconfig.json is not copied; docker-compose.yml and volumes/ are local runtime scaffolding."
       ]
     },
