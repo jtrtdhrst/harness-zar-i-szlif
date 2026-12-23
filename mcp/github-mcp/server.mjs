@@ -33,7 +33,7 @@ const TOOLS = [
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
   ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
-  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant and GitHub native rules (write gate)', ['repo', 'pr_number', 'expected_sha']],
+  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, fresh independent approval and GitHub native rules (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
 // Branches a live Coolify application tracks. Deletion is refused for any of
@@ -430,6 +430,58 @@ export function makeServer(config={}) {
     if(rules.length)throw error('RULES_PRESENT','Repository rules apply to this branch');
     return {rules:'none',count:rules.length};
   }
+  // GitHub re-associates an earlier review's commit_id with a newer head when a
+  // branch is force-pushed, so commit_id === head alone accepts an approval that
+  // predates the head (PR #487: approval 15:46Z for 54c6137, head da5b899 pushed
+  // 16:04Z, merged 16:15Z). The native required-review rule does not compare the
+  // submission time, so the merge path proves freshness before merging.
+  const REVIEW_DECISIVE=new Set(['APPROVED','CHANGES_REQUESTED','DISMISSED']);
+  const timeMs=value=>{const t=typeof value==='string'?Date.parse(value):NaN;return Number.isFinite(t)?t:null;};
+  const namesHead=(body,head)=>{
+    const tokens=[...String(body??'').matchAll(/(?<![0-9A-Za-z])([0-9a-f]{7,40})(?![0-9A-Za-z])/g)]
+      .map(m=>m[1].toLowerCase()).filter(t=>t.length===40||/[a-f]/.test(t));
+    return tokens.length===0||tokens.some(t=>head.startsWith(t));
+  };
+  async function mergeApprovalEvidence(root,pr,sha){
+    if(typeof pr.user?.login!=='string')throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR author unavailable');
+    const commit=await api('GET',`${root}/commits/${sha}`);
+    const committedAt=timeMs(commit?.commit?.committer?.date);
+    if(committedAt===null)throw error('MERGE_REVIEW_EVIDENCE_MISSING','Head commit timestamp unavailable');
+    const reviews=[];
+    for(let page=1;page<=20;page++){
+      const batch=await api('GET',`${root}/pulls/${pr.number}/reviews?per_page=100&page=${page}`);
+      if(!Array.isArray(batch))throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR review list invalid');
+      reviews.push(...batch);
+      if(batch.length<100)break;
+      if(page===20)throw error('MERGE_REVIEW_EVIDENCE_MISSING','Review pagination unbounded');
+    }
+    // Latest decisive review per author, matching GitHub's review decision.
+    const latest=new Map();
+    for(const r of reviews){
+      const login=r?.user?.login;
+      if(typeof login!=='string'||!REVIEW_DECISIVE.has(r.state))continue;
+      const order=[timeMs(r.submitted_at)??-Infinity,Number.isSafeInteger(r.id)?r.id:0];
+      const prior=latest.get(login);
+      if(!prior||order[0]>prior.order[0]||(order[0]===prior.order[0]&&order[1]>=prior.order[1]))
+        latest.set(login,{order,review:r});
+    }
+    const approvals=[...latest.values()].map(x=>x.review).filter(r=>r.state==='APPROVED');
+    if(approvals.length===0)throw error('MERGE_REVIEW_MISSING','No approving review is recorded');
+    let reason='MERGE_REVIEW_MISSING';
+    for(const r of approvals){
+      if(r.user.login===pr.user.login){reason='MERGE_REVIEW_SELF';continue;}
+      if(r.commit_id?.toLowerCase()!==sha){reason='MERGE_REVIEW_STALE';continue;}
+      const submitted=timeMs(r.submitted_at);
+      if(submitted===null){reason='MERGE_REVIEW_EVIDENCE_MISSING';continue;}
+      if(submitted<committedAt||!namesHead(r.body,sha)){reason='MERGE_REVIEW_STALE';continue;}
+      return {review_id:r.id,reviewer:r.user.login,submitted_at:r.submitted_at,head_committed_at:commit.commit.committer.date};
+    }
+    throw error(reason,reason==='MERGE_REVIEW_SELF'
+      ?'The approving review is the PR author\'s own'
+      :reason==='MERGE_REVIEW_STALE'
+        ?'Approval is not fresh for the exact head; a new independent review is required'
+        :'Approval evidence is incomplete');
+  }
   async function execute(name,p={}){
     const repo=assertRepo(p.repo);
     if(!readerRepositories.has(repo))
@@ -647,12 +699,15 @@ export function makeServer(config={}) {
       const pr=await api('GET',`${root}/pulls/${number}`);
       if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha)
         throw error('STALE_SHA','PR missing or current head/base has moved');
+      const approval=await mergeApprovalEvidence(root,pr,sha);
+      const current=await api('GET',`${root}/pulls/${number}`);
+      if(current.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed during review verification');
       const result=await writerApi('PUT',`${root}/pulls/${number}/merge`,{sha,merge_method:method});
       if(result.merged!==true||!SHA.test(result.sha||''))throw error('MERGE_UNCONFIRMED','GitHub did not confirm merge');
       const readback=await api('GET',`${root}/pulls/${number}`);
       if(!readback.merged||readback.merge_commit_sha?.toLowerCase()!==result.sha.toLowerCase())
         throw error('MERGE_READBACK_MISMATCH','Merged PR readback does not match GitHub merge result');
-      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method};
+      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method,approval};
     }
     if(name==='github_preview_branch_delete'){
       // Preview and mutation share the exact pinned-branch guard. A preview

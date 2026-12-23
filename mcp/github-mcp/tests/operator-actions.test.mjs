@@ -7,7 +7,11 @@ const SHA='a'.repeat(40),MERGE_SHA='b'.repeat(40),BLOB='c'.repeat(40);
 const TREE='d'.repeat(40),NEW_BLOB='e'.repeat(40),NEW_TREE='f'.repeat(40),RACED='1'.repeat(40),ANCESTOR='9'.repeat(40);
 async function harness(config={}){
   const requests=[];
-  let branchHead=SHA,prHead=SHA,prState='open';
+  let branchHead=SHA,prHead=SHA,prState='open',prMerged=false;
+  const headCommittedAt=config.headCommittedAt??'2026-12-23T16:03:37Z';
+  const prAuthor=config.prAuthor??'author';
+  const reviews=config.reviews??[{id:6482387160,user:{login:'reviewer'},state:'APPROVED',
+    commit_id:SHA,submitted_at:'2026-12-23T16:05:00Z',body:`APPROVED (exact head ${SHA})`}];
   const fake=async(url,opts)=>{
     const u=new URL(url),method=opts.method,route=u.pathname;
     requests.push({method,route,search:u.search,auth:opts.headers.Authorization,body:opts.body?JSON.parse(opts.body):null});
@@ -16,7 +20,9 @@ async function harness(config={}){
       v={full_name:REPO,node_id:'R_kgDO12345678'};
     else if(method==='GET'&&route.endsWith('/contents/src/example.txt')){
       v={type:'file',encoding:'base64',sha:BLOB,size:6,content:Buffer.from('hello\n').toString('base64')};
-    }else if(method==='GET'&&route.endsWith('/branches/main'))
+    }else if(method==='GET'&&route==='/repos/'+REPO+'/commits/'+SHA)
+      v=config.commitTimestampMissing?{commit:{}}:{commit:{committer:{date:headCommittedAt}}};
+    else if(method==='GET'&&route.endsWith('/branches/main'))
       v={name:'main',protected:true,commit:{sha:SHA}};
     else if(method==='GET'&&route.endsWith('/branches/feat/safe'))
       v={name:'feat/safe',protected:false,commit:{sha:branchHead}};
@@ -26,9 +32,13 @@ async function harness(config={}){
       v={sha:SHA,tree:{sha:TREE}};
     else if(method==='GET'&&route.endsWith('/pulls'))
       v=[];
+    else if(method==='GET'&&route.endsWith('/pulls/42/reviews')){
+      if(config.mergeHeadRace)prHead=RACED;
+      v=reviews;
+    }
     else if(method==='GET'&&route.endsWith('/pulls/42'))
-      v={number:42,title:'safe PR',state:prState,head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
-        base:{ref:'main',sha:SHA},merged:false,merge_commit_sha:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
+      v={number:42,title:'safe PR',state:prState,user:{login:prAuthor},head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
+        base:{ref:'main',sha:SHA},merged:prMerged,merge_commit_sha:prMerged?MERGE_SHA:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     else if(method==='GET'&&route.endsWith('/pulls/42/files'))
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
     else if(method==='GET'&&route.endsWith('/check-runs'))
@@ -56,7 +66,7 @@ async function harness(config={}){
       v={number:42,head:{sha:prHead,ref:'feat/safe'},base:{ref:'main'},html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     }
     else if(method==='PATCH'&&route.endsWith('/pulls/42')){prState='closed';v={number:42,state:prState};}
-    else if(method==='PUT'&&route.endsWith('/pulls/42/merge')){status=200;v={merged:true,sha:MERGE_SHA};}
+    else if(method==='PUT'&&route.endsWith('/pulls/42/merge')){status=200;prMerged=true;v={merged:true,sha:MERGE_SHA};}
     else throw Error('Unexpected provider route '+method+' '+route+u.search);
     return new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
   };
@@ -198,5 +208,76 @@ test('concurrent PR head movement is compensated by immediately closing the crea
     assert.deepEqual(writes.map(x=>x.method),['POST','PATCH']);
     assert.equal(writes[1].route.endsWith('/pulls/42'),true);
     assert.deepEqual(writes[1].body,{state:'closed'});
+  }finally{await h.close()}
+});
+test('merge succeeds only with a fresh independent approval on the exact head',async()=>{
+  const h=await harness({writesEnabled:true});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.equal(out.isError,undefined,JSON.stringify(out));
+    assert.equal(out.structuredContent.merged,true);
+    assert.equal(out.structuredContent.approval.review_id,6482387160);
+    assert.equal(out.structuredContent.approval.reviewer,'reviewer');
+    assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+  }finally{await h.close()}
+});
+test('merge rejects a reassociated pre-head review ID even when GitHub reports the head as its commit_id',async()=>{
+  const OLD='2'.repeat(40);
+  const h=await harness({writesEnabled:true,reviews:[{id:6482387160,user:{login:'reviewer'},state:'APPROVED',
+    commit_id:SHA,submitted_at:'2026-12-23T15:46:28Z',body:`APPROVED (exact head ${OLD})`}]});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/MERGE_REVIEW_STALE/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge rejects a review whose commit_id is not the exact head',async()=>{
+  const h=await harness({writesEnabled:true,reviews:[{id:7,user:{login:'reviewer'},state:'APPROVED',
+    commit_id:'3'.repeat(40),submitted_at:'2026-12-23T16:05:00Z',body:'APPROVED'}]});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/MERGE_REVIEW_STALE/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge rejects a self-approval by the pull request author',async()=>{
+  const h=await harness({writesEnabled:true,prAuthor:'writer',reviews:[{id:8,user:{login:'writer'},state:'APPROVED',
+    commit_id:SHA,submitted_at:'2026-12-23T16:05:00Z',body:'APPROVED'}]});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/MERGE_REVIEW_SELF/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge fails closed on missing approval or missing head timestamp evidence',async()=>{
+  for(const [config,code] of [
+    [{reviews:[]},/MERGE_REVIEW_MISSING/],
+    [{commitTimestampMissing:true},/MERGE_REVIEW_EVIDENCE_MISSING/],
+    [{reviews:[{id:9,user:{login:'reviewer'},state:'APPROVED',commit_id:SHA,body:'APPROVED'}]},/MERGE_REVIEW_EVIDENCE_MISSING/]
+  ]){
+    const h=await harness({writesEnabled:true,...config});
+    try{
+      const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+      assert.match(out.content[0].text,code,JSON.stringify(config));
+      assert.equal(h.requests.some(r=>r.method==='PUT'),false,JSON.stringify(config));
+    }finally{await h.close()}
+  }
+});
+test('merge rejects a head that moves while review evidence is being verified',async()=>{
+  const h=await harness({writesEnabled:true,mergeHeadRace:true});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/STALE_SHA/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge rejects a post-head approval whose body names another head',async()=>{
+  const OLD='2'.repeat(40);
+  const h=await harness({writesEnabled:true,reviews:[{id:11,user:{login:'reviewer'},state:'APPROVED',
+    commit_id:SHA,submitted_at:'2026-12-23T16:05:00Z',body:`APPROVED (exact head ${OLD})`}]});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/MERGE_REVIEW_STALE/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
   }finally{await h.close()}
 });
