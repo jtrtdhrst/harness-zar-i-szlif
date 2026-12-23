@@ -671,7 +671,8 @@ test("live stdio server exposes the data-query tools and reports UNVERIFIED with
       assert.ok(names.includes(name), `missing ${name}`);
     }
     // ZARI-261 added the anchored comment write surface (5 tools): 37 -> 42.
-    assert.equal(names.length, 42);
+    // ZARI-755 added published-revision read + guarded publish: 42 -> 44.
+    assert.equal(names.length, 44);
     const caps = await rpc("tools/call", { name: "plasmic_get_capabilities", arguments: {} }) as {
       result?: { isError?: boolean; content?: Array<{ text?: string }> };
     };

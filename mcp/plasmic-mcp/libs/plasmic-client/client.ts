@@ -28,6 +28,28 @@ export interface ProjectRev {
   hostlessDataVersion?: number;
 }
 
+/** Published PkgVersion metadata (no bundle model). */
+export interface ProjectVersionMeta {
+  id: string;
+  version: string;
+  branchId?: string | null;
+  revisionId?: string | null;
+  createdAt: string | Date;
+  tags?: string[];
+  description?: string | null;
+}
+
+/**
+ * WAB publish route response (MayTriggerPaywall). Only `paywall: "pass"`
+ * committed a PkgVersion; any other value was rolled back by WAB.
+ */
+export interface PublishProjectApiResponse {
+  paywall?: string;
+  response?: { pkg?: { id?: string; version?: string; pkgId?: string } };
+  description?: string;
+  [key: string]: unknown;
+}
+
 export interface BundleDoc {
   map: Record<string, Record<string, unknown>>;
   [k: string]: unknown;
@@ -93,6 +115,20 @@ export interface PlasmicCommentResponse {
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+/** WAB ids are opaque path segments; reject empty/untrimmed/"@" (project@branch separator). */
+function assertApiId(value: unknown, name: string): asserts value is string {
+  if (typeof value !== "string" || !value.trim() || value.trim() !== value || value.includes("@")) {
+    throw new Error(`INVALID_${name}`);
+  }
+}
+
+/** Latest published version by createdAt (WAB sorts by semver, not by time). */
+function latestByCreatedAt<T extends { createdAt: string | Date }>(versions: T[]): T | null {
+  return versions
+    .slice()
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0] ?? null;
 }
 
 /**
@@ -588,18 +624,103 @@ export class PlasmicClient {
     });
   }
 
-  async getProjectRev(
+  /** WAB REST: GET /api/v1/projects/:projectId/pkg (null before the first publish). */
+  async getProjectPkg(projectId: string): Promise<{ id: string; name?: string } | null> {
+    assertApiId(projectId, "PROJECT_ID");
+    await this.ensureAuth();
+    const res = await this.req<{ pkg: { id: string; name?: string } | null }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/pkg`,
+    );
+    return res.pkg ?? null;
+  }
+
+  /**
+   * Published versions of one pkg, filtered by design branch.
+   * WAB: GET /api/v1/pkgs/:pkgId/versions-without-data?branchId=...
+   * (main versions have no branchId, so omit it for main).
+   */
+  async listPkgVersions(pkgId: string, branchId?: string): Promise<ProjectVersionMeta[]> {
+    assertApiId(pkgId, "PKG_ID");
+    if (branchId !== undefined) assertApiId(branchId, "BRANCH_ID");
+    await this.ensureAuth();
+    const query = branchId
+      ? `?branchId=${encodeURIComponent(JSON.stringify(branchId))}`
+      : "";
+    const res = await this.req<{ pkgVersions: ProjectVersionMeta[] }>(
+      `/api/v1/pkgs/${encodeURIComponent(pkgId)}/versions-without-data${query}`,
+    );
+    return res.pkgVersions ?? [];
+  }
+
+  /** Latest published version on a branch, or null when the project was never published. */
+  async getLatestPublishedVersion(
     projectId: string,
     branchId?: string,
-  ): Promise<ProjectRev> {
+  ): Promise<ProjectVersionMeta | null> {
+    const pkg = await this.getProjectPkg(projectId);
+    if (!pkg) return null;
+    return latestByCreatedAt(await this.listPkgVersions(pkg.id, branchId));
+  }
+
+  /** WAB REST: GET /api/v1/projects/:projectId/revs/:revisionId (revision with data). */
+  async getProjectRevisionById(projectId: string, revisionId: string): Promise<ProjectRev> {
+    assertApiId(projectId, "PROJECT_ID");
+    assertApiId(revisionId, "REVISION_ID");
     await this.ensureAuth();
-    const spec = branchId ? `${projectId}@${branchId}` : projectId;
     const res = await this.req<{
       rev: { id: string; revision: number; data: string };
       project: ApiProject;
       modelVersion?: number;
       hostlessDataVersion?: number;
-    }>(`/api/v1/projects/${encodeURIComponent(spec)}`);
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/revs/${encodeURIComponent(revisionId)}`);
+    return this.toProjectRev(res);
+  }
+
+  /**
+   * WAB REST: POST /api/v1/projects/:projectId/publish (requires team content
+   * permission). `revisionNum` pins the exact revision being published, so a
+   * concurrent Studio save can never be included implicitly. Omitting
+   * `version` lets WAB compute the next semver from the actual diff.
+   */
+  async publishProject(
+    projectId: string,
+    body: {
+      revisionNum: number;
+      version?: string;
+      tags?: string[];
+      description?: string;
+      hostLessPackage?: boolean;
+      waitPrefill?: boolean;
+    },
+  ): Promise<PublishProjectApiResponse> {
+    assertApiId(projectId, "PROJECT_ID");
+    if (!Number.isInteger(body.revisionNum) || body.revisionNum < 1) {
+      throw new Error("INVALID_PUBLISH_REVISION");
+    }
+    await this.ensureAuth();
+    return this.req<PublishProjectApiResponse>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/publish`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          projectId,
+          revisionNum: body.revisionNum,
+          ...(body.version ? { version: body.version } : {}),
+          tags: body.tags ?? [],
+          description: body.description ?? "",
+          hostLessPackage: body.hostLessPackage ?? false,
+          waitPrefill: body.waitPrefill ?? false,
+        }),
+      },
+    );
+  }
+
+  private toProjectRev(res: {
+    rev: { id: string; revision: number; data: string };
+    project: ApiProject;
+    modelVersion?: number;
+    hostlessDataVersion?: number;
+  }): ProjectRev {
     let bundle: BundleDoc;
     try {
       bundle = JSON.parse(res.rev.data) as BundleDoc;
@@ -617,6 +738,21 @@ export class PlasmicClient {
       modelVersion: res.modelVersion,
       hostlessDataVersion: res.hostlessDataVersion,
     };
+  }
+
+  async getProjectRev(
+    projectId: string,
+    branchId?: string,
+  ): Promise<ProjectRev> {
+    await this.ensureAuth();
+    const spec = branchId ? `${projectId}@${branchId}` : projectId;
+    const res = await this.req<{
+      rev: { id: string; revision: number; data: string };
+      project: ApiProject;
+      modelVersion?: number;
+      hostlessDataVersion?: number;
+    }>(`/api/v1/projects/${encodeURIComponent(spec)}`);
+    return this.toProjectRev(res);
   }
 
   /** Wszystkie wpisy z nazwą i typem (bazowo do listowania). */

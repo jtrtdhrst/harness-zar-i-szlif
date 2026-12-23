@@ -62,6 +62,9 @@ const EXPECTED_TOOLS = [
   "plasmic_update_data_query",
   "plasmic_delete_data_query",
   "plasmic_bind_data_query",
+  // ZARI-755: published-revision read + guarded publish.
+  "plasmic_get_published_revision",
+  "plasmic_publish_project",
 ];
 
 /** Narzędzia tylko do odczytu — nie zmieniają projektu Plasmic. */
@@ -88,6 +91,7 @@ const READ_ONLY_TOOLS = [
   "plasmic_get_capabilities",
   "plasmic_list_data_queries",
   "plasmic_get_data_query",
+  "plasmic_get_published_revision",
 ];
 
 /** Narzędzia zapisujące — platforma musi je widzieć jako zmiany. */
@@ -112,6 +116,7 @@ const WRITE_TOOLS = [
   "plasmic_update_data_query",
   "plasmic_delete_data_query",
   "plasmic_bind_data_query",
+  "plasmic_publish_project",
 ];
 
 type ToolAnnotations = {
@@ -213,7 +218,7 @@ async function withServer<T>(
 }
 
 describe("Plasmic MCP: katalog MCP == tools/list żywego serwera", () => {
-  it("tools/list zwraca dokładnie 42 narzędzia zgodne z kontraktem", async () => {
+  it("tools/list zwraca dokładnie 44 narzędzia zgodne z kontraktem", async () => {
     const tools = await withServer(async (client) => {
       const res = await client.request("tools/list", {});
       assert.ok(res.result, `tools/list nie powiodło się: ${JSON.stringify(res.error)}`);
