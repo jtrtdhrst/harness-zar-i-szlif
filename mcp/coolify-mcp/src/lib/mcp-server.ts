@@ -58,6 +58,7 @@ import {
 } from './elicit.js';
 import { auditEnabled, auditedCall, markRefused } from './audit.js';
 import { DEFAULT_INSTANCE_NAME, InstanceRegistry, type InstanceDefinition } from './instances.js';
+import type { OperatorOperation } from './operator-auth.js';
 import { buildInstructions } from './instructions.js';
 import {
   estateHealthPrompt,
@@ -737,6 +738,15 @@ export interface CoolifyMcpServerOptions {
   /** Exact resource scope and bounded page size for one machine principal. */
   machineScope?: { allowedUuids: readonly string[]; maxPageSize: number };
   /**
+   * Exact Coolify service and operation allowlist for a fixed-target operator
+   * principal. Absent on every existing surface, so its behavior is unchanged.
+   */
+  operatorScope?: {
+    targetUuid: string;
+    operations: ReadonlySet<OperatorOperation>;
+    webApplicationUuid?: string;
+  };
+  /**
    * Destructive operations refuse instead of falling back to parameter-only
    * confirmation when the client cannot be asked via elicitation (#303).
    * HTTP mode sets this; stdio keeps the progressive-enhancement default.
@@ -948,6 +958,30 @@ export class CoolifyMcpServer extends McpServer {
     }
   }
 
+  /** The fixed service an operator principal may act on, or undefined for every other surface. */
+  private get operatorScope(): CoolifyMcpServerOptions['operatorScope'] {
+    return this.serverOptions.operatorScope;
+  }
+
+  private assertOperatorTarget(uuid: string): void {
+    const scope = this.operatorScope;
+    if (scope && uuid !== scope.targetUuid) {
+      throw new Error('Requested resource is outside this operator principal target scope');
+    }
+  }
+
+  private assertOperatorOperation(operation: OperatorOperation): void {
+    const scope = this.operatorScope;
+    if (scope && !scope.operations.has(operation)) {
+      throw new Error(`Operation "${operation}" is not permitted for this operator principal`);
+    }
+  }
+
+  /** A denied operator action is a tool error, not a transport failure. */
+  private operatorDenied(message: string): { content: Array<{ type: 'text'; text: string }> } {
+    return { content: [{ type: 'text' as const, text: `Error: ${message}` }] };
+  }
+
   /**
    * Register a tool, attaching its annotations from {@link TOOL_ANNOTATIONS}.
    *
@@ -988,7 +1022,8 @@ export class CoolifyMcpServer extends McpServer {
     // Fleet-only tools (list_instances) are about the fleet, not an instance
     // of it: no `instance` argument, so a wrong name can never break the one
     // tool whose job is to correct wrong names.
-    const takesInstance = this.registry.isFleet && !FLEET_ONLY_TOOLS.has(name);
+    const takesInstance =
+      this.registry.isFleet && !FLEET_ONLY_TOOLS.has(name) && !this.operatorScope;
     const shape = takesInstance ? { ...inputSchema, instance: INSTANCE_ARG } : inputSchema;
     const routed: ToolCallback<z.ZodObject<Args>> = (args, extra) => {
       if (!takesInstance) return cb(args, extra);
@@ -1247,6 +1282,7 @@ export class CoolifyMcpServer extends McpServer {
           defaultInstance: registry.default.name,
           readonly: options?.readonly === true,
           requireElicitation: options?.requireElicitation === true,
+          operator: options?.operatorScope !== undefined,
         }),
         requestState: { verify: (state, ctx) => requestState.verify(state, ctx) },
         cacheHints: CACHE_HINTS,
@@ -1269,9 +1305,11 @@ export class CoolifyMcpServer extends McpServer {
     )
       this.registerObserveApplicationRuntime();
     // Order matters: prompts describe workflows in terms of the tools that
-    // actually registered above, and `definePrompt` reads that set.
-    this.registerPrompts();
-    if (!this.serverOptions.machineScope) this.registerResources();
+    // actually registered above, and `definePrompt` reads that set. A
+    // fixed-target operator has no estate-wide workflow to describe, and the
+    // prompt invariant expects the full toolset, so it gets none.
+    if (!this.operatorScope) this.registerPrompts();
+    if (!this.serverOptions.machineScope && !this.serverOptions.operatorScope) this.registerResources();
   }
 
   async connect(transport: Transport): Promise<void> {
@@ -3031,7 +3069,16 @@ export class CoolifyMcpServer extends McpServer {
       'get_service',
       'Service details. Credentials (compose bodies with resolved passwords, webhook secrets) are masked by default; pass reveal: true when you explicitly need them.',
       { uuid: UUID, reveal: z.boolean().optional() },
-      async ({ uuid, reveal }) => wrap(() => this.client.getService(uuid, { reveal })),
+      async ({ uuid, reveal }) =>
+        wrap(async () => {
+          if (this.operatorScope) {
+            this.assertOperatorTarget(uuid);
+            this.assertOperatorOperation('get_service');
+            if (reveal)
+              throw new Error('Secret reveal is not permitted for this operator principal');
+          }
+          return this.client.getService(uuid, { reveal });
+        }),
     );
 
     this.defineTool(
@@ -3114,6 +3161,42 @@ export class CoolifyMcpServer extends McpServer {
       },
       async (args, extra) => {
         const { action, uuid, delete_volumes } = args;
+        const operator = this.operatorScope;
+        if (operator) {
+          if (!uuid || uuid !== operator.targetUuid) {
+            return this.operatorDenied(
+              'Requested resource is outside this operator principal target scope',
+            );
+          }
+          const permitted =
+            action === 'list_containers'
+              ? operator.operations.has('service.list_containers')
+              : action === 'update'
+                ? operator.operations.has('service.update')
+                : action === 'restart_application'
+                  ? operator.operations.has('service.restart_web')
+                  : false;
+          if (!permitted) {
+            return this.operatorDenied(
+              `Action "${action}" is not permitted for this operator principal`,
+            );
+          }
+          if (action === 'restart_application' && args.app_uuid !== operator.webApplicationUuid) {
+            return this.operatorDenied('Only the configured web sub-application may be restarted');
+          }
+          if (action === 'update') {
+            if (!args.docker_compose_raw) {
+              return this.operatorDenied('Only a docker_compose_raw update is permitted');
+            }
+            const allowedKeys = new Set(['action', 'uuid', 'docker_compose_raw']);
+            const extraKeys = Object.keys(args).filter((key) => !allowedKeys.has(key));
+            if (extraKeys.length > 0) {
+              return this.operatorDenied(
+                `Only docker_compose_raw may be updated; not permitted: ${extraKeys.join(', ')}`,
+              );
+            }
+          }
+        }
         switch (action) {
           case 'list_containers': {
             if (!uuid)
