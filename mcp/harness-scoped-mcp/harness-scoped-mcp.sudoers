@@ -1,0 +1,5 @@
+# Managed by the harness-scoped-mcp installer (ZARI-716). Fixed command, no arguments.
+# The OS user multica-zar is shared by every Multica agent on this host, so this
+# rule grants that shared identity exactly one root-owned stdio MCP - not a shell,
+# not docker, not an arbitrary command. Per-agent isolation is not claimed.
+multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_scoped_mcp.py ""

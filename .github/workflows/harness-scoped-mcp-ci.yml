@@ -1,0 +1,23 @@
+name: Harness scoped MCP operator
+
+on:
+  pull_request:
+    paths:
+      - "mcp/harness-scoped-mcp/**"
+      - ".github/workflows/harness-scoped-mcp-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mcp/harness-scoped-mcp/**"
+      - ".github/workflows/harness-scoped-mcp-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-harness-scoped-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the fixed read-only surface and idempotent install/rollback
+        run: python3 -m unittest discover -s mcp/harness-scoped-mcp/tests -p 'test_*.py' -v
