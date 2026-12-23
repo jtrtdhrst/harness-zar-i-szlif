@@ -26,20 +26,34 @@ const RESOURCE_UUID = /^[a-z0-9-]{8,64}$/;
 const MAX_PRINCIPALS = 32;
 const MAX_ALLOWED_UUIDS = 128;
 
+/** The deployed principal configuration: ids and SHA-256 fingerprints only. */
+export const MACHINE_PRINCIPALS_ENV = 'MCP_MACHINE_PRINCIPALS_JSON';
+/**
+ * A separate protected configuration for additional principals. It is merged
+ * with the deployed value at startup so adding one principal never requires
+ * reading or rewriting the shown-once `MCP_MACHINE_PRINCIPALS_JSON` value.
+ * Both sources are validated as one list: duplicate ids or fingerprints across
+ * them fail startup closed.
+ */
+export const ADDITIONAL_MACHINE_PRINCIPALS_ENV = 'MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON';
+
 /**
  * Fail-closed, strict config parsing. Never print a fingerprint or bearer in
  * thrown errors or logs. A missing variable intentionally disables the mode.
  */
-export function parseMachinePrincipals(raw?: string): MachinePrincipal[] {
+export function parseMachinePrincipals(
+  raw?: string,
+  source: string = MACHINE_PRINCIPALS_ENV,
+): MachinePrincipal[] {
   if (raw === undefined || raw === '') return [];
   let entries: unknown;
   try {
     entries = JSON.parse(raw);
   } catch {
-    throw new Error('MCP_MACHINE_PRINCIPALS_JSON must be a JSON array');
+    throw new Error(`${source} must be a JSON array`);
   }
   if (!Array.isArray(entries) || entries.length < 1 || entries.length > MAX_PRINCIPALS) {
-    throw new Error('MCP_MACHINE_PRINCIPALS_JSON must contain 1–32 principals');
+    throw new Error(`${source} must contain 1–${MAX_PRINCIPALS} principals`);
   }
   const ids = new Set<string>();
   const fingerprints = new Set<string>();
@@ -77,6 +91,35 @@ export function parseMachinePrincipals(raw?: string): MachinePrincipal[] {
       allowedUuids: hasAllowedUuids ? (allowedUuids as string[]) : [],
     };
   });
+}
+
+/**
+ * Strictly validate one protected value, then return its raw entries so the
+ * combined list keeps every field exactly as configured.
+ */
+function entriesOf(raw: string, source: string): unknown[] {
+  parseMachinePrincipals(raw, source);
+  return JSON.parse(raw) as unknown[];
+}
+
+/**
+ * The effective raw principal configuration. The separate protected value is
+ * appended to the existing one and the result is parsed once more, so a
+ * duplicate id or fingerprint across the two lists fails exactly like a
+ * duplicate inside one list. A malformed existing value is never masked by a
+ * valid additional one, and neither value is rewritten.
+ */
+function machinePrincipalsConfigurationRaw(env: NodeJS.ProcessEnv): string | undefined {
+  const existing = env[MACHINE_PRINCIPALS_ENV];
+  const additional = env[ADDITIONAL_MACHINE_PRINCIPALS_ENV];
+  const hasExisting = existing !== undefined && existing !== '';
+  const hasAdditional = additional !== undefined && additional !== '';
+  if (!hasAdditional) return hasExisting ? existing : undefined;
+  const extra = entriesOf(additional, ADDITIONAL_MACHINE_PRINCIPALS_ENV);
+  if (!hasExisting) return JSON.stringify(extra);
+  const combined = JSON.stringify([...entriesOf(existing, MACHINE_PRINCIPALS_ENV), ...extra]);
+  parseMachinePrincipals(combined);
+  return combined;
 }
 
 /**
@@ -135,16 +178,17 @@ export function applyMachineScopeInventory(
 }
 
 /**
- * The startup path for machine mode. An absent or empty
- * `MCP_MACHINE_PRINCIPALS_JSON` keeps the mode disabled exactly as before and
- * never reads the inventory; once it is enabled, the bundled reviewed scope is
- * applied and any conflict fails startup closed.
+ * The startup path for machine mode. When both principal variables are absent
+ * or empty the mode stays disabled exactly as before and the inventory is
+ * never read; once either is set, the separate protected value is merged with
+ * the existing one in memory, the bundled reviewed scope is applied, and any
+ * conflict fails startup closed.
  */
 export function machinePrincipalsFromEnv(
   env: NodeJS.ProcessEnv,
   inventoryRaw?: string,
 ): MachinePrincipal[] {
-  const raw = env.MCP_MACHINE_PRINCIPALS_JSON;
+  const raw = machinePrincipalsConfigurationRaw(env);
   const principals = parseMachinePrincipals(raw);
   if (principals.length === 0 || raw === undefined) return principals;
   return applyMachineScopeInventory(raw, inventoryRaw ?? readMachineScopeInventory());

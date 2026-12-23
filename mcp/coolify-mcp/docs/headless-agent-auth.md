@@ -18,6 +18,8 @@ The per-role UUID scope is source-controlled in `config/machine-principal-scopes
 
 The owned image bundles that inventory and the server applies it **in memory at startup** with the same strict validation as the operator helper: principal ids and fingerprints are preserved byte-for-byte, an existing non-empty scope must already equal the reviewed one, unlisted principals are left untouched (metadata-only, with the startup warning), and an inventory naming an absent principal, a conflicting scope, a malformed identity or an invalid/broadening UUID list fails startup closed. The deployed `MCP_MACHINE_PRINCIPALS_JSON` therefore keeps only ids and fingerprints; it does not need to carry the scope by hand. When the variable is absent or empty, machine mode stays disabled and the inventory is never read.
 
+The deployed configuration can be extended without reading it back: a separate protected `MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON` value may carry one or more extra principal entries. The startup path validates each value on its own, appends the additional entries to the existing ones in memory and parses the combined list again, so malformed JSON, an invalid id or fingerprint, or a duplicate id or token fingerprint across the two lists fails startup closed. The reviewed inventory applies to the merged list; an additional principal the inventory does not name keeps its own `allowed_uuids` exactly as configured. When the additional variable is absent or empty, behavior is unchanged.
+
 ## One-time native provisioning (after independent review and scoped release authorization)
 
 1. Generate a unique high-entropy token for each role using an approved secret manager or a local cryptographic RNG. One offline example:
@@ -58,6 +60,8 @@ The owned image bundles that inventory and the server applies it **in memory at 
    ```
 
    Keep `COOLIFY_ACCESS_TOKEN` as a server-only upstream Coolify API credential. It must **never** be exposed in an agent environment.
+
+   To add one principal without reading or rewriting the shown-once existing value, set the separate protected `MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON` with only the new entry (or entries). It is validated on its own and appended in memory at startup; a duplicate id or token fingerprint against the existing list fails startup closed.
 
 3. In each **authorized** Multica agent's protected environment set `COOLIFY_MCP_AGENT_TOKEN` to that agent's own random bearer. Configure the agent's native Hermes MCP binding as HTTP header authentication (not OAuth):
 
