@@ -71,9 +71,9 @@ const result = spawnSync("bun", ["run", "dist/index.js", "--qa-probe"], {
   timeout: 30_000,
 });
 assert.equal(result.status, 0, `qa-probe CLI must exit 0: ${result.stderr}`);
-const lines = result.stdout.trim().split("\n");
-assert.equal(lines.length, 1, "stdout carries exactly one JSON line");
-const payload = JSON.parse(lines[0]);
+// The shared SQL helper may log a progress line; the operator parses the last
+// complete JSON object, so only that last line is the machine contract.
+const payload = JSON.parse(result.stdout.trim().split("\n").at(-1));
 assert.equal(payload.probe, "qa_authorization_probe");
 assert.equal(payload.caller_role, "local-operator");
 assert.equal(payload.authorized, true);

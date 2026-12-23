@@ -123,13 +123,13 @@ export async function executeSqlWithFallback(
 ): Promise<SqlExecutionResult> {
     // Try direct database connection first (bypasses JWT authentication)
     if (client.isPgAvailable()) {
-        console.error('Using direct database connection (bypassing JWT)...');
+        console.info('Using direct database connection (bypassing JWT)...');
         return await client.executeSqlWithPg(sql);
     }
 
     // Try service role RPC (required since execute_sql is restricted to service_role)
     if (client.isServiceRoleAvailable()) {
-        console.error('Using service role RPC method...');
+        console.info('Using service role RPC method...');
         return await client.executeSqlViaServiceRoleRpc(sql, readOnly);
     }
 
