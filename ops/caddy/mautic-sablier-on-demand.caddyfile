@@ -1,0 +1,24 @@
+# Source-controlled Sablier wake route contract for the Mautic Coolify service
+# (ZARI-721). This is a snippet, not a deployable Caddyfile: the Coolify operator
+# merges it into the existing Mautic site block of /data/caddy/Caddyfile.
+#
+# The group MUST equal the Sablier labels emitted by
+# scripts/mautic_sablier_activation.py (mautic-on-demand). A mismatch stops the
+# web container after the session and wakes a different group, leaving Mautic down.
+#
+# Operator inputs, read from the live host - never guessed here:
+#   <sablier-upstream>  the live Sablier Docker upstream (the observed service is
+#                       sablier-ra0iy2xs7abgms1r0phx4iqg; default port 10000)
+#   <mautic-web-upstream> the live Mautic web container/alias on the
+#                       8byf8qjxdixpwp7lsnr8zpto network (port 80)
+#
+# Session duration (30m) exceeds Mautic's PHP max execution time (300s default)
+# plus margin. timeout (45s) is the observed Sablier blocking timeout. Do not
+# lower session_duration below the longest expected Mautic HTTP operation.
+forward_auth <sablier-upstream> {
+    uri /api/strategies/blocking?group=mautic-on-demand&session_duration=30m&timeout=45s
+    copy_headers X-Sablier-Session-Status
+}
+reverse_proxy <mautic-web-upstream>:80 {
+    flush_interval -1
+}
