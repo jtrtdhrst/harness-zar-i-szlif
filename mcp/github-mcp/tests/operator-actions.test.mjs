@@ -46,7 +46,7 @@ async function harness(config={}){
       v=reviews;
     }
     else if(method==='GET'&&route.endsWith('/pulls/42'))
-      v={number:42,title:'safe PR',state:prState,user:{login:prAuthor},head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
+      v={number:42,title:'safe PR',state:prState,draft:Boolean(config.prDraft),user:{login:prAuthor},head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
         base:{ref:'main',sha:SHA},merged:prMerged,merge_commit_sha:prMerged?MERGE_SHA:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     else if(method==='GET'&&route.endsWith('/pulls/42/files'))
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
@@ -337,6 +337,37 @@ test('merge is refused when main protection does not pin the COO release context
       assert.equal(h.requests.some(r=>r.method==='PUT'),false);
     }finally{await h.close()}
   }
+});
+test('merge is refused when an owner changes-requested hold predates a stale green COO status',async()=>{
+  const h=await harness({writesEnabled:true,
+    reviews:[
+      {id:21,user:{login:'reviewer'},state:'APPROVED',commit_id:SHA,submitted_at:'2026-12-23T18:31:00Z'},
+      {id:22,user:{login:'owner'},state:'CHANGES_REQUESTED',commit_id:SHA,submitted_at:'2026-12-23T18:35:08Z',body:'release hold'}],
+    statuses:[{id:62415340248,context:'COO release approval',state:'success',created_at:'2026-12-23T18:36:09Z'}]});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/MERGE_REVIEW_CHANGES_REQUESTED/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge is refused for a draft candidate even with a green COO status',async()=>{
+  const h=await harness({writesEnabled:true,prDraft:true});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/MERGE_PR_DRAFT/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge accepts a reviewer whose later approval supersedes their own changes request',async()=>{
+  const h=await harness({writesEnabled:true,reviews:[
+    {id:31,user:{login:'owner'},state:'CHANGES_REQUESTED',commit_id:SHA,submitted_at:'2026-12-23T18:20:00Z'},
+    {id:32,user:{login:'owner'},state:'APPROVED',commit_id:SHA,submitted_at:'2026-12-23T18:40:00Z'}]});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.equal(out.isError,undefined,JSON.stringify(out));
+    assert.equal(out.structuredContent.approval.review_id,32);
+    assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+  }finally{await h.close()}
 });
 test('merge records the current COO release status on the valid independent approved path',async()=>{
   const h=await harness({writesEnabled:true});

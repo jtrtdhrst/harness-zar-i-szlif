@@ -33,7 +33,7 @@ const TOOLS = [
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
   ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
-  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native review protection, current-head approval and current COO release status (write gate)', ['repo', 'pr_number', 'expected_sha']],
+  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native protection, current-head approval, current COO release status and no draft/changes-requested hold (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
 // Branches a live Coolify application tracks. Deletion is refused for any of
@@ -509,6 +509,12 @@ export function makeServer(config={}) {
       if(!prior||order[0]>prior.order[0]||(order[0]===prior.order[0]&&order[1]>=prior.order[1]))
         latest.set(login,{order,review:r});
     }
+    // GitHub refuses a merge while any reviewer's latest decisive review is
+    // CHANGES_REQUESTED, whatever another reviewer approved earlier. Mirror it
+    // so a hold expressed as a review cannot be outlived by a stale approval.
+    const requesting=[...latest.values()].map(x=>x.review).filter(r=>r.state==='CHANGES_REQUESTED');
+    if(requesting.length)
+      throw error('MERGE_REVIEW_CHANGES_REQUESTED',`Changes requested by ${requesting.map(r=>r.user.login).sort().join(', ')}`);
     const approvals=[...latest.values()].map(x=>x.review).filter(r=>r.state==='APPROVED');
     if(approvals.length===0)throw error('MERGE_REVIEW_MISSING','No approving review is recorded');
     const approval=approvals.find(r=>r.user.login!==pr.user.login&&r.commit_id?.toLowerCase()===sha);
@@ -738,6 +744,9 @@ export function makeServer(config={}) {
       const pr=await api('GET',`${root}/pulls/${number}`);
       if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha)
         throw error('STALE_SHA','PR missing or current head/base has moved');
+      // A draft is a structured, owner-controlled hold that no status can
+      // override. GitHub refuses to merge it; refuse before any other read.
+      if(pr.draft===true)throw error('MERGE_PR_DRAFT','Draft pull request is held; mark it ready only after the HOLD is cleared');
       const approval=await mergeApprovalEvidence(root,pr,sha);
       const current=await api('GET',`${root}/pulls/${number}`);
       if(current.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed during review verification');
