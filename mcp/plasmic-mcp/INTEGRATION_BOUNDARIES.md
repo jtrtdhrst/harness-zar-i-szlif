@@ -44,7 +44,7 @@ pinned by `apps/plasmic/bootstrap-source.sh`:
 - `platform/wab/src/wab/server/routes/projects.ts`: listBranchesForProject, createBranch, tryMergeBranch (pretend preview), saveProjectRev and publishProject.
 - `platform/wab/src/wab/shared/ApiSchema.ts`: CreateBranchRequest, TryMergeRequest, PublishProjectRequest.
 
-## Published revision read and guarded publish (ZARI-755)
+## Published revision read and guarded publish (ZARI-755/756)
 
 `plasmic_get_published_revision` and `plasmic_publish_project` use only these
 existing WAB REST routes:
@@ -56,21 +56,50 @@ existing WAB REST routes:
   revision bundle (same raw bundle format as the current-revision read);
 - `GET /api/v1/projects/:projectBranchId` - the current revision;
 - `POST /api/v1/projects/:projectId/publish` - `PublishProjectRequest`
-  (`revisionNum` pinned, `version` omitted so WAB computes it, `tags`,
-  `description`, `hostLessPackage: false`, `waitPrefill: false`), response
-  `PublishProjectResponse` = `MayTriggerPaywall<{pkg: PkgVersionInfoMeta}>`.
+  (`revisionNum` pinned, `branchId` optional, `version` omitted so WAB computes
+  it, `tags`, `description`, `hostLessPackage: false`, `waitPrefill: false`),
+  response `PublishProjectResponse` =
+  `MayTriggerPaywall<{pkg: PkgVersionInfoMeta}>`.
 
 Invariants enforced by this module, not assumed from WAB: `confirm: true` for a
 live publish; the entire diff against the published revision must be inside the
 caller's `expectedComponents`; site-level entries must not differ when a
-baseline exists, and on the first publish every site-level entry must be listed
-in `expectedSiteEntries`; a published version whose revision cannot be read is
-refused (no comparable baseline); bundle versions must match; only
+baseline exists, and on the first main publish every site-level entry must be
+listed in `expectedSiteEntries`; a published version whose revision cannot be
+read is refused (no comparable baseline); bundle versions must match; only
 `paywall: "pass"` counts as committed; the new `PkgVersion.revisionId` must
-equal the pinned revision; a retry at the same revision returns
-`already-published` with no second request. `branchId` is read-only here - the
-publish tool always targets main. No secret or token is returned; WAB
-authorization stays the sole permission authority.
+equal the pinned revision (and its `branchId` must equal the published branch);
+a retry at the same revision returns `already-published` with no second
+request. No secret or token is returned; WAB authorization stays the sole
+permission authority.
+
+### Isolated branch publication (ZARI-756)
+
+`plasmic_create_branch` sends only `base: "latest"`, which WAB implements as
+`createBranchFromLatestPkgVersion` - the branch's revision 1 is the latest
+**published main** `PkgVersion`, never main's draft. `plasmic_publish_project`
+with `branchId` uses WAB's native branch-scoped publish:
+
+- the guard baseline is the latest published main revision, read without
+  reading main's current revision; the branch revision is diffed against it;
+- every unexpected component and every site-level change is refused (a branch
+  publish always has a main baseline, so there is no first-publish allowlist);
+- the branch revision number is pinned in `revisionNum`, and the readback must
+  match both `revisionId` and `branchId`;
+- the lock, idempotency and audit entry are scoped to `project@branch`;
+- main's draft revision and main's published `PkgVersion` are never written.
+
+The WAB loader can serve the branch with the existing project public API token
+(no new credential): `projectId@<branchName>` resolves the branch's latest
+revision, not its published `PkgVersion` (`resolveProjectDeps` /
+`tryGetPkgVersionByProjectVersionOrTag`). Exact-version lookup without a
+`branchId` is main-only and the `published` loader endpoints are main-only, so
+pin-to-publication is not native in this WAB version; immediately after a
+publish with no further branch saves, the branch head is the published
+revision. Strict pinning is a Product loader or WAB owner decision. Repointing
+the Product loader at the branch is Product configuration, outside this MCP.
+Rollback boundary: main is untouched, and the design branch (including its
+published version) is discardable; the tool never merges it into main.
 
 WAB route compatibility must be verified against the running self-hosted
 version before the new tool count (44) is accepted in production.

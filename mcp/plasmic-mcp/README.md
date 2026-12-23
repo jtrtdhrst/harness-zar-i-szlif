@@ -307,7 +307,7 @@ logged or returned. The WAB published routes answer \`401\` without a token and
 \`401\` for an invalid token; a positive read requires the real token plus an
 authorized Multica MCP binding for the QA role.
 
-## Published revision read and guarded publish (ZARI-755)
+## Published revision read and guarded publish (ZARI-755/756)
 
 Two editor-catalog tools cover the WAB publish lifecycle without adding a
 credential, permission or host:
@@ -320,16 +320,52 @@ credential, permission or host:
   the first publish), the current revision, and the diff attributed per
   component (`changedComponents`) and per non-component entry
   (`siteChanges`).
-- `plasmic_publish_project(projectId, expectedComponents, expectedSiteEntries?, confirm, description?, tags?, dryRun?)`
-  publishes main only. `confirm: true` is required for a live call. It refuses,
-  before any publish request, when any changed/added/removed component is not
-  listed in `expectedComponents`, when a site-level entry changed, when the
-  published and current bundle versions differ (entries may be incomparable
-  after a WAB upgrade), or when the published version exists but its revision
-  cannot be read (no comparable baseline, so removals would be invisible). On
-  the first publish there is no baseline: every component must be listed and
-  every site-level entry must be listed in `expectedSiteEntries`, otherwise the
-  call is refused.
+- `plasmic_publish_project(projectId, branchId?, expectedComponents, expectedSiteEntries?, confirm, description?, tags?, dryRun?)`
+  publishes main, or one design branch when `branchId` is set. `confirm: true`
+  is required for a live call. It refuses, before any publish request, when any
+  changed/added/removed component is not listed in `expectedComponents`, when a
+  site-level entry changed, when the published and current bundle versions
+  differ (entries may be incomparable after a WAB upgrade), or when the
+  published version exists but its revision cannot be read (no comparable
+  baseline, so removals would be invisible). On the first main publish there is
+  no baseline: every component must be listed and every site-level entry must
+  be listed in `expectedSiteEntries`, otherwise the call is refused.
+
+### Isolated publication from the published baseline
+
+A branch publish exists so that a change can ship without the unrelated work
+that sits on main's draft. It is built only from native WAB behavior:
+
+- `POST /api/v1/projects/:projectId/branches` with `base: "latest"` (the only
+  base this MCP sends) seeds the new branch with the latest **published** main
+  `PkgVersion` (`createBranchFromLatestPkgVersion`); `base: "new"`, which can
+  auto-publish, stays forbidden.
+- `POST /api/v1/projects/:projectId/publish` accepts `branchId` in
+  `PublishProjectRequest`; WAB then pins the revision of that branch, stores the
+  `PkgVersion` with that `branchId`, and updates only that branch's commit-graph
+  head. Main's draft revision and main's published version are not written.
+- With `branchId`, the MCP guard diffs the branch revision against the latest
+  published **main** revision (the main draft is never read), refuses any
+  unexpected component or any site-level change, pins the branch revision
+  number, reads the new branch `PkgVersion` back (revision id and branch id),
+  and dedupes a retry as `already-published`. The lock and audit entry are
+  scoped per project and branch.
+- The existing WAB loader can serve the branch with the same project public
+  API token (no new credential): a project spec `projectId@<branchName>`
+  resolves that branch's latest revision (`resolveProjectDeps` /
+  `tryGetPkgVersionByProjectVersionOrTag`). Exact-version lookup without a
+  `branchId` is main-only, and the `published` loader endpoints are main-only,
+  so the loader is **not** pinned to the branch's published `PkgVersion`: it
+  follows the branch head. Right after a guarded publish with no further branch
+  saves, head equals the published revision, but a later branch save would
+  change what the loader serves. Strict pinning needs a Product loader or WAB
+  decision; pointing the Product loader at the branch is Product
+  configuration, not this MCP.
+
+Rollback boundary: a refused or failed branch publish leaves main and its
+published baseline unchanged. The isolated design branch is the only artifact;
+it is never merged into main by this tool, and deleting it (Studio or
+`deleteBranch`) discards it. WAB keeps the published version history.
 
 The publish request (`POST /api/v1/projects/:projectId/publish`) always carries
 the pinned `revisionNum` that was diffed, so a concurrent Studio save is never
@@ -337,7 +373,8 @@ included implicitly; `version` is omitted so WAB computes the next semver from
 the real diff. Only a `paywall: "pass"` WAB response committed a version - any
 other paywall value means WAB rolled it back and is reported as a refusal. The
 tool then reads the new `PkgVersion` back and requires its `revisionId` to equal
-the pinned revision, so a mismatched readback is an error, not a success. A
+the pinned revision (and, for a branch publish, its `branchId` to equal the
+published branch), so a mismatched readback is an error, not a success. A
 retry after success returns `already-published` without a second publish. The
 previous published version, revision and `pkgVersionId` are returned for
 rollback (WAB keeps version history; the editor's `revert-to-version` route is
@@ -346,8 +383,13 @@ the owner action, not automated here).
 Negative behavior covered by `tests/plasmic-publish.test.ts`: missing
 confirmation, unrelated component diff, site-level diff (with and without a
 baseline), unmapped published revision, bundle-version mismatch, WAB paywall
-refusal, readback mismatch, and an unauthorized project denied by WAB (`403`)
-with no token in the error. Nothing is published by the tests.
+refusal, readback mismatch, an unauthorized project denied by WAB (`403`) with
+no token in the error, and for a branch publish: unrelated branch component,
+site-level change, main published past the branch baseline, wrong-revision
+readback, missing/unmapped main baseline, and invalid branch ids. The branch
+tests also assert that main's published version and draft revision are
+unchanged and that the publish body carries only the branch. Nothing is
+published by the tests.
 
 ## State volume ownership (/state)
 
