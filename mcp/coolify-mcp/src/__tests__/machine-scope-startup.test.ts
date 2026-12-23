@@ -6,6 +6,7 @@ import {
   machinePrincipalWarnings,
   machinePrincipalsFromEnv,
   readMachineScopeInventory,
+  verifyMachinePrincipal,
 } from '../lib/machine-auth.js';
 import { parseScopeInventory } from '../lib/machine-scope-inventory.mjs';
 
@@ -73,6 +74,99 @@ describe('startup application of the reviewed machine scope inventory', () => {
     expect(
       machinePrincipalsFromEnv({ MCP_MACHINE_PRINCIPALS_JSON: '' }, '{not an inventory'),
     ).toEqual([]);
+    expect(
+      machinePrincipalsFromEnv(
+        { MCP_MACHINE_PRINCIPALS_JSON: '', MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON: '' },
+        '{not an inventory',
+      ),
+    ).toEqual([]);
+  });
+
+  it('merges a separate protected additional-principals configuration without rewriting the existing one', () => {
+    const existing = legacy(['coo', 'ui-qa', 'harness-engineer']);
+    const existingRaw = JSON.stringify(existing);
+    const productSecret = token();
+    const productToken = fingerprint(productSecret);
+    const additionalRaw = JSON.stringify([
+      { id: 'harness-product', token_sha256: productToken, allowed_uuids: PRODUCT_UUIDS },
+    ]);
+    const env = {
+      MCP_MACHINE_PRINCIPALS_JSON: existingRaw,
+      MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON: additionalRaw,
+    };
+    const principals = machinePrincipalsFromEnv(env, INVENTORY);
+
+    expect(principals.map((principal) => principal.id)).toEqual([
+      'coo',
+      'ui-qa',
+      'harness-engineer',
+      'harness-product',
+    ]);
+    expect(principals.map((principal) => principal.fingerprint.toString('hex'))).toEqual([
+      ...existing.map((entry) => entry.token_sha256),
+      productToken,
+    ]);
+    expect(principals.map((principal) => [...principal.allowedUuids])).toEqual([
+      APPROVED_UUIDS,
+      APPROVED_UUIDS,
+      HARNESS_UUIDS,
+      PRODUCT_UUIDS,
+    ]);
+    // The additional principal authenticates with its own bearer only.
+    expect(verifyMachinePrincipal('Bearer ' + productSecret, principals)).toBe('harness-product');
+    expect(verifyMachinePrincipal('Bearer ' + token(), principals)).toBeNull();
+    // Both protected values are read, never rewritten.
+    expect(env.MCP_MACHINE_PRINCIPALS_JSON).toBe(existingRaw);
+    expect(env.MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON).toBe(additionalRaw);
+  });
+
+  it('rejects an additional configuration that collides with the existing identities', () => {
+    const existing = legacy(['coo', 'ui-qa', 'harness-engineer']);
+    const base = JSON.stringify(existing);
+    const duplicateId = JSON.stringify([{ id: 'coo', token_sha256: fingerprint(token()) }]);
+    const duplicateFingerprint = JSON.stringify([
+      { id: 'harness-product', token_sha256: existing[0].token_sha256 },
+    ]);
+    expect(() =>
+      machinePrincipalsFromEnv(
+        { MCP_MACHINE_PRINCIPALS_JSON: base, MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON: duplicateId },
+        INVENTORY,
+      ),
+    ).toThrow(/Duplicate/);
+    expect(() =>
+      machinePrincipalsFromEnv(
+        {
+          MCP_MACHINE_PRINCIPALS_JSON: base,
+          MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON: duplicateFingerprint,
+        },
+        INVENTORY,
+      ),
+    ).toThrow(/Duplicate/);
+    // A valid additional value never masks a malformed existing one.
+    expect(() =>
+      machinePrincipalsFromEnv(
+        {
+          MCP_MACHINE_PRINCIPALS_JSON: '{broken',
+          MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON: duplicateId,
+        },
+        INVENTORY,
+      ),
+    ).toThrow(/MCP_MACHINE_PRINCIPALS_JSON/);
+    expect(() =>
+      machinePrincipalsFromEnv(
+        { MCP_MACHINE_PRINCIPALS_JSON: base, MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON: '{broken' },
+        INVENTORY,
+      ),
+    ).toThrow(/MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON must be a JSON array/);
+  });
+
+  it('still fails closed for an additional-only configuration', () => {
+    const product = JSON.stringify([
+      { id: 'harness-product', token_sha256: fingerprint(token()), allowed_uuids: PRODUCT_UUIDS },
+    ]);
+    expect(() =>
+      machinePrincipalsFromEnv({ MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON: product }, INVENTORY),
+    ).toThrow(/absent from the server configuration/);
   });
 
   it('fails closed when the bundled inventory cannot be read', () => {
