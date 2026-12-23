@@ -915,6 +915,12 @@ describe('CoolifyClient', () => {
             watch_paths: 'mcp/coolify-mcp/**',
             docker_registry_image_name: 'ghcr.io/example/app',
             docker_registry_image_tag: 'a'.repeat(40),
+            build_pack: 'dockerfile',
+            settings: {
+              use_build_secrets: true,
+              is_build_server_enabled: false,
+              custom_internal_name: 'must-not-leak-setting',
+            },
             manual_webhook_secret_github: 'never-return-this',
             created_at: '2026-01-01T00:00:00Z',
             updated_at: '2026-01-02T00:00:00Z',
@@ -979,6 +985,9 @@ describe('CoolifyClient', () => {
       });
       expect(result.reported_rollback_image_reference).toBe('ghcr.io/example/app:a'.repeat(1));
       expect(result.current_image_digest).toBeNull();
+      expect(result.build_secrets).toBe(true);
+      expect(result.build_pack).toBe('dockerfile');
+      expect(result.build_server_enabled).toBe(false);
       expect(result.observation_gaps).toContain('actual_runtime_image_unavailable');
       expect(result.observation_gaps).toContain('runtime_source_sha_unavailable');
       expect(result.provenance_verified).toBe(false);
@@ -995,6 +1004,82 @@ describe('CoolifyClient', () => {
       ]);
       expect(JSON.stringify(result)).not.toContain('never-return-this');
       expect(JSON.stringify(result)).not.toContain('must not be included');
+      expect(JSON.stringify(result)).not.toContain('must-not-leak');
+      expect(JSON.stringify(result)).not.toContain('must-not-leak-setting');
+    });
+
+    it('reports build-secret mode false when Coolify has it disabled', async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          mockResponse({
+            id: 1,
+            uuid: 'app-uuid',
+            name: 'test-app',
+            build_pack: 'nixpacks',
+            settings: { use_build_secrets: false, is_build_server_enabled: true },
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-02T00:00:00Z',
+          }),
+        )
+        .mockResolvedValueOnce(mockResponse({ count: 0, deployments: [] }))
+        .mockResolvedValueOnce(mockResponse({ current: null, images: [] }));
+
+      const result = await client.observeApplicationRuntime('app-uuid');
+
+      expect(result.build_secrets).toBe(false);
+      expect(result.build_pack).toBe('nixpacks');
+      expect(result.build_server_enabled).toBe(true);
+      expect(result.provenance_verified).toBe(false);
+    });
+
+    it.each([
+      ['absent settings', {}],
+      ['absent build-secret field', { settings: { is_build_server_enabled: true } }],
+      ['null build-secret field', { settings: { use_build_secrets: null } }],
+      ['string build-secret field', { settings: { use_build_secrets: 'true' } }],
+      ['numeric build-secret field', { settings: { use_build_secrets: 1 } }],
+    ])('fails closed to unknown for %s', async (_label, extra) => {
+      mockFetch
+        .mockResolvedValueOnce(
+          mockResponse({
+            id: 1,
+            uuid: 'app-uuid',
+            name: 'test-app',
+            ...extra,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-02T00:00:00Z',
+          }),
+        )
+        .mockResolvedValueOnce(mockResponse({ count: 0, deployments: [] }))
+        .mockResolvedValueOnce(mockResponse({ current: null, images: [] }));
+
+      const result = await client.observeApplicationRuntime('app-uuid');
+
+      expect(result.build_secrets).toBe('unknown');
+      expect(result.build_pack).toBeNull();
+    });
+
+    it('ignores an unrecognized build pack and malformed build-server flag', async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          mockResponse({
+            id: 1,
+            uuid: 'app-uuid',
+            name: 'test-app',
+            build_pack: 'free-form-pack',
+            settings: { use_build_secrets: true, is_build_server_enabled: 'yes' },
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-02T00:00:00Z',
+          }),
+        )
+        .mockResolvedValueOnce(mockResponse({ count: 0, deployments: [] }))
+        .mockResolvedValueOnce(mockResponse({ current: null, images: [] }));
+
+      const result = await client.observeApplicationRuntime('app-uuid');
+
+      expect(result.build_secrets).toBe(true);
+      expect(result.build_pack).toBeNull();
+      expect(result.build_server_enabled).toBeNull();
     });
 
     it('rejects an application detail response for a different UUID', async () => {

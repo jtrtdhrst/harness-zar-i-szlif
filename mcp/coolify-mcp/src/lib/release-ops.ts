@@ -6,7 +6,11 @@
  * The trusted release catalog is mounted by the operator, not writable via MCP.
  */
 import { lstatSync, readFileSync } from 'node:fs';
-import type { ApplicationRuntimeObservation, CoolifyClient } from './coolify-client.js';
+import {
+  buildSecretMode,
+  type ApplicationRuntimeObservation,
+  type CoolifyClient,
+} from './coolify-client.js';
 
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
@@ -111,6 +115,10 @@ interface RuntimeObservation {
   resource_kind?: ReleaseTarget["kind"];
   component_uuid?: string | null;
   application?: ApplicationRuntimeObservation["application"];
+  /** Native build-secret setting: true/false, or unknown when absent or malformed. */
+  build_secrets?: ApplicationRuntimeObservation["build_secrets"];
+  build_pack?: ApplicationRuntimeObservation["build_pack"];
+  build_server_enabled?: ApplicationRuntimeObservation["build_server_enabled"];
   configured_image?: string | null;
   configuration_matches_catalog?: boolean;
   configuration_blockers?: string[];
@@ -201,6 +209,7 @@ export async function observeRuntime(
 ): Promise<RuntimeObservation> {
   const unknown = (reason: string): RuntimeObservation => ({
     requested_uuid: uuid,
+    build_secrets: "unknown",
     runtime_source_sha: null,
     provenance_status: "NOT_VERIFIED" as const,
     provenance_verified: false,
@@ -235,6 +244,9 @@ export async function observeRuntime(
     return {
       requested_uuid: uuid,
       application: runtime.application,
+      build_secrets: buildSecretMode(runtime.build_secrets),
+      build_pack: runtime.build_pack ?? null,
+      build_server_enabled: runtime.build_server_enabled ?? null,
       coolify_reported_rollback_image_reference: runtime.reported_rollback_image_reference,
       runtime_image_reference: null,
       runtime_image_digest: null,
@@ -300,6 +312,9 @@ export async function observeRuntime(
     resource_kind: target.kind,
     component_uuid: target.kind === "service" ? componentUuid : null,
     application: runtime.application,
+    build_secrets: buildSecretMode(runtime.build_secrets),
+    build_pack: runtime.build_pack ?? null,
+    build_server_enabled: runtime.build_server_enabled ?? null,
     configured_image: evidence.configured_image,
     configuration_matches_catalog: configuration.config_matches_catalog,
     configuration_blockers: configuration.blockers,

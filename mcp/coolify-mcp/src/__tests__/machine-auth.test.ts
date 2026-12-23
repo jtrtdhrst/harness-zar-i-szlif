@@ -226,6 +226,12 @@ describe('non-interactive machine principal isolation', () => {
           git_commit_sha: 'a'.repeat(40),
           base_directory: '/mcp/coolify-mcp',
           watch_paths: 'mcp/coolify-mcp/**',
+          build_pack: 'dockerfile',
+          settings: {
+            use_build_secrets: true,
+            is_build_server_enabled: false,
+            custom_internal_name: 'must-not-leak-setting',
+          },
           manual_webhook_secret_github: 'must-not-leak',
           created_at: '2026-01-01T00:00:00Z',
           updated_at: '2026-01-02T00:00:00Z',
@@ -292,9 +298,15 @@ describe('non-interactive machine principal isolation', () => {
         runtime_image_digest: string | null;
         runtime_source_sha: string | null;
         observation_gaps: string[];
+        build_secrets: boolean | 'unknown';
+        build_pack: string | null;
+        build_server_enabled: boolean | null;
       };
       expect(observationData.provenance_status).toBe('NOT_VERIFIED');
       expect(observationData.provenance_verified).toBe(false);
+      expect(observationData.build_secrets).toBe(true);
+      expect(observationData.build_pack).toBe('dockerfile');
+      expect(observationData.build_server_enabled).toBe(false);
       expect(observationData.coolify_reported_rollback_image_reference).toBe(approvedImage);
       expect(observationData.runtime_image_digest).toBeNull();
       expect(observationData.runtime_source_sha).toBeNull();
@@ -336,6 +348,12 @@ describe('non-interactive machine principal isolation', () => {
           git_commit_sha: 'a'.repeat(40),
           base_directory: '/mcp/coolify-mcp',
           watch_paths: 'mcp/coolify-mcp/**',
+          build_pack: 'dockerfile',
+          settings: {
+            use_build_secrets: true,
+            is_build_server_enabled: false,
+            custom_internal_name: 'must-not-leak-setting',
+          },
           manual_webhook_secret_github: 'must-not-leak',
           created_at: '2026-01-01T00:00:00Z',
           updated_at: '2026-01-02T00:00:00Z',
@@ -379,11 +397,17 @@ describe('non-interactive machine principal isolation', () => {
         observation_gaps: string[];
         application: { name: string };
         latest_deployments: unknown[];
+        build_secrets: boolean | 'unknown';
+        build_pack: string | null;
+        build_server_enabled: boolean | null;
       };
       expect(nativeData.provenance_status).toBe('NOT_VERIFIED');
       expect(nativeData.provenance_verified).toBe(false);
       expect(nativeData.release_authorized).toBe(false);
       expect(nativeData.production_e2e_verified).toBe(false);
+      expect(nativeData.build_secrets).toBe(true);
+      expect(nativeData.build_pack).toBe('dockerfile');
+      expect(nativeData.build_server_enabled).toBe(false);
       expect(nativeData.coolify_reported_rollback_image_reference).toBe(approvedImage);
       expect(nativeData.runtime_image_digest).toBeNull();
       expect(nativeData.runtime_source_sha).toBeNull();

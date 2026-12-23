@@ -40,10 +40,14 @@ the table below misses a tool the roster has.
 The opt-in release-evidence mode (`COOLIFY_ZIS_RELEASE_TOOLS=true`) also exposes
 `observe_application_runtime`. It reads one cataloged application/service UUID
 and returns bounded configuration, deployment-history, and rollback-image
-metadata. Coolify's current read-only API does not expose the actual running
-container image digest or source revision, so this tool reports those as
-unverified and never authorizes release. It excludes credentials, environment
-variables, and logs, and is not part of the default 46-tool list.
+metadata, plus the configured build-secret mode (`true`/`false`, or `unknown`
+when Coolify's `use_build_secrets` setting is absent or malformed), the
+allowlisted build pack and the build-server flag. The build-secret setting
+alone does not prove the builder supports or uses BuildKit secrets. Coolify's
+current read-only API does not expose the actual running container image digest
+or source revision, so this tool reports those as unverified and never
+authorizes release. It excludes credentials, environment variables, build
+arguments, and logs, and is not part of the default 46-tool list.
 
 With two or more instances configured ([fleet mode](fleet.md)) every tool
 also takes an optional `instance`, and one extra tool, `list_instances`,
