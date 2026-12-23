@@ -33,6 +33,7 @@ const TOOLS = [
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
   ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
+  ['github_convert_pr_to_draft', 'Convert an exact-head open PR to draft; a native HOLD with no ready or merge operation (write gate)', ['repo', 'pr_number', 'expected_sha']],
   ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native protection, current-head approval, current COO release status and no draft/changes-requested hold (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
@@ -319,19 +320,21 @@ export function makeServer(config={}) {
 
   // REST PATCH checks fast-forward ancestry only. GraphQL updateRefs.beforeOid
   // binds the ref to its exact previous SHA, even after an ancestor rewind.
-  const writerGraphql=async input=>{
+  const writerGraphqlRequest=async(query,variables,{denied='CAS_PROVIDER_DENIED',invalid='CAS_RESPONSE_INVALID'}={})=>{
     const token=await readWriterToken();
-    const operation='mutation BGHUpdateRefs($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }';
     const response=await (config.fetchImpl??fetch)('https://api.github.com/graphql',{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
       headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+token,
         'Content-Type':'application/json','X-GitHub-Api-Version':'2026-03-10',
         'User-Agent':'github-ops-mcp/1.0'},
-      body:JSON.stringify({query:operation,variables:{input}})
+      body:JSON.stringify({query,variables})
     });
-    if(!response.ok)throw error('CAS_PROVIDER_DENIED','Atomic GitHub ref update request was refused');
-    let payload;
-    try{payload=await response.json();}catch{throw error('CAS_RESPONSE_INVALID','Invalid GitHub GraphQL response');}
+    if(!response.ok)throw error(denied,'Atomic GitHub GraphQL request was refused');
+    try{return await response.json();}catch{throw error(invalid,'Invalid GitHub GraphQL response');}
+  };
+  const writerGraphql=async input=>{
+    const operation='mutation BGHUpdateRefs($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }';
+    const payload=await writerGraphqlRequest(operation,{input});
     if(!payload || !Array.isArray(payload.errors??[]) || payload.errors?.length)
       throw error('STALE_SHA','Exact ref SHA condition failed or atomic update was denied');
     if(payload.data?.updateRefs?.clientMutationId!==input.clientMutationId)
@@ -734,6 +737,33 @@ export function makeServer(config={}) {
         throw error('STALE_SHA','PR head changed during creation or readback failed; created PR closed');
       }
       return {created:true,repo,number:created.number,head,head_sha:sha,base:'main',url:created.html_url};
+    }
+    if(name==='github_convert_pr_to_draft'){
+      // One-way HOLD projection only: there is deliberately no operation
+      // that marks a PR ready or merges it, so a HOLD cannot be undone by
+      // the same credential that records it.
+      const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
+      ensureWrite();
+      const pr=await api('GET',`${root}/pulls/${number}`);
+      if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha||
+         pr.head?.repo?.full_name!==repo)
+        throw error('STALE_SHA','PR missing or current head/base/repository has moved');
+      if(pr.draft===true)return {repo,number,head_sha:sha,draft:true,changed:false};
+      if(typeof pr.node_id!=='string'||!/^[A-Za-z0-9_=-]{8,256}$/.test(pr.node_id))
+        throw error('PR_IDENTITY_INVALID','Cannot bind the draft transition to a verified pull request');
+      const payload=await writerGraphqlRequest(
+        'mutation($input: ConvertPullRequestToDraftInput!) { convertPullRequestToDraft(input: $input) { pullRequest { number isDraft } } }',
+        {input:{pullRequestId:pr.node_id}},
+        {denied:'DRAFT_PROVIDER_DENIED',invalid:'DRAFT_RESPONSE_INVALID'});
+      if(!payload || (Array.isArray(payload.errors)&&payload.errors.length))
+        throw error('DRAFT_PROVIDER_DENIED','GitHub refused the draft transition');
+      const converted=payload.data?.convertPullRequestToDraft?.pullRequest;
+      if(converted?.number!==number||converted?.isDraft!==true)
+        throw error('DRAFT_UNCONFIRMED','GitHub did not confirm the draft transition');
+      const readback=await api('GET',`${root}/pulls/${number}`);
+      if(readback.draft!==true||readback.head?.sha?.toLowerCase()!==sha)
+        throw error('DRAFT_READBACK_MISMATCH','Draft readback does not match the exact head');
+      return {repo,number,head_sha:sha,draft:true,changed:true};
     }
     if(name==='github_merge_pull_request'){
       const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();

@@ -7,7 +7,7 @@ const SHA='a'.repeat(40),MERGE_SHA='b'.repeat(40),BLOB='c'.repeat(40);
 const TREE='d'.repeat(40),NEW_BLOB='e'.repeat(40),NEW_TREE='f'.repeat(40),RACED='1'.repeat(40),ANCESTOR='9'.repeat(40);
 async function harness(config={}){
   const requests=[];
-  let branchHead=SHA,prHead=SHA,prState='open',prMerged=false;
+  let branchHead=SHA,prHead=SHA,prState='open',prMerged=false,prDraft=Boolean(config.prDraft);
   const prAuthor=config.prAuthor??'author';
   const rules=config.rules??[{type:'pull_request',parameters:{
     required_approving_review_count:1,dismiss_stale_reviews_on_push:true,require_last_push_approval:true}},
@@ -46,7 +46,7 @@ async function harness(config={}){
       v=reviews;
     }
     else if(method==='GET'&&route.endsWith('/pulls/42'))
-      v={number:42,title:'safe PR',state:prState,draft:Boolean(config.prDraft),user:{login:prAuthor},head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
+      v={number:42,title:'safe PR',state:prState,draft:prDraft,node_id:'PR_kwDO12345678',user:{login:prAuthor},head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
         base:{ref:'main',sha:SHA},merged:prMerged,merge_commit_sha:prMerged?MERGE_SHA:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     else if(method==='GET'&&route.endsWith('/pulls/42/files'))
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
@@ -64,15 +64,24 @@ async function harness(config={}){
     else if(method==='POST'&&route.endsWith('/git/commits')){status=201;v={sha:MERGE_SHA};}
     else if(method==='POST'&&route==='/graphql'){
       const input=JSON.parse(opts.body).variables?.input;
-      const update=input?.refUpdates?.[0];
-      if(config.simulateBranchRace)branchHead=RACED;
-      if(config.simulateAncestorRewind)branchHead=ANCESTOR;
-      if(!input||input.repositoryId!=='R_kgDO12345678'||!update||
-         update.name!=='refs/heads/feat/safe'||update.force!==false)
-        v={errors:[{message:'Invalid ref update'}]};
-      else if(update.beforeOid!==branchHead)
-        v={errors:[{message:'Expected ref beforeOid mismatch'}]};
-      else {branchHead=update.afterOid;v={data:{updateRefs:{clientMutationId:input.clientMutationId}}};}
+      if(input?.pullRequestId){
+        if(input.pullRequestId!=='PR_kwDO12345678')v={errors:[{message:'Unknown pull request'}]};
+        else{
+          if(config.simulateDraftRace)prHead=RACED;
+          prDraft=true;
+          v={data:{convertPullRequestToDraft:{pullRequest:{number:42,isDraft:true}}}};
+        }
+      }else{
+        const update=input?.refUpdates?.[0];
+        if(config.simulateBranchRace)branchHead=RACED;
+        if(config.simulateAncestorRewind)branchHead=ANCESTOR;
+        if(!input||input.repositoryId!=='R_kgDO12345678'||!update||
+           update.name!=='refs/heads/feat/safe'||update.force!==false)
+          v={errors:[{message:'Invalid ref update'}]};
+        else if(update.beforeOid!==branchHead)
+          v={errors:[{message:'Expected ref beforeOid mismatch'}]};
+        else {branchHead=update.afterOid;v={data:{updateRefs:{clientMutationId:input.clientMutationId}}};}
+      }
     }
     else if(method==='POST'&&route.endsWith('/pulls')){
       status=201;prHead=config.simulatePRRace?RACED:branchHead;
@@ -97,14 +106,16 @@ async function harness(config={}){
   const close=()=>new Promise(r=>server.close(r));
   return {call,requests,close,uri};
 }
-test('twenty-three live MCP tools have expected schemas and no legacy workflow dispatch',async()=>{
+test('twenty-four live MCP tools have expected schemas, no ready operation and no legacy workflow dispatch',async()=>{
   const h=await harness();
   try{
     const r=await fetch(h.uri,{method:'POST',headers:{authorization:'Bearer test-auth','content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
     const tools=(await r.json()).result.tools;
-    assert.equal(tools.length,23);
-    for(const name of ['github_get_effective_main_rules','github_list_environments','github_get_pr_reviews'])assert.ok(tools.some(t=>t.name===name),name);
+    assert.equal(tools.length,24);
+    for(const name of ['github_get_effective_main_rules','github_list_environments','github_get_pr_reviews','github_convert_pr_to_draft'])assert.ok(tools.some(t=>t.name===name),name);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false);
+    // A HOLD projection is one-way: the same server cannot mark ready or auto-merge.
+    assert.equal(tools.some(t=>/ready|auto_merge|enable_auto/i.test(t.name)),false);
     const f=tools.find(t=>t.name==='github_commit_file');
     assert.deepEqual(f.inputSchema.required,['repo','branch','path','content','commit_message','expected_sha']);
     assert.equal(f.inputSchema.properties.blob_sha.pattern,'^[a-f0-9]{40}$');
@@ -377,5 +388,39 @@ test('merge records the current COO release status on the valid independent appr
     assert.equal(out.structuredContent.approval.coo_release_status.status_id,62415340248);
     assert.equal(out.structuredContent.approval.coo_release_status.state,'success');
     assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+  }finally{await h.close()}
+});
+test('draft hold projection converts an exact-head PR once and blocks a later merge despite a green status',async()=>{
+  const h=await harness({writesEnabled:true});
+  try{
+    const out=await h.call('github_convert_pr_to_draft',{pr_number:42,expected_sha:SHA});
+    assert.equal(out.isError,undefined,JSON.stringify(out));
+    assert.deepEqual(out.structuredContent,{repo:REPO,number:42,head_sha:SHA,draft:true,changed:true});
+    const mutation=h.requests.filter(r=>r.method==='POST'&&r.route==='/graphql');
+    assert.equal(mutation.length,1);
+    assert.equal(mutation[0].auth,'Bearer separate-writer-grant');
+    assert.equal(mutation[0].body.variables.input.pullRequestId,'PR_kwDO12345678');
+    // The old COO status is still success in this fixture; the draft alone blocks.
+    const merge=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(merge.content[0].text,/MERGE_PR_DRAFT/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'&&r.route.endsWith('/pulls/42/merge')),false);
+    const again=await h.call('github_convert_pr_to_draft',{pr_number:42,expected_sha:SHA});
+    assert.equal(again.structuredContent.changed,false);
+    assert.equal(h.requests.filter(r=>r.method==='POST'&&r.route==='/graphql').length,1);
+  }finally{await h.close()}
+});
+test('draft hold projection refuses a stale head before any provider mutation',async()=>{
+  const h=await harness({writesEnabled:true});
+  try{
+    const out=await h.call('github_convert_pr_to_draft',{pr_number:42,expected_sha:MERGE_SHA});
+    assert.match(out.content[0].text,/STALE_SHA/);
+    assert.equal(h.requests.some(r=>r.method==='POST'&&r.route==='/graphql'),false);
+  }finally{await h.close()}
+});
+test('draft hold projection fails closed when the head moves before readback',async()=>{
+  const h=await harness({writesEnabled:true,simulateDraftRace:true});
+  try{
+    const out=await h.call('github_convert_pr_to_draft',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/DRAFT_READBACK_MISMATCH/);
   }finally{await h.close()}
 });
