@@ -78,6 +78,56 @@ The deployed configuration can be extended without reading it back: a separate p
 
 4. Rotate a leaked or retired token by generating a new bearer and replacing the corresponding server fingerprint and same-role agent secret under normal scoped change control. Revoke the old fingerprint immediately. Never reuse one machine bearer for multiple agents.
 
+## Fixed-target operator principals
+
+`MCP_OPERATOR_PRINCIPALS_JSON` is a separate, opt-in bearer list for a reviewed
+live change on **one** Coolify service. An operator principal is still a
+hashed-token identity (never a Coolify API token or another principal's OAuth
+credential), but unlike a machine principal it can call a small, explicit set
+of write operations. It is not a release authority: the target's release lane,
+HOLD, artifact review, rollback and COO admission stay separate.
+
+```json
+[
+  {
+    "id": "mautic-operator",
+    "token_sha256": "<64 lowercase hex characters>",
+    "target_uuid": "8byf8qjxdixpwp7lsnr8zpto",
+    "operations": [
+      "get_service",
+      "service.update",
+      "service.list_containers",
+      "service.restart_web"
+    ],
+    "web_application_uuid": "<the web sub-application UUID from list_containers>"
+  }
+]
+```
+
+| Operation                 | Permitted call                                                  | Everything else                                                         |
+| ------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `get_service`             | `get_service` on `target_uuid`; `reveal` is refused             | other UUIDs, secret reveal                                              |
+| `service.update`          | `service` `update` with `docker_compose_raw` only               | name, description, network, instant deploy, label escape, other actions |
+| `service.list_containers` | `service` `list_containers` on `target_uuid`                    | other UUIDs                                                             |
+| `service.restart_web`     | `service` `restart_application` for `web_application_uuid` only | any other sub-application                                               |
+
+Enforcement is layered: the handler registers only `get_service` and
+`service`, and each handler checks the target and the operation before calling
+Coolify. A foreign target is refused without an upstream request. Operator
+handlers have no fleet `instance` argument, no resources, no prompts and no
+estate-wide tools, and every call is audited with its principal id. Startup
+fails closed on an unknown operation, a missing or extraneous
+`web_application_uuid`, a duplicate id or fingerprint (within the list or
+against `MCP_MACHINE_PRINCIPALS_JSON`), a combination with Cloudflare Access
+managed OAuth, or `MCP_READONLY=true`.
+
+Provisioning is the same protected path as the machine principals: the
+workspace owner/admin sets the server-side value in the Coolify service
+environment, places the one bearer in the operator agent's protected
+environment, and binds the native HTTP MCP entry with header authentication.
+The Caddy route is host-mounted configuration and remains a reviewed
+host-operator patch and reload; the MCP never edits it.
+
 ## Acceptance gate
 
 - Current branch exact SHA, protected PR, independent review, CI, immutable OCI digest, approved per-service Coolify release, running digest/rollback verification.

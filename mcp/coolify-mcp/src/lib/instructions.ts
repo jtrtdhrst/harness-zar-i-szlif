@@ -32,6 +32,11 @@ export interface InstructionsOptions {
    * unconfirmed, which the text must not paper over.
    */
   requireElicitation: boolean;
+  /**
+   * Fixed-target operator surface: one service, an explicit operation
+   * allowlist, and no secret reveal. Off for every existing mode.
+   */
+  operator?: boolean;
 }
 
 export function buildInstructions(options: InstructionsOptions): string {
@@ -42,13 +47,21 @@ export function buildInstructions(options: InstructionsOptions): string {
 
     '`get_infrastructure_overview` summarises the whole estate in one call, `find_issues` scans it for anything unhealthy, and `diagnose_app` or `diagnose_server` explains one resource. `search_docs` searches the Coolify documentation.',
 
-    "Secrets are masked in every response. `get_application`, `get_database` and `get_service` accept `reveal: true` to return one resource's credentials in plaintext; `env_vars` with `reveal: true` requires a `key` and returns that one variable.",
+    options.operator
+      ? 'Secrets are masked in every response. This fixed-target operator surface refuses `reveal` entirely.'
+      : "Secrets are masked in every response. `get_application`, `get_database` and `get_service` accept `reveal: true` to return one resource's credentials in plaintext; `env_vars` with `reveal: true` requires a `key` and returns that one variable.",
 
     options.readonly
       ? 'This server runs in read-only mode: only tools annotated read-only are registered, and nothing here can change the instance.'
       : options.requireElicitation
         ? 'Tools annotated read-only make no change to the instance. Destructive actions (delete, stop, restart, bulk operations) require the person to confirm through elicitation before running; in a client without elicitation they are refused with a message rather than run, and a declined confirmation likewise returns a message, not an error.'
         : 'Tools annotated read-only make no change to the instance. Destructive actions (delete, stop, restart, bulk operations) ask the person for confirmation in clients that support elicitation; a declined confirmation returns a message, not an error, and the operation does not run. In a client without elicitation they run unconfirmed.',
+
+    ...(options.operator
+      ? [
+          'This server runs as a fixed-target operator: only `get_service` and `service` are registered, every call is confined to one Coolify service UUID, and the service tool accepts only list_containers, a docker_compose_raw update and restart_application for the configured web sub-application.',
+        ]
+      : []),
 
     `Tested against Coolify ${TESTED_RANGE.label}. Tags, destinations and service sub-resource actions need 4.2 or later; the GET-to-POST change in 4.2 is handled by the server, so a 405, or a 404 on an older instance, means both methods were refused. \`get_version\` reports the Coolify version and \`get_mcp_version\` this server's.`,
   ];
