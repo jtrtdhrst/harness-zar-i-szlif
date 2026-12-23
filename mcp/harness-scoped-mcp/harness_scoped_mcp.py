@@ -22,11 +22,14 @@ depend on an agent-owned package tree.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import re
 import stat
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -154,6 +157,30 @@ def _valid_https_url(value: str) -> bool:
         and parsed.password is None
         and not parsed.fragment
     )
+
+
+def jwt_expiry(token: str) -> float | None:
+    """The unverified JWT ``exp`` claim, if the value states one.
+
+    The token is operator-supplied from a root-only file, so this is only a
+    fail-closed preflight against an expired credential; the MCP backend still
+    verifies the bearer. It never returns or logs the token.
+    """
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    payload = parts[1]
+    try:
+        decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        document = json.loads(decoded)
+    except (ValueError, binascii.Error):
+        return None
+    if not isinstance(document, dict):
+        return None
+    exp = document.get("exp")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+        return None
+    return float(exp)
 
 
 def read_secret(path: str) -> str:
@@ -307,6 +334,11 @@ class ScopedOperator:
 
     def supabase_qa_probe(self) -> dict[str, Any]:
         token = self._read_secret(SUPABASE_QA_TOKEN_PATH)
+        expiry = jwt_expiry(token)
+        if expiry is not None and expiry <= time.time():
+            # No refresh, no fallback: after the bounded QA window the tool is
+            # unusable until an authorized operator supplies a fresh token.
+            raise OperatorError("qa_token_expired")
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",

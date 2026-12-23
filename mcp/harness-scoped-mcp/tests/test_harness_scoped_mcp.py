@@ -10,6 +10,7 @@ backends are fakes, except the transport test which uses a loopback HTTP server.
 
 from __future__ import annotations
 
+import base64
 import http.server
 import io
 import json
@@ -17,6 +18,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -226,6 +228,36 @@ class SupabaseProbeTests(unittest.TestCase):
         for recorded in request.calls:
             self.assertEqual(recorded["url"], "https://mcp.example.test/mcp")
             self.assertEqual(recorded["headers"]["Authorization"], "Bearer test-secret")
+
+    def jwt(self, exp: object) -> str:
+        def encode(value: object) -> str:
+            return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+        return f"{encode({'alg': 'HS256', 'typ': 'JWT'})}.{encode({'sub': 'qa-user', 'exp': exp})}.signature"
+
+    def test_expired_qa_token_is_denied_before_any_request(self):
+        request = FakeRequest()
+        operator = scoped.ScopedOperator(
+            config(), secret_reader=SecretReader(self.jwt(time.time() - 60)), request=request
+        )
+        with self.assertRaisesRegex(scoped.OperatorError, "qa_token_expired"):
+            operator.supabase_qa_probe()
+        self.assertEqual(request.calls, [])
+
+    def test_future_qa_token_is_forwarded(self):
+        request = FakeRequest(
+            (200, {}, b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'),
+            (200, {}, rpc_result(self.probe_payload())),
+        )
+        operator = scoped.ScopedOperator(
+            config(), secret_reader=SecretReader(self.jwt(time.time() + 3600)), request=request
+        )
+        self.assertTrue(operator.supabase_qa_probe()["authorized"])
+        self.assertEqual(len(request.calls), 2)
+
+    def test_unparseable_expiry_claim_is_left_to_the_backend(self):
+        for token in ("opaque-token", self.jwt("not-a-number"), "a.!!!.c"):
+            self.assertIsNone(scoped.jwt_expiry(token))
 
     def test_sse_initialization_response_is_parsed(self):
         sse = b'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}\n\n'

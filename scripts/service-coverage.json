@@ -55,6 +55,12 @@
         ".github/workflows/github-ops-mcp-ci.yml"
       ]
     },
+    "mcp/harness-scoped-mcp": {
+      "mode": "workflow",
+      "workflows": [
+        ".github/workflows/harness-scoped-mcp-ci.yml"
+      ]
+    },
     "mcp/hindsight-mcp": {
       "mode": "manual_only",
       "reason": "Source Docker build is validated in PR build matrix; no specific PR behavioural coverage; production remains gated."

@@ -33,6 +33,26 @@ fields; a backend object cannot smuggle extra data through.
   is `authenticated`, not `service_role`; no service-role key is given to an
   agent or to this operator.
 
+## QA identity lifecycle - no standing privileged credential
+
+The Supabase QA identity is a bounded, temporary subject that an authorized
+operator creates for verification and deletes afterwards. The operator holds
+only that identity's short-lived access token in `supabase-qa-token` for the
+verification window:
+
+- it never refreshes, re-mints or extends the token, and holds no refresh
+  token, JWT secret or service-role credential;
+- an already-expired JWT is refused locally with `qa_token_expired` before any
+  request (`exp` is read without trusting it; the backend still verifies the
+  bearer);
+- after the identity is cleaned up, the token is rejected by `supabase-mcp`
+  with a sanitized `supabase_mcp_http_401`, and the tool stays unusable until an
+  authorized operator supplies a fresh token for a new bounded window.
+
+The `supabase_qa_probe` tool therefore delivers a repeatable verification
+procedure, not standing access. A positive result proves only the predicates
+the probe itself documents, during that window.
+
 ## Configuration
 
 `/etc/harness-scoped-mcp/config.json` (`0600 root:root`) contains only:
@@ -106,12 +126,13 @@ python3 -m unittest discover -s tests -v
 
 Covered: both approved UUIDs allowed and any other identifier denied without
 a backend call; projection of backend responses; missing/invalid configuration;
-missing/insecure secrets and symlink refusal; fixed tool name with no caller
-input; rejection of SQL/extra arguments/unknown tools; sanitized errors; the
-stdio JSON-RPC transport (initialize, tools/list, ping, notifications,
-malformed and oversized messages); real loopback HTTP transport with
-redirect refusal; installer idempotency, mode/layout, preservation of operator
-secrets, and rollback refusal on modified files.
+missing/insecure secrets and symlink refusal; expired QA token refused without a
+request and future token forwarded; fixed tool name with no caller input;
+rejection of SQL/extra arguments/unknown tools; sanitized errors; the stdio
+JSON-RPC transport (initialize, tools/list, ping, notifications, malformed and
+oversized messages); real loopback HTTP transport with redirect refusal;
+installer idempotency, mode/layout, preservation of operator secrets, and
+rollback refusal on modified files.
 
 ## What this task does and does not prove
 
@@ -130,6 +151,9 @@ secret in output, and idempotent install/rollback of the files.
   were already verified on `e1609b03` in ZARI-639.
 - Any service-role HTTP admission predicate: no service-role credential is
   used or shared.
+- The live expiry/cleanup readback: the unit tests prove that an expired token
+  is refused without a request and that an invalid one is denied by the
+  backend, but no live 401 after identity deletion was observed in this task.
 
 Until those are executed and read back by the authorized owner and an
 independent QA stage, the ZARI-639/ZARI-676 production predicates remain open.
