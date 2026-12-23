@@ -374,8 +374,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                 expected_qa = "pending" if name == "opik-mcp" else "eligible"
                 self.assertEqual(migration["qa_acceptance"], expected_qa)
                 expected_positive = (
-                    "pass_synthetic_jwt" if name == "supabase-mcp"
-                    else "pass_owner_attested" if name in ("coolify-mcp", "comfy-mcp", "opik-mcp")
+                    "pass_owner_attested" if name in ("coolify-mcp", "comfy-mcp", "opik-mcp")
                     else "pass")
                 self.assertEqual(migration["authenticated_positive"], expected_positive)
                 self.assertIsNotNone(migration["source_sha"])
@@ -401,6 +400,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
             "authorized-qa-dropped": lambda x: migration(x, "plasmic-mcp").update(qa_acceptance="open"),
             "hold-reason-invented": lambda x: migration(x, "mantic-mcp").update(hold_reason="held after all"),
             "synthetic-jwt-broadened": lambda x: migration(x).update(authenticated_positive="pass_synthetic_jwt"),
+            "supabase-service-role-http-invented": lambda x: migration(x, "supabase-mcp").update(service_role_http_admission="pass"),
             "stale-evidence": lambda x: migration(x).update(source_sha="cbe496160029b75beef0efa7cbe30884da8063d2"),
             "runtime-digest-drift": lambda x: migration(x).update(runtime_image_id="sha256:" + "0" * 64),
             "production-uuid-remapped": lambda x: migration(x).update(production_coolify_uuid=migration(x)["rollback_coolify_uuid"]),
