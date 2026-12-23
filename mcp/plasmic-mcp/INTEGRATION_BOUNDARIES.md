@@ -62,12 +62,15 @@ existing WAB REST routes:
 
 Invariants enforced by this module, not assumed from WAB: `confirm: true` for a
 live publish; the entire diff against the published revision must be inside the
-caller's `expectedComponents`; site-level entries must not differ; bundle
-versions must match; only `paywall: "pass"` counts as committed; the new
-`PkgVersion.revisionId` must equal the pinned revision; a retry at the same
-revision returns `already-published` with no second request. `branchId` is
-read-only here - the publish tool always targets main. No secret or token is
-returned; WAB authorization stays the sole permission authority.
+caller's `expectedComponents`; site-level entries must not differ when a
+baseline exists, and on the first publish every site-level entry must be listed
+in `expectedSiteEntries`; a published version whose revision cannot be read is
+refused (no comparable baseline); bundle versions must match; only
+`paywall: "pass"` counts as committed; the new `PkgVersion.revisionId` must
+equal the pinned revision; a retry at the same revision returns
+`already-published` with no second request. `branchId` is read-only here - the
+publish tool always targets main. No secret or token is returned; WAB
+authorization stays the sole permission authority.
 
 WAB route compatibility must be verified against the running self-hosted
 version before the new tool count (44) is accepted in production.

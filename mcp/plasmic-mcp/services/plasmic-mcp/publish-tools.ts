@@ -287,10 +287,19 @@ async function planPublish(
   client: PlasmicClient,
   projectId: string,
   expected: string[],
+  expectedSite: string[],
 ): Promise<PublishPlan> {
   const state = await readPublishedState(client, projectId);
   if (state.published?.revisionId && state.published.revisionId === state.current.revId) {
     return { state, diff: diffBundles(state.publishedRev!.bundle, state.current.bundle), alreadyPublished: true };
+  }
+  // A published version whose revision cannot be read has no comparable
+  // baseline: removed entries would be invisible, so nothing can be proven.
+  if (state.published && !state.publishedRev) {
+    throw new Error(
+      `PUBLISH_BASELINE_UNMAPPED: published version ${state.published.version} (${state.published.pkgVersionId}) ` +
+      "has no mapped revision; the pending diff cannot be proven. Nothing was published",
+    );
   }
   const diff = diffBundles(state.publishedRev?.bundle ?? null, state.current.bundle);
   if (state.publishedRev && !diff.bundleVersionsMatch) {
@@ -301,15 +310,20 @@ async function planPublish(
   }
   const allowed = new Set(expected);
   const unexpected = diff.changedComponents.filter((c) => !allowed.has(c.name));
-  // First publish has no baseline: everything is "changed", so an explicit
-  // expected list covering all components is the confirmation.
-  const siteRefused = !!state.publishedRev && diff.siteChanges.length > 0;
-  if (unexpected.length || siteRefused || diff.truncated) {
+  // With a baseline, any site-level change is refused. On the first publish
+  // there is no baseline, so every site entry is "added" and each one needs an
+  // explicit allowlist entry - a component allowlist alone proves nothing.
+  const allowedSite = new Set(expectedSite);
+  const unexpectedSite = state.publishedRev
+    ? diff.siteChanges
+    : diff.siteChanges.filter((e) => !allowedSite.has(e.iid));
+  if (unexpected.length || unexpectedSite.length || diff.truncated) {
     throw new Error(
       "PUBLISH_DIFF_REFUSED: the pending diff is not only the expected components; nothing was published. " +
       `expected=[${expected.join(", ")}] ` +
       `unexpectedComponents=[${unexpected.map((c) => `${c.name}:${c.change}`).join(", ")}] ` +
       `siteChanges=[${diff.siteChanges.map((e) => `${e.iid}:${e.type}:${e.change}`).join(", ")}]` +
+      (unexpectedSite.length ? ` unexpectedSiteEntries=[${unexpectedSite.map((e) => e.iid).join(", ")}]` : "") +
       (diff.truncated ? " (site diff truncated)" : ""),
     );
   }
@@ -334,6 +348,7 @@ export async function publishProjectRevision(
   input: {
     projectId: string;
     expectedComponents: string[];
+    expectedSiteEntries?: string[];
     confirm?: boolean;
     description?: string;
     tags?: string[];
@@ -341,6 +356,7 @@ export async function publishProjectRevision(
   },
 ): Promise<PublishResult | { dryRun: true; projectId: string; revision: number; diff: BundleDiff }> {
   const expected = [...new Set(input.expectedComponents.map((s) => s.trim()).filter(Boolean))];
+  const expectedSite = [...new Set((input.expectedSiteEntries ?? []).map((s) => s.trim()).filter(Boolean))];
   if (expected.length === 0) throw new Error("PUBLISH_EXPECTED_COMPONENTS_REQUIRED");
   if (!input.dryRun && input.confirm !== true) {
     throw new Error("PUBLISH_CONFIRMATION_REQUIRED: pass confirm:true to publish");
@@ -348,14 +364,14 @@ export async function publishProjectRevision(
   const c = ctx.client;
 
   if (input.dryRun) {
-    const plan = await planPublish(c, input.projectId, expected);
+    const plan = await planPublish(c, input.projectId, expected, expectedSite);
     return { dryRun: true, projectId: input.projectId, revision: plan.state.current.revision, diff: plan.diff };
   }
 
   await requireWritableStateDir(ctx.stateDir + "/locks", "plasmic_publish_project project lock");
   await requireWritableStateDir(dirname(ctx.auditFile), "plasmic_publish_project audit log");
   return withProjectLock(ctx.stateDir + "/locks", input.projectId, async () => {
-    const plan = await planPublish(c, input.projectId, expected);
+    const plan = await planPublish(c, input.projectId, expected, expectedSite);
     const { state } = plan;
     const previousPublished = state.published
       ? {
@@ -451,13 +467,19 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_publish_project",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       description:
-        "Publish the current main revision, pinned by revision number, only when the entire diff against the published revision is inside expectedComponents. Requires confirm:true; refuses unrelated changes; a retry after success returns already-published without a second publish; reads back the published revision.",
+        "Publish the current main revision, pinned by revision number, only when the entire diff against the published revision is inside expectedComponents (and, on the first publish, expectedSiteEntries). Requires confirm:true; refuses unrelated changes or an unprovable baseline; a retry after success returns already-published without a second publish; reads back the published revision.",
       schema: {
         projectId: z.string(),
         expectedComponents: z
           .array(z.string().min(1))
           .min(1)
           .describe("Exact component/page names allowed to differ from the published revision"),
+        expectedSiteEntries: z
+          .array(z.string().min(1))
+          .optional()
+          .describe(
+            "Exact site-level entry iids allowed to ship on the first publish (no published baseline); any other site-level change is refused",
+          ),
         confirm: z.boolean().describe("Must be true for a live publish"),
         description: z.string().max(500).optional(),
         tags: z.array(z.string().max(50)).max(10).optional(),
@@ -467,6 +489,7 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
         publishProjectRevision(ctx, {
           projectId: a.projectId as string,
           expectedComponents: a.expectedComponents as string[],
+          expectedSiteEntries: a.expectedSiteEntries as string[] | undefined,
           confirm: a.confirm as boolean | undefined,
           description: a.description as string | undefined,
           tags: a.tags as string[] | undefined,

@@ -50,6 +50,7 @@ function mockWab(opts: {
   readbackRevisionId?: string;
   deny?: boolean;
   hasPkg?: boolean;
+  unmappedPublished?: boolean;
 } = {}) {
   const requests: Array<{ method: string; path: string; body?: Record<string, unknown> }> = [];
   const project = { id: "project-1", name: "Panel użytkownika" };
@@ -60,8 +61,14 @@ function mockWab(opts: {
     ["rev-20", { id: "rev-20", revision: 20, data: JSON.stringify(bundle({ codeA: '"published"' })) }],
   ]);
   const versions: Array<{
-    id: string; version: string; branchId: string | null; revisionId: string; createdAt: string;
-  }> = [{ id: "pkgv-1", version: "1.0.0", branchId: null, revisionId: "rev-20", createdAt: "2026-12-01T00:00:00.000Z" }];
+    id: string; version: string; branchId: string | null; revisionId: string | null; createdAt: string;
+  }> = [{
+    id: "pkgv-1",
+    version: "1.0.0",
+    branchId: null,
+    revisionId: opts.unmappedPublished ? null : "rev-20",
+    createdAt: "2026-12-01T00:00:00.000Z",
+  }];
   let hasPkg = opts.hasPkg ?? true;
   let nextVersion = 1;
 
@@ -363,4 +370,59 @@ test("a never-published project reads as no baseline and cannot publish unlisted
     /PUBLISH_DIFF_REFUSED.*unexpectedComponents=\[Google CTA:added\]/s,
   );
   assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("an unmapped published revision is refused instead of diffing against nothing", async () => {
+  const { client, requests, setMain } = mockWab({ unmappedPublished: true });
+  const ctx = await ctxFor(client);
+  setMain(bundle({ codeA: '"new"' }));
+  const read = await readPublishedRevision(client, "project-1");
+  assert.equal(read.published?.revisionId, null);
+  assert.deepEqual(read.diff, { available: false, reason: "PUBLISHED_REVISION_UNMAPPED" });
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: ["site"],
+      confirm: true,
+    }),
+    /PUBLISH_BASELINE_UNMAPPED: published version 1\.0\.0 \(pkgv-1\) has no mapped revision/,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("an existing baseline refuses site-level changes even when listed", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  setMain(bundle({ extra: { tok: { __type: "StyleToken", name: "Brand", value: "#fff" } } }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: ["tok", "site"],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*siteChanges=\[tok:StyleToken:added\]/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("the first publish needs an explicit site-entry allowlist", async () => {
+  const { client, requests } = mockWab({ hasPkg: false });
+  const ctx = await ctxFor(client);
+  const args = {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    confirm: true as const,
+  };
+  await assert.rejects(
+    publishProjectRevision(ctx, args),
+    /PUBLISH_DIFF_REFUSED.*siteChanges=\[site:Site:added\].*unexpectedSiteEntries=\[site\]/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+
+  const result = live(await publishProjectRevision(ctx, { ...args, expectedSiteEntries: ["site"] }));
+  assert.equal(result.status, "published");
+  assert.equal(result.previousPublished, null);
+  assert.equal(requests.filter((r) => r.method === "POST").length, 1);
 });

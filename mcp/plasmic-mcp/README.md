@@ -320,13 +320,16 @@ credential, permission or host:
   the first publish), the current revision, and the diff attributed per
   component (`changedComponents`) and per non-component entry
   (`siteChanges`).
-- `plasmic_publish_project(projectId, expectedComponents, confirm, description?, tags?, dryRun?)`
+- `plasmic_publish_project(projectId, expectedComponents, expectedSiteEntries?, confirm, description?, tags?, dryRun?)`
   publishes main only. `confirm: true` is required for a live call. It refuses,
   before any publish request, when any changed/added/removed component is not
   listed in `expectedComponents`, when a site-level entry changed, when the
   published and current bundle versions differ (entries may be incomparable
-  after a WAB upgrade), or on the first publish when the list does not cover
-  every component.
+  after a WAB upgrade), or when the published version exists but its revision
+  cannot be read (no comparable baseline, so removals would be invisible). On
+  the first publish there is no baseline: every component must be listed and
+  every site-level entry must be listed in `expectedSiteEntries`, otherwise the
+  call is refused.
 
 The publish request (`POST /api/v1/projects/:projectId/publish`) always carries
 the pinned `revisionNum` that was diffed, so a concurrent Studio save is never
@@ -341,10 +344,10 @@ rollback (WAB keeps version history; the editor's `revert-to-version` route is
 the owner action, not automated here).
 
 Negative behavior covered by `tests/plasmic-publish.test.ts`: missing
-confirmation, unrelated component diff, site-level diff, bundle-version
-mismatch, WAB paywall refusal, readback mismatch, and an unauthorized project
-denied by WAB (`403`) with no token in the error. Nothing is published by the
-tests.
+confirmation, unrelated component diff, site-level diff (with and without a
+baseline), unmapped published revision, bundle-version mismatch, WAB paywall
+refusal, readback mismatch, and an unauthorized project denied by WAB (`403`)
+with no token in the error. Nothing is published by the tests.
 
 ## State volume ownership (/state)
 
