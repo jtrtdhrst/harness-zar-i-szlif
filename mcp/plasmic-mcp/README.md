@@ -282,6 +282,31 @@ Writing tools default to \`dryRun=true\` and require an \`idempotencyKey\` for \
 
 The MCP's \`MCP_AUTH_TOKEN\` secures the transport but does **not** authenticate to WAB. For real project access configure a WAB-authorized \`PLASMIC_EMAIL\` and \`PLASMIC_PASSWORD\`, or a supported WAB team identity where the endpoint permits it. The underlying user must have project permission. \`/health=200\` checks the transport only; \`/ready=200\` requires WAB health **and** authenticated \`listProjects()\`. A \`403 Must be a normal user\` is not an MCP outage and must not be bypassed by disabling authorization.
 
+## Fixed published read-only mode for independent QA
+
+\`PLASMIC_PUBLISHED_READ_ONLY=1\` exposes exactly two tools and nothing else:
+\`plasmic_read_published_project\` and \`plasmic_render_published_component\`.
+They read the published loader API of the existing WAB host (\`PLASMIC_BASE_URL\`)
+for the fixed Product project \`uSQPKY9PsZvrZSxJGSdBbi\`:
+
+- only \`GET /api/v1/loader/repr-v3/published/<projectId>\` and
+  \`GET /api/v1/loader/html/published/<projectId>/<component>\` plus the
+  same-origin \`versioned\` redirects they return - no draft-revision route and
+  no write route;
+- only the project public API token (\`PLASMIC_PUBLIC_API_TOKEN\`, sent as
+  \`x-plasmic-api-project-tokens\`) - never the editor session cookie or the
+  team token;
+- no caller-selected project or host; the component name must exist in that
+  project and path-like values are rejected before any request.
+
+The editor deployment is unchanged: without the flag the catalog stays as it
+was. This mode is a separate protected deployment configuration (its own
+\`MCP_AUTH_TOKEN\`, \`PLASMIC_BASE_URL\` and \`PLASMIC_PUBLIC_API_TOKEN\`); the token
+is the existing approved project read token, never a new one, and it is never
+logged or returned. The WAB published routes answer \`401\` without a token and
+\`401\` for an invalid token; a positive read requires the real token plus an
+authorized Multica MCP binding for the QA role.
+
 ## State volume ownership (/state)
 
 The image runs as the unprivileged `mcp` user (uid/gid **10001**) with a

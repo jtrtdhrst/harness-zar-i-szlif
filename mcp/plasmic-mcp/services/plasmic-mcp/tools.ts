@@ -35,6 +35,11 @@ export interface PlasmicCtx {
    * plain GET against `wabBaseUrl`.
    */
   probeWab?: (path: string) => Promise<WabProbeResult>;
+  /**
+   * Fixed published read-only Product Plasmic path (QA). The project public
+   * token comes from protected configuration and is never returned.
+   */
+  publishedRead?: { projectToken?: string; fetchImpl?: typeof fetch };
 }
 
 export interface WabProbeResult {
