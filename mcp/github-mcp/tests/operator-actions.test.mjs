@@ -10,7 +10,13 @@ async function harness(config={}){
   let branchHead=SHA,prHead=SHA,prState='open',prMerged=false;
   const prAuthor=config.prAuthor??'author';
   const rules=config.rules??[{type:'pull_request',parameters:{
-    required_approving_review_count:1,dismiss_stale_reviews_on_push:true,require_last_push_approval:true}}];
+    required_approving_review_count:1,dismiss_stale_reviews_on_push:true,require_last_push_approval:true}},
+    {type:'required_status_checks',parameters:{strict_required_status_checks_policy:true,required_status_checks:[
+      {context:'PR baseline',integration_id:15368},
+      {context:'Verify GitHub PR and main checkout',integration_id:15368},
+      {context:'COO release approval',integration_id:5774969}]}}];
+  const statuses=config.statuses??[{id:62415340248,context:'COO release approval',state:'success',
+    created_at:'2026-12-23T18:06:00Z',description:'COO release approval'}];
   const reviews=config.reviews??[{id:6482387160,user:{login:'reviewer'},state:'APPROVED',
     commit_id:SHA,submitted_at:'2026-12-23T16:05:00Z',body:`APPROVED (exact head ${SHA})`}];
   const fake=async(url,opts)=>{
@@ -46,6 +52,10 @@ async function harness(config={}){
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
     else if(method==='GET'&&route.endsWith('/check-runs'))
       v={total_count:1,check_runs:[{name:'PR baseline',status:'completed',conclusion:'success'}]};
+    else if(method==='GET'&&route.endsWith('/commits/'+SHA+'/statuses')){
+      if(config.statusesStatus&&config.statusesStatus!==200){status=config.statusesStatus;v={message:'Forbidden'};}
+      else v=statuses;
+    }
     else if(method==='GET'&&route.endsWith('/actions/runs'))
       v={total_count:1,workflow_runs:[{id:73,head_sha:SHA,name:'CI',status:'completed',conclusion:'success'}]};
     else if(method==='POST'&&route.endsWith('/git/refs')){status=201;v={ref:'refs/heads/feat/safe',object:{sha:SHA}};}
@@ -285,5 +295,56 @@ test('merge rejects a head that moves while review evidence is being verified',a
     const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
     assert.match(out.content[0].text,/STALE_SHA/);
     assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge is refused after an owner release HOLD supersedes the COO release approval',async()=>{
+  const h=await harness({writesEnabled:true,statuses:[
+    {id:62415340248,context:'COO release approval',state:'success',created_at:'2026-12-23T18:06:00Z'},
+    {id:62415340999,context:'COO release approval',state:'failure',created_at:'2026-12-23T18:35:08Z',description:'owner release hold'}]});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.match(out.content[0].text,/MERGE_RELEASE_AUTHORIZATION_REVOKED/);
+    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+  }finally{await h.close()}
+});
+test('merge is refused when the COO release authorization cannot be read or is absent',async()=>{
+  for(const [config,code] of [
+    [{statusesStatus:403},/MERGE_RELEASE_AUTHORIZATION_UNVERIFIED/],
+    [{statuses:[{id:1,context:'PR baseline',state:'success',created_at:'2026-12-23T18:06:00Z'}]},/MERGE_RELEASE_AUTHORIZATION_MISSING/],
+    [{statuses:[{id:2,context:'COO release approval',state:'pending',created_at:'2026-12-23T18:06:00Z'}]},/MERGE_RELEASE_AUTHORIZATION_REVOKED/],
+    [{statuses:[{id:3,context:'COO release approval',state:'success'}]},/MERGE_RELEASE_STATUS_INVALID/]
+  ]){
+    const h=await harness({writesEnabled:true,...config});
+    try{
+      const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+      assert.match(out.content[0].text,code,JSON.stringify(config));
+      assert.equal(h.requests.some(r=>r.method==='PUT'),false,JSON.stringify(config));
+    }finally{await h.close()}
+  }
+});
+test('merge is refused when main protection does not pin the COO release context to its App',async()=>{
+  for(const required of [
+    [{context:'PR baseline',integration_id:15368},{context:'Verify GitHub PR and main checkout',integration_id:15368}],
+    [{context:'PR baseline',integration_id:15368},{context:'Verify GitHub PR and main checkout',integration_id:15368},
+     {context:'COO release approval',integration_id:15368}]
+  ]){
+    const h=await harness({writesEnabled:true,rules:[
+      {type:'pull_request',parameters:{required_approving_review_count:1,dismiss_stale_reviews_on_push:true,require_last_push_approval:true}},
+      {type:'required_status_checks',parameters:{strict_required_status_checks_policy:true,required_status_checks:required}}]});
+    try{
+      const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+      assert.match(out.content[0].text,/MERGE_NATIVE_RULES_UNVERIFIED/);
+      assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+    }finally{await h.close()}
+  }
+});
+test('merge records the current COO release status on the valid independent approved path',async()=>{
+  const h=await harness({writesEnabled:true});
+  try{
+    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+    assert.equal(out.isError,undefined,JSON.stringify(out));
+    assert.equal(out.structuredContent.approval.coo_release_status.status_id,62415340248);
+    assert.equal(out.structuredContent.approval.coo_release_status.state,'success');
+    assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
   }finally{await h.close()}
 });

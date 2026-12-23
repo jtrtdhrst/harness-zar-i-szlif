@@ -33,7 +33,7 @@ const TOOLS = [
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
   ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
-  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native review protection and current-head approval (write gate)', ['repo', 'pr_number', 'expected_sha']],
+  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native review protection, current-head approval and current COO release status (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
 // Branches a live Coolify application tracks. Deletion is refused for any of
@@ -437,6 +437,42 @@ export function makeServer(config={}) {
   // closed instead of trusting an unread ruleset.
   const REVIEW_DECISIVE=new Set(['APPROVED','CHANGES_REQUESTED','DISMISSED']);
   const reviewTime=value=>{const t=typeof value==='string'?Date.parse(value):NaN;return Number.isFinite(t)?t:null;};
+  // The COO release authorization is a required commit status, not a comment.
+  // The ruleset pins each context to its publishing App, so a missing or
+  // re-pinned context is a weakened protection, not a configuration variant.
+  const REQUIRED_RELEASE_STATUSES=[
+    ['PR baseline',15368],
+    ['Verify GitHub PR and main checkout',15368],
+    ['COO release approval',5774969],
+  ];
+  const COO_RELEASE_CONTEXT='COO release approval';
+  // GitHub evaluates only the newest status per context. A HOLD is published
+  // as a non-success status on the same required context, so an earlier
+  // approval must be re-read as superseded rather than trusted as still green.
+  async function mergeReleaseStatus(root,sha){
+    const statuses=[];
+    for(let page=1;page<=10;page++){
+      let batch;
+      try{batch=await api('GET',`${root}/commits/${sha}/statuses?per_page=100&page=${page}`);}
+      catch(e){throw error('MERGE_RELEASE_AUTHORIZATION_UNVERIFIED',`Cannot read commit statuses (${e.code??'unknown'})`);}
+      if(!Array.isArray(batch))throw error('MERGE_RELEASE_STATUS_INVALID','GitHub commit status list is invalid');
+      statuses.push(...batch);
+      if(batch.length<100)break;
+      if(page===10)throw error('MERGE_RELEASE_STATUS_INVALID','Commit status pagination is unbounded');
+    }
+    const matching=statuses.filter(s=>s?.context===COO_RELEASE_CONTEXT);
+    if(matching.length===0)throw error('MERGE_RELEASE_AUTHORIZATION_MISSING','No COO release approval status exists on the exact head');
+    let latest=null;
+    for(const status of matching){
+      const at=reviewTime(status.created_at);
+      if(at===null||!Number.isSafeInteger(status.id)||typeof status.state!=='string')
+        throw error('MERGE_RELEASE_STATUS_INVALID','COO release approval status is malformed');
+      if(!latest||at>latest.at||(at===latest.at&&status.id>latest.status.id))latest={at,status};
+    }
+    if(latest.status.state!=='success')
+      throw error('MERGE_RELEASE_AUTHORIZATION_REVOKED',`Newest COO release approval status is ${latest.status.state}, not success`);
+    return {context:COO_RELEASE_CONTEXT,state:latest.status.state,status_id:latest.status.id,created_at:latest.status.created_at};
+  }
   async function mergeApprovalEvidence(root,pr,sha){
     if(typeof pr.user?.login!=='string')throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR author unavailable');
     let rules;
@@ -447,6 +483,14 @@ export function makeServer(config={}) {
     if(!params||!Number.isSafeInteger(params.required_approving_review_count)||params.required_approving_review_count<1||
        params.dismiss_stale_reviews_on_push!==true||params.require_last_push_approval!==true)
       throw error('MERGE_NATIVE_RULES_UNVERIFIED','Native current-head review protection is not effective on main');
+    const statusParams=rules.find(r=>r?.type==='required_status_checks')?.parameters;
+    const requiredStatuses=statusParams?.required_status_checks;
+    if(statusParams?.strict_required_status_checks_policy!==true||!Array.isArray(requiredStatuses))
+      throw error('MERGE_NATIVE_RULES_UNVERIFIED','Required exact-head status checks are not effective on main');
+    for(const [context,integrationId] of REQUIRED_RELEASE_STATUSES){
+      if(!requiredStatuses.some(c=>c?.context===context&&c?.integration_id===integrationId))
+        throw error('MERGE_NATIVE_RULES_UNVERIFIED',`Required status ${context} is not pinned to its authorized GitHub App`);
+    }
     const reviews=[];
     for(let page=1;page<=20;page++){
       const batch=await api('GET',`${root}/pulls/${pr.number}/reviews?per_page=100&page=${page}`);
@@ -467,15 +511,15 @@ export function makeServer(config={}) {
     }
     const approvals=[...latest.values()].map(x=>x.review).filter(r=>r.state==='APPROVED');
     if(approvals.length===0)throw error('MERGE_REVIEW_MISSING','No approving review is recorded');
-    for(const r of approvals){
-      if(r.user.login===pr.user.login)continue;
-      if(r.commit_id?.toLowerCase()!==sha)continue;
-      return {review_id:r.id,reviewer:r.user.login,head_sha:sha};
-    }
-    throw error(approvals.every(r=>r.user.login===pr.user.login)?'MERGE_REVIEW_SELF':'MERGE_REVIEW_STALE',
-      approvals.every(r=>r.user.login===pr.user.login)
-        ?'The approving review is the PR author\'s own'
-        :'No approval is bound to the exact head');
+    const approval=approvals.find(r=>r.user.login!==pr.user.login&&r.commit_id?.toLowerCase()===sha);
+    if(!approval)
+      throw error(approvals.every(r=>r.user.login===pr.user.login)?'MERGE_REVIEW_SELF':'MERGE_REVIEW_STALE',
+        approvals.every(r=>r.user.login===pr.user.login)
+          ?'The approving review is the PR author\'s own'
+          :'No approval is bound to the exact head');
+    // Read the release status last: this is the authority a later HOLD revokes.
+    const release=await mergeReleaseStatus(root,sha);
+    return {review_id:approval.id,reviewer:approval.user.login,head_sha:sha,coo_release_status:release};
   }
   async function execute(name,p={}){
     const repo=assertRepo(p.repo);
