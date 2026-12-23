@@ -6,12 +6,12 @@ the calling agent.
 
 | Tool | Scope | Backend |
 | --- | --- | --- |
-| `product_readiness` | exactly `k0vwdsjazxguvgmh4qixjgxn` (Product Web) and `xevk2uwgf7lgbnflyvwkaoqp` (Product MCP Host); every other identifier is denied before any call | Coolify `GET /api/v1/applications/{uuid}` at the trusted loopback `http://127.0.0.1:8001` |
+| `product_readiness` | exactly `k0vwdsjazxguvgmh4qixjgxn` (Product Web) and `xevk2uwgf7lgbnflyvwkaoqp` (Product MCP Host); every other identifier is denied before any call | the canonical Coolify MCP over HTTP, calling only `observe_application_runtime`, authenticated by the root-held `harness-product-read` machine-principal bearer |
 | `supabase_qa_probe` | no caller input at all - no SQL, no tool name, no target, no credential | resolves the one running container labelled `coolify.serviceUuid=j2cgtpvno54pjdchn9jvmte0`, then runs the fixed `--qa-probe` CLI mode of supabase-mcp inside it |
 
 There is no write tool, no shell and no caller-controlled command line or
-configuration. Responses are projected onto fixed scalar fields; a backend
-object cannot smuggle extra data through.
+scope. Responses are projected onto fixed scalar fields; a backend object
+cannot smuggle extra data through.
 
 ## Identity and trust boundary
 
@@ -27,14 +27,39 @@ object cannot smuggle extra data through.
   sudoers rule itself does not distinguish agents. The preferred role-local
   path remains a native Multica MCP binding with its own protected header
   secret (owner/admin provisioning).
-- The Coolify read token lives only in `/etc/harness-scoped-mcp/coolify-token`
-  (`0600 root:root`); the server reads it at call time and never returns or logs
-  it.
+- The Coolify MCP machine-principal bearer lives only in
+  `/etc/harness-scoped-mcp/coolify-mcp-token` (`0600 root:root`). The URL is in
+  `/etc/harness-scoped-mcp/config.json` (`0600 root:root`, HTTPS only). The
+  server reads them at call time and never returns or logs them; no bearer is
+  placed in an agent environment.
 - **No QA JWT or standing privileged credential exists here.** The Supabase
   probe runs inside the exact deployed container, so the container's own
   backend credentials (database URL / service-role key) never leave it and are
   never given to an agent or to this operator. The agent receives only the
   sanitized probe result.
+
+## Coolify MCP principal (ZARI-676)
+
+The operator's bearer belongs to one distinct machine principal,
+`harness-product-read`, configured on the Coolify MCP service through its
+separate protected `MCP_ADDITIONAL_MACHINE_PRINCIPALS_JSON` value:
+
+```json
+[{"id": "harness-product-read", "token_sha256": "<64 lowercase hex>",
+  "allowed_uuids": ["k0vwdsjazxguvgmh4qixjgxn", "xevk2uwgf7lgbnflyvwkaoqp"]}]
+```
+
+Exactly those two UUIDs, no write tools (the machine handler is always
+read-only and exposes only its fixed diagnostic toolset). The reviewed
+`config/machine-principal-scopes.json` does not need to name it: an additional
+principal the inventory does not list keeps its own validated `allowed_uuids`
+exactly as configured. Provisioning that Coolify value and the one restart is a
+native Coolify-operator action (owner), never an agent action.
+
+`product_readiness` therefore exercises #482's authorization end to end:
+multica principal entry -> startup merge -> UUID scope -> MCP tool call. The
+operator still checks the same two-UUID allowlist locally before the call, so a
+foreign identifier never reaches the MCP.
 
 ## Container identity
 
@@ -50,29 +75,34 @@ it:
    shell.
 
 A missing, ambiguous or mislabelled container is denied before any exec. The
-`coolify.serviceUuid` label is the same resource identity the existing
-Harness delivery and parity code uses; if a deployment ever lacks it, the tool
-fails closed and the operator must re-verify the label rather than guess.
+`coolify.serviceUuid` label is the same resource identity the existing Harness
+delivery and parity code uses; if a deployment ever lacks it, the tool fails
+closed and the operator must re-verify the label rather than guess.
 
 ## Installation (operator only)
 
 The installer is idempotent: it writes only when content or mode differs,
-never overwrites an existing token, and refuses symlinked targets.
+never overwrites an existing configuration or token, and refuses symlinked
+targets.
 
 ```sh
 # from the reviewed checkout
 sudo python3 mcp/harness-scoped-mcp/install_harness_scoped_mcp.py --check
 sudo python3 mcp/harness-scoped-mcp/install_harness_scoped_mcp.py --install
 
-# then supply the Coolify read token yourself (protected stdin, never argv)
+# then supply the URL and bearer yourself (protected stdin, never argv)
 sudo install -d -o root -g root -m 0750 /etc/harness-scoped-mcp
-sudo install -o root -g root -m 0600 /dev/stdin /etc/harness-scoped-mcp/coolify-token < /path/to/read-token
+sudo tee /etc/harness-scoped-mcp/config.json >/dev/null <<'JSON'
+{"coolify_mcp_url": "https://<coolify-mcp-host>/mcp"}
+JSON
+sudo chmod 0600 /etc/harness-scoped-mcp/config.json
+sudo install -o root -g root -m 0600 /dev/stdin /etc/harness-scoped-mcp/coolify-mcp-token < /path/to/principal-bearer
 
 sudo python3 mcp/harness-scoped-mcp/install_harness_scoped_mcp.py --check
 ```
 
-`--check` reports `server`, `sudoers`, `config_dir` and `coolify_token` as
-pending until each is in place.
+`--check` reports `server`, `sudoers`, `config_dir`, `config` and
+`coolify_mcp_token` as pending until each is in place.
 
 The agent-side binding is a native Multica stdio MCP entry whose command is
 exactly:
@@ -91,14 +121,14 @@ binding.
 
 ```sh
 sudo python3 mcp/harness-scoped-mcp/install_harness_scoped_mcp.py --rollback
-# only when the Coolify token must go too:
+# only when the operator configuration must go too:
 sudo python3 mcp/harness-scoped-mcp/install_harness_scoped_mcp.py --rollback --purge-credentials
 ```
 
 `--rollback` removes only files whose content still matches what was installed
 (it refuses a modified sudoers rule or server), keeps the operator-supplied
-token by default, and is a no-op when already rolled back. Remove the Multica
-MCP assignment/binding through the native admin interface as well.
+configuration by default, and is a no-op when already rolled back. Remove the
+Multica MCP assignment/binding through the native admin interface as well.
 
 ## Tests
 
@@ -107,16 +137,17 @@ cd mcp/harness-scoped-mcp
 python3 -m unittest discover -s tests -v
 ```
 
-Covered: both approved UUIDs allowed and any other identifier denied without
-a backend call; projection of backend responses; exact container resolution,
-label mismatch, ambiguity, docker unavailability and exec failures all
-sanitized and denied before/without leaking output; missing token and insecure
-secret handling; fixed tool name with no caller input; rejection of
-SQL/extra arguments/unknown tools; the stdio JSON-RPC transport (initialize,
-tools/list, ping, notifications, malformed and oversized messages); real
-loopback HTTP transport for the Coolify read with redirect refusal; installer
-idempotency, mode/layout, preservation of the operator token, and rollback
-refusal on modified files.
+Covered: both approved UUIDs forwarded to the fixed Coolify MCP tool and any
+other identifier denied without a request; MCP response projection; SSE
+initialization parsing; sanitized MCP/HTTP failures and identity mismatch;
+missing URL or bearer; exact Supabase container resolution, label mismatch,
+ambiguity, docker unavailability and exec failures all sanitized and denied
+before/without leaking output; missing token and insecure secret handling; fixed
+tool name with no caller input; rejection of SQL/extra arguments/unknown tools;
+the stdio JSON-RPC transport (initialize, tools/list, ping, notifications,
+malformed and oversized messages); real loopback HTTP transport with redirect
+refusal; installer idempotency, mode/layout, preservation of the operator
+configuration, and rollback refusal on modified files.
 
 The in-container QA mode itself is covered by
 `mcp/supabase-mcp/tests/runtime-qa-probe.mjs`, which the supabase-mcp Dockerfile
@@ -132,14 +163,16 @@ of everything else, no secret in output, and idempotent install/rollback.
 
 **NOT verified here** (needs the real host and the owner's grants):
 - The actual root installation, the sudoers rule, and the Multica MCP binding.
-- A live `product_readiness` read for both Product UUIDs and a live denial for
-  an unrelated UUID against the real Coolify instance.
-- The Supabase QA **positive** on the exact deployed image: real container
-  resolution and the fixed privileged read against production Supabase.
-- Remote HTTP authorization for the QA probe: the local CLI mode deliberately
-  has no JWT identity, so it neither tests nor changes the HTTP auth path. The
-  ordinary-user denial, invalid-bearer 401 and probe denial without allowlist
-  were already verified on `e1609b03` in ZARI-639 and their tests remain.
+- The Coolify MCP additional-principals entry and restart (native Coolify
+  operator), and a live `product_readiness` read for both Product UUIDs plus a
+  live denial for an unrelated UUID against the real Coolify MCP.
+- The Supabase QA **positive** on the exact deployed image (real container
+  resolution and privileged read against production Supabase).
+- Remote HTTP authorization for the Supabase QA probe: the local CLI mode
+  deliberately has no JWT identity, so it neither tests nor changes that path.
+  The ordinary-user denial, invalid-bearer 401 and probe denial without
+  allowlist were already verified on `e1609b03` in ZARI-639 and their tests
+  remain.
 - Any service-role HTTP admission predicate: no service-role credential is
   used or shared.
 

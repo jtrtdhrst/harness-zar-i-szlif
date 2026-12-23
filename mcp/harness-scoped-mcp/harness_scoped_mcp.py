@@ -4,8 +4,11 @@
 This server is the restricted operator path for ZARI-716. It exposes exactly
 two read-only tools and nothing else:
 
-* ``product_readiness`` - reads one Coolify application for an exact UUID from
-  the owner-approved Product set (Product Web, Product MCP Host).
+* ``product_readiness`` - calls the canonical Coolify MCP with a root-held
+  machine-principal bearer for the ``harness-product-read`` identity, invoking
+  only ``observe_application_runtime`` for an exact UUID from the owner-approved
+  Product set (Product Web, Product MCP Host). This exercises the #482 machine
+  authorization instead of a direct Coolify API read.
 * ``supabase_qa_probe`` - resolves the one running container of the approved
   Supabase MCP Coolify application by its exact ``coolify.serviceUuid`` label,
   then runs the fixed table-free ``--qa-probe`` mode of the supabase-mcp CLI
@@ -13,11 +16,9 @@ two read-only tools and nothing else:
   credential.
 
 It is meant to be installed root-owned and invoked through one narrow sudoers
-rule (see ``harness-scoped-mcp.sudoers``). It holds the Coolify read token in a
-root-only file; agents never see it, and no QA JWT is needed because the
-container's own backend credentials never leave the container. There is no
-write tool, no shell, no caller-controlled command line and no
-caller-controlled configuration.
+rule (see ``harness-scoped-mcp.sudoers``). Every credential stays in root-only
+files; agents never see a bearer. There is no write tool, no shell, no
+caller-controlled command line and no caller-controlled scope.
 
 Stdlib only: the process runs as root with a minimal environment and must not
 depend on an agent-owned package tree.
@@ -37,7 +38,7 @@ import urllib.request
 from typing import Any, Callable, IO, Mapping, Protocol
 
 SERVER_NAME = "harness-scoped-mcp"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.3.0"
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -49,9 +50,13 @@ APPROVED_PRODUCT_UUIDS: tuple[str, ...] = (
     "xevk2uwgf7lgbnflyvwkaoqp",
 )
 
-COOLIFY_API_BASE = "http://127.0.0.1:8001"
 CONFIG_DIR = "/etc/harness-scoped-mcp"
-COOLIFY_TOKEN_PATH = CONFIG_DIR + "/coolify-token"
+CONFIG_PATH = CONFIG_DIR + "/config.json"
+COOLIFY_MCP_TOKEN_PATH = CONFIG_DIR + "/coolify-mcp-token"
+
+# The one canonical MCP tool this operator may invoke. It is read-only and the
+# Coolify MCP additionally enforces the principal's exact UUID scope.
+COOLIFY_MCP_TOOL = "observe_application_runtime"
 
 # The exact Coolify application whose container may answer the QA probe. The
 # container is resolved at call time; nothing about it comes from the caller.
@@ -71,8 +76,9 @@ MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024
 
 CONTAINER_ID_RE = re.compile(r"^[a-f0-9]{12,64}$")
 
-# Scalars only: a backend object can never smuggle a nested secret through.
-APPLICATION_FIELDS = ("uuid", "name", "status", "fqdn", "created_at", "updated_at")
+# The only fields returned to the caller. Nested values are explicit.
+APPLICATION_SCALARS = ("requested_uuid", "provenance_status", "provenance_verified")
+APPLICATION_NESTED_SCALARS = ("name", "status", "git_branch", "git_commit_sha")
 PROBE_FIELDS = ("probe", "caller_role", "authorized", "privileged_read", "proves", "does_not_prove")
 
 
@@ -89,6 +95,10 @@ class ScopeDenied(OperatorError):
         super().__init__("scope_denied")
 
 
+class ConfigError(OperatorError):
+    pass
+
+
 class ToolSurface(Protocol):
     """The only two operations the transport can reach."""
 
@@ -97,14 +107,46 @@ class ToolSurface(Protocol):
     def supabase_qa_probe(self) -> dict[str, Any]: ...
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Never follow a redirect: it could forward the bearer to another host."""
+def load_config(path: str = CONFIG_PATH) -> "tuple[str, float]":
+    """Strictly validate the root-only configuration file. Fails closed."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = handle.read(MAX_SECRET_BYTES + 1)
+    except OSError:
+        raise ConfigError("config_unavailable") from None
+    if len(raw) > MAX_SECRET_BYTES:
+        raise ConfigError("config_too_large")
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        raise ConfigError("config_invalid_json") from None
+    if not isinstance(document, dict):
+        raise ConfigError("config_invalid")
+    if set(document) - {"coolify_mcp_url", "timeout_seconds"}:
+        raise ConfigError("config_unknown_key")
+    url = document.get("coolify_mcp_url")
+    if not isinstance(url, str) or not _valid_https_url(url):
+        raise ConfigError("config_invalid_coolify_mcp_url")
+    timeout = document.get("timeout_seconds", 10.0)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise ConfigError("config_invalid_timeout")
+    if not 1 <= float(timeout) <= 30:
+        raise ConfigError("config_invalid_timeout")
+    return url, float(timeout)
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        return None
 
-
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+def _valid_https_url(value: str) -> bool:
+    try:
+        parsed = urllib.parse.urlsplit(value)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+        and not parsed.fragment
+    )
 
 
 def read_secret(path: str) -> str:
@@ -135,6 +177,15 @@ def read_secret(path: str) -> str:
     return value
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: it could forward the bearer to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        return None
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
 HttpRequest = Callable[[str, Mapping[str, str], "bytes | None", float], "tuple[int, Mapping[str, str], bytes]"]
 
 
@@ -164,6 +215,37 @@ def http_request(
         raise
     except Exception:
         raise OperatorError("transport_failure") from None
+
+
+def _parse_rpc_payload(body: bytes) -> dict[str, Any]:
+    """Parse a JSON or SSE JSON-RPC payload and return the last response object."""
+    text = body.decode("utf-8", "replace").strip()
+    if not text:
+        raise OperatorError("empty_response")
+    candidates: list[str] = []
+    try:
+        json.loads(text)
+        candidates.append(text)
+    except ValueError:
+        # SSE framing: one event per blank-line separated block of data: lines.
+        for block in re.split(r"\r?\n\r?\n", text):
+            data_lines = [
+                line[5:].lstrip() for line in block.splitlines() if line.startswith("data:")
+            ]
+            if data_lines:
+                candidates.append("\n".join(data_lines))
+    parsed: list[Any] = []
+    for candidate in candidates:
+        try:
+            parsed.append(json.loads(candidate))
+        except ValueError:
+            continue
+    for item in reversed(parsed):
+        if isinstance(item, list):
+            item = item[-1] if item else None
+        if isinstance(item, dict) and ("result" in item or "error" in item):
+            return item
+    raise OperatorError("invalid_response")
 
 
 CommandRunner = Callable[[list[str], float], "tuple[int, str, str]"]
@@ -215,6 +297,18 @@ def _project_probe(payload: Mapping[str, Any]) -> dict[str, Any]:
     return projected
 
 
+def _project_observation(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep readiness scalars only: no watch paths, images, deployments or logs."""
+    projected = _project(payload, APPLICATION_SCALARS)
+    application = payload.get("application")
+    if isinstance(application, dict):
+        projected["application"] = _project(application, APPLICATION_NESTED_SCALARS)
+    gaps = payload.get("observation_gaps")
+    if isinstance(gaps, list) and all(isinstance(item, str) for item in gaps):
+        projected["observation_gaps"] = gaps[:20]
+    return projected
+
+
 def _last_json_object(text: str) -> dict[str, Any]:
     """The last complete JSON object line, ignoring any surrounding log noise."""
     for line in reversed(text.splitlines()):
@@ -236,38 +330,89 @@ class ScopedOperator:
     def __init__(
         self,
         *,
-        coolify_api_base: str = COOLIFY_API_BASE,
+        coolify_mcp_url: str | None = None,
         secret_reader: Callable[[str], str] = read_secret,
         request: HttpRequest = http_request,
         runner: CommandRunner = run_fixed_command,
         timeout_seconds: float = 10.0,
     ):
-        self.coolify_api_base = coolify_api_base
+        self.coolify_mcp_url = coolify_mcp_url
         self.timeout_seconds = timeout_seconds
         self._read_secret = secret_reader
         self._request = request
         self._run = runner
 
-    def product_readiness(self, uuid: Any) -> dict[str, Any]:
-        if not isinstance(uuid, str) or uuid not in APPROVED_PRODUCT_UUIDS:
-            raise ScopeDenied()
-        token = self._read_secret(COOLIFY_TOKEN_PATH)
-        url = f"{self.coolify_api_base}/api/v1/applications/{urllib.parse.quote(uuid, safe='')}"
+    def _call_remote_tool(self, tool: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        if not self.coolify_mcp_url:
+            raise OperatorError("config_unavailable")
+        token = self._read_secret(COOLIFY_MCP_TOKEN_PATH)
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        initialize = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": DEFAULT_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            },
+        }
         status, _headers, body = self._request(
-            url,
-            {"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            None,
+            self.coolify_mcp_url,
+            headers,
+            json.dumps(initialize, separators=(",", ":")).encode(),
             self.timeout_seconds,
         )
         if status != 200:
-            raise OperatorError(f"coolify_http_{status}")
-        try:
-            document = json.loads(body)
-        except ValueError:
-            raise OperatorError("coolify_invalid_response") from None
-        if not isinstance(document, dict) or document.get("uuid") != uuid:
-            raise OperatorError("coolify_identity_mismatch")
-        return _project(document, APPLICATION_FIELDS)
+            raise OperatorError(f"coolify_mcp_http_{status}")
+        if "error" in _parse_rpc_payload(body):
+            raise OperatorError("coolify_mcp_initialize_error")
+
+        call = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": dict(arguments)},
+        }
+        status, _headers, body = self._request(
+            self.coolify_mcp_url,
+            headers,
+            json.dumps(call, separators=(",", ":")).encode(),
+            self.timeout_seconds,
+        )
+        if status != 200:
+            raise OperatorError(f"coolify_mcp_http_{status}")
+        response = _parse_rpc_payload(body)
+        if "error" in response:
+            raise OperatorError("coolify_mcp_tool_error")
+        result = response.get("result")
+        if not isinstance(result, dict):
+            raise OperatorError("coolify_mcp_invalid_result")
+        if result.get("isError") is True:
+            raise OperatorError("coolify_mcp_tool_failed")
+        content = result.get("content")
+        if isinstance(content, list) and content and isinstance(content[0], dict):
+            text = content[0].get("text")
+            if isinstance(text, str):
+                try:
+                    payload = json.loads(text)
+                except ValueError:
+                    raise OperatorError("coolify_mcp_invalid_result") from None
+                if isinstance(payload, dict):
+                    return payload
+        raise OperatorError("coolify_mcp_invalid_result")
+
+    def product_readiness(self, uuid: Any) -> dict[str, Any]:
+        if not isinstance(uuid, str) or uuid not in APPROVED_PRODUCT_UUIDS:
+            raise ScopeDenied()
+        payload = self._call_remote_tool(COOLIFY_MCP_TOOL, {"uuid": uuid})
+        if payload.get("requested_uuid") != uuid:
+            raise OperatorError("coolify_mcp_identity_mismatch")
+        return _project_observation(payload)
 
     def _approved_container(self) -> str:
         """Resolve exactly one running container whose Coolify identity is approved."""
@@ -329,9 +474,10 @@ TOOL_DEFINITIONS = (
     {
         "name": "product_readiness",
         "description": (
-            "Read-only readiness of one owner-approved Product application. Accepts only "
-            "the exact UUIDs of Product Web and Product MCP Host; every other identifier "
-            "is denied before any backend call. Returns status, name and timestamps only."
+            "Read-only readiness of one owner-approved Product application through the "
+            "canonical Coolify MCP machine principal. Accepts only the exact UUIDs of "
+            "Product Web and Product MCP Host; every other identifier is denied before "
+            "any backend call. Returns readiness scalars only."
         ),
         "inputSchema": {
             "type": "object",
@@ -470,7 +616,17 @@ def serve(stdin: IO[bytes], stdout: IO[bytes], operator: ToolSurface) -> None:
 
 
 def main() -> int:
-    serve(sys.stdin.buffer, sys.stdout.buffer, ScopedOperator())
+    try:
+        coolify_mcp_url, timeout = load_config()
+    except ConfigError:
+        # No URL: product_readiness denies with config_unavailable while the
+        # Supabase probe (which needs no URL) stays available.
+        coolify_mcp_url, timeout = None, 10.0
+    serve(
+        sys.stdin.buffer,
+        sys.stdout.buffer,
+        ScopedOperator(coolify_mcp_url=coolify_mcp_url, timeout_seconds=timeout),
+    )
     return 0
 
 

@@ -32,7 +32,7 @@ class InstallerTests(unittest.TestCase):
         return Path(self.root) / fixed.lstrip("/")
 
     def write_token(self, content: str = "operator-value") -> Path:
-        path = self.target(installer.COOLIFY_TOKEN_PATH)
+        path = self.target(installer.COOLIFY_MCP_TOKEN_PATH)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
         os.chmod(path, 0o600)
@@ -43,13 +43,13 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(
             result["pending"],
-            ["server", "sudoers", "config_dir", "coolify_token"],
+            ["server", "sudoers", "config_dir", "config", "coolify_mcp_token"],
         )
 
     def test_install_is_idempotent_and_preserves_operator_secrets(self):
         first = installer.install(self.root)
         self.assertEqual(sorted(first["changed"]), ["config_dir", "server", "sudoers"])
-        self.assertEqual(first["pending"], ["coolify_token"])
+        self.assertEqual(first["pending"], ["config", "coolify_mcp_token"])
 
         server = self.target(installer.INSTALLED_SERVER)
         sudoers = self.target(installer.SUDOERS_PATH)
@@ -63,6 +63,9 @@ class InstallerTests(unittest.TestCase):
         )
 
         token = self.write_token()
+        config = self.target(installer.CONFIG_PATH)
+        config.write_text("{}")
+        os.chmod(config, 0o600)
 
         second = installer.install(self.root)
         self.assertEqual(second["changed"], [])
@@ -76,12 +79,18 @@ class InstallerTests(unittest.TestCase):
     def test_insecure_token_mode_is_pending(self):
         installer.install(self.root)
         token = self.write_token()
+        config = self.target(installer.CONFIG_PATH)
+        config.write_text("{}")
+        os.chmod(config, 0o600)
         os.chmod(token, 0o644)
-        self.assertIn("coolify_token", installer.check(self.root)["pending"])
+        self.assertIn("coolify_mcp_token", installer.check(self.root)["pending"])
 
     def test_rollback_removes_only_what_was_installed(self):
         installer.install(self.root)
         token = self.write_token()
+        config = self.target(installer.CONFIG_PATH)
+        config.write_text("{}")
+        os.chmod(config, 0o600)
 
         result = installer.rollback(self.root)
         self.assertTrue(result["ok"])

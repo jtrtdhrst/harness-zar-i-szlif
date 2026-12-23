@@ -34,7 +34,8 @@ SUDOERS_SOURCE = HERE / "harness-scoped-mcp.sudoers"
 INSTALLED_SERVER = "/usr/local/libexec/harness_scoped_mcp.py"
 SUDOERS_PATH = "/etc/sudoers.d/harness-scoped-mcp"
 CONFIG_DIR = "/etc/harness-scoped-mcp"
-COOLIFY_TOKEN_PATH = CONFIG_DIR + "/coolify-token"
+CONFIG_PATH = CONFIG_DIR + "/config.json"
+COOLIFY_MCP_TOKEN_PATH = CONFIG_DIR + "/coolify-mcp-token"
 
 SERVER_MODE = 0o755
 SUDOERS_MODE = 0o440
@@ -144,8 +145,9 @@ def check(root: str = "/") -> dict[str, Any]:
 
     if not config_dir.is_dir():
         result["pending"].append("config_dir")
-    if _secret_state(_target(root, COOLIFY_TOKEN_PATH)) != "present":
-        result["pending"].append("coolify_token")
+    for name, fixed in (("config", CONFIG_PATH), ("coolify_mcp_token", COOLIFY_MCP_TOKEN_PATH)):
+        if _secret_state(_target(root, fixed)) != "present":
+            result["pending"].append(name)
 
     result["ok"] = not result["errors"]
     return result
@@ -167,9 +169,11 @@ def install(root: str = "/") -> dict[str, Any]:
         if _write_atomic(target, payload, mode, root):
             changed.append(name)
 
-    pending = []
-    if _secret_state(_target(root, COOLIFY_TOKEN_PATH)) != "present":
-        pending.append("coolify_token")
+    pending = [
+        name
+        for name, fixed in (("config", CONFIG_PATH), ("coolify_mcp_token", COOLIFY_MCP_TOKEN_PATH))
+        if _secret_state(_target(root, fixed)) != "present"
+    ]
     return {
         "action": "install",
         "root": root,
@@ -204,11 +208,12 @@ def rollback(root: str = "/", purge_credentials: bool = False) -> dict[str, Any]
             changed.append("server")
 
     if purge_credentials:
-        token = _target(root, COOLIFY_TOKEN_PATH)
-        if token.exists() or token.is_symlink():
-            _read_regular(token)
-            token.unlink()
-            changed.append("coolify_token")
+        for name, fixed in (("config", CONFIG_PATH), ("coolify_mcp_token", COOLIFY_MCP_TOKEN_PATH)):
+            target = _target(root, fixed)
+            if target.exists() or target.is_symlink():
+                _read_regular(target)
+                target.unlink()
+                changed.append(name)
         config_dir = _target(root, CONFIG_DIR)
         if config_dir.is_dir() and not any(config_dir.iterdir()):
             config_dir.rmdir()
@@ -230,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--check", action="store_true")
     action.add_argument("--install", action="store_true")
     action.add_argument("--rollback", action="store_true")
-    parser.add_argument("--purge-credentials", action="store_true", help="with --rollback: remove the operator-supplied Coolify token")
+    parser.add_argument("--purge-credentials", action="store_true", help="with --rollback: remove the operator-supplied config and Coolify MCP bearer")
     parser.add_argument("--root", default="/", help="filesystem root (tests only; default /)")
     parser.add_argument("--output", choices=("json", "table"), default="json")
     args = parser.parse_args(argv)

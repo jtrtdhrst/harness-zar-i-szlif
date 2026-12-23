@@ -127,75 +127,156 @@ class StubOperator:
         return self.probe()
 
 
+class ConfigTests(unittest.TestCase):
+    def write(self, directory: str, document: object) -> str:
+        path = Path(directory) / "config.json"
+        path.write_text(document if isinstance(document, str) else json.dumps(document))
+        return str(path)
+
+    def test_missing_configuration_fails_closed(self):
+        with self.assertRaisesRegex(scoped.ConfigError, "config_unavailable"):
+            scoped.load_config("/nonexistent/harness-scoped-mcp/config.json")
+
+    def test_invalid_configuration_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cases = [
+                ("{broken", "config_invalid_json"),
+                ([], "config_invalid"),
+                ({"coolify_mcp_url": "https://mcp.example.test/mcp", "extra": 1}, "config_unknown_key"),
+                ({"coolify_mcp_url": "http://mcp.example.test/mcp"}, "config_invalid_coolify_mcp_url"),
+                ({"coolify_mcp_url": "https://user:pass@mcp.example.test/mcp"}, "config_invalid_coolify_mcp_url"),
+                ({"coolify_mcp_url": "https://mcp.example.test/mcp", "timeout_seconds": 0}, "config_invalid_timeout"),
+                ({"coolify_mcp_url": "https://mcp.example.test/mcp", "timeout_seconds": True}, "config_invalid_timeout"),
+            ]
+            for document, expected in cases:
+                with self.subTest(document=document):
+                    with self.assertRaisesRegex(scoped.ConfigError, expected):
+                        scoped.load_config(self.write(directory, document))
+
+    def test_valid_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write(directory, {"coolify_mcp_url": "https://mcp.example.test/mcp"})
+            url, timeout = scoped.load_config(path)
+            self.assertEqual(url, "https://mcp.example.test/mcp")
+            self.assertEqual(timeout, 10.0)
+
+
+INIT_OK = b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
+COOLIFY_MCP_URL = "https://mcp.example.test/mcp"
+
+
+def tool_result(payload: object, *, is_error: bool = False) -> bytes:
+    result: dict[str, object] = {"content": [{"type": "text", "text": json.dumps(payload)}]}
+    if is_error:
+        result["isError"] = True
+    return json.dumps({"jsonrpc": "2.0", "id": 2, "result": result}).encode()
+
+
+def observation(uuid: str, **extra: object) -> dict[str, object]:
+    document: dict[str, object] = {
+        "requested_uuid": uuid,
+        "provenance_status": "NOT_VERIFIED",
+        "provenance_verified": False,
+        "application": {
+            "name": "Product Web",
+            "status": "running:healthy",
+            "git_branch": "main",
+            "git_commit_sha": "a" * 40,
+            "base_directory": "/",
+            "watch_paths": "**",
+        },
+        "observation_gaps": ["actual_runtime_image_unavailable"],
+        "coolify_reported_rollback_image_reference": "private-image-reference",
+        "runtime_image_digest": "leak",
+    }
+    document.update(extra)
+    return document
+
+
 class ProductReadinessTests(unittest.TestCase):
-    def test_each_approved_identifier_is_read_from_the_fixed_coolify_path(self):
+    def operator(self, request, reader=None):
+        return scoped.ScopedOperator(
+            coolify_mcp_url=COOLIFY_MCP_URL,
+            secret_reader=reader or SecretReader("machine-bearer"),
+            request=request,
+        )
+
+    def test_each_approved_identifier_goes_through_the_coolify_mcp(self):
         for uuid in scoped.APPROVED_PRODUCT_UUIDS:
             with self.subTest(uuid=uuid):
-                request = FakeRequest((200, {}, json.dumps(application(uuid)).encode()))
-                reader = SecretReader()
-                operator = scoped.ScopedOperator(
-                    coolify_api_base="http://127.0.0.1:18001",
-                    secret_reader=reader,
-                    request=request,
-                )
-                result = operator.product_readiness(uuid)
-                self.assertEqual(result["uuid"], uuid)
-                self.assertEqual(result["status"], "running:healthy")
-                self.assertEqual(reader.calls, [scoped.COOLIFY_TOKEN_PATH])
+                request = FakeRequest((200, {}, INIT_OK), (200, {}, tool_result(observation(uuid))))
+                reader = SecretReader("machine-bearer")
+                result = self.operator(request, reader).product_readiness(uuid)
+
+                self.assertEqual(result["requested_uuid"], uuid)
+                self.assertEqual(result["application"]["status"], "running:healthy")
+                self.assertEqual(reader.calls, [scoped.COOLIFY_MCP_TOKEN_PATH])
+                self.assertEqual(request.calls[0]["url"], COOLIFY_MCP_URL)
+                self.assertEqual(request.calls[0]["headers"]["Authorization"], "Bearer machine-bearer")
+                initialize = json.loads(request.calls[0]["body"])
+                call = json.loads(request.calls[1]["body"])
+                self.assertEqual(initialize["method"], "initialize")
+                self.assertEqual(call["method"], "tools/call")
                 self.assertEqual(
-                    request.calls[0]["url"], f"http://127.0.0.1:18001/api/v1/applications/{uuid}"
+                    call["params"],
+                    {"name": "observe_application_runtime", "arguments": {"uuid": uuid}},
                 )
-                self.assertIsNone(request.calls[0]["body"])
 
     def test_unapproved_identifier_is_denied_before_any_backend_call(self):
         for uuid in ("foreign-owned-0001", "gmhjl0et6iq9jqcwyatpmbbb", "", None, 7):
             with self.subTest(uuid=uuid):
                 request = FakeRequest()
-                operator = scoped.ScopedOperator(
-                    coolify_api_base="http://127.0.0.1:18001",
-                    secret_reader=SecretReader(),
-                    request=request,
-                )
                 with self.assertRaises(scoped.ScopeDenied):
-                    operator.product_readiness(uuid)
+                    self.operator(request).product_readiness(uuid)
                 self.assertEqual(request.calls, [])
 
-    def test_response_is_projected_to_scalar_application_fields(self):
+    def test_response_is_projected_to_readiness_scalars(self):
         uuid = scoped.APPROVED_PRODUCT_UUIDS[0]
-        request = FakeRequest((200, {}, json.dumps(application(uuid)).encode()))
-        operator = scoped.ScopedOperator(
-            coolify_api_base="http://127.0.0.1:18001", secret_reader=SecretReader(), request=request
+        request = FakeRequest((200, {}, INIT_OK), (200, {}, tool_result(observation(uuid))))
+        result = self.operator(request).product_readiness(uuid)
+        self.assertEqual(
+            set(result),
+            {"requested_uuid", "provenance_status", "provenance_verified", "application", "observation_gaps"},
         )
-        result = operator.product_readiness(uuid)
-        self.assertEqual(set(result), set(scoped.APPLICATION_FIELDS))
+        self.assertEqual(set(result["application"]), {"name", "status", "git_branch", "git_commit_sha"})
         self.assertNotIn("leak", json.dumps(result))
+        self.assertNotIn("private-image-reference", json.dumps(result))
 
-    def test_backend_failures_are_sanitized(self):
+    def test_sse_initialize_response_is_parsed(self):
         uuid = scoped.APPROVED_PRODUCT_UUIDS[0]
-        cases = [
-            ((401, {}, b'{"message":"Unauthenticated."}'), "coolify_http_401"),
-            ((200, {}, b"not json"), "coolify_invalid_response"),
-            ((200, {}, json.dumps(application("different-uuid")).encode()), "coolify_identity_mismatch"),
-        ]
-        for response, expected in cases:
-            with self.subTest(expected=expected):
-                operator = scoped.ScopedOperator(
-                    coolify_api_base="http://127.0.0.1:18001",
-                    secret_reader=SecretReader(),
-                    request=FakeRequest(response),
-                )
-                with self.assertRaisesRegex(scoped.OperatorError, expected):
-                    operator.product_readiness(uuid)
+        sse = b'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}\n\n'
+        request = FakeRequest((200, {}, sse), (200, {}, tool_result(observation(uuid))))
+        self.assertEqual(self.operator(request).product_readiness(uuid)["requested_uuid"], uuid)
 
-    def test_missing_secret_denies(self):
+    def test_missing_url_or_secret_fails_closed(self):
+        operator = scoped.ScopedOperator(coolify_mcp_url=None, secret_reader=SecretReader(), request=FakeRequest())
+        with self.assertRaisesRegex(scoped.OperatorError, "config_unavailable"):
+            operator.product_readiness(scoped.APPROVED_PRODUCT_UUIDS[0])
+
         def missing(path):
             raise scoped.OperatorError("secret_unavailable")
 
         operator = scoped.ScopedOperator(
-            coolify_api_base="http://127.0.0.1:18001", secret_reader=missing, request=FakeRequest()
+            coolify_mcp_url=COOLIFY_MCP_URL, secret_reader=missing, request=FakeRequest()
         )
         with self.assertRaisesRegex(scoped.OperatorError, "secret_unavailable"):
             operator.product_readiness(scoped.APPROVED_PRODUCT_UUIDS[0])
+
+    def test_mcp_failures_are_sanitized(self):
+        uuid = scoped.APPROVED_PRODUCT_UUIDS[0]
+        error = b'{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"detail"}}'
+        cases = [
+            ([(401, {}, b"Unauthenticated")], "coolify_mcp_http_401"),
+            ([(200, {}, b'{"jsonrpc":"2.0","id":1,"error":{"code":-32603}}')], "coolify_mcp_initialize_error"),
+            ([(200, {}, INIT_OK), (200, {}, error)], "coolify_mcp_tool_error"),
+            ([(200, {}, INIT_OK), (200, {}, tool_result({"error": "x"}, is_error=True))], "coolify_mcp_tool_failed"),
+            ([(200, {}, INIT_OK), (200, {}, tool_result({"requested_uuid": "different-uuid"}))], "coolify_mcp_identity_mismatch"),
+            ([(200, {}, INIT_OK), (200, {}, b"not json")], "invalid_response"),
+        ]
+        for responses, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(scoped.OperatorError, expected):
+                    self.operator(FakeRequest(*responses)).product_readiness(uuid)
 
 
 class SupabaseContainerProbeTests(unittest.TestCase):
@@ -280,9 +361,9 @@ class SupabaseContainerProbeTests(unittest.TestCase):
             raise scoped.OperatorError("secret_unavailable")
 
         operator = scoped.ScopedOperator(
-            secret_reader=missing, runner=FakeRunner((1, "", "no docker"))
+            coolify_mcp_url=None, secret_reader=missing, runner=FakeRunner((1, "", "no docker"))
         )
-        with self.assertRaisesRegex(scoped.OperatorError, "secret_unavailable"):
+        with self.assertRaisesRegex(scoped.OperatorError, "config_unavailable"):
             operator.product_readiness(scoped.APPROVED_PRODUCT_UUIDS[0])
         with self.assertRaisesRegex(scoped.OperatorError, "docker_unavailable"):
             operator.supabase_qa_probe()
