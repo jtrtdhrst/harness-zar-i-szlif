@@ -32,9 +32,12 @@ FIXTURE_DIR = os.path.join(OPS_DIR, "fixtures")
 AUTH_ENV = os.path.join(OPS_DIR, "auth.env")
 ENVOY_ROUTES = os.path.join(OPS_DIR, "envoy-routes.yaml")
 COMPOSE_AUTH = os.path.join(OPS_DIR, "compose-auth.yaml")
+GOOGLE_PROVIDER = os.path.join(OPS_DIR, "google-provider.yaml")
+MCP_OAUTH = os.path.join(OPS_DIR, "MCP-OAUTH.md")
 
 PANEL = "https://panel.zariszlif.pl"
 ISSUER = "https://supabase-staging.51.89.174.58.sslip.io/auth/v1"
+GOOGLE_CALLBACK = "https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback"
 REDIRECT = "http://127.0.0.1:8765/callback"
 
 EXPECTED_AUTH_ENV = {
@@ -73,6 +76,11 @@ def load_yaml(path):
 
 def readme_text():
     with open(README, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as handle:
         return handle.read()
 
 
@@ -177,6 +185,101 @@ class StaticContracts(unittest.TestCase):
         self.assertIn("Verify the restore into a disposable database", text)
         self.assertNotIn("delete rows from", text)
         self.assertNotIn("optionally delete", text)
+
+
+class GoogleProviderContracts(unittest.TestCase):
+    def contract(self):
+        return load_yaml(GOOGLE_PROVIDER)
+
+    def test_google_env_is_minimal_and_symbolic(self):
+        env = self.contract()["auth_env"]
+        self.assertEqual(set(env), {
+            "GOTRUE_EXTERNAL_GOOGLE_ENABLED",
+            "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID",
+            "GOTRUE_EXTERNAL_GOOGLE_SECRET",
+            "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI",
+        })
+        self.assertEqual(env["GOTRUE_EXTERNAL_GOOGLE_ENABLED"], "true")
+        self.assertEqual(env["GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID"], "${GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID}")
+        self.assertEqual(env["GOTRUE_EXTERNAL_GOOGLE_SECRET"], "${GOTRUE_EXTERNAL_GOOGLE_SECRET}")
+        text = json.dumps(self.contract())
+        for preserved in ("API_EXTERNAL_URL", "SITE_URL", "GOTRUE_JWT_ISSUER", "GOTRUE_JWT_SECRET", "PGRST_JWT_SECRET"):
+            self.assertNotIn(preserved, text)
+
+    def test_google_callback_is_exact_https_and_matches_issuer_host(self):
+        contract = self.contract()
+        callback = contract["auth_env"]["GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI"]
+        self.assertEqual(callback, GOOGLE_CALLBACK)
+        parsed = urllib.parse.urlparse(callback)
+        self.assertEqual(parsed.scheme, "https")
+        self.assertEqual(parsed.netloc, urllib.parse.urlparse(ISSUER).netloc)
+        self.assertEqual(parsed.path, "/auth/v1/callback")
+        self.assertEqual((parsed.query, parsed.fragment), ("", ""))
+        self.assertFalse(callback.endswith("/"))
+        self.assertEqual(contract["google_console_authorized_redirect_uri"], callback)
+
+    def test_google_compose_mapping_mirrors_auth_env(self):
+        contract = self.contract()
+        self.assertEqual(
+            {key: "${%s}" % key for key in contract["auth_env"]},
+            contract["compose_mapping"],
+        )
+
+    def test_google_product_return_urls_are_panel_https(self):
+        urls = self.contract()["product_return_urls"]
+        self.assertTrue(urls)
+        for url in urls:
+            parsed = urllib.parse.urlparse(url)
+            self.assertEqual(parsed.scheme, "https")
+            self.assertEqual(parsed.netloc, "panel.zariszlif.pl")
+            self.assertNotIn("*", url)
+
+    def test_google_callback_route_is_exact(self):
+        route = self.contract()["envoy_callback_route"]
+        self.assertEqual(route["match"], {"path": "/auth/v1/callback"})
+        self.assertEqual(route["route"]["prefix_rewrite"], "/callback")
+        self.assertNotIn("prefix", route["match"])
+
+    def test_google_source_carries_no_secret_material(self):
+        patterns = [
+            "GOCSPX" + "-",
+            "AIza" + "[0-9A-Za-z_-]{35}",
+            "ya29" + r"\.",
+            "-[a-z0-9]{32}\.apps\.googleusercontent\.com",
+            "BEGIN " + "PRIVATE KEY",
+        ]
+        for name in sorted(os.listdir(OPS_DIR)):
+            path = os.path.join(OPS_DIR, name)
+            if not os.path.isfile(path) or not name.endswith((".env", ".yaml", ".yml", ".md", ".sql")):
+                continue
+            text = read_text(path)
+            for pattern in patterns:
+                self.assertIsNone(re.search(pattern, text), "%s matches %s" % (name, pattern))
+
+    def test_google_readme_documents_owner_actions_hold_and_rollback(self):
+        text = readme_text()
+        self.assertIn("Google sign-in (prepared, not applied)", text)
+        self.assertIn(GOOGLE_CALLBACK, text)
+        self.assertIn("Google Cloud Console", text)
+        self.assertIn("Coolify **secret** variable", text)
+        self.assertIn("HOLD", text)
+        self.assertIn("Rollback:", text)
+        self.assertIn("recreate only Auth", text)
+        self.assertIn("MCP-OAUTH.md", text)
+
+    def test_mcp_oauth_doc_covers_issuer_consent_registration_resource_and_rollback(self):
+        text = read_text(MCP_OAUTH)
+        self.assertIn(ISSUER, text)
+        self.assertIn("GOTRUE_SITE_URL=https://panel.zariszlif.pl", text)
+        self.assertIn("/oauth/consent/", text)
+        self.assertIn("MCP_OAUTH_CLIENT_IDS", text)
+        self.assertIn("https://mcp.zariszlif.pl/mcp", text)
+        self.assertIn("custom access-token hook", text)
+        self.assertIn("asymmetric signing", text)
+        self.assertIn("## Rollback", text)
+        self.assertIn("HOLD", text)
+        self.assertIn("No live activation", text)
+
 
 
 def build_envoy_config():
@@ -453,6 +556,40 @@ class FixtureE2E(unittest.TestCase):
         # Without the allow-listed origin the browser would refuse the consent page fetch.
         _, response, _ = http_request("OPTIONS", self.baseline, "/auth/v1/oauth/authorizations/probe", headers=headers)
         self.assertNotEqual(response.get("access-control-allow-origin"), PANEL)
+
+    def test_10_google_provider_enable_and_rollback(self):
+        contract = load_yaml(GOOGLE_PROVIDER)
+        fixture_values = {
+            "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID": "fixture-google-client.apps.googleusercontent.com",
+            "GOTRUE_EXTERNAL_GOOGLE_SECRET": "fixture-google-secret",
+        }
+        lines = []
+        for key, value in contract["auth_env"].items():
+            symbol = re.fullmatch(r"\$\{(\w+)\}", value)
+            lines.append("%s=%s" % (key, fixture_values[symbol.group(1)] if symbol else value))
+        merged = os.path.join(self.tmp, "auth-google.env")
+        with open(merged, "w", encoding="utf-8") as handle:
+            handle.write(read_text(AUTH_ENV) + "\n" + "\n".join(lines) + "\n")
+
+        status, _, body = http_request("GET", self.proposed, "/auth/v1/authorize?provider=google")
+        self.assertEqual(status, 400, body)
+
+        self.compose(["up", "-d", "--no-deps", "--force-recreate", "auth"], env=dict(self.env, AUTH_ENV_FILE=merged))
+        self.wait_ready()
+        status, _, body = http_request("GET", self.proposed, "/auth/v1/settings")
+        self.assertEqual(status, 200, body)
+        self.assertTrue(json.loads(body)["external"]["google"], body)
+
+        self.compose(["up", "-d", "--no-deps", "--force-recreate", "auth"], env=self.env)
+        self.wait_ready()
+        status, _, body = http_request("GET", self.proposed, "/auth/v1/settings")
+        self.assertEqual(status, 200, body)
+        self.assertFalse(json.loads(body)["external"]["google"], body)
+        status, _, body = http_request("GET", self.proposed, "/auth/v1/authorize?provider=google")
+        self.assertEqual(status, 400, body)
+        email, _ = self.signup()
+        status, _, body = http_request("POST", self.proposed, "/auth/v1/token?grant_type=password", {"email": email, "password": "fixture-password-123"})
+        self.assertEqual(status, 200, body)
 
     def test_zz_rollback(self):
         rollback_env = os.path.join(self.tmp, "rollback.env")
