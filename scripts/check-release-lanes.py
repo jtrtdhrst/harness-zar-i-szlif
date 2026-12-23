@@ -32,27 +32,38 @@ NATIVE_GIT_CUTOVERS = {
         "auto_main_authorized": True,
         "runtime_observed_at": "2026-12-19T19:16Z",
     },
+    # ZARI-715: webhook h2bcnloh deployed fb490ff9 (QA independently observed
+    # the webhook) and the operator's 2026-12-22T21:19Z Docker readback reports
+    # image 5cf4fa27.... The recorded rollback identity d5a633c8... still
+    # exists. The image/tag correlation is operator-observed only, never a
+    # build attestation.
     "plasmic-mcp": {
         "production_uuid": "tsuax1haqlunwut2nsw8oou5",
         "rollback_uuid": "a6ci2beifbinzckfnneiqnjd",
-        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
-        "runtime_image_id": "sha256:f73de3b645c62590994987c55de54d3fb8b4dbab2fb133b9cb385616e6ee49e4",
-        "deployment_id": "oyidqprtwtxwwcmqz8v7j9cu",
-        "deployment_trigger": "pre_activation",
-        "post_activation_webhook_verified": False,
+        "source_sha": "fb490ff93be58a360b9302a4a866f6e280cea215",
+        "runtime_image_id": "sha256:5cf4fa2735d14754a198ba93fc75fdec6916d404d431098e9c47ce17fb07d4fb",
+        "deployment_id": "h2bcnlohphjb0pkj55dljsum",
+        "deployment_trigger": "webhook",
+        "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:d5a633c8653b51a9729938fc65ae4c878a741d7067cd58922c27e7eeb40e9574",
         "auto_main_authorized": True,
+        "runtime_observed_at": "2026-12-22T21:19Z",
     },
+    # ZARI-715: webhook dexo0bfa deployed 03ffa9c3 (QA independently observed
+    # the webhook) and the operator's 2026-12-22T21:19Z readback reports image
+    # 9c4d0d6a.... The synthetic JWT is NOT the authorized user-session
+    # positive (ZARI-639), and the rollback identity 7479c75f... is unchanged.
     "supabase-mcp": {
         "production_uuid": "j2cgtpvno54pjdchn9jvmte0",
         "rollback_uuid": "tjit4c8m0kjh8brkmdhyvkde",
-        "source_sha": "6448f9913a1e25bda070c1bc392d295f2051ce10",
-        "runtime_image_id": "sha256:b74323fb75d7701a980d583f8c2537b8806750a22b7cf3ed7fd9bf25160f3b81",
-        "deployment_id": "hyhcuhpdwe3hjco0y8jdyswt",
-        "deployment_trigger": "pre_activation",
-        "post_activation_webhook_verified": False,
+        "source_sha": "03ffa9c37cc801713cb13eed5f5419a74635cdda",
+        "runtime_image_id": "sha256:9c4d0d6a309629d2bc27f39e307dc96a18a2e3cdbf5bf2958b3a0cdd02159691",
+        "deployment_id": "dexo0bfagspkr044uhydxbwp",
+        "deployment_trigger": "webhook",
+        "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:7479c75f55348913d34ed59062841547ac464d2afbce79140cc08d61f4599ccc",
         "auto_main_authorized": True,
+        "runtime_observed_at": "2026-12-22T21:19Z",
     },
     # ZARI-607: the native Coolify webhook for the ZARI-600 Ubuntu OAuth fix
     # deployed merge 9ca2c347. GitHub deployment 8691691348 finished success
@@ -94,16 +105,22 @@ NATIVE_GIT_CUTOVERS = {
         "authenticated_positive_scope": "initialize+tools/list+list_campaigns",
         "project_oauth_verified": False,
     },
+    # ZARI-715: the genuine delivery for e43f0c83 was redelivered once as
+    # webhook gm0ir0fp (QA accepted it, GitHub deployment 8767542478), and the
+    # operator's 2026-12-22T21:19Z readback reports image dd3aa0c7.... The
+    # rollback identity 98bca6dd... is unchanged; the image/tag correlation is
+    # operator-observed only.
     "playwright-mcp": {
         "production_uuid": "too8t4yimvuyue1gsuffqfay",
         "rollback_uuid": "9e4fzsodixl4qzzap4zg0ntp",
-        "source_sha": "040239566f6a01a18e56f0be13194358bc6708ff",
-        "runtime_image_id": "sha256:35724984446b14155182ad548590ea87542c9f872bba06348c7f0c79ca1a99df",
-        "deployment_id": "zgzuvs8hykdfox13e3iuu6gh",
-        "deployment_trigger": "pre_activation",
-        "post_activation_webhook_verified": False,
+        "source_sha": "e43f0c83ad15a8b52fad36796fbb2ce6a631cc80",
+        "runtime_image_id": "sha256:dd3aa0c7358184e92d768b701338d989207b4000530998ae07b89cd6e7138209",
+        "deployment_id": "gm0ir0fp5ig9zm0rg0dqavtr",
+        "deployment_trigger": "webhook",
+        "post_activation_webhook_verified": True,
         "rollback_image_id": "sha256:98bca6ddfd29cc106e0b64bea7b1463675d77deec560cb4e5ed342cd300acc3b",
         "auto_main_authorized": True,
+        "runtime_observed_at": "2026-12-22T21:19Z",
     },
     # ZARI-577: COO-accepted cutover of the source-owned Coolify MCP. The
     # deployment and running digest are owner-attested (no role could read
@@ -914,6 +931,22 @@ def negative_cases(manifest):
     reject("native-git-ubuntu-deployment-drift", lambda x: migration(x, "ubuntu-mcp").update(deployment_id="2r9ilq2glxzxbsivckge07bl"))
     reject("native-git-ubuntu-runtime-observed-stale", lambda x: migration(x, "ubuntu-mcp").update(runtime_observed_at="2026-12-17T19:36Z"))
     reject("native-git-ubuntu-webhook-without-trigger", lambda x: migration(x, "ubuntu-mcp").update(deployment_trigger="manual"))
+    # The ZARI-715 release-inventory reconciliation: each row is pinned to its
+    # genuine webhook deployment and the operator-observed running image. A
+    # manifest-only edit cannot restore the stale pre-activation receipt or
+    # drop the webhook proof while keeping the trigger.
+    for service, stale_sha, stale_deployment in (
+        ("plasmic-mcp", "040239566f6a01a18e56f0be13194358bc6708ff", "oyidqprtwtxwwcmqz8v7j9cu"),
+        ("supabase-mcp", "6448f9913a1e25bda070c1bc392d295f2051ce10", "hyhcuhpdwe3hjco0y8jdyswt"),
+        ("playwright-mcp", "040239566f6a01a18e56f0be13194358bc6708ff", "zgzuvs8hykdfox13e3iuu6gh"),
+    ):
+        reject(f"{service}-source-sha-stale", lambda x, s=service, v=stale_sha: migration(x, s).update(source_sha=v))
+        reject(f"{service}-runtime-digest-drift", lambda x, s=service: migration(x, s).update(runtime_image_id="sha256:" + "0" * 64))
+        reject(f"{service}-deployment-drift", lambda x, s=service, v=stale_deployment: migration(x, s).update(deployment_id=v))
+        reject(f"{service}-runtime-observed-stale", lambda x, s=service: migration(x, s).update(runtime_observed_at="2026-12-17T19:36Z"))
+        reject(f"{service}-webhook-without-trigger", lambda x, s=service: migration(x, s).update(deployment_trigger="manual"))
+    # The synthetic JWT is not the authorized user-session positive (ZARI-639).
+    reject("native-git-supabase-authorized-positive-invented", lambda x: migration(x, "supabase-mcp").update(authenticated_positive="pass"))
     # The Opik MCP cutover (ZARI-576): exact target, component evidence and the
     # open QA acceptance, with the owner-attested positive never broadened.
     reject("native-git-opik-production-is-rollback", lambda x: migration(x, "opik-mcp").update(production_coolify_uuid=migration(x, "opik-mcp")["rollback_coolify_uuid"]))
