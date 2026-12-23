@@ -40,6 +40,14 @@ assert.equal(calls.length, 1, "exactly one privileged read");
 assert.equal(calls[0].sql, QA_PROBE_SQL, "only the fixed query is executed");
 assert.equal(calls[0].readOnly, true);
 assert.ok(local.does_not_prove.length > 0);
+assert.ok(
+  local.proves.join(" ").includes("coolify.applicationUuid"),
+  "the emitted proof must name the real container label",
+);
+assert.ok(
+  !local.proves.join(" ").includes("coolify.serviceUuid"),
+  "the emitted proof must not claim a label the container does not carry",
+);
 
 // A deployment without any privileged backend still runs only the fixed path
 // and reports a sanitized error category.

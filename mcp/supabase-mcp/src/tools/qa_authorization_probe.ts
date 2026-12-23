@@ -133,7 +133,7 @@ export async function runLocalQaProbe(client: ToolContext['selfhostedClient']): 
         role_matrix: buildRoleMatrix(QA_PROBE_LOCAL_ROLE),
         privileged_read: privilegedRead,
         proves: [
-            'This process runs inside the exact Coolify application container approved for Supabase MCP; the root-owned operator resolved it by its coolify.serviceUuid label, not the caller.',
+            'This process runs inside the exact Coolify application container approved for Supabase MCP; the root-owned operator resolved it by its coolify.applicationUuid label, not the caller.',
             'In this running build, canAccessTool grants privileged tools to service_role and denies them to authenticated and anon.',
             'The privileged SQL path executed one fixed read-only synthetic query that reads no tables.',
         ],
