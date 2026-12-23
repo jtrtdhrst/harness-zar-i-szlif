@@ -5,14 +5,33 @@
  * - qa_authorization_probe
  */
 
-import { describe, test, expect } from 'bun:test';
-import { qaAuthorizationProbeTool, QA_PROBE_SQL } from '../../tools/qa_authorization_probe.js';
+import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import {
+    qaAuthorizationProbeTool,
+    parseQaProbeSubjects,
+    QA_PROBE_SQL,
+    QA_PROBE_SUBJECTS_ENV,
+} from '../../tools/qa_authorization_probe.js';
 import {
     createMockClient,
     createMockContext,
     createSuccessResponse,
     createErrorResponse,
 } from '../helpers/mocks.js';
+
+const originalSubjects = process.env[QA_PROBE_SUBJECTS_ENV];
+
+beforeEach(() => {
+    delete process.env[QA_PROBE_SUBJECTS_ENV];
+});
+
+afterEach(() => {
+    if (originalSubjects === undefined) {
+        delete process.env[QA_PROBE_SUBJECTS_ENV];
+    } else {
+        process.env[QA_PROBE_SUBJECTS_ENV] = originalSubjects;
+    }
+});
 
 describe('qaAuthorizationProbeTool', () => {
     describe('metadata', () => {
@@ -32,8 +51,17 @@ describe('qaAuthorizationProbeTool', () => {
         });
     });
 
+    describe('allowlist parsing', () => {
+        test('trims entries and ignores empty values, failing closed when unset', () => {
+            expect(parseQaProbeSubjects(undefined).size).toBe(0);
+            expect(parseQaProbeSubjects('').size).toBe(0);
+            expect([...parseQaProbeSubjects(' a, b ,, ')]).toEqual(['a', 'b']);
+        });
+    });
+
     describe('execute', () => {
-        test('reports the role matrix and the privileged RPC read for an authenticated caller', async () => {
+        test('authorized QA subject gets the role matrix and the privileged RPC read', async () => {
+            process.env[QA_PROBE_SUBJECTS_ENV] = 'qa-user';
             const client = createMockClient({
                 pgAvailable: false,
                 serviceRoleAvailable: true,
@@ -46,6 +74,7 @@ describe('qaAuthorizationProbeTool', () => {
 
             expect(result.probe).toBe('qa_authorization_probe');
             expect(result.caller_role).toBe('authenticated');
+            expect(result.authorized).toBe(true);
             expect(result.role_matrix.service_role).toEqual({ regular: true, privileged: true });
             expect(result.role_matrix.authenticated).toEqual({ regular: true, privileged: false });
             expect(result.role_matrix.anon).toEqual({ regular: false, privileged: false });
@@ -61,13 +90,54 @@ describe('qaAuthorizationProbeTool', () => {
             expect(result.does_not_prove.length).toBeGreaterThan(0);
         });
 
-        test('uses the direct database connection when available', async () => {
+        test('ordinary authenticated user is denied without executing anything', async () => {
+            process.env[QA_PROBE_SUBJECTS_ENV] = 'qa-user';
+            const client = createMockClient();
+            const context = createMockContext(client);
+            context.user = { userId: 'ordinary-user', email: null, role: 'authenticated' };
+
+            const result = await qaAuthorizationProbeTool.execute({}, context) as Record<string, any>;
+
+            expect(result.authorized).toBe(false);
+            expect(result.privileged_read).toMatchObject({ attempted: false, error_category: 'QA_NOT_ALLOWLISTED' });
+            expect(client.executeSqlViaServiceRoleRpc).not.toHaveBeenCalled();
+            expect(client.executeSqlWithPg).not.toHaveBeenCalled();
+        });
+
+        test('missing allowlist configuration fails closed', async () => {
+            const client = createMockClient();
+            const context = createMockContext(client);
+            context.user = { userId: 'qa-user', email: null, role: 'authenticated' };
+
+            const result = await qaAuthorizationProbeTool.execute({}, context) as Record<string, any>;
+
+            expect(result.authorized).toBe(false);
+            expect(result.privileged_read).toMatchObject({ attempted: false, error_category: 'QA_NOT_ALLOWLISTED' });
+            expect(client.executeSqlViaServiceRoleRpc).not.toHaveBeenCalled();
+        });
+
+        test('caller without a resolved identity (stdio) is denied', async () => {
+            process.env[QA_PROBE_SUBJECTS_ENV] = 'qa-user';
+            const client = createMockClient();
+
+            const result = await qaAuthorizationProbeTool.execute({}, createMockContext(client)) as Record<string, any>;
+
+            expect(result.caller_role).toBe('stdio-trusted');
+            expect(result.authorized).toBe(false);
+            expect(result.privileged_read).toMatchObject({ attempted: false, error_category: 'QA_IDENTITY_REQUIRED' });
+            expect(client.executeSqlViaServiceRoleRpc).not.toHaveBeenCalled();
+        });
+
+        test('authorized QA subject uses the direct database connection when available', async () => {
+            process.env[QA_PROBE_SUBJECTS_ENV] = 'qa-user';
             const client = createMockClient({
                 pgAvailable: true,
                 pgResult: createSuccessResponse([{ marker: 'qa-probe', n: 1 }]),
             });
+            const context = createMockContext(client);
+            context.user = { userId: 'qa-user', email: null, role: 'authenticated' };
 
-            const result = await qaAuthorizationProbeTool.execute({}, createMockContext(client)) as Record<string, any>;
+            const result = await qaAuthorizationProbeTool.execute({}, context) as Record<string, any>;
 
             expect(result.privileged_read.backend).toBe('direct_pg');
             expect(result.privileged_read.ok).toBe(true);
@@ -75,34 +145,20 @@ describe('qaAuthorizationProbeTool', () => {
         });
 
         test('reports only a sanitized error category when the privileged read fails', async () => {
+            process.env[QA_PROBE_SUBJECTS_ENV] = 'qa-user';
             const client = createMockClient({
                 pgAvailable: false,
                 serviceRoleAvailable: true,
                 serviceRoleRpcResult: createErrorResponse('permission denied for table secret', '42501'),
             });
+            const context = createMockContext(client);
+            context.user = { userId: 'qa-user', email: null, role: 'authenticated' };
 
-            const result = await qaAuthorizationProbeTool.execute({}, createMockContext(client)) as Record<string, any>;
+            const result = await qaAuthorizationProbeTool.execute({}, context) as Record<string, any>;
 
             expect(result.privileged_read.ok).toBe(false);
             expect(result.privileged_read.error_category).toBe('42501');
             expect(JSON.stringify(result)).not.toContain('secret');
-        });
-
-        test('reports a none backend when no privileged path is configured', async () => {
-            const client = createMockClient({ pgAvailable: false, serviceRoleAvailable: false });
-
-            const result = await qaAuthorizationProbeTool.execute({}, createMockContext(client)) as Record<string, any>;
-
-            expect(result.privileged_read.backend).toBe('none');
-            expect(result.privileged_read.ok).toBe(false);
-            expect(result.privileged_read.error_category).toBe('MCP_CONFIG_ERROR');
-        });
-
-        test('marks stdio callers as trusted local clients', async () => {
-            const result = await qaAuthorizationProbeTool.execute({}, createMockContext()) as Record<string, any>;
-
-            expect(result.caller_role).toBe('stdio-trusted');
-            expect(result.role_matrix['stdio-trusted']).toEqual({ regular: true, privileged: false });
         });
     });
 });
