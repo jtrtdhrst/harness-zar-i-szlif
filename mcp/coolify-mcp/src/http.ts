@@ -26,6 +26,7 @@ import {
   machinePrincipalWarnings,
   type MachinePrincipal,
 } from './lib/machine-auth.js';
+import { parseOperatorPrincipals, type OperatorPrincipal } from './lib/operator-auth.js';
 import { registryFromEnv, type InstanceRegistry } from './lib/instances.js';
 import type { CoolifyConfig } from './types/coolify.js';
 
@@ -139,6 +140,20 @@ function main(): void {
     );
   }
 
+  let operatorPrincipals: OperatorPrincipal[] = [];
+  try {
+    operatorPrincipals = parseOperatorPrincipals(process.env.MCP_OPERATOR_PRINCIPALS_JSON);
+    if (operatorPrincipals.length && process.env.CF_ACCESS_ISSUER) {
+      problems.push(
+        'MCP_OPERATOR_PRINCIPALS_JSON cannot be combined with Cloudflare Access managed OAuth',
+      );
+    }
+  } catch (error) {
+    problems.push(
+      error instanceof Error ? error.message : 'Invalid operator principal configuration',
+    );
+  }
+
   // The OAuth state file (#417). Its default is right in the image and wrong
   // everywhere else, and the write that finds out runs on a timer after the
   // first registration has already answered 201. Ask now instead.
@@ -189,6 +204,7 @@ function main(): void {
     stateFile,
     readonly,
     machinePrincipals,
+    operatorPrincipals,
     redirectHosts: (process.env.MCP_REDIRECT_HOSTS ?? '').split(','),
     clientIpHeader: process.env.MCP_CLIENT_IP_HEADER,
     cfAccess: cfAccessConfigFromEnv(process.env),

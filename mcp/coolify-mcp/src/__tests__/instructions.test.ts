@@ -13,6 +13,7 @@ const single = buildInstructions(base);
 const fleet = buildInstructions({ ...base, fleet: true, defaultInstance: 'prod' });
 const readonly = buildInstructions({ ...base, readonly: true, requireElicitation: true });
 const http = buildInstructions({ ...base, requireElicitation: true });
+const operator = buildInstructions({ ...base, requireElicitation: true, operator: true });
 const all = { single, fleet, readonly, http };
 
 describe('buildInstructions', () => {
@@ -38,6 +39,15 @@ describe('buildInstructions', () => {
       expect(text).toMatch(/Secrets are masked/);
       expect(text).toContain('`reveal: true`');
     }
+  });
+
+  it('describes the fixed-target operator surface without promising reveal', () => {
+    expect(operator).toContain('fixed-target operator');
+    expect(operator).toContain('`get_service`');
+    expect(operator).toContain('`service`');
+    expect(operator).toMatch(/refuses `reveal`/);
+    expect(operator).not.toContain('`reveal: true`');
+    expect(operator.length / 4).toBeLessThan(600);
   });
 
   it('mentions `instance` and the default only in fleet mode', () => {

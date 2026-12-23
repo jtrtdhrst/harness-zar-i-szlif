@@ -18,6 +18,7 @@ import { CoolifyMcpServer, type ToolName } from './mcp-server.js';
 import { OAuthProvider, OAuthErrorResponse, isClientIdUrl } from './oauth.js';
 import { createCfAccessVerifier, type CfAccessConfig } from './cf-access.js';
 import { verifyMachinePrincipal, type MachinePrincipal } from './machine-auth.js';
+import { verifyOperatorPrincipal, type OperatorPrincipal } from './operator-auth.js';
 import type { CoolifyConfig } from '../types/coolify.js';
 import type { InstanceRegistry } from './instances.js';
 
@@ -33,6 +34,13 @@ const MACHINE_SAFE_TOOLS: readonly ToolName[] = [
 ];
 const MACHINE_METADATA_TOOLS: readonly ToolName[] = ['get_version', 'get_mcp_version'];
 const MACHINE_MAX_PAGE_SIZE = 10;
+
+/**
+ * The only tools a fixed-target operator principal can reach. The operation
+ * allowlist and target scope are enforced inside each handler as well, so this
+ * list is defense in depth rather than the sole gate.
+ */
+const OPERATOR_ALLOWED_TOOLS: readonly ToolName[] = ['get_service', 'service'];
 
 export interface HttpServerConfig {
   /** The default instance: what tier-2 proof of access validates against. */
@@ -54,6 +62,8 @@ export interface HttpServerConfig {
   cfAccess?: CfAccessConfig;
   /** Optional distinct bearer identities; authenticated machines are always read-only. */
   machinePrincipals?: MachinePrincipal[];
+  /** Optional fixed-target, operation-allowlisted bearer identities. */
+  operatorPrincipals?: OperatorPrincipal[];
   /**
    * MCP_CLIENT_IP_HEADER: explicitly trusted proxy header (e.g. cf-connecting-ip).
    * Use only when ingress overwrites this header and blocks direct origin access.
@@ -346,6 +356,47 @@ export function createHttpApp(config: HttpServerConfig): {
     );
   }
 
+  if (config.cfAccess && config.operatorPrincipals?.length) {
+    throw new Error('Operator principals cannot be enabled with Cloudflare Access managed OAuth');
+  }
+  if (config.readonly && config.operatorPrincipals?.length) {
+    throw new Error('Operator principals cannot be enabled while the server is read-only');
+  }
+  const machineIds = new Set((config.machinePrincipals ?? []).map((principal) => principal.id));
+  const machineFingerprints = new Set(
+    (config.machinePrincipals ?? []).map((principal) => principal.fingerprint.toString('hex')),
+  );
+  const operatorHandlers = new Map<string, McpHttpHandler>();
+  for (const principal of config.operatorPrincipals ?? []) {
+    // One bearer must never select two different surfaces.
+    if (
+      machineIds.has(principal.id) ||
+      machineFingerprints.has(principal.fingerprint.toString('hex'))
+    ) {
+      throw new Error('Machine and operator principals must not share an id or token fingerprint');
+    }
+    operatorHandlers.set(
+      principal.id,
+      createMcpHandler(
+        () =>
+          new CoolifyMcpServer(config.instances ?? config.coolify, {
+            readonly: false,
+            allowedTools: OPERATOR_ALLOWED_TOOLS,
+            operatorScope: {
+              targetUuid: principal.targetUuid,
+              operations: principal.operations,
+              ...(principal.webApplicationUuid === undefined
+                ? {}
+                : { webApplicationUuid: principal.webApplicationUuid }),
+            },
+            requireElicitation: true,
+            auditByDefault: true,
+          }),
+        { onerror: (error) => console.error('operator MCP handler:', error.message) },
+      ),
+    );
+  }
+
   const mcpHandler: McpHttpHandler = createMcpHandler(
     () =>
       new CoolifyMcpServer(config.instances ?? config.coolify, {
@@ -538,6 +589,23 @@ export function createHttpApp(config: HttpServerConfig): {
             token: 'machine-principal',
             clientId: `machine:${machineId}`,
             scopes: ['coolify:read'],
+          },
+        });
+      }
+
+      // Fixed-target operator identities are a separate, narrow write surface:
+      // one service, one operation allowlist, never the OAuth toolset.
+      const operatorId = verifyOperatorPrincipal(
+        request.headers.get('authorization'),
+        config.operatorPrincipals ?? [],
+      );
+      const operatorHandler = operatorId === null ? undefined : operatorHandlers.get(operatorId);
+      if (operatorHandler) {
+        return operatorHandler.fetch(request, {
+          authInfo: {
+            token: 'operator-principal',
+            clientId: `operator:${operatorId}`,
+            scopes: ['coolify:operator'],
           },
         });
       }
