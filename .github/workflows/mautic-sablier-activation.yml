@@ -1,0 +1,33 @@
+name: Mautic Sablier activation contract
+
+on:
+  pull_request:
+    paths:
+      - "scripts/mautic_sablier_activation.py"
+      - "scripts/test_mautic_sablier_activation.py"
+      - "ops/caddy/mautic-sablier-on-demand.caddyfile"
+      - "ops/coolify/mautic-sablier.md"
+      - ".github/workflows/mautic-sablier-activation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/mautic_sablier_activation.py"
+      - "scripts/test_mautic_sablier_activation.py"
+      - "ops/caddy/mautic-sablier-on-demand.caddyfile"
+      - "ops/coolify/mautic-sablier.md"
+      - ".github/workflows/mautic-sablier-activation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned YAML parser
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+      - name: Test queue-safe activation contract
+        run: python3 -m unittest discover -s scripts -p 'test_mautic_sablier_activation.py' -v
