@@ -33,7 +33,7 @@ const TOOLS = [
   ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
   ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
-  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant and GitHub native rules (write gate)', ['repo', 'pr_number', 'expected_sha']],
+  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native review protection and current-head approval (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
 // Branches a live Coolify application tracks. Deletion is refused for any of
@@ -430,6 +430,53 @@ export function makeServer(config={}) {
     if(rules.length)throw error('RULES_PRESENT','Repository rules apply to this branch');
     return {rules:'none',count:rules.length};
   }
+  // The native main rules are the review-freshness authority, so the merge
+  // path verifies that authority is actually effective and that the recorded
+  // approval is bound to the exact head. commit_id is the binding GitHub
+  // exposes; a mismatch is refused. Missing rule or review evidence fails
+  // closed instead of trusting an unread ruleset.
+  const REVIEW_DECISIVE=new Set(['APPROVED','CHANGES_REQUESTED','DISMISSED']);
+  const reviewTime=value=>{const t=typeof value==='string'?Date.parse(value):NaN;return Number.isFinite(t)?t:null;};
+  async function mergeApprovalEvidence(root,pr,sha){
+    if(typeof pr.user?.login!=='string')throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR author unavailable');
+    let rules;
+    try{rules=await api('GET',`${root}/rules/branches/main`);}
+    catch(e){throw error('MERGE_NATIVE_RULES_UNVERIFIED',`Cannot verify main rules (${e.code??'unknown'})`);}
+    if(!Array.isArray(rules))throw error('MERGE_NATIVE_RULES_UNVERIFIED','GitHub effective rules reply is not a list');
+    const params=rules.find(r=>r?.type==='pull_request')?.parameters;
+    if(!params||!Number.isSafeInteger(params.required_approving_review_count)||params.required_approving_review_count<1||
+       params.dismiss_stale_reviews_on_push!==true||params.require_last_push_approval!==true)
+      throw error('MERGE_NATIVE_RULES_UNVERIFIED','Native current-head review protection is not effective on main');
+    const reviews=[];
+    for(let page=1;page<=20;page++){
+      const batch=await api('GET',`${root}/pulls/${pr.number}/reviews?per_page=100&page=${page}`);
+      if(!Array.isArray(batch))throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR review list invalid');
+      reviews.push(...batch);
+      if(batch.length<100)break;
+      if(page===20)throw error('MERGE_REVIEW_EVIDENCE_MISSING','Review pagination unbounded');
+    }
+    // Latest decisive review per author, matching GitHub's review decision.
+    const latest=new Map();
+    for(const r of reviews){
+      const login=r?.user?.login;
+      if(typeof login!=='string'||!REVIEW_DECISIVE.has(r.state))continue;
+      const order=[reviewTime(r.submitted_at)??-Infinity,Number.isSafeInteger(r.id)?r.id:0];
+      const prior=latest.get(login);
+      if(!prior||order[0]>prior.order[0]||(order[0]===prior.order[0]&&order[1]>=prior.order[1]))
+        latest.set(login,{order,review:r});
+    }
+    const approvals=[...latest.values()].map(x=>x.review).filter(r=>r.state==='APPROVED');
+    if(approvals.length===0)throw error('MERGE_REVIEW_MISSING','No approving review is recorded');
+    for(const r of approvals){
+      if(r.user.login===pr.user.login)continue;
+      if(r.commit_id?.toLowerCase()!==sha)continue;
+      return {review_id:r.id,reviewer:r.user.login,head_sha:sha};
+    }
+    throw error(approvals.every(r=>r.user.login===pr.user.login)?'MERGE_REVIEW_SELF':'MERGE_REVIEW_STALE',
+      approvals.every(r=>r.user.login===pr.user.login)
+        ?'The approving review is the PR author\'s own'
+        :'No approval is bound to the exact head');
+  }
   async function execute(name,p={}){
     const repo=assertRepo(p.repo);
     if(!readerRepositories.has(repo))
@@ -647,12 +694,15 @@ export function makeServer(config={}) {
       const pr=await api('GET',`${root}/pulls/${number}`);
       if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha)
         throw error('STALE_SHA','PR missing or current head/base has moved');
+      const approval=await mergeApprovalEvidence(root,pr,sha);
+      const current=await api('GET',`${root}/pulls/${number}`);
+      if(current.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed during review verification');
       const result=await writerApi('PUT',`${root}/pulls/${number}/merge`,{sha,merge_method:method});
       if(result.merged!==true||!SHA.test(result.sha||''))throw error('MERGE_UNCONFIRMED','GitHub did not confirm merge');
       const readback=await api('GET',`${root}/pulls/${number}`);
       if(!readback.merged||readback.merge_commit_sha?.toLowerCase()!==result.sha.toLowerCase())
         throw error('MERGE_READBACK_MISMATCH','Merged PR readback does not match GitHub merge result');
-      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method};
+      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method,approval};
     }
     if(name==='github_preview_branch_delete'){
       // Preview and mutation share the exact pinned-branch guard. A preview
