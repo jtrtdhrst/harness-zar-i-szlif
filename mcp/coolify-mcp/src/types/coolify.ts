@@ -376,6 +376,15 @@ export interface Application {
   environment_id?: number;
   project_uuid?: string;
   environment_uuid?: string;
+  /**
+   * Application settings returned by `GET /applications/{uuid}` (Coolify
+   * 4.7.5 serializes the relation). Only the fields this client reads are
+   * typed; everything else in the object is ignored by the observer.
+   */
+  settings?: {
+    use_build_secrets?: unknown;
+    is_build_server_enabled?: unknown;
+  };
   /** Not returned by `GET /applications`; see {@link Application.destination}. */
   server_uuid?: string;
   created_at: string;

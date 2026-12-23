@@ -41,6 +41,9 @@ function runtimeClient(options: {
   deploymentCommitSha?: string | null;
   noDeployments?: boolean;
   imageReference?: string | null;
+  buildSecrets?: boolean | 'unknown';
+  buildPack?: string | null;
+  buildServerEnabled?: boolean | null;
 } = {}) {
   const {
     configurationImage = IMAGE,
@@ -50,6 +53,9 @@ function runtimeClient(options: {
     deploymentCommitSha = SHA,
     noDeployments = false,
     imageReference = IMAGE,
+    buildSecrets,
+    buildPack,
+    buildServerEnabled,
   } = options;
   return {
     ...fakeClient(configurationImage),
@@ -58,6 +64,9 @@ function runtimeClient(options: {
       application: {
         name: 'coolify-mcp', status: applicationStatus, git_commit_sha: applicationCommitSha,
       },
+      build_secrets: buildSecrets,
+      build_pack: buildPack,
+      build_server_enabled: buildServerEnabled,
       reported_rollback_image_reference: imageReference,
       current_image_digest: null,
       latest_deployments: noDeployments
@@ -156,6 +165,37 @@ describe('uncataloged machine observation', () => {
     expect(observed.runtime_image_digest).toBeNull();
     expect(observed.runtime_source_sha).toBeNull();
     expect(observed.coolify_reported_rollback_image_reference).toBe(IMAGE);
+  });
+  it('passes the allowlisted build-secret mode and build metadata through', async () => {
+    delete process.env.COOLIFY_RELEASE_CATALOG_FILE;
+    const enabled = await observeRuntime(
+      runtimeClient({ buildSecrets: true, buildPack: 'dockerfile', buildServerEnabled: false }),
+      UUID,
+      undefined,
+      true,
+    );
+    expect(enabled.build_secrets).toBe(true);
+    expect(enabled.build_pack).toBe('dockerfile');
+    expect(enabled.build_server_enabled).toBe(false);
+    expect(enabled.provenance_status).toBe('NOT_VERIFIED');
+    expect(enabled.provenance_verified).toBe(false);
+
+    const disabled = await observeRuntime(
+      runtimeClient({ buildSecrets: false, buildPack: 'nixpacks', buildServerEnabled: true }),
+      UUID,
+      undefined,
+      true,
+    );
+    expect(disabled.build_secrets).toBe(false);
+    expect(disabled.build_pack).toBe('nixpacks');
+    expect(disabled.build_server_enabled).toBe(true);
+  });
+  it('fails closed to unknown when build fields are absent', async () => {
+    delete process.env.COOLIFY_RELEASE_CATALOG_FILE;
+    const observed = await observeRuntime(runtimeClient(), UUID, undefined, true);
+    expect(observed.build_secrets).toBe('unknown');
+    expect(observed.build_pack).toBeNull();
+    expect(observed.build_server_enabled).toBeNull();
   });
   it('keeps the catalog requirement for the operator surface', async () => {
     delete process.env.COOLIFY_RELEASE_CATALOG_FILE;

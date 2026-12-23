@@ -174,6 +174,31 @@ export interface ApplicationSummary {
   git_branch?: string;
 }
 
+/** The native Coolify build-secret setting: true/false, or unknown when absent or not a boolean. */
+export type BuildSecretMode = true | false | 'unknown';
+
+/** Build packs Coolify can report; anything else is projected to null. */
+export const OBSERVED_BUILD_PACKS = [
+  'nixpacks',
+  'railpack',
+  'static',
+  'dockerfile',
+  'dockercompose',
+] as const;
+export type ObservedBuildPack = (typeof OBSERVED_BUILD_PACKS)[number];
+
+/** Fail closed: only a real boolean proves the setting, everything else is unknown. */
+export function buildSecretMode(value: unknown): BuildSecretMode {
+  return typeof value === 'boolean' ? value : 'unknown';
+}
+
+/** Fail closed: only a known build pack name is returned, never a free-form string. */
+export function observedBuildPack(value: unknown): ObservedBuildPack | null {
+  return typeof value === 'string' && (OBSERVED_BUILD_PACKS as readonly string[]).includes(value)
+    ? (value as ObservedBuildPack)
+    : null;
+}
+
 export interface ApplicationRuntimeObservation {
   application_uuid: string;
   application: {
@@ -186,6 +211,16 @@ export interface ApplicationRuntimeObservation {
     docker_registry_image_name: string | null;
     docker_registry_image_tag: string | null;
   };
+  /**
+   * Configured build-secret mode from `settings.use_build_secrets`. This is the
+   * setting alone: it does not prove the builder supports or uses BuildKit
+   * secrets. `unknown` means the field was absent, null or malformed.
+   */
+  build_secrets: BuildSecretMode;
+  /** Allowlisted build pack, or null when absent or unrecognized. */
+  build_pack: ObservedBuildPack | null;
+  /** `settings.is_build_server_enabled`, or null when absent or not a boolean. */
+  build_server_enabled: boolean | null;
   /** Coolify rollback-images endpoint's current value; not proof of a running container. */
   reported_rollback_image_reference: string | null;
   /** Always null: Coolify's read-only API does not expose the running container image ID. */
@@ -1574,6 +1609,7 @@ export class CoolifyClient {
     observationGaps.push('actual_runtime_image_unavailable', 'runtime_source_sha_unavailable');
 
     const app = application as Application & { watch_paths?: string };
+    const buildServerEnabled = app.settings?.is_build_server_enabled;
     return {
       application_uuid: uuid,
       application: {
@@ -1586,6 +1622,11 @@ export class CoolifyClient {
         docker_registry_image_name: app.docker_registry_image_name ?? null,
         docker_registry_image_tag: app.docker_registry_image_tag ?? null,
       },
+      // Allowlisted setting projection only: never the settings object itself,
+      // environment variables, build arguments or credentials.
+      build_secrets: buildSecretMode(app.settings?.use_build_secrets),
+      build_pack: observedBuildPack(app.build_pack),
+      build_server_enabled: typeof buildServerEnabled === 'boolean' ? buildServerEnabled : null,
       reported_rollback_image_reference: reportedRollbackImageReference,
       current_image_digest: null,
       latest_deployments: latestDeployments,

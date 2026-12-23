@@ -1910,6 +1910,8 @@ export class CoolifyMcpServer extends McpServer {
    * The read-only runtime observer shared by the opt-in release toolset and
    * scoped machine identities. Coolify's read API proves neither the running
    * image digest nor the source revision, so provenance stays NOT_VERIFIED.
+   * The build-secret mode is the configured setting, never a builder
+   * capability claim.
    */
   private registerObserveApplicationRuntime(): void {
     this.registerTool(
@@ -1917,7 +1919,7 @@ export class CoolifyMcpServer extends McpServer {
       {
         title: "Observe application runtime",
         description:
-          "Read one cataloged application/service UUID. Coolify rollback image and deployment history are not proof of the actually running image digest or source revision, so runtime provenance remains NOT_VERIFIED. No secrets, environment variables, logs, or release authorization.",
+          "Read one cataloged application/service UUID. Returns a bounded, allowlisted view: exact application metadata, the configured build-secret mode (true/false/unknown from settings.use_build_secrets), build pack and build-server flag, rollback image and deployment history. The build-secret setting alone does not prove the builder supports or uses BuildKit secrets. Coolify rollback image and deployment history are not proof of the actually running image digest or source revision, so runtime provenance remains NOT_VERIFIED. No secrets, environment variables, build arguments, logs, or release authorization.",
         inputSchema: z.object({ uuid: z.string().min(8).max(64) }),
         annotations: {
           readOnlyHint: true,
