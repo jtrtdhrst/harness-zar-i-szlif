@@ -286,7 +286,7 @@ class SupabaseContainerProbeTests(unittest.TestCase):
     def test_exact_container_identity_and_fixed_exec(self):
         runner = FakeRunner(
             ps(CONTAINER_ID),
-            inspect({"coolify.serviceUuid": APP_UUID, "coolify.managed": "true"}),
+            inspect({"coolify.applicationUuid": APP_UUID, "coolify.managed": "true"}),
             exec_output(probe_payload()),
         )
         result = self.operator(runner).supabase_qa_probe()
@@ -325,8 +325,20 @@ class SupabaseContainerProbeTests(unittest.TestCase):
                     self.operator(runner).supabase_qa_probe()
                 self.assertEqual(len(runner.calls), 1)
 
+    def test_real_application_label_is_the_identity(self):
+        # Regression for the owner's live finding: the container is labelled
+        # coolify.applicationUuid, not coolify.serviceUuid.
+        self.assertEqual(scoped.SUPABASE_MCP_IDENTITY_LABEL, "coolify.applicationUuid")
+        self.assertEqual(LABEL_FILTER, "label=coolify.applicationUuid=j2cgtpvno54pjdchn9jvmte0")
+
+    def test_service_uuid_label_alone_is_not_accepted(self):
+        runner = FakeRunner(ps(CONTAINER_ID), inspect({"coolify.serviceUuid": APP_UUID}))
+        with self.assertRaisesRegex(scoped.OperatorError, "container_identity_mismatch"):
+            self.operator(runner).supabase_qa_probe()
+        self.assertEqual(len(runner.calls), 2)
+
     def test_label_mismatch_is_denied_before_exec(self):
-        runner = FakeRunner(ps(CONTAINER_ID), inspect({"coolify.serviceUuid": "other-app-uuid-01"}))
+        runner = FakeRunner(ps(CONTAINER_ID), inspect({"coolify.applicationUuid": "other-app-uuid-01"}))
         with self.assertRaisesRegex(scoped.OperatorError, "container_identity_mismatch"):
             self.operator(runner).supabase_qa_probe()
         self.assertEqual(len(runner.calls), 2)
@@ -337,21 +349,21 @@ class SupabaseContainerProbeTests(unittest.TestCase):
             self.operator(runner).supabase_qa_probe()
 
     def test_exec_failure_is_sanitized(self):
-        runner = FakeRunner(ps(CONTAINER_ID), inspect({"coolify.serviceUuid": APP_UUID}), (1, "", "secret detail"))
+        runner = FakeRunner(ps(CONTAINER_ID), inspect({"coolify.applicationUuid": APP_UUID}), (1, "", "secret detail"))
         with self.assertRaisesRegex(scoped.OperatorError, "qa_probe_exec_failed"):
             self.operator(runner).supabase_qa_probe()
 
     def test_invalid_probe_output_is_rejected(self):
         for output in ((0, "no json here\n", ""), exec_output({"probe": "execute_sql"})):
             with self.subTest(output=output):
-                runner = FakeRunner(ps(CONTAINER_ID), inspect({"coolify.serviceUuid": APP_UUID}), output)
+                runner = FakeRunner(ps(CONTAINER_ID), inspect({"coolify.applicationUuid": APP_UUID}), output)
                 with self.assertRaisesRegex(scoped.OperatorError, "qa_probe_invalid_result"):
                     self.operator(runner).supabase_qa_probe()
 
     def test_log_noise_before_the_json_line_is_ignored(self):
         runner = FakeRunner(
             ps(CONTAINER_ID),
-            inspect({"coolify.serviceUuid": APP_UUID}),
+            inspect({"coolify.applicationUuid": APP_UUID}),
             exec_output(probe_payload(), prefix="starting fixed probe\n"),
         )
         self.assertTrue(self.operator(runner).supabase_qa_probe()["authorized"])

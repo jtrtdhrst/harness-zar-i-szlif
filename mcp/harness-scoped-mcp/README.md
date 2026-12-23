@@ -7,7 +7,7 @@ the calling agent.
 | Tool | Scope | Backend |
 | --- | --- | --- |
 | `product_readiness` | exactly `k0vwdsjazxguvgmh4qixjgxn` (Product Web) and `xevk2uwgf7lgbnflyvwkaoqp` (Product MCP Host); every other identifier is denied before any call | the canonical Coolify MCP over HTTP, calling only `observe_application_runtime`, authenticated by the root-held `harness-product-read` machine-principal bearer |
-| `supabase_qa_probe` | no caller input at all - no SQL, no tool name, no target, no credential | resolves the one running container labelled `coolify.serviceUuid=j2cgtpvno54pjdchn9jvmte0`, then runs the fixed `--qa-probe` CLI mode of supabase-mcp inside it |
+| `supabase_qa_probe` | no caller input at all - no SQL, no tool name, no target, no credential | resolves the one running container labelled `coolify.applicationUuid=j2cgtpvno54pjdchn9jvmte0`, then runs the fixed `--qa-probe` CLI mode of supabase-mcp inside it |
 
 There is no write tool, no shell and no caller-controlled command line or
 scope. Responses are projected onto fixed scalar fields; a backend object
@@ -67,17 +67,20 @@ foreign identifier never reaches the MCP.
 it:
 
 1. lists running containers with the exact label
-   `coolify.serviceUuid=j2cgtpvno54pjdchn9jvmte0` and requires exactly one
+   `coolify.applicationUuid=j2cgtpvno54pjdchn9jvmte0` and requires exactly one
    strict container id;
 2. inspects that container's labels and requires the same exact UUID back;
 3. runs `docker exec -w /app <id> bun run dist/index.js --qa-probe` with a fixed
    argv, fixed environment (`DOCKER_HOST=unix:///var/run/docker.sock`) and no
    shell.
 
-A missing, ambiguous or mislabelled container is denied before any exec. The
-`coolify.serviceUuid` label is the same resource identity the existing Harness
-delivery and parity code uses; if a deployment ever lacks it, the tool fails
-closed and the operator must re-verify the label rather than guess.
+A missing, ambiguous or mislabelled container is denied before any exec. Owner
+live inspection on 2026-12-23 found the exact Supabase MCP container labelled
+`coolify.applicationUuid=j2cgtpvno54pjdchn9jvmte0` and **no**
+`coolify.serviceUuid`; the operator therefore matches the application label
+only (a `coolify.serviceUuid`-only container is rejected). If a deployment ever
+lacks the application label, the tool fails closed and the operator must
+re-verify the label rather than guess.
 
 ## Installation (operator only)
 

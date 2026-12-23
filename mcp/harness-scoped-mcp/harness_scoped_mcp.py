@@ -10,7 +10,7 @@ two read-only tools and nothing else:
   Product set (Product Web, Product MCP Host). This exercises the #482 machine
   authorization instead of a direct Coolify API read.
 * ``supabase_qa_probe`` - resolves the one running container of the approved
-  Supabase MCP Coolify application by its exact ``coolify.serviceUuid`` label,
+  Supabase MCP Coolify application by its exact ``coolify.applicationUuid`` label,
   then runs the fixed table-free ``--qa-probe`` mode of the supabase-mcp CLI
   inside that container. The caller cannot pass SQL, a tool name, a target or a
   credential.
@@ -61,7 +61,9 @@ COOLIFY_MCP_TOOL = "observe_application_runtime"
 # The exact Coolify application whose container may answer the QA probe. The
 # container is resolved at call time; nothing about it comes from the caller.
 SUPABASE_MCP_APPLICATION_UUID = "j2cgtpvno54pjdchn9jvmte0"
-SUPABASE_MCP_IDENTITY_LABEL = "coolify.serviceUuid"
+# Owner live inspection 2026-12-23: the exact Supabase MCP container carries
+# coolify.applicationUuid; it has no coolify.serviceUuid label.
+SUPABASE_MCP_IDENTITY_LABEL = "coolify.applicationUuid"
 DOCKER_EXECUTABLE = "/usr/bin/docker"
 DOCKER_HOST = "unix:///var/run/docker.sock"
 DOCKER_ENV = {"PATH": "/usr/bin:/bin", "DOCKER_HOST": DOCKER_HOST}
