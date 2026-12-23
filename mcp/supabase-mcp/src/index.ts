@@ -47,6 +47,7 @@ import { listEdgeFunctionLogsTool } from './tools/list_edge_function_logs.js';
 import { getIndexStatsTool } from './tools/get_index_stats.js';
 import { getVectorIndexStatsTool } from './tools/get_vector_index_stats.js';
 import { explainQueryTool } from './tools/explain_query.js';
+import { qaAuthorizationProbeTool } from './tools/qa_authorization_probe.js';
 
 // Node.js built-in modules
 import * as fs from 'node:fs';
@@ -157,6 +158,7 @@ async function main() {
             [getIndexStatsTool.name, getIndexStatsTool as AppTool],
             [getVectorIndexStatsTool.name, getVectorIndexStatsTool as AppTool],
             [explainQueryTool.name, explainQueryTool as AppTool],
+            [qaAuthorizationProbeTool.name, qaAuthorizationProbeTool as AppTool],
         ]);
 
         // --- Tool Filtering Logic ---
