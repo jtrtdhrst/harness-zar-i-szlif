@@ -111,9 +111,11 @@ def application(uuid: str, **extra: object) -> dict[str, object]:
 
 
 class StubOperator:
-    def __init__(self, product=None, probe=None, denial=None):
+    def __init__(self, product=None, probe=None, status=None, action=None, denial=None):
         self.product = product or (lambda uuid: {"uuid": uuid, "status": "ok"})
         self.probe = probe or (lambda: {"probe": "qa_authorization_probe"})
+        self.status = status or (lambda: {"service": "r2gnunvpkqwmuew1tupbf7lx"})
+        self.action = action or (lambda action: {"action": action})
         self.denial = denial
 
     def product_readiness(self, uuid):
@@ -125,6 +127,16 @@ class StubOperator:
         if self.denial is not None:
             raise self.denial
         return self.probe()
+
+    def product_supabase_auth_status(self):
+        if self.denial is not None:
+            raise self.denial
+        return self.status()
+
+    def product_supabase_auth_action(self, action):
+        if self.denial is not None:
+            raise self.denial
+        return self.action(action)
 
 
 class ConfigTests(unittest.TestCase):
@@ -384,7 +396,15 @@ class SupabaseContainerProbeTests(unittest.TestCase):
 class ToolSurfaceTests(unittest.TestCase):
     def test_only_the_two_read_only_tools_exist(self):
         names = {tool["name"] for tool in scoped.TOOL_DEFINITIONS}
-        self.assertEqual(names, {"product_readiness", "supabase_qa_probe"})
+        self.assertEqual(
+            names,
+            {
+                "product_readiness",
+                "supabase_qa_probe",
+                "product_supabase_auth_status",
+                "product_supabase_auth_action",
+            },
+        )
         self.assertNotIn("execute_sql", names)
         self.assertNotIn("deploy_application", names)
 
@@ -444,7 +464,12 @@ class StdioTransportTests(unittest.TestCase):
         self.assertEqual(responses[0]["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(
             {tool["name"] for tool in responses[1]["result"]["tools"]},
-            {"product_readiness", "supabase_qa_probe"},
+            {
+                "product_readiness",
+                "supabase_qa_probe",
+                "product_supabase_auth_status",
+                "product_supabase_auth_action",
+            },
         )
         self.assertEqual(responses[2]["result"], {})
         self.assertEqual(responses[3]["error"]["code"], -32601)
@@ -550,3 +575,106 @@ class SecretReaderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeOpener:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def open(self, request, timeout=None):
+        self.requests.append(request)
+        status, body = self.responses.pop(0)
+
+        class Response:
+            def __init__(self, status, body):
+                self.status = status
+                self._body = body
+
+            def read(self, n):
+                return self._body[:n]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        return Response(status, body)
+
+
+class ProductSupabaseAuthTests(unittest.TestCase):
+    def setUp(self):
+        self._original_opener = scoped._OPENER
+        self._original_sleep = scoped.time.sleep
+        scoped.time.sleep = lambda *_: None
+
+    def tearDown(self):
+        scoped._OPENER = self._original_opener
+        scoped.time.sleep = self._original_sleep
+
+    def runner_with(self, *results):
+        runner = FakeRunner(*results)
+        return runner
+
+    def dstate(self, status="running", health="healthy", pid="123"):
+        return 0, f"{status}|{health}|{pid}\n", ""
+
+    def envout(self, enabled="true"):
+        return 0, (
+            f"GOTRUE_EXTERNAL_GOOGLE_ENABLED={enabled}\n"
+            "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID=abc\n"
+            "GOTRUE_EXTERNAL_GOOGLE_SECRET=def\n"
+            "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI=https://panel.zariszlif.pl/auth/v1/callback\n"
+            "ADDITIONAL_REDIRECT_URLS=https://panel.zariszlif.pl/auth/\n"
+        ), ""
+
+    def wgetout(self, google=True, email=True):
+        return 0, json.dumps({"external": {"google": google, "email": email}}) + "\n", ""
+
+    def test_auth_status_returns_fixed_target_and_sanitized_values(self):
+        runner = FakeRunner(
+            self.envout(),
+            self.dstate(),
+            self.dstate(),
+            self.wgetout(),
+        )
+        operator = scoped.ScopedOperator(secret_reader=SecretReader("secret"), runner=runner)
+        result = operator.product_supabase_auth_status()
+
+        self.assertEqual(result["service"], scoped.PRODUCT_SUPABASE_SERVICE_UUID)
+        self.assertTrue(result["env"]["google_client_id_present"])
+        self.assertTrue(result["env"]["google_secret_present"])
+        self.assertNotIn("abc", json.dumps(result))
+        self.assertNotIn("def", json.dumps(result))
+
+    def test_invalid_action_is_denied(self):
+        operator = StubOperator()
+        response = scoped._call_tool(
+            1,
+            {"name": "product_supabase_auth_action", "arguments": {"action": "delete_everything"}},
+            operator,
+        )
+        self.assertEqual(response["error"]["code"], -32602)
+
+        operator2 = scoped.ScopedOperator(secret_reader=SecretReader("secret"), runner=FakeRunner())
+        with self.assertRaises(scoped.ScopeDenied):
+            operator2.product_supabase_auth_action("delete_everything")
+
+    def test_enable_requires_existing_credentials(self):
+        runner = FakeRunner()
+        scoped._OPENER = FakeOpener(
+            [(200, json.dumps([{"key": "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI"}]).encode())]
+        )
+        operator = scoped.ScopedOperator(secret_reader=SecretReader("secret"), runner=runner)
+        with self.assertRaisesRegex(scoped.OperatorError, "google_credentials_missing"):
+            operator.product_supabase_auth_action("enable_google")
+
+    def test_action_dispatch_requires_action_argument(self):
+        operator = StubOperator()
+        response = scoped._call_tool(
+            1,
+            {"name": "product_supabase_auth_action", "arguments": {}},
+            operator,
+        )
+        self.assertEqual(response["error"]["code"], -32602)

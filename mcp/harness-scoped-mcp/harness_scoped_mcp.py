@@ -32,13 +32,14 @@ import re
 import stat
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Callable, IO, Mapping, Protocol
 
 SERVER_NAME = "harness-scoped-mcp"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -53,6 +54,28 @@ APPROVED_PRODUCT_UUIDS: tuple[str, ...] = (
 CONFIG_DIR = "/etc/harness-scoped-mcp"
 CONFIG_PATH = CONFIG_DIR + "/config.json"
 COOLIFY_MCP_TOKEN_PATH = CONFIG_DIR + "/coolify-mcp-token"
+COOLIFY_API_TOKEN_PATH = CONFIG_DIR + "/coolify-api-token"
+COOLIFY_API_BASE_URL = "http://127.0.0.1:8001/api/v1"
+
+# Fixed Product Supabase/Auth target (owner-authorized ZARI-753/744/736).
+# No caller-supplied UUID, container, key or value is accepted by these tools.
+PRODUCT_SUPABASE_SERVICE_UUID = "r2gnunvpkqwmuew1tupbf7lx"
+PRODUCT_SUPABASE_AUTH_APP_UUID = "hzqn1znjztpehtha4srwkjbm"
+PRODUCT_SUPABASE_AUTH_CONTAINER = "auth-r2gnunvpkqwmuew1tupbf7lx"
+PRODUCT_SUPABASE_DB_CONTAINER = "db-r2gnunvpkqwmuew1tupbf7lx"
+GOOGLE_REDIRECT_URI = "https://panel.zariszlif.pl/auth/v1/callback"
+GOOGLE_REDIRECT_ALLOWLIST = "https://panel.zariszlif.pl/auth/"
+GOOGLE_REDIRECT_KEY = "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI"
+GOOGLE_ALLOWLIST_KEY = "ADDITIONAL_REDIRECT_URLS"
+GOOGLE_ENABLED_KEY = "GOTRUE_EXTERNAL_GOOGLE_ENABLED"
+GOOGLE_CLIENT_ID_KEY = "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID"
+GOOGLE_SECRET_KEY = "GOTRUE_EXTERNAL_GOOGLE_SECRET"
+SUPABASE_AUTH_ACTIONS = (
+    "recover_db",
+    "stage_google",
+    "enable_google",
+    "disable_google",
+)
 
 # The one canonical MCP tool this operator may invoke. It is read-only and the
 # Coolify MCP additionally enforces the principal's exact UUID scope.
@@ -102,11 +125,15 @@ class ConfigError(OperatorError):
 
 
 class ToolSurface(Protocol):
-    """The only two operations the transport can reach."""
+    """The fixed tool surface exposed to the agent."""
 
     def product_readiness(self, uuid: Any) -> dict[str, Any]: ...
 
     def supabase_qa_probe(self) -> dict[str, Any]: ...
+
+    def product_supabase_auth_status(self) -> dict[str, Any]: ...
+
+    def product_supabase_auth_action(self, action: Any) -> dict[str, Any]: ...
 
 
 def load_config(path: str = CONFIG_PATH) -> "tuple[str, float]":
@@ -469,6 +496,237 @@ class ScopedOperator:
             raise OperatorError("qa_probe_invalid_result")
         return _project_probe(payload)
 
+    # --- Fixed Product Supabase Auth operator (ZARI-753/744/736) ----------
+
+    def _coolify_api(
+        self, method: str, path: str, payload: Mapping[str, Any] | None = None
+    ) -> tuple[int, Any]:
+        token = self._read_secret(COOLIFY_API_TOKEN_PATH)
+        data = None if payload is None else json.dumps(dict(payload)).encode()
+        request = urllib.request.Request(
+            COOLIFY_API_BASE_URL + path,
+            data=data,
+            method=method,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with _OPENER.open(request, timeout=self.timeout_seconds) as response:
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    raise OperatorError("coolify_api_response_too_large")
+                return response.status, json.loads(raw.decode()) if raw else None
+        except urllib.error.HTTPError as error:
+            return error.code, None
+        except OperatorError:
+            raise
+        except Exception:
+            raise OperatorError("coolify_api_unavailable") from None
+
+    def _docker_inspect_state(self, container: str) -> dict[str, Any]:
+        code, stdout, _stderr = self._run(
+            [
+                DOCKER_EXECUTABLE,
+                "inspect",
+                "--format",
+                "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.Pid}}",
+                container,
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            return {"name": container, "present": False, "status": "unavailable"}
+        parts = stdout.strip().split("|")
+        return {
+            "name": container,
+            "present": True,
+            "status": parts[0] if parts else "unknown",
+            "health": parts[1] if len(parts) > 1 else "",
+            "pid": int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0,
+        }
+
+    def _auth_environment(self) -> dict[str, str]:
+        code, stdout, _stderr = self._run(
+            [
+                DOCKER_EXECUTABLE,
+                "inspect",
+                "--format",
+                "{{range .Config.Env}}{{println .}}{{end}}",
+                PRODUCT_SUPABASE_AUTH_CONTAINER,
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            raise OperatorError("auth_container_unavailable")
+        values: dict[str, str] = {}
+        for line in stdout.splitlines():
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key] = value
+        return values
+
+    def _auth_settings(self) -> dict[str, Any]:
+        code, stdout, _stderr = self._run(
+            [
+                DOCKER_EXECUTABLE,
+                "exec",
+                PRODUCT_SUPABASE_AUTH_CONTAINER,
+                "wget",
+                "-qO-",
+                "http://127.0.0.1:9999/settings",
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            raise OperatorError("auth_settings_unavailable")
+        try:
+            document = json.loads(stdout)
+        except ValueError:
+            raise OperatorError("auth_settings_invalid") from None
+        if not isinstance(document, dict):
+            raise OperatorError("auth_settings_invalid")
+        external = document.get("external")
+        external = external if isinstance(external, dict) else {}
+        return {
+            "google": bool(external.get("google")),
+            "email": bool(external.get("email")),
+        }
+
+    def _safe_auth_status(self) -> dict[str, Any]:
+        env = self._auth_environment()
+        status: dict[str, Any] = {
+            "service": PRODUCT_SUPABASE_SERVICE_UUID,
+            "db": self._docker_inspect_state(PRODUCT_SUPABASE_DB_CONTAINER),
+            "auth": self._docker_inspect_state(PRODUCT_SUPABASE_AUTH_CONTAINER),
+            "env": {
+                "google_enabled": env.get(GOOGLE_ENABLED_KEY, ""),
+                "google_client_id_present": bool(env.get(GOOGLE_CLIENT_ID_KEY)),
+                "google_secret_present": bool(env.get(GOOGLE_SECRET_KEY)),
+                "google_redirect_uri": env.get(GOOGLE_REDIRECT_KEY, ""),
+                "additional_redirect_urls": env.get(GOOGLE_ALLOWLIST_KEY, ""),
+            },
+        }
+        try:
+            status["settings"] = self._auth_settings()
+        except OperatorError as error:
+            status["settings"] = {"error": error.category}
+        return status
+
+    def _service_envs(self) -> list[dict[str, Any]]:
+        code, data = self._coolify_api(
+            "GET", f"/services/{PRODUCT_SUPABASE_SERVICE_UUID}/envs"
+        )
+        if code != 200 or not isinstance(data, list):
+            raise OperatorError("coolify_env_read_failed")
+        return [item for item in data if isinstance(item, dict)]
+
+    def _upsert_service_env(self, key: str, value: str) -> None:
+        envs = self._service_envs()
+        exists = any(item.get("key") == key for item in envs)
+        if exists:
+            status, _ = self._coolify_api(
+                "PATCH",
+                f"/services/{PRODUCT_SUPABASE_SERVICE_UUID}/envs",
+                {"key": key, "value": value},
+            )
+            if status not in (200, 201):
+                raise OperatorError("coolify_env_update_failed")
+        else:
+            status, _ = self._coolify_api(
+                "POST",
+                f"/services/{PRODUCT_SUPABASE_SERVICE_UUID}/envs",
+                {"key": key, "value": value},
+            )
+            if status not in (200, 201):
+                raise OperatorError("coolify_env_create_failed")
+
+    def _start_auth_and_wait(self, expected: Mapping[str, str] | None = None) -> dict[str, Any]:
+        status, _ = self._coolify_api(
+            "POST",
+            (
+                f"/services/{PRODUCT_SUPABASE_SERVICE_UUID}/applications/"
+                f"{PRODUCT_SUPABASE_AUTH_APP_UUID}/start"
+            ),
+            {},
+        )
+        if status not in (200, 201, 202):
+            raise OperatorError("coolify_auth_start_failed")
+        deadline = time.monotonic() + min(max(self.timeout_seconds * 3.0, 30.0), 60.0)
+        state: dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            state = self._docker_inspect_state(PRODUCT_SUPABASE_AUTH_CONTAINER)
+            if state.get("status") == "running" and state.get("health") in ("healthy", ""):
+                if expected is None:
+                    return state
+                try:
+                    env = self._auth_environment()
+                except OperatorError:
+                    env = {}
+                if all(env.get(key) == value for key, value in expected.items()):
+                    if state.get("health") == "healthy":
+                        return state
+            time.sleep(1.0)
+        raise OperatorError("auth_recreate_timeout")
+
+    def product_supabase_auth_status(self) -> dict[str, Any]:
+        return self._safe_auth_status()
+
+    def product_supabase_auth_action(self, action: Any) -> dict[str, Any]:
+        if not isinstance(action, str) or action not in SUPABASE_AUTH_ACTIONS:
+            raise ScopeDenied()
+        if action == "recover_db":
+            current = self._docker_inspect_state(PRODUCT_SUPABASE_DB_CONTAINER)
+            if not current.get("present"):
+                raise OperatorError("db_container_unavailable")
+            if current.get("status") != "running":
+                code, _stdout, _stderr = self._run(
+                    [DOCKER_EXECUTABLE, "start", PRODUCT_SUPABASE_DB_CONTAINER],
+                    self.timeout_seconds,
+                )
+                if code != 0:
+                    raise OperatorError("db_start_failed")
+                deadline = time.monotonic() + min(max(self.timeout_seconds, 5.0), 25.0)
+                while time.monotonic() < deadline:
+                    current = self._docker_inspect_state(PRODUCT_SUPABASE_DB_CONTAINER)
+                    if current.get("status") == "running" and current.get("health") in ("healthy", ""):
+                        break
+                    time.sleep(1.0)
+            return {
+                "action": "recover_db",
+                "db": self._docker_inspect_state(PRODUCT_SUPABASE_DB_CONTAINER),
+                "auth": self._docker_inspect_state(PRODUCT_SUPABASE_AUTH_CONTAINER),
+            }
+        if action == "stage_google":
+            self._upsert_service_env(GOOGLE_REDIRECT_KEY, GOOGLE_REDIRECT_URI)
+            self._upsert_service_env(GOOGLE_ALLOWLIST_KEY, GOOGLE_REDIRECT_ALLOWLIST)
+            self._start_auth_and_wait(
+                {
+                    GOOGLE_REDIRECT_KEY: GOOGLE_REDIRECT_URI,
+                    GOOGLE_ALLOWLIST_KEY: GOOGLE_REDIRECT_ALLOWLIST,
+                }
+            )
+            result = self._safe_auth_status()
+            result["action"] = "stage_google"
+            return result
+        # enable_google / disable_google
+        if action == "enable_google":
+            envs = self._service_envs()
+            keys = {item.get("key") for item in envs}
+            if GOOGLE_CLIENT_ID_KEY not in keys or GOOGLE_SECRET_KEY not in keys:
+                raise OperatorError("google_credentials_missing")
+            if GOOGLE_REDIRECT_KEY not in keys:
+                raise OperatorError("google_redirect_not_staged")
+        enabled = "true" if action == "enable_google" else "false"
+        self._upsert_service_env(GOOGLE_ENABLED_KEY, enabled)
+        self._start_auth_and_wait({GOOGLE_ENABLED_KEY: enabled})
+        result = self._safe_auth_status()
+        result["action"] = action
+        return result
+
 
 # --- MCP JSON-RPC surface -------------------------------------------------
 
@@ -504,6 +762,42 @@ TOOL_DEFINITIONS = (
             "type": "object",
             "properties": {},
             "required": [],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "product_supabase_auth_status",
+        "description": (
+            "Read-only status for the fixed Product Supabase Auth target "
+            "(r2gnunvpkqwmuew1tupbf7lx): db/auth container state, Google/redirect "
+            "key presence and non-secret redirect values, and GoTrue provider flags. "
+            "Never returns client ID, client secret or other credential values."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "product_supabase_auth_action",
+        "description": (
+            "Fixed-target, no-argument-value actions for the Product Supabase Auth "
+            "blocker surface. Allowed actions: recover_db (start only the exact db "
+            "container when stopped), stage_google (set the owner-approved redirect URI "
+            "and allowlist and recreate only auth), enable_google, disable_google "
+            "(requires credentials already provisioned; never accepts or returns them)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": list(SUPABASE_AUTH_ACTIONS),
+                }
+            },
+            "required": ["action"],
             "additionalProperties": False,
         },
     },
@@ -579,6 +873,14 @@ def _call_tool(request_id: Any, params: Any, operator: ToolSurface) -> dict[str,
             if arguments:
                 return _error(request_id, -32602, "Invalid params")
             payload = operator.supabase_qa_probe()
+        elif name == "product_supabase_auth_status":
+            if arguments:
+                return _error(request_id, -32602, "Invalid params")
+            payload = operator.product_supabase_auth_status()
+        elif name == "product_supabase_auth_action":
+            if set(arguments) != {"action"} or arguments["action"] not in SUPABASE_AUTH_ACTIONS:
+                return _error(request_id, -32602, "Invalid params")
+            payload = operator.product_supabase_auth_action(arguments["action"])
         else:
             return _error(request_id, -32602, "Unknown tool")
     except ScopeDenied:
