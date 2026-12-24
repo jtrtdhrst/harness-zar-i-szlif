@@ -324,12 +324,14 @@ credential, permission or host:
   publishes main, or one design branch when `branchId` is set. `confirm: true`
   is required for a live call. It refuses, before any publish request, when any
   changed/added/removed component is not listed in `expectedComponents`, when a
-  site-level entry changed, when the published and current bundle versions
-  differ (entries may be incomparable after a WAB upgrade), or when the
-  published version exists but its revision cannot be read (no comparable
-  baseline, so removals would be invisible). On the first main publish there is
-  no baseline: every component must be listed and every site-level entry must
-  be listed in `expectedSiteEntries`, otherwise the call is refused.
+  site-level entry changed whose iid is not listed in `expectedSiteEntries`
+  (absent or empty `expectedSiteEntries` refuses every site-level change, on
+  both the first main publish and a baseline-present publish), when the
+  published and current bundle versions differ (entries may be incomparable
+  after a WAB upgrade), or when the published version exists but its revision
+  cannot be read (no comparable baseline, so removals would be invisible). The
+  site-entry allowlist applies to the main publish path only; branch publishes
+  still refuse every site-level change.
 
 ### Isolated publication from the published baseline
 

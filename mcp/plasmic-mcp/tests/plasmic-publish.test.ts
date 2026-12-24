@@ -428,20 +428,114 @@ test("an unmapped published revision is refused instead of diffing against nothi
   assert.equal(requests.filter((r) => r.method === "POST").length, 0);
 });
 
-test("an existing baseline refuses site-level changes even when listed", async () => {
+function siteTokens(count: number): EntryMap {
+  const extra: EntryMap = {};
+  for (let i = 0; i < count; i++) {
+    extra[`tok-${i}`] = { __type: "StyleToken", name: `Tok ${i}`, value: "#fff" };
+  }
+  return extra;
+}
+
+test("an existing baseline accepts all listed site entries plus expected components", async () => {
   const { client, requests, setMain } = mockWab();
   const ctx = await ctxFor(client);
-  setMain(bundle({ extra: { tok: { __type: "StyleToken", name: "Brand", value: "#fff" } } }));
+  setMain(bundle({ extra: siteTokens(2) }));
+  const args = {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: ["tok-0", "tok-1"],
+    confirm: true as const,
+  };
+  const plan = await publishProjectRevision(ctx, { ...args, dryRun: true });
+  assert.ok("dryRun" in plan, "expected a dry-run plan");
+  assert.deepEqual(plan.diff.siteChanges.map((e) => e.iid), ["tok-0", "tok-1"]);
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+
+  const result = live(await publishProjectRevision(ctx, args));
+  assert.equal(result.status, "published");
+  assert.equal(requests.filter((r) => r.method === "POST").length, 1);
+});
+
+test("a baseline publish refuses when one changed site iid is missing from the allowlist", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  setMain(bundle({ extra: siteTokens(2) }));
   await assert.rejects(
     publishProjectRevision(ctx, {
       projectId: "project-1",
       expectedComponents: ["Panel użytkownika", "Google CTA"],
-      expectedSiteEntries: ["tok", "site"],
+      expectedSiteEntries: ["tok-0"],
       confirm: true,
     }),
-    /PUBLISH_DIFF_REFUSED.*siteChanges=\[tok:StyleToken:added\]/s,
+    /PUBLISH_DIFF_REFUSED.*siteChanges=\[tok-0:StyleToken:added, tok-1:StyleToken:added\].*unexpectedSiteEntries=\[tok-1\]/s,
   );
   assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("a baseline publish refuses an unlisted extra site iid", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  setMain(bundle({ extra: siteTokens(3) }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: ["tok-0", "tok-1"],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*unexpectedSiteEntries=\[tok-2\]/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("a baseline publish with empty expectedSiteEntries refuses site changes", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  setMain(bundle({ extra: siteTokens(1) }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: [],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*siteChanges=\[tok-0:StyleToken:added\].*unexpectedSiteEntries=\[tok-0\]/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("a truncated site diff is refused even when every listed iid is allowed", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  const extra = siteTokens(101);
+  setMain(bundle({ extra }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: Object.keys(extra),
+      dryRun: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*site diff truncated/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("an already-published revision with listed site entries stays idempotent", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  setMain(bundle({ extra: siteTokens(1) }));
+  const args = {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: ["tok-0"],
+    confirm: true as const,
+  };
+  await publishProjectRevision(ctx, args);
+  const retry = live(await publishProjectRevision(ctx, args));
+  assert.equal(retry.status, "already-published");
+  assert.equal(retry.deduped, true);
+  assert.equal(requests.filter((r) => r.method === "POST").length, 1);
 });
 
 test("the first publish needs an explicit site-entry allowlist", async () => {
@@ -547,6 +641,7 @@ test("branch publish refuses a site-level change even when components are expect
       projectId: "project-1",
       branchId: "branch-1",
       expectedComponents: ["Google CTA"],
+      expectedSiteEntries: ["tok"],
       confirm: true,
     }),
     /PUBLISH_DIFF_REFUSED.*siteChanges=\[tok:StyleToken:added\]/s,
