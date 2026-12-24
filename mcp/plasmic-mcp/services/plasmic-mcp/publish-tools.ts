@@ -368,13 +368,10 @@ async function planPublish(
   }
   const allowed = new Set(expected);
   const unexpected = diff.changedComponents.filter((c) => !allowed.has(c.name));
-  // With a baseline, any site-level change is refused. On the first publish
-  // there is no baseline, so every site entry is "added" and each one needs an
-  // explicit allowlist entry - a component allowlist alone proves nothing.
+  // Every site-level change needs an explicit iid allowlist entry, on both the
+  // first publish and against a published baseline; absent/empty refuses all.
   const allowedSite = new Set(expectedSite);
-  const unexpectedSite = state.publishedRev
-    ? diff.siteChanges
-    : diff.siteChanges.filter((e) => !allowedSite.has(e.iid));
+  const unexpectedSite = diff.siteChanges.filter((e) => !allowedSite.has(e.iid));
   if (unexpected.length || unexpectedSite.length || diff.truncated) {
     throw new Error(
       "PUBLISH_DIFF_REFUSED: the pending diff is not only the expected components; nothing was published. " +
@@ -554,7 +551,7 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_publish_project",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       description:
-        "Publish the current main revision (or one design branch with branchId), pinned by revision number, only when the entire diff against the published revision is inside expectedComponents (and, on the first main publish, expectedSiteEntries). With branchId the baseline is the published main revision and main plus its draft are never written. Requires confirm:true; refuses unrelated changes or an unprovable baseline; a retry after success returns already-published without a second publish; reads back the published revision.",
+        "Publish the current main revision (or one design branch with branchId), pinned by revision number, only when the entire diff against the published revision is inside expectedComponents and, for main, every site-level entry change is listed in expectedSiteEntries. With branchId the baseline is the published main revision and main plus its draft are never written. Requires confirm:true; refuses unrelated changes or an unprovable baseline; a retry after success returns already-published without a second publish; reads back the published revision.",
       schema: {
         projectId: z.string(),
         branchId: z
@@ -572,7 +569,7 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
           .array(z.string().min(1))
           .optional()
           .describe(
-            "Exact site-level entry iids allowed to ship on the first main publish (no published baseline); any other site-level change is refused. Not used with branchId",
+            "Exact site-level entry iids allowed to differ from the published revision on a main publish; absent/empty or any unlisted site-level change is refused. Not used with branchId",
           ),
         confirm: z.boolean().describe("Must be true for a live publish"),
         description: z.string().max(500).optional(),

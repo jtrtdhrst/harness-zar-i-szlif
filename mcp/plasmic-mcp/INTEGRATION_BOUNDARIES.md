@@ -63,9 +63,9 @@ existing WAB REST routes:
 
 Invariants enforced by this module, not assumed from WAB: `confirm: true` for a
 live publish; the entire diff against the published revision must be inside the
-caller's `expectedComponents`; site-level entries must not differ when a
-baseline exists, and on the first main publish every site-level entry must be
-listed in `expectedSiteEntries`; a published version whose revision cannot be
+caller's `expectedComponents`; on the main publish path every changed site-level
+entry must be listed in `expectedSiteEntries` (absent/empty refuses any site
+change, with or without a published baseline); a published version whose revision cannot be
 read is refused (no comparable baseline); bundle versions must match; only
 `paywall: "pass"` counts as committed; the new `PkgVersion.revisionId` must
 equal the pinned revision (and its `branchId` must equal the published branch);
