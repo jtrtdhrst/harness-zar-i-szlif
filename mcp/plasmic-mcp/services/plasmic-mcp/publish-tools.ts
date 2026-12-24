@@ -219,38 +219,6 @@ function assertProjectBranch(projectId: string, branchId?: string): void {
   if (branchId !== undefined && invalid(branchId)) throw new Error("INVALID_BRANCH_ID");
 }
 
-/**
- * Read the latest published version of one branch and map it to its exact
- * revision. Deliberately does not read the branch's current (draft) revision,
- * so a guard can use the published main bundle as a baseline without fetching
- * the unrelated main draft.
- */
-async function readPublishedBaseline(
-  client: PlasmicClient,
-  projectId: string,
-  branchId?: string,
-): Promise<Pick<PublishedState, "published" | "publishedRev">> {
-  const latest: ProjectVersionMeta | null = await client.getLatestPublishedVersion(
-    projectId,
-    branchId,
-  );
-  if (!latest) return { published: null, publishedRev: null };
-  const base = {
-    pkgVersionId: latest.id,
-    version: latest.version,
-    revisionId: latest.revisionId ?? null,
-    createdAt: String(latest.createdAt),
-  };
-  if (!latest.revisionId) {
-    return { published: { ...base, revision: null }, publishedRev: null };
-  }
-  const publishedRev = await client.getProjectRevisionById(projectId, latest.revisionId);
-  return {
-    published: { ...base, revision: publishedRev.revision },
-    publishedRev,
-  };
-}
-
 /** Read the latest published version and the current revision of one branch. */
 export async function readPublishedState(
   client: PlasmicClient,
@@ -259,7 +227,26 @@ export async function readPublishedState(
 ): Promise<PublishedState> {
   assertProjectBranch(projectId, branchId);
   const current = await client.getProjectRev(projectId, branchId);
-  return { ...(await readPublishedBaseline(client, projectId, branchId)), current };
+  const latest: ProjectVersionMeta | null = await client.getLatestPublishedVersion(
+    projectId,
+    branchId,
+  );
+  if (!latest) return { published: null, publishedRev: null, current };
+  const base = {
+    pkgVersionId: latest.id,
+    version: latest.version,
+    revisionId: latest.revisionId ?? null,
+    createdAt: String(latest.createdAt),
+  };
+  if (!latest.revisionId) {
+    return { published: { ...base, revision: null }, publishedRev: null, current };
+  }
+  const publishedRev = await client.getProjectRevisionById(projectId, latest.revisionId);
+  return {
+    published: { ...base, revision: publishedRev.revision },
+    publishedRev,
+    current,
+  };
 }
 
 export interface PublishedRevisionRead {
@@ -301,52 +288,7 @@ async function planPublish(
   projectId: string,
   expected: string[],
   expectedSite: string[],
-  branchId?: string,
 ): Promise<PublishPlan> {
-  if (branchId !== undefined) {
-    // The branch may hold unrelated work; only its diff against what main has
-    // actually published can prove what a branch publish would ship. The main
-    // draft is never read, so it cannot influence or leak into the decision.
-    const state = await readPublishedState(client, projectId, branchId);
-    const baseline = await readPublishedBaseline(client, projectId);
-    if (!baseline.published) {
-      throw new Error(
-        "BRANCH_PUBLISH_BASELINE_MISSING: main has no published version, so branch content cannot be proven against live content; nothing was published",
-      );
-    }
-    if (!baseline.publishedRev) {
-      throw new Error(
-        `BRANCH_PUBLISH_BASELINE_UNMAPPED: published version ${baseline.published.version} (${baseline.published.pkgVersionId}) ` +
-        "has no mapped revision; the branch diff cannot be proven. Nothing was published",
-      );
-    }
-    const diff = diffBundles(baseline.publishedRev.bundle, state.current.bundle);
-    if (!diff.bundleVersionsMatch) {
-      throw new Error(
-        `PUBLISH_DIFF_BUNDLE_VERSION_MISMATCH: published ${diff.bundleVersions.published} != branch ${diff.bundleVersions.current}; ` +
-        "entries may be incomparable after a WAB upgrade, publish explicitly outside this guard",
-      );
-    }
-    const allowed = new Set(expected);
-    const unexpected = diff.changedComponents.filter((c) => !allowed.has(c.name));
-    // A branch publish always has the main published revision as baseline, so
-    // there is no first-publish case and every site-level change is refused.
-    if (unexpected.length || diff.siteChanges.length || diff.truncated) {
-      throw new Error(
-        "PUBLISH_DIFF_REFUSED: the branch diff against the published main revision is not only the expected components; nothing was published. " +
-        `expected=[${expected.join(", ")}] ` +
-        `unexpectedComponents=[${unexpected.map((c) => `${c.name}:${c.change}`).join(", ")}] ` +
-        `siteChanges=[${diff.siteChanges.map((e) => `${e.iid}:${e.type}:${e.change}`).join(", ")}]` +
-        (diff.truncated ? " (site diff truncated)" : ""),
-      );
-    }
-    return {
-      state,
-      diff,
-      alreadyPublished: !!state.published?.revisionId && state.published.revisionId === state.current.revId,
-    };
-  }
-
   const state = await readPublishedState(client, projectId);
   if (state.published?.revisionId && state.published.revisionId === state.current.revId) {
     return { state, diff: diffBundles(state.publishedRev!.bundle, state.current.bundle), alreadyPublished: true };
@@ -388,8 +330,6 @@ async function planPublish(
 export interface PublishResult {
   status: "published" | "already-published";
   projectId: string;
-  /** Design branch that was published; null for main. */
-  branchId: string | null;
   version: string | null;
   revision: number;
   revisionId: string;
@@ -399,15 +339,11 @@ export interface PublishResult {
   deduped: boolean;
 }
 
-/**
- * Guarded live publish of the current main revision, or of one design branch
- * when `branchId` is given; idempotent by revision.
- */
+/** Guarded live publish of the current main revision; idempotent by revision. */
 export async function publishProjectRevision(
   ctx: PlasmicCtx,
   input: {
     projectId: string;
-    branchId?: string;
     expectedComponents: string[];
     expectedSiteEntries?: string[];
     confirm?: boolean;
@@ -415,37 +351,24 @@ export async function publishProjectRevision(
     tags?: string[];
     dryRun?: boolean;
   },
-): Promise<PublishResult | { dryRun: true; projectId: string; branchId: string | null; revision: number; diff: BundleDiff }> {
+): Promise<PublishResult | { dryRun: true; projectId: string; revision: number; diff: BundleDiff }> {
   const expected = [...new Set(input.expectedComponents.map((s) => s.trim()).filter(Boolean))];
   const expectedSite = [...new Set((input.expectedSiteEntries ?? []).map((s) => s.trim()).filter(Boolean))];
   if (expected.length === 0) throw new Error("PUBLISH_EXPECTED_COMPONENTS_REQUIRED");
-  const branchId = input.branchId;
-  if (branchId === "main") {
-    throw new Error("INVALID_BRANCH_ID: omit branchId to publish main");
-  }
-  if (branchId !== undefined) assertProjectBranch(input.projectId, branchId);
   if (!input.dryRun && input.confirm !== true) {
     throw new Error("PUBLISH_CONFIRMATION_REQUIRED: pass confirm:true to publish");
   }
   const c = ctx.client;
 
   if (input.dryRun) {
-    const plan = await planPublish(c, input.projectId, expected, expectedSite, branchId);
-    return {
-      dryRun: true,
-      projectId: input.projectId,
-      branchId: branchId ?? null,
-      revision: plan.state.current.revision,
-      diff: plan.diff,
-    };
+    const plan = await planPublish(c, input.projectId, expected, expectedSite);
+    return { dryRun: true, projectId: input.projectId, revision: plan.state.current.revision, diff: plan.diff };
   }
 
   await requireWritableStateDir(ctx.stateDir + "/locks", "plasmic_publish_project project lock");
   await requireWritableStateDir(dirname(ctx.auditFile), "plasmic_publish_project audit log");
-  // Idempotency and change tracking are isolated per project and design branch.
-  const lockKey = branchId ? `${input.projectId}@${branchId}` : input.projectId;
-  return withProjectLock(ctx.stateDir + "/locks", lockKey, async () => {
-    const plan = await planPublish(c, input.projectId, expected, expectedSite, branchId);
+  return withProjectLock(ctx.stateDir + "/locks", input.projectId, async () => {
+    const plan = await planPublish(c, input.projectId, expected, expectedSite);
     const { state } = plan;
     const previousPublished = state.published
       ? {
@@ -458,7 +381,6 @@ export async function publishProjectRevision(
       return {
         status: "already-published" as const,
         projectId: input.projectId,
-        branchId: branchId ?? null,
         version: state.published!.version,
         revision: state.current.revision,
         revisionId: state.current.revId,
@@ -471,7 +393,6 @@ export async function publishProjectRevision(
 
     const response = await c.publishProject(input.projectId, {
       revisionNum: state.current.revision,
-      branchId,
       description: input.description,
       tags: input.tags,
       hostLessPackage: false,
@@ -485,23 +406,18 @@ export async function publishProjectRevision(
     const pkgVersionId = response.response?.pkg?.id ?? null;
 
     // Read back the actual published version: the recorded revision must be
-    // exactly the revision we pinned, not a newer concurrent save, and for a
-    // branch publish the version must belong to that branch.
+    // exactly the revision we pinned, not a newer concurrent save.
     const pkg = await c.getProjectPkg(input.projectId);
-    const versions = pkg ? await c.listPkgVersions(pkg.id, branchId) : [];
+    const versions = pkg ? await c.listPkgVersions(pkg.id) : [];
     const readback =
       (pkgVersionId ? versions.find((v) => v.id === pkgVersionId) : undefined) ??
       versions
         .slice()
         .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
-    if (
-      !readback ||
-      readback.revisionId !== state.current.revId ||
-      (branchId !== undefined && readback.branchId !== branchId)
-    ) {
+    if (!readback || readback.revisionId !== state.current.revId) {
       throw new Error(
-        `PUBLISH_READBACK_UNVERIFIED: expected ${branchId ? `branch ${branchId} ` : ""}revision ${state.current.revision} (${state.current.revId}), ` +
-        `got ${readback ? `${readback.version} -> ${readback.revisionId ?? "no revision"}${readback.branchId ? ` on branch ${readback.branchId}` : ""}` : "no pkg version"}. Inspect WAB before retrying`,
+        `PUBLISH_READBACK_UNVERIFIED: expected revision ${state.current.revision} (${state.current.revId}), ` +
+        `got ${readback ? `${readback.version} -> ${readback.revisionId ?? "no revision"}` : "no pkg version"}. Inspect WAB before retrying`,
       );
     }
 
@@ -510,9 +426,7 @@ export async function publishProjectRevision(
       run: ctx.run,
       project: input.projectId,
       tool: "plasmic_publish_project",
-      target: branchId
-        ? `branch:${branchId}:revision:${state.current.revision}`
-        : `revision:${state.current.revision}`,
+      target: `revision:${state.current.revision}`,
       beforeHash: sha256(state.published?.revisionId ?? "none"),
       afterHash: sha256(`${readback.id}:${readback.revisionId}`),
       ok: true,
@@ -521,7 +435,6 @@ export async function publishProjectRevision(
     return {
       status: "published" as const,
       projectId: input.projectId,
-      branchId: branchId ?? null,
       version: readback.version,
       revision: state.current.revision,
       revisionId: state.current.revId,
@@ -551,16 +464,9 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_publish_project",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       description:
-        "Publish the current main revision (or one design branch with branchId), pinned by revision number, only when the entire diff against the published revision is inside expectedComponents and, for main, every site-level entry change is listed in expectedSiteEntries. With branchId the baseline is the published main revision and main plus its draft are never written. Requires confirm:true; refuses unrelated changes or an unprovable baseline; a retry after success returns already-published without a second publish; reads back the published revision.",
+        "Publish the current main revision, pinned by revision number, only when the entire diff against the published revision is inside expectedComponents and every changed site-level entry is listed in expectedSiteEntries. Requires confirm:true; refuses unrelated changes or an unprovable baseline; a retry after success returns already-published without a second publish; reads back the published revision.",
       schema: {
         projectId: z.string(),
-        branchId: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "Design branch to publish instead of main. Its content is diffed against the published main revision; main is never modified. Omit for main.",
-          ),
         expectedComponents: z
           .array(z.string().min(1))
           .min(1)
@@ -569,7 +475,7 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
           .array(z.string().min(1))
           .optional()
           .describe(
-            "Exact site-level entry iids allowed to differ from the published revision on a main publish; absent/empty or any unlisted site-level change is refused. Not used with branchId",
+            "Exact site-level entry iids allowed to differ from the published revision; absent/empty or any unlisted site-level change is refused",
           ),
         confirm: z.boolean().describe("Must be true for a live publish"),
         description: z.string().max(500).optional(),
@@ -579,7 +485,6 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
       handler: async (a) =>
         publishProjectRevision(ctx, {
           projectId: a.projectId as string,
-          branchId: a.branchId as string | undefined,
           expectedComponents: a.expectedComponents as string[],
           expectedSiteEntries: a.expectedSiteEntries as string[] | undefined,
           confirm: a.confirm as boolean | undefined,

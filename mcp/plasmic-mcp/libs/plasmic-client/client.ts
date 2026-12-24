@@ -679,15 +679,13 @@ export class PlasmicClient {
   /**
    * WAB REST: POST /api/v1/projects/:projectId/publish (requires team content
    * permission). `revisionNum` pins the exact revision being published, so a
-   * concurrent Studio save can never be included implicitly. `branchId`
-   * publishes that design branch instead of main (WAB PublishProjectRequest).
-   * Omitting `version` lets WAB compute the next semver from the actual diff.
+   * concurrent Studio save can never be included implicitly. Omitting
+   * `version` lets WAB compute the next semver from the actual diff.
    */
   async publishProject(
     projectId: string,
     body: {
       revisionNum: number;
-      branchId?: string;
       version?: string;
       tags?: string[];
       description?: string;
@@ -696,7 +694,6 @@ export class PlasmicClient {
     },
   ): Promise<PublishProjectApiResponse> {
     assertApiId(projectId, "PROJECT_ID");
-    if (body.branchId !== undefined) assertApiId(body.branchId, "BRANCH_ID");
     if (!Number.isInteger(body.revisionNum) || body.revisionNum < 1) {
       throw new Error("INVALID_PUBLISH_REVISION");
     }
@@ -708,7 +705,6 @@ export class PlasmicClient {
         body: JSON.stringify({
           projectId,
           revisionNum: body.revisionNum,
-          ...(body.branchId ? { branchId: body.branchId } : {}),
           ...(body.version ? { version: body.version } : {}),
           tags: body.tags ?? [],
           description: body.description ?? "",
