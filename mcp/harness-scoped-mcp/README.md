@@ -8,6 +8,8 @@ the calling agent.
 | --- | --- | --- |
 | `product_readiness` | exactly `k0vwdsjazxguvgmh4qixjgxn` (Product Web) and `xevk2uwgf7lgbnflyvwkaoqp` (Product MCP Host); every other identifier is denied before any call | the canonical Coolify MCP over HTTP, calling only `observe_application_runtime`, authenticated by the root-held `harness-product-read` machine-principal bearer |
 | `supabase_qa_probe` | no caller input at all - no SQL, no tool name, no target, no credential | resolves the one running container labelled `coolify.applicationUuid=j2cgtpvno54pjdchn9jvmte0`, then runs the fixed `--qa-probe` CLI mode of supabase-mcp inside it |
+| `product_supabase_auth_status` | fixed Product Supabase service `r2gnunvpkqwmuew1tupbf7lx`; no caller input | reads fixed db/auth container state, Google key presence booleans, non-secret redirect/allowlist values and GoTrue external flags; never returns client ID/secret or other credential values |
+| `product_supabase_auth_action` | fixed enum only: `recover_db`, `stage_google`, `enable_google`, `disable_google`; no caller-supplied target/value | fixed-target Coolify API writes and exact db/auth container restarts; enable/disable require keys already present and never read secret values |
 
 There is no write tool, no shell and no caller-controlled command line or
 scope. Responses are projected onto fixed scalar fields; a backend object
@@ -32,6 +34,11 @@ cannot smuggle extra data through.
   `/etc/harness-scoped-mcp/config.json` (`0600 root:root`, HTTPS only). The
   server reads them at call time and never returns or logs them; no bearer is
   placed in an agent environment.
+- The fixed Product Supabase Auth actions use a separate root-held Coolify API
+  bearer in `/etc/harness-scoped-mcp/coolify-api-token` (`0600 root:root`). It
+  is copied from the existing root Coolify API token, is used only by the fixed
+  helper, and is never printed or returned. No arbitrary Coolify/Docker access
+  is exposed.
 - **No QA JWT or standing privileged credential exists here.** The Supabase
   probe runs inside the exact deployed container, so the container's own
   backend credentials (database URL / service-role key) never leave it and are
@@ -105,7 +112,10 @@ sudo python3 mcp/harness-scoped-mcp/install_harness_scoped_mcp.py --check
 ```
 
 `--check` reports `server`, `sudoers`, `config_dir`, `config` and
-`coolify_mcp_token` as pending until each is in place.
+`coolify_mcp_token` as pending until each is in place. The separate
+`coolify-api-token` used by `product_supabase_auth_action` is operator-supplied
+and is not managed by the installer; its absence fails closed as
+`secret_unavailable`.
 
 The agent-side binding is a native Multica stdio MCP entry whose command is
 exactly:
