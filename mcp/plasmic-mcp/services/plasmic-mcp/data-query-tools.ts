@@ -171,7 +171,7 @@ function requireNativeQuery(map: EntryMap, iid: string, tool: string): NativeQue
       `DATA_QUERY_NOT_FOUND "${iid}" (${tool}): no ${NATIVE_QUERY_TYPE} entry with that id`,
     );
   }
-  if (!found.op || !found.opIid) {
+  if (!found.op || !found.opIid || typeOf(found.op) !== NATIVE_OP_TYPE) {
     throw new Error(
       `NATIVE_QUERY_OP_MISSING "${iid}": the query has no ${NATIVE_OP_TYPE} operation; configure it in Studio first`,
     );
@@ -189,6 +189,19 @@ function templateFieldType(map: EntryMap, templates: Record<string, unknown>, fi
   return entry && typeof entry.fieldType === "string"
     ? entry.fieldType
     : TEMPLATE_FIELD_TYPES[field] ?? "string";
+}
+
+function nativeTemplateValues(map: EntryMap, templates: Record<string, unknown>): Record<string, string> {
+  const values = Object.create(null) as Record<string, string>;
+  for (const [field, ref] of Object.entries(templates)) {
+    const iid = refId(ref);
+    const entry = iid ? map[iid] : undefined;
+    if (!entry || typeOf(entry) !== NATIVE_TEMPLATE_TYPE || typeof entry.value !== "string") {
+      throw new Error(`NATIVE_QUERY_TEMPLATE_INVALID "${field}": expected a ${NATIVE_TEMPLATE_TYPE} reference with a string value`);
+    }
+    values[field] = entry.value;
+  }
+  return values;
 }
 
 function jsonObject(value: string | undefined): Record<string, unknown> | null {
@@ -301,7 +314,7 @@ async function listHttpSources(client: PlasmicCtx["client"]): Promise<HttpSource
   const rows = await client.listDataSources();
   const sources: HttpSource[] = [];
   for (const row of rows) {
-    if (typeof row.id !== "string" || !isObj(row.settings)) continue;
+    if (typeof row.id !== "string" || row.source !== "http" || !isObj(row.settings)) continue;
     const baseUrl = typeof row.settings.baseUrl === "string" ? row.settings.baseUrl : undefined;
     if (!baseUrl) continue;
     try {
@@ -665,7 +678,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         componentId: z.string().optional().describe("Component that owns the query (required for a first query)"),
         dataSourceId: z.string().optional().describe("Configured WAB HTTP data source; inferred from url when omitted"),
         name: z.string().min(1).max(120).optional(),
-        variableName: z.string().min(1).max(120).optional().describe("$queries.<name> variable; derived from name"),
+        variableName: z.string().min(1).max(120).optional().describe("$q.<name>.data variable; derived from name"),
         url: z.string().min(1).max(2000).optional(),
         path: z.string().min(1).max(2000).optional().describe("Path relative to the data source baseUrl"),
         method: z.enum(["GET", "POST", "PUT", "DELETE", "PATCH"]).optional(),
@@ -786,7 +799,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_update_data_query",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       description:
-        "Update a native HTTP Fetch data query's operation templates and variable in one revision-safe mutation (dryRun default). `url` is not writable: an HTTP operation stores a path relative to the data source baseUrl. A rename is refused while $queries references still use the old name.",
+        "Update a native HTTP Fetch data query's operation templates and variable in one revision-safe mutation (dryRun default). `url` is not writable: an HTTP operation stores a path relative to the data source baseUrl. A rename is refused while $q.<name>.data references still use the old name.",
       schema: {
         projectId: z.string().min(1),
         queryId: z.string().min(1),
@@ -803,6 +816,11 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         const patch = a.patch as Record<string, unknown>;
         for (const key of Object.keys(patch)) {
           if (!WRITABLE_FIELDS.has(key)) throw new Error(`QUERY_FIELD_UNSUPPORTED "${key}"`);
+        }
+        for (const key of ["method", "opName"]) {
+          if (patch[key] !== undefined && typeof patch[key] !== "string") {
+            throw new Error(`INVALID_QUERY_FIELD_VALUE: ${key} must be a string`);
+          }
         }
         if (typeof patch.url === "string") assertSafeHttpFetchTarget(patch.url);
         if (isObj(patch.headers)) assertSafeHeaders(patch.headers as Record<string, string>);
@@ -825,6 +843,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
               const templates: Record<string, unknown> = { ...view.templates };
               const opPatch: Entry = { ...op };
               const queryPatch: Entry = { ...view.query };
+              let operationChanged = false;
               const effectiveOpName = httpOpName(
                 {
                   opName: typeof patch.opName === "string" ? patch.opName : undefined,
@@ -844,17 +863,18 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
                   const oldName = typeof view.query.name === "string" ? view.query.name : null;
                   if (oldName && oldName !== newName) {
                     const inUse = Object.entries(map).some(
-                      ([iid, other]) => iid !== queryId && JSON.stringify(other).includes(`$queries.${oldName}`),
+                      ([iid, other]) => iid !== queryId && JSON.stringify(other).includes(`$q.${oldName}.data`),
                     );
                     if (inUse) {
                       throw new Error(
-                        `QUERY_RENAME_IN_USE "$queries.${oldName}": repoint or remove the references first`,
+                        `QUERY_RENAME_IN_USE "$q.${oldName}.data": repoint or remove the references first`,
                       );
                     }
                   }
                   queryPatch.name = newName;
                 } else if (field === "method" || field === "opName") {
                   opPatch.opName = effectiveOpName;
+                  operationChanged = true;
                 } else {
                   if (field === "path" && typeof value !== "string") {
                     throw new Error("INVALID_QUERY_FIELD_VALUE: path must be a string");
@@ -879,9 +899,30 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
                     };
                     templates[field] = { __ref: tplId };
                   }
+                  operationChanged = true;
                 }
               }
               opPatch.templates = templates;
+              if (operationChanged) {
+                if (typeof op.sourceId !== "string" || !op.sourceId) {
+                  throw new Error(`NATIVE_QUERY_SOURCE_MISSING "${queryId}"`);
+                }
+                const source = await resolveHttpSource(c, op.sourceId, undefined);
+                const roleId = op.roleId;
+                if (roleId !== null && roleId !== undefined && (typeof roleId !== "string" || !roleId)) {
+                  throw new Error(`NATIVE_QUERY_ROLE_INVALID "${queryId}"`);
+                }
+                const finalMap = { ...map, ...updates };
+                opPatch.opId = preview ? "pending-op-id" : await c.getDataSourceOperationId(
+                  source.id,
+                  {
+                    projectId,
+                    name: effectiveOpName,
+                    templates: nativeTemplateValues(finalMap, templates),
+                    ...(typeof roleId === "string" ? { roleId } : {}),
+                  },
+                );
+              }
               updates[opIid] = opPatch;
               if (Object.keys(queryPatch).some((key) => queryPatch[key] !== view.query[key])) {
                 updates[queryId] = queryPatch;
@@ -934,7 +975,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
                   return (
                     text.includes(queryId) ||
                     (opIid !== null && text.includes(opIid)) ||
-                    (variable !== null && text.includes(`$queries.${variable}`))
+                    (variable !== null && text.includes(`$q.${variable}.data`))
                   );
                 })
                 .map(([iid]) => iid);
@@ -975,7 +1016,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_bind_data_query",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       description:
-        "Bind a data query result to an element prop as a native dynamic expression, copying an existing dynamic-expression entry as the structural template and repointing its $queries.<name> reference. Fails closed when the element exposes no existing dynamic-value field.",
+        "Bind a data query result to an existing TplTag prop in its unambiguous VariantSetting.attrs as the native $q.<name>.data expression. Fails closed when the property or setting cannot be resolved.",
       schema: {
         projectId: z.string().min(1),
         branchId: z.string().optional(),
@@ -998,51 +1039,62 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
           async () => {
             const out = await c.mutate(projectId, branchId, async (bundle: BundleDoc) => {
               const map = bundle.map as EntryMap;
-              const view = nativeQuery(map, a.queryId as string);
-              if (!view) throw new Error(`DATA_QUERY_NOT_FOUND "${a.queryId}"`);
+              const view = requireNativeQuery(map, a.queryId as string, "plasmic_bind_data_query");
               const variable = typeof view.query.name === "string" ? view.query.name : null;
-              if (!variable) {
+              if (!variable || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(variable)) {
                 throw new Error(
-                  `QUERY_VARIABLE_UNRESOLVED "${a.queryId}" (${typeOf(view.query)}) — the query exposes no variable name for a $queries.<name> reference`,
+                  `QUERY_VARIABLE_UNRESOLVED "${a.queryId}" (${typeOf(view.query)}) — the query exposes no variable name for a $q.<name>.data reference`,
                 );
               }
-              // Rebinding only: the adapter never invents a dynamic-value field
-              // or an expression shape. The element must already have a binding.
               const element = map[a.elementId as string];
               if (!element) throw new Error(`ELEMENT_NOT_FOUND "${a.elementId}"`);
-              const bindingField = Object.keys(element).find(
-                (key) => /(dyn(amic)?|dataval|binding|drvalue)/i.test(key) && !!refId(element[key]),
-              );
-              if (!bindingField) {
+              if (typeOf(element) !== "TplTag" || !Array.isArray(element.vsettings)) {
                 throw new Error(
-                  `DYNAMIC_VALUE_BINDING_FIELD_UNKNOWN: "${a.elementId}" (${typeOf(element)}) exposes no existing dynamic-value field (fields: ${Object.keys(element).sort().join(", ")}); create the first binding in Studio`,
+                  `VARIANT_SETTINGS_UNAVAILABLE "${a.elementId}" (${typeOf(element)}): expected a TplTag with VariantSetting references`,
                 );
               }
-              const currentExprId = refId(element[bindingField]);
+              const settings = element.vsettings.map((settingRef) => {
+                const settingId = refId(settingRef);
+                const setting = settingId ? map[settingId] : undefined;
+                if (!settingId || !setting || typeOf(setting) !== "VariantSetting" || !isObj(setting.attrs)) {
+                  throw new Error(`VARIANT_SETTING_INVALID "${a.elementId}": malformed VariantSetting reference`);
+                }
+                return { settingId, setting };
+              });
+              const matches = settings.filter(({ setting }) =>
+                Object.hasOwn(setting.attrs as object, a.propName as string),
+              );
+              if (matches.length !== 1) {
+                throw new Error(
+                  matches.length
+                    ? `VARIANT_SETTING_AMBIGUOUS "${a.elementId}.${a.propName}": found in multiple settings`
+                    : `PROP_NOT_FOUND "${a.elementId}.${a.propName}": property must exist in a VariantSetting.attrs entry`,
+                );
+              }
+              const { settingId, setting } = matches[0]!;
+              const attrs = setting.attrs as Record<string, unknown>;
+              const currentExprId = refId(attrs[a.propName as string]);
               const templateId = (a.templateId as string | undefined) ?? currentExprId;
               const template = templateId ? map[templateId] : undefined;
-              if (!template) throw new Error(`DYNAMIC_VALUE_TEMPLATE_NOT_FOUND "${templateId}"`);
-              const templateText = JSON.stringify(template);
-              const previousVariable = /\$queries\.([A-Za-z0-9_]+)/.exec(templateText)?.[1];
-              if (!previousVariable) {
-                throw new Error(
-                  `QUERY_REFERENCE_NOT_FOUND_IN_TEMPLATE "${templateId}" (${typeOf(template)}) — the template carries no $queries.<name> expression to repoint`,
-                );
+              const currentExpr = currentExprId ? map[currentExprId] : undefined;
+              if (!currentExpr || typeOf(currentExpr) !== "CustomCode" || !template || typeOf(template) !== "CustomCode") {
+                throw new Error(`DYNAMIC_VALUE_TEMPLATE_NOT_FOUND "${templateId}": property must reference a CustomCode expression`);
               }
-              if (previousVariable === variable) return null;
-              const exprId = `mcpdv${sha256(`${projectId}@${branchId ?? "main"}:${a.queryId}:${previousVariable}:${templateId}`).slice(0, 14)}`;
-              if (map[exprId]) return null;
-              const clone = JSON.parse(
-                templateText.replace(
-                  new RegExp(`\\$queries\\.${previousVariable}(?![A-Za-z0-9_])`, "g"),
-                  `$queries.${variable}`,
-                ),
-              ) as Entry;
-              const patched: Entry = { ...clone, uuid: `${exprId}-uuid` };
+              const code = `$q.${variable}.data`;
+              const exprId = `mcpdv${sha256(`${projectId}@${branchId ?? "main"}:${a.elementId}:${settingId}:${a.propName}:${a.queryId}:${variable}`).slice(0, 14)}`;
+              if (map[exprId]) {
+                if (typeOf(map[exprId]) !== "CustomCode" || map[exprId]!.code !== code) {
+                  throw new Error(`DYNAMIC_VALUE_ID_COLLISION "${exprId}"`);
+                }
+                if (currentExprId === exprId) return null;
+              }
               return {
                 map: {
-                  [exprId]: patched,
-                  [a.elementId as string]: { ...element, [bindingField]: { __ref: exprId } },
+                  [exprId]: { ...template, __type: "CustomCode", code, uuid: `${exprId}-uuid` },
+                  [settingId]: {
+                    ...setting,
+                    attrs: { ...attrs, [a.propName as string]: { __ref: exprId } },
+                  },
                 },
               };
             }, { dryRun: preview });

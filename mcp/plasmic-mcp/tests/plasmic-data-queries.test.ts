@@ -44,7 +44,7 @@ const projectWithQuery = (): Map => {
       templates: { path: { __ref: "tplPath" }, headers: { __ref: "tplHeaders" } },
       cacheKey: null,
       queryInvalidation: null,
-      roleId: null,
+      roleId: "role-reader",
     },
     tplPath: { __type: "DataSourceTemplate", fieldType: "string", value: "tasks", bindings: null },
     tplHeaders: {
@@ -55,11 +55,16 @@ const projectWithQuery = (): Map => {
     },
     viewTag: {
       __type: "TplTag", tag: "div", name: "list",
-      children: [], vsettings: [{ __ref: "cardVs" }],
-      dynamicValueBinding: { __ref: "exprTasks" },
+      children: [], vsettings: [{ __ref: "viewVs" }],
     },
-    exprTasks: { __type: "CustomCode", code: "$queries.tasks", fallback: null },
-    plainTag: { __type: "TplTag", tag: "div", name: "plain", children: [], vsettings: [{ __ref: "cardVs" }] },
+    viewVs: {
+      __type: "VariantSetting", variants: [], attrs: { items: { __ref: "exprTasks" } },
+      rs: { __ref: "cardRs" }, args: [],
+    },
+    exprTasks: { __type: "CustomCode", code: "$q.tasks.data", fallback: null },
+    plainTag: { __type: "TplTag", tag: "div", name: "plain", children: [], vsettings: [{ __ref: "plainVs" }] },
+    plainVs: { __type: "VariantSetting", variants: [], attrs: {}, rs: { __ref: "cardRs" }, args: [] },
+    noSettingTag: { __type: "TplTag", tag: "div", name: "no-setting", children: [], vsettings: [] },
   };
 };
 
@@ -71,6 +76,7 @@ async function setup(options: {
   nativeApi?: "ok" | "forbidden" | "missing";
   opIdForbidden?: boolean;
   noDataSources?: boolean;
+  dataSourceType?: string;
   failingWrite?: boolean;
   omitModelVersion?: boolean;
 } = {}) {
@@ -85,6 +91,7 @@ async function setup(options: {
   };
   let mutations = 0;
   let opIdCalls = 0;
+  const operationIdRequests: Array<{ sourceId: string; op: { projectId: string; name: string; templates: Record<string, string>; roleId?: string } }> = [];
   let failNext = options.failingWrite === true;
   const client = new PlasmicClient({
     baseUrl: "https://wab.fixture.invalid",
@@ -105,11 +112,15 @@ async function setup(options: {
       if (apiMode === "forbidden") throw new Error("Plasmic 403 /api/v1/data-source/sources: Forbidden");
       if (apiMode === "missing") throw new Error("Plasmic 404 /api/v1/data-source/sources: Not Found");
       if (options.noDataSources) return [];
-      return [{ id: "src-main", name: "main", settings: { baseUrl: "https://supabase.example.pl/" } }];
+      return [{
+        id: "src-main", name: "main", source: options.dataSourceType ?? "http",
+        settings: { baseUrl: "https://supabase.example.pl/" },
+      }];
     },
-    getDataSourceOperationId: async (_sourceId: string, op: { name: string }) => {
+    getDataSourceOperationId: async (sourceId: string, op: { projectId: string; name: string; templates: Record<string, string>; roleId?: string }) => {
       if (options.opIdForbidden) throw new Error("Plasmic 403 /api/v1/data-source/sources/src-main/op-id: Project not allowed");
       opIdCalls += 1;
+      operationIdRequests.push({ sourceId, op: structuredClone(op) });
       return `op-uuid-${op.name}`;
     },
     mutate: async (
@@ -161,6 +172,7 @@ async function setup(options: {
     revisionNow: (projectId = "queries", branchId?: string) => revisions[scopeKey(projectId, branchId)]!,
     mutationCount: () => mutations,
     opIdCount: () => opIdCalls,
+    operationIdRequests: () => operationIdRequests,
   };
 }
 
@@ -418,6 +430,21 @@ test("create: a denied operation-id call or a missing HTTP data source fails bef
   });
   assert.equal(noSource.revisionNow("plain"), 4);
   assert.equal(noSource.mutationCount(), 0);
+
+  const wrongType = await setup({ capability: "observed", dataSourceType: "supabase" });
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      wrongType.tool("plasmic_create_data_query").handler({
+        projectId: "plain", componentId: "card", url: "https://supabase.example.pl/rest/v1/sessions",
+        dryRun: false, idempotencyKey: "create-non-http-source",
+      }),
+      /HTTP_DATA_SOURCE_NOT_FOUND/,
+      "a non-HTTP source with the matching URL is not an HTTP Fetch source",
+    );
+  });
+  assert.equal(wrongType.revisionNow("plain"), 4);
+  assert.equal(wrongType.mutationCount(), 0);
+  assert.equal(wrongType.opIdCount(), 0);
 });
 
 test("create: componentId must be an exact Component and dataQueries must be an array", async () => {
@@ -506,6 +533,96 @@ test("update: a stale revision conflict is surfaced, never reported as success",
   assert.equal(mapNow().tplPath!.value, "tasks");
 });
 
+test("update: changed HTTP operation resolves a fresh WAB opId from final templates and role", async () => {
+  const { tool, mapNow, revisionNow, mutationCount, opIdCount, operationIdRequests } =
+    await setup({ capability: "declared" });
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      tool("plasmic_update_data_query").handler({
+        projectId: "queries", queryId: "dsTasks", patch: { method: 7 },
+      }),
+      /method must be a string/,
+    );
+    assert.equal(revisionNow(), 9);
+    assert.equal(mutationCount(), 0);
+
+    const planned = await tool("plasmic_update_data_query").handler({
+      projectId: "queries", queryId: "dsTasks",
+      patch: { opName: "post", path: "tasks?select=id" },
+    }) as { dryRun: boolean };
+    assert.equal(planned.dryRun, true);
+    assert.equal(opIdCount(), 0, "dry-run must not request or persist an operation id");
+    assert.equal(revisionNow(), 9);
+
+    const updated = await tool("plasmic_update_data_query").handler({
+      projectId: "queries", queryId: "dsTasks",
+      patch: { opName: "post", path: "tasks?select=id" },
+      dryRun: false, idempotencyKey: "update-operation-post-1",
+    }) as { revision: number };
+    assert.equal(updated.revision, 10);
+    assert.equal(revisionNow(), 10);
+    assert.equal(mutationCount(), 1);
+    assert.equal(mapNow().opTasks!.opName, "post");
+    assert.equal(mapNow().opTasks!.opId, "op-uuid-post");
+    assert.equal(opIdCount(), 1);
+    assert.deepEqual(operationIdRequests()[0], {
+      sourceId: "src-main",
+      op: {
+        projectId: "queries",
+        name: "post",
+        templates: { path: "tasks?select=id", headers: JSON.stringify({ apikey: SECRET }) },
+        roleId: "role-reader",
+      },
+    });
+  });
+
+  const wrongSource = await setup({ capability: "observed", dataSourceType: "supabase" });
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      wrongSource.tool("plasmic_update_data_query").handler({
+        projectId: "queries", queryId: "dsTasks", patch: { opName: "post" },
+        dryRun: false, idempotencyKey: "update-non-http-source",
+      }),
+      /HTTP_DATA_SOURCE_NOT_FOUND/,
+    );
+  });
+  assert.equal(wrongSource.revisionNow(), 9);
+  assert.equal(wrongSource.mutationCount(), 0);
+  assert.equal(wrongSource.opIdCount(), 0);
+
+  const malformed = await setup({ capability: "observed" });
+  malformed.mapNow().opTasks!.templates = {
+    path: { __ref: "tplPath" }, headers: { __ref: "missing-template" },
+  };
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      malformed.tool("plasmic_update_data_query").handler({
+        projectId: "queries", queryId: "dsTasks", patch: { path: "tasks-new" },
+        dryRun: false, idempotencyKey: "update-malformed-template",
+      }),
+      /NATIVE_QUERY_TEMPLATE_INVALID/,
+    );
+  });
+  assert.equal(malformed.revisionNow(), 9);
+  assert.equal(malformed.mutationCount(), 0);
+  assert.equal(malformed.opIdCount(), 0);
+
+  const badRole = await setup({ capability: "observed" });
+  badRole.mapNow().opTasks!.roleId = 42;
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      badRole.tool("plasmic_update_data_query").handler({
+        projectId: "queries", queryId: "dsTasks", patch: { opName: "post" },
+        dryRun: false, idempotencyKey: "update-invalid-role",
+      }),
+      /NATIVE_QUERY_ROLE_INVALID/,
+    );
+  });
+  assert.equal(badRole.revisionNow(), 9);
+  assert.equal(badRole.mutationCount(), 0);
+  assert.equal(badRole.opIdCount(), 0);
+});
+
 test("delete: in-use queries need force, and dry-run deletes nothing", async () => {
   const { tool, mapNow, revisionNow } = await setup({ capability: "declared" });
   await withAllowlist("supabase.example.pl", async () => {
@@ -531,14 +648,34 @@ test("delete: in-use queries need force, and dry-run deletes nothing", async () 
   });
 });
 
-test("bind: repoints an existing $q dynamic value and refuses to invent a binding", async () => {
-  const { tool, mapNow } = await setup({ capability: "declared" });
+test("bind: writes native $q data to the requested VariantSetting prop and fails closed otherwise", async () => {
+  const { tool, mapNow, revisionNow, mutationCount } = await setup({ capability: "declared" });
   await withAllowlist("supabase.example.pl", async () => {
-    // An element with no dynamic-value field cannot be given one by the adapter.
     await assert.rejects(
       tool("plasmic_bind_data_query").handler({ projectId: "queries", queryId: "dsTasks", elementId: "plainTag", propName: "items" }),
-      /DYNAMIC_VALUE_BINDING_FIELD_UNKNOWN/,
+      /PROP_NOT_FOUND/,
     );
+    await assert.rejects(
+      tool("plasmic_bind_data_query").handler({ projectId: "queries", queryId: "dsTasks", elementId: "viewTag", propName: "wrongProp" }),
+      /PROP_NOT_FOUND/,
+    );
+    await assert.rejects(
+      tool("plasmic_bind_data_query").handler({ projectId: "queries", queryId: "dsTasks", elementId: "noSettingTag", propName: "items" }),
+      /PROP_NOT_FOUND/,
+    );
+    mapNow().viewTag!.vsettings = [{ __ref: "viewVs" }, { __ref: "viewVsMobile" }];
+    mapNow().viewVsMobile = {
+      __type: "VariantSetting", variants: [],
+      attrs: { items: { __ref: "exprTasks" } }, rs: { __ref: "cardRs" }, args: [],
+    };
+    await assert.rejects(
+      tool("plasmic_bind_data_query").handler({ projectId: "queries", queryId: "dsTasks", elementId: "viewTag", propName: "items" }),
+      /VARIANT_SETTING_AMBIGUOUS/,
+    );
+    mapNow().viewTag!.vsettings = [{ __ref: "viewVs" }];
+    assert.equal(revisionNow(), 9);
+    assert.equal(mutationCount(), 0, "invalid properties and settings do not mutate the bundle");
+
     // Create a second query with a different variable, then rebind viewTag to it.
     const created = await tool("plasmic_create_data_query").handler({
       projectId: "queries", name: "sessions", url: "https://supabase.example.pl/rest/v1/sessions",
@@ -548,14 +685,56 @@ test("bind: repoints an existing $q dynamic value and refuses to invent a bindin
       projectId: "queries", queryId: created.id, elementId: "viewTag", propName: "items",
       dryRun: false, idempotencyKey: "bind-1",
     }) as { changed: string[] };
-    const element = mapNow().viewTag!;
-    const newExprId = (element.dynamicValueBinding as { __ref: string }).__ref;
+    const setting = mapNow().viewVs!;
+    const newExprId = ((setting.attrs as Record<string, { __ref: string }>).items).__ref;
     assert.notEqual(newExprId, "exprTasks");
     assert.ok(bound.changed.includes(newExprId));
-    assert.equal((mapNow()[newExprId] as { code: string }).code, "$queries.sessions");
-    assert.equal((mapNow().exprTasks as { code: string }).code, "$queries.tasks", "the previous expression is untouched");
-    assert.deepEqual(element.vsettings, [{ __ref: "cardVs" }], "unrelated element fields are preserved");
+    assert.equal((mapNow()[newExprId] as { code: string }).code, "$q.sessions.data");
+    assert.equal((mapNow().exprTasks as { code: string }).code, "$q.tasks.data", "the previous expression is untouched");
+    assert.deepEqual(mapNow().viewTag!.vsettings, [{ __ref: "viewVs" }], "the TplTag points to its existing setting");
+    assert.equal(Object.hasOwn(mapNow().viewTag!, "dynamicValueBinding"), false);
+    const serialized = JSON.parse(JSON.stringify(mapNow())) as Map;
+    assert.deepEqual(serialized.viewVs, {
+      __type: "VariantSetting",
+      variants: [],
+      attrs: { items: { __ref: newExprId } },
+      rs: { __ref: "cardRs" },
+      args: [],
+    });
+    assert.deepEqual(serialized[newExprId], {
+      __type: "CustomCode",
+      code: "$q.sessions.data",
+      fallback: null,
+      uuid: `${newExprId}-uuid`,
+    });
+    assert.equal(serialized.viewVs.attrs.items.__ref, newExprId);
   });
+
+  const malformed = await setup({ capability: "declared" });
+  malformed.mapNow().viewVs!.attrs = { items: { __ref: "missing-expression" } };
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      malformed.tool("plasmic_bind_data_query").handler({
+        projectId: "queries", queryId: "dsTasks", elementId: "viewTag", propName: "items",
+      }),
+      /DYNAMIC_VALUE_TEMPLATE_NOT_FOUND/,
+    );
+  });
+  assert.equal(malformed.revisionNow(), 9);
+  assert.equal(malformed.mutationCount(), 0);
+
+  const malformedSetting = await setup({ capability: "declared" });
+  malformedSetting.mapNow().viewTag!.vsettings = [{ __ref: "missing-setting" }];
+  await withAllowlist("supabase.example.pl", async () => {
+    await assert.rejects(
+      malformedSetting.tool("plasmic_bind_data_query").handler({
+        projectId: "queries", queryId: "dsTasks", elementId: "viewTag", propName: "items",
+      }),
+      /VARIANT_SETTING_INVALID/,
+    );
+  });
+  assert.equal(malformedSetting.revisionNow(), 9);
+  assert.equal(malformedSetting.mutationCount(), 0);
 });
 
 
