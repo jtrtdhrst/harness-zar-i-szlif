@@ -131,7 +131,7 @@ Local fixture tests prove the contract (`tests/plasmic-catalog-compose.test.ts`)
 They do **not** prove a live WAB write: an authenticated disposable-project
 compose/readback/rollback canary is still required before claiming DOD-05.
 
-## HTTP data queries (`$queries.<name>`) — capability-gated (DOD-08)
+## HTTP data queries (`$q.<name>.data`) — capability-gated (DOD-08)
 
 Plasmic's project revision stores HTTP data queries in the native WAB model,
 not as a flat `DataSource` entry: a `Component.dataQueries` list holds
@@ -143,10 +143,9 @@ asks WAB for it with `POST /api/v1/data-source/sources/:dataSourceId/op-id`
 (after the project is allowed to use that source); it is never computed from
 the operation locally.
 
-In the current model `$q.<name>` addresses a **server query**
-(`Component.serverQueries`: a custom function or custom code), while a
-revision-stored data query is addressed as `$queries.<name>`. This adapter
-creates and binds the latter; it does not turn a data query into a server query.
+Fetched query results are exposed to native dynamic expressions as
+`$q.<name>.data` (for example, `$q.GetPosts.data`); `$queries` is the legacy
+reference and is not emitted by this adapter.
 
 The adapter exposes the native model only when the deployed build proves it
 supports it:
@@ -183,16 +182,18 @@ A query-less revision is therefore a valid first-query target; without a
 shape is injected to claim support.
 
 **Native construction, no schema invention:** `create` asks WAB for the
-operation id, resolves the HTTP data source (and its `baseUrl`) from the
-workspace data-source list, appends the requested path, and writes only the
+operation id, resolves a source whose native `source` is exactly `http` (and
+whose settings expose an HTTPS `baseUrl`) from the workspace data-source list,
+appends the requested path, and writes only the
 documented `DataSourceTemplate` / `DataSourceOpExpr` / `ComponentDataQuery`
 entries plus the component's `dataQueries` reference. It refuses a `GET` with a
 body, an unsupported HTTP op, an ambiguous or missing data source, and a URL
 that does not belong to the data source base. `update` changes existing
-template values in place; `bind` repoints an existing `$queries.` expression on
-an element that already has a dynamic-value binding
-(`DYNAMIC_VALUE_BINDING_FIELD_UNKNOWN` otherwise) and never authors an
-expression shape from scratch.
+template values in place and re-requests the WAB-owned operation id against the
+final HTTP operation name, templates and role. `bind` writes a native
+`CustomCode` expression into the requested prop in the unique
+`VariantSetting.attrs` that already contains that prop; missing or ambiguous
+property settings fail closed.
 
 **Secret boundary:** `PLASMIC_DATA_QUERY_ALLOWED_HOSTS` (comma-separated) is
 mandatory for writes; non-https URLs, non-allowlisted hosts, `service_role`
@@ -208,7 +209,8 @@ denied operation-id call and a missing data source fail before writing; dry
 runs make no operation-id call; idempotent replays and branch-scoped writes are
 independent; unsafe targets and header secrets are refused. A live
 authenticated run against a disposable TEST project remains a Service Auth
-gate and is **not** claimed here.
+gate and is **not** claimed here. The exact WAB version, authorized TEST target,
+editor grant, and verified HTTPS synthetic endpoint remain unverified.
 
 ## Local checks
 
