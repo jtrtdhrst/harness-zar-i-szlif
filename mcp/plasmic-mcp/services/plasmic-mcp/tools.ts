@@ -680,6 +680,50 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
         ),
     },
     {
+      name: "plasmic_set_link_destination",
+      annotations: A_ADD,
+      description: "Set a static string destination on an existing native anchor TplTag.",
+      schema: {
+        projectId: z.string(),
+        elementId: z.string(),
+        href: z.string(),
+        branchId: z.string().optional(),
+        ...dry,
+      },
+      handler: async (a) => {
+        if (typeof a.href !== "string") {
+          throw new Error("INVALID_HREF: expected a string");
+        }
+        return writeOp(ctx, "plasmic_set_link_destination", a.projectId as string, a.elementId as string,
+          JSON.stringify(a.href),
+          () =>
+            c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
+              const { iid, entry } = resolve(bundle, a.elementId as string);
+              if (entry.type !== "TplTag" || entry.raw.tag !== "a") {
+                throw new Error(`MODEL_LIMIT: link destination requires a native anchor TplTag, got ${entry.type}`);
+              }
+              const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
+              if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} has no VariantSetting`);
+              const vs = bundle.map[vsRef.__ref];
+              if (!vs || typeof vs !== "object") throw new Error(`MODEL_LIMIT: missing VariantSetting ${vsRef.__ref}`);
+              const exprIid = newIid();
+              return {
+                map: {
+                  [exprIid]: { __type: "CustomCode", code: JSON.stringify(a.href), fallback: null },
+                  [vsRef.__ref]: {
+                    ...vs,
+                    attrs: {
+                      ...((vs.attrs as Record<string, unknown> | undefined) ?? {}),
+                      href: { __ref: exprIid },
+                    },
+                  },
+                },
+              };
+            }, { dryRun: a.dryRun as boolean | undefined }),
+        );
+      },
+    },
+    {
       name: "plasmic_set_styles",
       annotations: A_WRITE,
       description: "Scal style CSS (RuleSet.values) przez base VariantSetting węzła Tpl.",
