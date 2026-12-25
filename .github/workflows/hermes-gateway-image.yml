@@ -31,6 +31,9 @@ jobs:
           python3 -m unittest discover \
             -s integrations/hermes-paperclip/gateway/tests \
             -p 'test_plugin_compat.py' -v
+          python3 -m unittest discover \
+            -s integrations/hermes-paperclip/gateway/tests \
+            -p 'test_startup.py' -v
   candidate-image-plugin-lsp:
     # Build and exercise the pinned candidate locally on an ephemeral hosted
     # runner. This job never publishes an image or accesses production state.
@@ -133,6 +136,99 @@ jobs:
             --entrypoint /opt/hermes/.venv/bin/python \
             "hermes-gateway-candidate:${GITHUB_SHA}" -B \
             /tests/lsp_edit_check_smoke.py
+      - name: Cold boot and sustain the isolated candidate through supervisor restart
+        run: |
+          set -euo pipefail
+          name=hermes-gateway-cold-start
+          trap 'docker rm -f -v "$name" >/dev/null 2>&1 || true' EXIT
+          source_manifest() {
+            python3 - "$ZARI506_PLUGIN_HOME" <<'PY'
+          import json
+          import hashlib
+          import pathlib
+          import sys
+          root = pathlib.Path(sys.argv[1]) / "plugins"
+          fixtures = {"hindsight", "opik", "tokenwatch", "ponytail"}
+          rows = []
+          for path in sorted(root.rglob("*")):
+              relative = path.relative_to(root)
+              if (path.is_file() and not path.is_symlink() and relative.parts
+                      and relative.parts[0] in fixtures
+                      and "__pycache__" not in path.parts and path.suffix != ".pyc"):
+                  rows.append((relative.as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()))
+          print(json.dumps(rows, separators=(",", ":")))
+          PY
+          }
+          before="$(source_manifest)"
+          # PM records absolute HERMES_HOME paths in plugin generations; keep
+          # the same mount path used by the preceding sync and doctor phases.
+          # This isolated, credential-free cold boot may fetch its pinned
+          # dependency artifacts; no host port is published to the network.
+          docker run -d --name "$name" --network bridge \
+            -e API_SERVER_PORT=8642 -e HERMES_HOME=/mnt/clone \
+            --mount "type=bind,src=$ZARI506_PLUGIN_HOME,dst=/mnt/clone" \
+            "hermes-gateway-candidate:${GITHUB_SHA}"
+          test -z "$(docker port "$name")"
+
+          wait_healthy() {
+            streak=0
+            for attempt in $(seq 1 360); do
+              if docker exec "$name" wget -q --timeout=2 -O /dev/null \
+                http://127.0.0.1:8642/health; then
+                streak=$((streak + 1))
+                if [ "$streak" -ge 20 ]; then return 0; fi
+              else
+                streak=0
+              fi
+              if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != "true" ]; then
+                docker logs "$name"
+                return 1
+              fi
+              sleep 1
+            done
+            docker logs "$name"
+            return 1
+          }
+          wait_healthy
+          hub_owner="$(docker exec "$name" stat -c '%u:%g' /mnt/clone/skills/.hub 2>/dev/null || true)"
+          if [ "$hub_owner" != "10000:10000" ]; then
+            docker logs "$name"
+            echo "skills/.hub owner is '$hub_owner', expected 10000:10000" >&2
+            exit 1
+          fi
+          docker exec --user 10000:10000 "$name" sh -ec \
+            'touch /mnt/clone/skills/.hub/.startup-probe && rm /mnt/clone/skills/.hub/.startup-probe'
+          docker exec "$name" /opt/hermes/.venv/bin/python -c '
+          import urllib.error, urllib.request
+          request = urllib.request.Request("http://127.0.0.1:8642/v1/runs", data=b"{}", method="POST")
+          try:
+              urllib.request.urlopen(request, timeout=5)
+          except urllib.error.HTTPError as exc:
+              assert exc.code == 401, exc.code
+          else:
+              raise AssertionError("unauthenticated /v1/runs unexpectedly succeeded")
+          '
+          docker exec --user 10000:10000 "$name" /command/s6-svc -r /run/hermes-service/gateway-default
+          wait_healthy
+          after="$(source_manifest)"
+          if [ "$before" != "$after" ]; then
+            python3 - "$before" "$after" <<'PY'
+          import json
+          import sys
+          before = dict(json.loads(sys.argv[1]))
+          after = dict(json.loads(sys.argv[2]))
+          for path in sorted(before.keys() | after.keys()):
+              if before.get(path) != after.get(path):
+                  print(f"plugin source changed: {path}: {before.get(path)} -> {after.get(path)}")
+          PY
+            echo 'plugin source changed during cold boot or supervisor restart' >&2
+            exit 1
+          fi
+          if docker logs "$name" 2>&1 | grep -q 'still pins dependency generation'; then
+            echo 'gateway restarted because plugin installation changed its pinned generation'
+            docker logs "$name"
+            exit 1
+          fi
   validate-hermes-gateway-image:
     # Production-like image build is opt-in and must use the local runner.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
