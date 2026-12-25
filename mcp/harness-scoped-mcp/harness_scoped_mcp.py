@@ -220,7 +220,10 @@ def _journal_cycles(text: str) -> list[dict[str, str]]:
         if (
             record.get("_PID") == "1"
             and record.get("UNIT") == OPIK_EXPORTER_TIMER
-            and record.get("MESSAGE") == "Timer elapsed."
+            and record.get("MESSAGE") in {
+                "Timer elapsed.",
+                f"{OPIK_EXPORTER_TIMER}: Timer elapsed.",
+            }
         ):
             timer_triggers.add(timestamp_us)
             continue
