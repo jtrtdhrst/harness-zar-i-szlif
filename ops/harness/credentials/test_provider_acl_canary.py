@@ -8,10 +8,10 @@ from pathlib import Path
 import runpy
 
 ROOT = Path("/srv/multica-zar/.hermes")
-CODEX = set()
-OPENCODE = {"ceo", "cho", "cmo", "coo", "cpo", "cto",
-            "designer", "email-creative", "engineer", "harness-engineer",
-            "lifecycle-ops", "mascot-designer", "mcp-engineer", "ui-qa"}
+CODEX = {"cho", "cmo", "coo", "cto", "designer", "email-creative",
+         "engineer", "harness-engineer", "lifecycle-ops", "mascot-designer",
+         "mcp-engineer", "ui-qa"}
+OPENCODE = {"cto"}
 
 
 def probe(path):
@@ -41,6 +41,8 @@ def main():
         raise SystemExit("must run as unprivileged role principal")
     if a.own_role not in CODEX | OPENCODE or a.foreign_role not in CODEX | OPENCODE:
         raise SystemExit("unrecognized role")
+    if a.own_role == a.foreign_role:
+        raise SystemExit("own and foreign roles must differ")
     os.environ["MULTICA_AGENT_NAME"] = a.own_role.replace("-", " ").upper()
     os.environ["MULTICA_AGENT_ID"] = a.agent_id
     os.environ["HERMES_HOME"] = a.session_home
@@ -49,18 +51,21 @@ def main():
     os.chdir(work)
     policy = runpy.run_path(a.policy)
     policy["restrict"](work.parent, work)
+    provider = policy["role_model_provider"](ROOT, a.own_role, os.getuid())
     result = {
         "own_SOUL": allowed(ROOT / "profiles" / a.own_role / "SOUL.md"),
         "foreign_SOUL_denied": denied(ROOT / "profiles" / a.foreign_role / "SOUL.md"),
         "global_env_denied": denied(ROOT / ".env"),
         "foreign_env_denied": denied(ROOT / "profiles" / a.foreign_role / ".env"),
+        "global_codex_auth_denied": denied(ROOT / "auth.json"),
+        "foreign_codex_auth_denied": denied(ROOT / "profiles" / a.foreign_role / "auth.json"),
     }
-    # Every role is OpenCode-only. Both the global target and this role's
-    # auth.json symlink must fail to open under the task kernel policy.
-    result["global_codex_auth_denied"] = denied(ROOT / "auth.json")
-    result["own_codex_auth_denied"] = denied(ROOT / "profiles" / a.own_role / "auth.json")
-    # This is mandatory for all roles. Keep the legacy CLI flag accepted for
-    # compatibility, but never let omitting it bypass the private-env check.
+    if provider == "openai-codex":
+        result["own_codex_auth_allowed"] = allowed(
+            ROOT / "profiles" / a.own_role / "auth.json")
+    else:
+        result["own_codex_auth_denied"] = denied(
+            ROOT / "profiles" / a.own_role / "auth.json")
     result["own_role_env"] = allowed(ROOT / "profiles" / a.own_role / ".env")
     print(json.dumps({"checks": result, "passed": all(result.values())}, sort_keys=True))
     if not all(result.values()):

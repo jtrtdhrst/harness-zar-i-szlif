@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """Root-operated, fail-closed projection of provider-scoped Hermes .env files.
 
-Never logs credential content. Projects only pre-authorized OpenCode provider
-configuration into role-private files. Never reads shared Codex OAuth.
+Never logs credential content. Only the explicit CTO OpenCode fallback receives
+the shared OpenCode key; Codex roles use their own profile-local auth.json.
 """
 import argparse
 import os
@@ -13,16 +13,18 @@ import stat
 import tempfile
 
 ROOT = pathlib.Path("/srv/multica-zar/.hermes")
-# A policy admission precondition: these 14 root-operated role projections must
-# match the protected launch allowlist exactly; the test enforces this invariant.
+# This is the current model-provider map for active workspace agents. Do not
+# derive it from mutable profile config. CTO's legacy OpenCode fallback is
+# independently allowlisted below.
 ROLE_PROVIDER = {
-    "ceo": "opencode-go", "cho": "opencode-go", "cmo": "opencode-go",
-    "coo": "opencode-go", "cpo": "opencode-go", "cto": "opencode-go",
-    "designer": "opencode-go", "email-creative": "opencode-go",
-    "engineer": "opencode-go", "harness-engineer": "opencode-go",
-    "lifecycle-ops": "opencode-go", "mascot-designer": "opencode-go",
-    "mcp-engineer": "opencode-go", "ui-qa": "opencode-go",
+    "cho": "openai-codex", "cmo": "openai-codex", "coo": "openai-codex",
+    "cto": "openai-codex", "designer": "openai-codex",
+    "email-creative": "openai-codex", "engineer": "openai-codex",
+    "harness-engineer": "openai-codex", "lifecycle-ops": "openai-codex",
+    "mascot-designer": "openai-codex", "mcp-engineer": "openai-codex",
+    "ui-qa": "openai-codex",
 }
+OPENCODE_FALLBACK_ROLES = frozenset({"cto"})
 MARKER = "# multica-provider-env-projection-v1"
 LINE = re.compile(r"^OPENCODE_GO_API_KEY=([^\r\n]+)$")
 
@@ -81,19 +83,28 @@ def project(root=ROOT, uid=None, gid=None, apply=False):
         uid, gid = account.pw_uid, account.pw_gid
     if os.geteuid() != uid:
         raise PermissionError("executor identity does not own role profiles")
-    global_env = root / ".env"
-    key = _source_key(global_env, uid)
     profiles = root / "profiles"
     if profiles.is_symlink() or not profiles.is_dir():
         raise RuntimeError("role profile directory invalid")
-    prepared = []
+    role_dirs = {}
+    providers = {}
     for role, expected_provider in ROLE_PROVIDER.items():
         directory = profiles / role
         st = directory.lstat()
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid or st.st_mode & 0o077:
             raise RuntimeError(f"role directory invalid: {role}")
-        if _provider(directory) != expected_provider:
+        provider = _provider(directory)
+        if (provider != expected_provider and
+                not (role in OPENCODE_FALLBACK_ROLES and provider == "opencode-go")):
             raise RuntimeError(f"role model provider drift: {role}")
+        role_dirs[role] = directory
+        providers[role] = provider
+    global_env = root / ".env"
+    key = (_source_key(global_env, uid)
+           if "opencode-go" in providers.values() else None)
+    prepared = []
+    for role, expected_provider in providers.items():
+        directory = role_dirs[role]
         dest = directory / ".env"
         if dest.is_symlink():
             if dest.readlink() != global_env:
@@ -111,6 +122,8 @@ def project(root=ROOT, uid=None, gid=None, apply=False):
             raise RuntimeError(f"missing role .env: {role}")
         expected = (MARKER + "\n" + "# role=" + role + "; provider=" + expected_provider + "\n")
         if expected_provider == "opencode-go":
+            if key is None:
+                raise RuntimeError("OpenCode key was not preflighted")
             expected += "OPENCODE_GO_API_KEY=" + key + "\n"
         current = None if dest.is_symlink() else dest.read_text(encoding="utf-8")
         prepared.append((role, directory, dest, expected, current))

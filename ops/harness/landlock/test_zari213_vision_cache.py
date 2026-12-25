@@ -38,15 +38,11 @@ class RoleAuthIsolationTests(unittest.TestCase):
         self.root = pathlib.Path(self.t.name) / "hermes"
         self.root.mkdir(mode=0o700)
         (self.root / "profiles").mkdir(mode=0o700)
-        self.role_dir = self.root / "profiles" / "cto"
+        self.role = "harness-engineer"
+        self.role_dir = self.root / "profiles" / self.role
         self.role_dir.mkdir(mode=0o700)
         self.auth = self.role_dir / "auth.json"
         self.uid = os.getuid()
-        # Exercise the dormant fail-closed Codex credential validator using
-        # synthetic data only. Production CODEX_ROLES remains empty.
-        original_roles = M.CODEX_ROLES
-        M.CODEX_ROLES = frozenset({"cto"})
-        self.addCleanup(setattr, M, "CODEX_ROLES", original_roles)
 
     def create_private(self):
         self.auth.write_text('{"synthetic":"not-a-secret"}')
@@ -54,7 +50,7 @@ class RoleAuthIsolationTests(unittest.TestCase):
 
     def test_private_role_auth_is_accepted(self):
         self.create_private()
-        self.assertEqual(M.private_role_auth_file(self.root, "cto", self.uid), self.auth)
+        self.assertEqual(M.private_role_auth_file(self.root, self.role, self.uid), self.auth)
 
     def test_symlink_into_global_oauth_is_rejected(self):
         shared = self.root / "auth.json"
@@ -62,7 +58,7 @@ class RoleAuthIsolationTests(unittest.TestCase):
         shared.chmod(0o600)
         self.auth.symlink_to(shared)
         with self.assertRaisesRegex(ValueError, "private regular file"):
-            M.private_role_auth_file(self.root, "cto", self.uid)
+            M.private_role_auth_file(self.root, self.role, self.uid)
 
     def test_hardlink_into_global_oauth_is_rejected(self):
         shared = self.root / "auth.json"
@@ -70,34 +66,34 @@ class RoleAuthIsolationTests(unittest.TestCase):
         shared.chmod(0o600)
         os.link(shared, self.auth)
         with self.assertRaisesRegex(ValueError, "private regular file"):
-            M.private_role_auth_file(self.root, "cto", self.uid)
+            M.private_role_auth_file(self.root, self.role, self.uid)
 
     def test_missing_role_secret_fails_closed(self):
         with self.assertRaises(FileNotFoundError):
-            M.private_role_auth_file(self.root, "cto", self.uid)
+            M.private_role_auth_file(self.root, self.role, self.uid)
 
     def test_world_readable_secret_fails_closed(self):
         self.create_private()
         self.auth.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "private regular file"):
-            M.private_role_auth_file(self.root, "cto", self.uid)
+            M.private_role_auth_file(self.root, self.role, self.uid)
 
     def test_foreign_owner_claim_fails_closed(self):
         self.create_private()
         with self.assertRaisesRegex(ValueError, "directory is not private"):
-            M.private_role_auth_file(self.root, "cto", self.uid + 1)
+            M.private_role_auth_file(self.root, self.role, self.uid + 1)
 
     def test_role_directory_symlink_is_rejected(self):
         self.create_private()
         self.role_dir.rename(self.root / "real-role")
         self.role_dir.symlink_to(self.root / "real-role", target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "directory is not private"):
-            M.private_role_auth_file(self.root, "cto", self.uid)
+            M.private_role_auth_file(self.root, self.role, self.uid)
 
     def test_unapproved_role_cannot_read_codex_token(self):
         self.create_private()
         with self.assertRaisesRegex(ValueError, "not authorized"):
-            M.private_role_auth_file(self.root, "harness-engineer", self.uid)
+            M.private_role_auth_file(self.root, "unlisted-role", self.uid)
 
 
 class TaskHermesHomeACLTests(unittest.TestCase):
@@ -173,25 +169,36 @@ class RoleProviderPolicyTests(unittest.TestCase):
         env = root / ".env"
         env.write_text("# synthetic provider env, no credential\n")
         env.chmod(0o600)
+        auth = root / "auth.json"
+        auth.write_text('{"synthetic":"not-a-secret"}\n')
+        auth.chmod(0o600)
         return config, env
 
     def test_cto_opencode_explicit_fallback_allowed(self):
         self.profile("cto", "opencode-go")
         self.assertEqual(M.role_model_provider(self.home, "cto", os.getuid()), "opencode-go")
 
-    def test_former_codex_role_cannot_select_codex_auth(self):
+    def test_current_codex_role_selects_private_auth(self):
         self.profile("coo", "openai-codex")
+        self.assertEqual(M.role_model_provider(self.home, "coo", os.getuid()),
+                         "openai-codex")
+        self.assertEqual(M.private_role_auth_file(self.home, "coo", os.getuid()),
+                         self.home / "profiles" / "coo" / "auth.json")
+
+    def test_non_cto_role_cannot_select_opencode(self):
+        self.profile("coo", "opencode-go")
         with self.assertRaisesRegex(ValueError, "not approved"):
             M.role_model_provider(self.home, "coo", os.getuid())
 
-    def test_former_codex_role_uses_private_opencode_provider(self):
-        self.profile("coo", "opencode-go")
-        self.assertEqual(M.role_model_provider(self.home, "coo", os.getuid()), "opencode-go")
+    def test_unknown_role_cannot_select_a_provider(self):
+        self.profile("unlisted-role", "openai-codex")
+        with self.assertRaisesRegex(ValueError, "no model credential policy"):
+            M.role_model_provider(self.home, "unlisted-role", os.getuid())
 
-    def test_opencode_role_cannot_switch_to_codex(self):
+    def test_codex_role_accepts_current_provider(self):
         self.profile("harness-engineer", "openai-codex")
-        with self.assertRaisesRegex(ValueError, "not approved"):
-            M.role_model_provider(self.home, "harness-engineer", os.getuid())
+        self.assertEqual(M.role_model_provider(self.home, "harness-engineer", os.getuid()),
+                         "openai-codex")
 
     def test_config_symlink_denied(self):
         config, _ = self.profile("cto", "opencode-go")
