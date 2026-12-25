@@ -1,9 +1,9 @@
 # harness-scoped-mcp
 
 Root-operated, fixed-purpose stdio MCP for the operator path. The
-legacy entrypoint keeps its existing tool surface. ZARI-819 adds two separate
-single-tool entrypoints so role-local bindings do not expose the new COO and
-UI-QA capabilities to each other or to existing callers.
+legacy entrypoint keeps its existing tool surface. Separate single-tool
+entrypoints keep role-local readback capabilities out of existing callers and
+each other's bindings.
 
 | Tool | Scope | Backend |
 | --- | --- | --- |
@@ -13,12 +13,17 @@ UI-QA capabilities to each other or to existing callers.
 | `product_supabase_auth_action` | fixed enum only: `recover_db`, `stage_google`, `enable_google`, `disable_google`; no caller-supplied target/value | fixed-target Coolify API writes and exact db/auth container restarts; enable/disable require keys already present and never read secret values |
 | `host_opik_exporter_status` | no caller input | exact installed Opik exporter release/source hash, fixed systemd service/timer state, up to two distinct successful invocations, and retained release references; available only through `harness_exporter_readback.py` |
 | `opik_run_trace_readback` | exact issue UUID and run UUID | one trace in the fixed `multica-zar-i-szlif` project, with all project/thread/source identity fields checked and metadata projected to aggregate-only allowlisted fields; available only through `harness_opik_trace_readback.py` |
+| `playwright_process_snapshot` | no caller input | timestamped snapshot of exact Playwright service `9e4fzsodixl4qzzap4zg0ntp`, sub-app `buwob80mlgbtouaazlwmev0b`, and container `playwright-mcp-9e4fzsodixl4qzzap4zg0ntp`; reports container/init/PID-1 state, cgroup `pids.current`/`pids.max`, zombie count, and backend/Chromium process presence; available only through `harness_playwright_readback.py` |
 
-The two new entries expose no write tool, shell or caller-controlled command
+The separate readback entries expose no write tool, shell or caller-controlled command
 line. The exporter readback accepts no target. Opik readback accepts only the
 two exact UUIDs and fails closed on missing or conflicting project/run/issue
-identity. Raw trace input/output, prompts, tool payloads, tags and unrelated
-metadata are not returned.
+identity. The Playwright snapshot accepts no service, container or command
+input, reads only the fixed Docker container and its cgroup/process state, and
+does not start, stop or restart anything. It reports current process absence;
+the caller must correlate it with the controlled idle-stop cycle because the
+snapshot cannot prove that an idle-stop event occurred. Raw process command
+lines are neither collected nor returned.
 
 Completed timer cycles require a systemd-manager `Timer elapsed.` journal
 record paired to one successful service invocation. That timer record is debug
@@ -28,18 +33,19 @@ and does not count the service run as a timer cycle.
 ## Identity and trust boundary
 
 - The server is installed `root:root 0755` at
-  `/usr/local/libexec/harness_scoped_mcp.py` plus two fixed entrypoint copies
+  `/usr/local/libexec/harness_scoped_mcp.py` plus three fixed entrypoint copies
   `/usr/local/libexec/harness_exporter_readback.py` and
-  `/usr/local/libexec/harness_opik_trace_readback.py`. Each has its own exact
+  `/usr/local/libexec/harness_opik_trace_readback.py` and
+  `/usr/local/libexec/harness_playwright_readback.py`. Each has its own exact
   no-argument sudoers rule (`harness-scoped-mcp.sudoers`); there is no broad
   sudo, shell or docker grant through these rules.
 - `multica-zar` is shared by every Multica agent on the host. This is a
   **shared runtime identity**: the rule bounds what the identity can execute,
   not who the agent is. OS-level per-agent isolation is **not claimed**. The
   native Multica MCP assignments must bind `harness_exporter_readback` only to
-  COO and `harness_opik_trace_readback` only to UI QA; the legacy binding does
-  not gain either tool. Native role-local assignment is an owner/admin action
-  and is not changed by this source task.
+  COO, and `harness_opik_trace_readback` plus `harness_playwright_readback` only
+  to UI QA; the legacy binding does not gain these tools. Native role-local
+  assignment is an owner/admin action and is not changed by this source task.
 - The Coolify MCP machine-principal bearer lives only in
   `/etc/harness-scoped-mcp/coolify-mcp-token` (`0600 root:root`). The URL is in
   `/etc/harness-scoped-mcp/config.json` (`0600 root:root`, HTTPS only). The
@@ -54,6 +60,10 @@ and does not count the service run as a timer cycle.
   source; it has no caller-controlled URL, project, token or request method.
   Only a single exact trace is fetched and only aggregate identity/metrics
   fields survive the projection.
+- The Playwright readback uses only the fixed container name and verifies its
+  exact Docker name and cgroup path before returning counters. It returns no
+  process IDs, command lines, environment values, logs or unrelated container
+  data.
 - **No QA JWT or standing privileged credential exists here.** The Supabase
   probe runs inside the exact deployed container, so the container's own
   backend credentials (database URL / service-role key) never leave it and are
@@ -147,13 +157,15 @@ The new role-specific entries use these fixed commands:
  "command": "sudo", "args": ["-n", "/usr/local/libexec/harness_exporter_readback.py"]}
 {"name": "harness_opik_trace_readback", "transport": "stdio",
  "command": "sudo", "args": ["-n", "/usr/local/libexec/harness_opik_trace_readback.py"]}
+{"name": "harness_playwright_readback", "transport": "stdio",
+ "command": "sudo", "args": ["-n", "/usr/local/libexec/harness_playwright_readback.py"]}
 ```
 
 Provision/assign these with native Multica workspace/agent MCP configuration
-only after owner authorization; assign exporter status to COO and trace readback
-to UI QA. Do not share either entry with other agents. Native binding and
-role-local behavior are separate release/QA evidence and are not proven by
-these source tests.
+only after owner authorization; assign exporter status to COO, trace readback to
+UI QA, and Playwright process readback only to UI QA. Do not share role-specific
+entries with other agents. Native binding and role-local behavior are separate
+release/QA evidence and are not proven by these source tests.
 
 ## Rollback
 
