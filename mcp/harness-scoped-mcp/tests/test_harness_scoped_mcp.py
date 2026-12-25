@@ -419,7 +419,8 @@ class HostExporterReadbackTests(unittest.TestCase):
             for inv, stamp in (("1" * 32, "1766600000000000"), ("2" * 32, "1766600300000000")):
                 trigger = int(stamp)
                 journal_records.extend((
-                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER,
+                     "MESSAGE": f"{scoped.OPIK_EXPORTER_TIMER}: Timer elapsed.",
                      "__REALTIME_TIMESTAMP": stamp},
                     {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
                      "INVOCATION_ID": inv, "__REALTIME_TIMESTAMP": str(trigger + 100_000)},
@@ -464,6 +465,19 @@ class HostExporterReadbackTests(unittest.TestCase):
                 [scoped.JOURNALCTL_EXECUTABLE, "--unit", scoped.OPIK_EXPORTER_SERVICE,
                  "--unit", scoped.OPIK_EXPORTER_TIMER, "--output=json", "--no-pager", "-n", "300"],
             )
+
+    def test_historical_timer_elapsed_message_remains_accepted(self):
+        records = (
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+             "__REALTIME_TIMESTAMP": "1766600000000000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "1" * 32, "__REALTIME_TIMESTAMP": "1766600000100000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "done", "INVOCATION_ID": "1" * 32,
+             "__REALTIME_TIMESTAMP": "1766600002000000"},
+        )
+        text = "\n".join(json.dumps(record) for record in records)
+        self.assertEqual(len(scoped._journal_cycles(text)), 1)
 
     def test_release_symlink_escape_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -522,6 +536,70 @@ class HostExporterReadbackTests(unittest.TestCase):
                  "__REALTIME_TIMESTAMP": "1766600310000000"},
             )
         )
+        self.assertEqual(scoped._journal_cycles(text), [])
+
+    def test_wrong_timer_unit_and_non_pid1_triggers_do_not_count(self):
+        records = (
+            {"_PID": "1", "UNIT": "other.timer", "MESSAGE": "other.timer: Timer elapsed.",
+             "__REALTIME_TIMESTAMP": "1766600000000000"},
+            {"_PID": "2", "UNIT": scoped.OPIK_EXPORTER_TIMER,
+             "MESSAGE": f"{scoped.OPIK_EXPORTER_TIMER}: Timer elapsed.",
+             "__REALTIME_TIMESTAMP": "1766600300000000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "8" * 32, "__REALTIME_TIMESTAMP": "1766600000100000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "done", "INVOCATION_ID": "8" * 32,
+             "__REALTIME_TIMESTAMP": "1766600002000000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "9" * 32, "__REALTIME_TIMESTAMP": "1766600300100000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "done", "INVOCATION_ID": "9" * 32,
+             "__REALTIME_TIMESTAMP": "1766600302000000"},
+        )
+        text = "\n".join(json.dumps(record) for record in records)
+        self.assertEqual(scoped._journal_cycles(text), [])
+
+    def test_duplicate_starts_and_ambiguous_invocations_do_not_count(self):
+        trigger = {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER,
+                   "MESSAGE": "Timer elapsed.", "__REALTIME_TIMESTAMP": "1766600000000000"}
+        duplicate_start = "\n".join(json.dumps(record) for record in (
+            trigger,
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "a" * 32, "__REALTIME_TIMESTAMP": "1766600000100000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "a" * 32, "__REALTIME_TIMESTAMP": "1766600000200000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "done", "INVOCATION_ID": "a" * 32,
+             "__REALTIME_TIMESTAMP": "1766600002000000"},
+        ))
+        self.assertEqual(scoped._journal_cycles(duplicate_start), [])
+
+        ambiguous_invocations = "\n".join(json.dumps(record) for record in (
+            trigger,
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "b" * 32, "__REALTIME_TIMESTAMP": "1766600000100000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "done", "INVOCATION_ID": "b" * 32,
+             "__REALTIME_TIMESTAMP": "1766600002000000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "c" * 32, "__REALTIME_TIMESTAMP": "1766600000300000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "done", "INVOCATION_ID": "c" * 32,
+             "__REALTIME_TIMESTAMP": "1766600003000000"},
+        ))
+        self.assertEqual(scoped._journal_cycles(ambiguous_invocations), [])
+
+    def test_failed_service_completion_does_not_count(self):
+        records = (
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+             "__REALTIME_TIMESTAMP": "1766600000000000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": "d" * 32, "__REALTIME_TIMESTAMP": "1766600000100000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "failed", "INVOCATION_ID": "d" * 32,
+             "__REALTIME_TIMESTAMP": "1766600002000000"},
+        )
+        text = "\n".join(json.dumps(record) for record in records)
         self.assertEqual(scoped._journal_cycles(text), [])
 
 
