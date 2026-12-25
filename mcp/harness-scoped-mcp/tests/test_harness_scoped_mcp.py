@@ -441,10 +441,10 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             self.inspect_output(),
             self.process_output(
                 "100 1 S docker-init",
-                "101 100 S node",
-                "102 101 S node",
-                "103 102 Z chrome",
-                "104 102 S chrome_crashpad",
+                "987654321 100 S node",
+                "987654322 987654321 S node",
+                "987654323 987654322 Z chrome_raw_process_detail_marker",
+                "987654324 987654322 S chrome_crashpad_raw_command_marker",
             ),
         )
         result = self.run_snapshot(runner, self.host_files())
@@ -470,6 +470,22 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
                 ],
             ],
         )
+        self.assertEqual(
+            set(result),
+            {
+                "observed_at",
+                "target",
+                "container_running",
+                "init_enabled",
+                "pid1",
+                "pids_current",
+                "pids_max",
+                "zombie_count",
+                "browser_backend_running",
+                "browser_process_count",
+                "backend_and_browser_processes_exited",
+            },
+        )
         self.assertEqual(result["target"], {
             "service_uuid": scoped.PLAYWRIGHT_SERVICE_UUID,
             "sub_app_uuid": scoped.PLAYWRIGHT_SUB_APP_UUID,
@@ -484,6 +500,16 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
         self.assertEqual(result["browser_process_count"], 2)
         self.assertFalse(result["backend_and_browser_processes_exited"])
         self.assertRegex(result["observed_at"], r"^\d{4}-\d\d-\d\dT.*Z$")
+        rendered = json.dumps(result)
+        for forbidden in (
+            "987654321",
+            "987654322",
+            "987654323",
+            "987654324",
+            "chrome_raw_process_detail_marker",
+            "chrome_crashpad_raw_command_marker",
+        ):
+            self.assertNotIn(forbidden, rendered)
         self.assertFalse(any(call[1] in {"start", "stop", "restart"} for call in runner.calls))
 
     def test_idle_snapshot_reports_no_backend_browser_or_zombies(self):
