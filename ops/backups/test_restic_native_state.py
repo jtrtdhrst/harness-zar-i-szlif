@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression tests for existing fleet R2 timer and native role-state admission."""
 from pathlib import Path
+import re
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -23,6 +25,180 @@ class FleetBackupScope(unittest.TestCase):
         ):
             self.assertIn(needle, SCRIPT)
 
+    def test_alpha_moves_durable_paths_are_explicit_and_narrow(self):
+        expected = (
+            "/home/n8n-dl/bin/owner_video_job.py",
+            "/home/n8n-dl/bin/youtube_r2_ingest.py",
+            "/home/n8n-dl/bin/r2_to_openshorts.py",
+            "/home/n8n-dl/.alpha-moves-r2/media-receipts",
+            "/home/n8n-dl/state/shorts_delivery_v61.sqlite",
+            "/srv/alpha-moves-render/v1/releases/20261210-source-intake-v73/source_preflight_v73.py",
+        )
+        for path in expected:
+            self.assertIn(path, SCRIPT)
+        candidates = SCRIPT.split("extra_candidates=(", 1)[1].split(")", 1)[0].split()
+        self.assertNotIn("/home/n8n-dl", candidates)
+        self.assertNotIn("/srv/alpha-moves-render", candidates)
+        self.assertNotIn("/home/n8n-dl/state/shorts_delivery_v61.sqlite", candidates)
+        self.assertNotIn("/home/n8n-dl/state/shorts_delivery_v61.sqlite-wal", candidates)
+        self.assertIn('alpha_moves_sqlite_wal="${alpha_moves_sqlite_database}-wal"', SCRIPT)
+        self.assertIn("--stdin-from-command", SCRIPT)
+        self.assertIn("RESTIC_STDIN_FROM_COMMAND_UNSUPPORTED", SCRIPT)
+        self.assertIn("RESTIC_NESTED_STDIN_FILENAME_UNSUPPORTED", SCRIPT)
+        self.assertIn('--stdin-filename "$alpha_moves_sqlite_database"', SCRIPT)
+        self.assertIn("--tag fleet-coverage --tag alpha-moves-sqlite", SCRIPT)
+
+    def test_extra_candidate_selector_keeps_existing_only_positive_and_negative(self):
+        start = SCRIPT.index("collect_existing_candidates() {")
+        end = SCRIPT.index("\n}\n", start) + 3
+        selector = SCRIPT[start:end]
+        with tempfile.TemporaryDirectory() as temp:
+            existing = Path(temp) / "durable-receipt"
+            existing.write_text("receipt")
+            absent = Path(temp) / "not-created"
+            command = ("extras=(); " + selector + "\n" +
+                       'collect_existing_candidates "$1" "$2"; '
+                       'printf "%s\\n" "${extras[@]}"')
+            result = subprocess.run(
+                ["bash", "-c", command, "bash", str(existing), str(absent)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [str(existing)])
+
+    def test_sqlite_online_snapshot_preserves_committed_wal_rows_after_checkpoint(self):
+        marker = "sqlite_backup_command=\"$(cat <<'SQLITE_COMMAND'\n"
+        start = SCRIPT.index(marker) + len(marker)
+        end = SCRIPT.index("\nSQLITE_COMMAND\n)", start)
+        command = SCRIPT[start:end]
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "shorts_delivery_v61.sqlite"
+            connection = sqlite3.connect(source)
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA wal_autocheckpoint=0")
+            connection.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, value TEXT)")
+            connection.execute("INSERT INTO jobs (value) VALUES (?)", ("committed-before-snapshot",))
+            connection.commit()
+            wal = Path(str(source) + "-wal")
+            self.assertTrue(wal.exists())
+            self.assertGreater(wal.stat().st_size, 0)
+
+            result = subprocess.run(
+                ["bash", "-c", command, "bash", str(source)],
+                capture_output=True, timeout=20, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+            restored_path = Path(temp) / "restored.sqlite"
+            restored_path.write_bytes(result.stdout)
+
+            # Advance/checkpoint the live database after the snapshot artifact
+            # was made; the committed WAL row must still be in the R2 input.
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            connection.execute("INSERT INTO jobs (value) VALUES (?)", ("after-snapshot",))
+            connection.commit()
+            connection.close()
+
+            restored = sqlite3.connect(restored_path)
+            rows = restored.execute("SELECT value FROM jobs ORDER BY id").fetchall()
+            integrity = restored.execute("PRAGMA integrity_check").fetchone()
+            restored.close()
+            self.assertEqual(rows, [("committed-before-snapshot",)])
+            self.assertEqual(integrity, ("ok",))
+
+            missing = subprocess.run(
+                ["bash", "-c", command, "bash", str(Path(temp) / "missing.sqlite")],
+                capture_output=True, timeout=20, check=False,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+
+    def test_main_sqlite_gate_fails_closed_for_missing_database_before_success(self):
+        start = SCRIPT.index(
+            "alpha_moves_sqlite_database=/home/n8n-dl/state/shorts_delivery_v61.sqlite"
+        )
+        end = SCRIPT.index("sqlite_backup_command=", start)
+        admission = SCRIPT[start:end].replace(
+            "alpha_moves_sqlite_database=/home/n8n-dl/state/shorts_delivery_v61.sqlite",
+            'alpha_moves_sqlite_database="$TEST_SQLITE_DATABASE"',
+            1,
+        ).replace(
+            "! -d /home/n8n-dl/state",
+            '! -d "$TEST_SQLITE_STATE_DIR"',
+            1,
+        )
+        command = (
+            "set -euo pipefail\n"
+            'TEST_SQLITE_DATABASE="$1"\n'
+            'TEST_SQLITE_STATE_DIR="${TEST_SQLITE_DATABASE%/*}"\n'
+            + admission
+            + 'echo "SQLITE_PRESENT=$alpha_moves_sqlite_present"\n'
+            + 'echo "FLEET_BACKUP_SUCCESS=YES"\n'
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "shorts_delivery_v61.sqlite"
+            wal = Path(str(database) + "-wal")
+            for fixture in ("both_missing", "wal_only"):
+                wal.unlink(missing_ok=True)
+                if fixture == "wal_only":
+                    wal.write_bytes(b"orphaned WAL")
+                result = subprocess.run(
+                    ["bash", "-c", command, "bash", str(database)],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertNotEqual(result.returncode, 0, fixture)
+                self.assertNotIn("FLEET_BACKUP_SUCCESS=YES", result.stdout, fixture)
+                self.assertIn("ALPHA_MOVES_SQLITE_DATABASE_MISSING", result.stderr)
+
+            wal.unlink(missing_ok=True)
+            connection = sqlite3.connect(database)
+            connection.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY)")
+            connection.commit()
+            connection.close()
+            accepted = subprocess.run(
+                ["bash", "-c", command, "bash", str(database)],
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertIn("SQLITE_PRESENT=1", accepted.stdout)
+            self.assertIn("FLEET_BACKUP_SUCCESS=YES", accepted.stdout)
+
+    def test_sqlite_restic_failure_does_not_emit_fleet_success(self):
+        start = SCRIPT.index("if (( alpha_moves_sqlite_present )); then\n  restic_version=")
+        end = SCRIPT.index('\necho "FLEET_BACKUP_SUCCESS=YES"', start)
+        backup_sequence = SCRIPT[start:end]
+        command = (
+            "set -euo pipefail\n"
+            "restic_calls=0\n"
+            "timeout() { shift 3; \"$@\"; }\n"
+            "restic() { if [[ \"$1\" == version ]]; then "
+            "printf 'restic %s\\n' \"$TEST_RESTIC_VERSION\"; return 0; fi; "
+            "if [[ \"$1\" == backup && \"$2\" == --help ]]; then "
+            "printf '%s\\n' --stdin-from-command; return 0; fi; "
+            "restic_calls=$((restic_calls + 1)); return 42; }\n"
+            "uv_cache_excludes=(); volumes=(); rootless=(); extras=(); native_candidates=()\n"
+            "alpha_moves_sqlite_present=1\n"
+            "alpha_moves_sqlite_database=/not-opened-by-stub.sqlite\n"
+            "sqlite_backup_command=true\n"
+            "TEST_RESTIC_VERSION=0.19.1\n"
+            'echo "FLEET_BACKUP_COMPLETE=test"\n'
+            + backup_sequence
+            + '\necho "FLEET_BACKUP_SUCCESS=YES"\n'
+        )
+        result = subprocess.run(
+            ["bash", "-c", command],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FLEET_BACKUP_COMPLETE=", result.stdout, result.stderr)
+        self.assertNotIn("FLEET_BACKUP_SUCCESS=YES", result.stdout)
+
+        unsupported = subprocess.run(
+            ["bash", "-c", command.replace("TEST_RESTIC_VERSION=0.19.1", "TEST_RESTIC_VERSION=0.18.0")],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        self.assertNotEqual(unsupported.returncode, 0)
+        self.assertIn("RESTIC_NESTED_STDIN_FILENAME_UNSUPPORTED", unsupported.stderr)
+        self.assertNotIn("FLEET_BACKUP_SUCCESS=YES", unsupported.stdout)
+
     def test_durable_scope_is_explicit_and_bounded(self):
         for name in ("config.json", "hermes-state", "hermes-session"):
             self.assertIn('"$multica_root/' + name + '"', SCRIPT)
@@ -44,9 +220,14 @@ class FleetBackupScope(unittest.TestCase):
         self.assertIn('[[ -d "$uv_cache" && ! -L "$uv_cache" ]]', SCRIPT)
         self.assertIn('uv_cache_excludes+=(--exclude "$uv_cache")', SCRIPT)
         self.assertIn('"${uv_cache_excludes[@]}" "${volumes[@]}"', SCRIPT)
+        limits = re.findall(r"timeout --signal=TERM --kill-after=30s (\d+)([hm])", SCRIPT)
+        self.assertEqual(limits, [("5", "h"), ("10", "m"), ("20", "m"), ("10", "m")])
+        budget_seconds = sum(int(value) * (3600 if unit == "h" else 60) for value, unit in limits)
+        self.assertLess(budget_seconds + len(limits) * 30, 6 * 3600)
         self.assertIn("timeout --signal=TERM --kill-after=30s 20m \\\n  restic --no-cache forget", SCRIPT)
         self.assertIn("timeout --signal=TERM --kill-after=30s 10m /usr/local/sbin/supabase-db-backup-r2", SCRIPT)
         self.assertLess(SCRIPT.index("restic --no-cache backup"), SCRIPT.index("FLEET_BACKUP_SUCCESS=YES"))
+        self.assertLess(SCRIPT.index("--stdin-from-command"), SCRIPT.index("FLEET_BACKUP_SUCCESS=YES"))
         self.assertLess(SCRIPT.index("/usr/local/sbin/supabase-db-backup-r2"), SCRIPT.index("FLEET_BACKUP_SUCCESS=YES"))
         self.assertLess(SCRIPT.index("restic --no-cache forget"), SCRIPT.index("FLEET_BACKUP_SUCCESS=YES"))
 
