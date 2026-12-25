@@ -534,6 +534,20 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             self.run_snapshot(runner, {})
         self.assertEqual(len(runner.calls), 1)
 
+    def test_duplicate_process_ids_fail_closed(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "101 100 S node",
+                "102 101 Z chrome",
+                "102 101 Z chrome",
+            ),
+        )
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
+            self.run_snapshot(runner, self.host_files())
+        self.assertEqual(len(runner.calls), 2)
+
     def test_malformed_process_cgroup_and_absent_telemetry_fail_closed(self):
         runner = FakeRunner(self.inspect_output(), self.process_output("malformed"))
         with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):

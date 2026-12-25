@@ -216,7 +216,7 @@ def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
         ):
             raise OperatorError("playwright_process_state_invalid")
         processes.append((int(fields[0]), int(fields[1]), fields[2], fields[3]))
-    if not processes:
+    if not processes or len({pid for pid, _, _, _ in processes}) != len(processes):
         raise OperatorError("playwright_process_state_invalid")
     pid1_matches = [item for item in processes if item[0] == pid1]
     if len(pid1_matches) != 1:
