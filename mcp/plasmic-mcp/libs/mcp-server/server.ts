@@ -25,6 +25,7 @@ export interface ServeOptions {
   name: string;
   version: string;
   tools: ToolDef[];
+  toolsForToken?: (token: string) => ToolDef[] | undefined;
   httpPort?: number; // brak = tylko stdio
   authTokens?: string[]; // Bearer dla HTTP; puste = odmowa HTTP (poza /health)
   toolTimeoutMs?: number;
@@ -130,6 +131,12 @@ export async function serve(opts: ServeOptions): Promise<void> {
         res.end(JSON.stringify({ error: "unauthorized" }));
         return;
       }
+      const requestTools = opts.toolsForToken ? opts.toolsForToken(got) : opts.tools;
+      if (!requestTools) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
       const ip = req.socket.remoteAddress ?? "?";
       const now = Date.now();
       const window = (hits.get(ip) ?? []).filter((t) => now - t < 60_000);
@@ -159,7 +166,7 @@ export async function serve(opts: ServeOptions): Promise<void> {
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
       });
-      const mcp = buildMcpServer(opts.name, opts.version, opts.tools, toolTimeoutMs, log);
+      const mcp = buildMcpServer(opts.name, opts.version, requestTools, toolTimeoutMs, log);
       await mcp.connect(transport);
       await transport.handleRequest(req, res, body);
     })().catch((e) => {
