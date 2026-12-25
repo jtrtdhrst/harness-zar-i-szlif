@@ -1,4 +1,4 @@
-"""Tests for the root-operated harness-scoped-mcp operator (ZARI-716).
+"""Tests for the root-operated harness-scoped-mcp operator (ZARI-716/819).
 
 Run from this directory:
 
@@ -11,6 +11,7 @@ uses a loopback HTTP server for the Product readiness read.
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import io
 import json
@@ -20,6 +21,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -137,6 +139,12 @@ class StubOperator:
         if self.denial is not None:
             raise self.denial
         return self.action(action)
+
+    def exporter_status(self):
+        return {"release_ref": "releases/" + "a" * 40}
+
+    def opik_trace_readback(self, issue_id, run_id):
+        return {"issue_id": issue_id, "run_id": run_id}
 
 
 class ConfigTests(unittest.TestCase):
@@ -393,8 +401,221 @@ class SupabaseContainerProbeTests(unittest.TestCase):
             operator.supabase_qa_probe()
 
 
+class HostExporterReadbackTests(unittest.TestCase):
+    def test_fixed_release_systemd_and_two_distinct_successful_cycles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            releases = Path(directory) / "releases"
+            current = releases / "current"
+            release_id = "a" * 40
+            rollback_id = "b" * 40
+            (releases / release_id).mkdir(parents=True)
+            (releases / release_id / "export.py").write_text("current exporter")
+            (releases / rollback_id).mkdir()
+            (releases / rollback_id / "export.py").write_text("rollback exporter")
+            current.symlink_to(releases / release_id)
+            service = "ActiveState=inactive\nSubState=dead\nUnitFileState=static\nResult=success\nExecMainStatus=0\n"
+            timer = "ActiveState=active\nSubState=waiting\nUnitFileState=enabled\nLastTriggerUSec=2026-12-25 00:00:00 UTC\n"
+            journal_records = []
+            for inv, stamp in (("1" * 32, "1766600000000000"), ("2" * 32, "1766600300000000")):
+                trigger = int(stamp)
+                journal_records.extend((
+                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+                     "__REALTIME_TIMESTAMP": stamp},
+                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                     "INVOCATION_ID": inv, "__REALTIME_TIMESTAMP": str(trigger + 100_000)},
+                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                     "JOB_RESULT": "done", "INVOCATION_ID": inv,
+                     "__REALTIME_TIMESTAMP": str(trigger + 2_000_000)},
+                ))
+            journal_records.append({
+                "_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
+                "_SYSTEMD_INVOCATION_ID": "1" * 32,
+                "__REALTIME_TIMESTAMP": "1766600002000001",
+                "MESSAGE": "irrelevant detail",
+            })
+            journal = "\n".join(json.dumps(record) for record in journal_records)
+            runner = FakeRunner((0, service, ""), (0, timer, ""), (0, journal, ""))
+            operator = scoped.ScopedOperator(runner=runner)
+            with (
+                patch.object(scoped, "OPIK_RELEASES_DIR", str(releases)),
+                patch.object(scoped, "OPIK_CURRENT_RELEASE", str(current)),
+            ):
+                result = operator.exporter_status()
+
+            self.assertEqual(result["release_ref"], "releases/" + release_id)
+            self.assertEqual(
+                result["exporter_sha256"],
+                hashlib.sha256(b"current exporter").hexdigest(),
+            )
+            self.assertEqual(result["service"]["Result"], "success")
+            self.assertEqual(result["timer"]["ActiveState"], "active")
+            self.assertTrue(result["two_distinct_cycles_verified"])
+            self.assertEqual(
+                [cycle["invocation_id"] for cycle in result["completed_timer_cycles"]],
+                ["2" * 32, "1" * 32],
+            )
+            self.assertEqual(result["rollback_artifacts"][0]["release_ref"], "releases/" + rollback_id)
+            self.assertNotIn("irrelevant detail", json.dumps(result))
+            self.assertEqual(len(runner.calls), 3)
+            self.assertEqual(runner.calls[0][0:3], [scoped.SYSTEMCTL_EXECUTABLE, "show", scoped.OPIK_EXPORTER_SERVICE])
+            self.assertEqual(runner.calls[1][0:3], [scoped.SYSTEMCTL_EXECUTABLE, "show", scoped.OPIK_EXPORTER_TIMER])
+            self.assertEqual(
+                runner.calls[2],
+                [scoped.JOURNALCTL_EXECUTABLE, "--unit", scoped.OPIK_EXPORTER_SERVICE,
+                 "--unit", scoped.OPIK_EXPORTER_TIMER, "--output=json", "--no-pager", "-n", "300"],
+            )
+
+    def test_release_symlink_escape_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "releases"
+            root.mkdir()
+            foreign = Path(directory) / ("x" * 40)
+            foreign.mkdir()
+            (foreign / "export.py").write_text("foreign")
+            current = root / "current"
+            current.symlink_to(foreign)
+            with (
+                patch.object(scoped, "OPIK_RELEASES_DIR", str(root)),
+                patch.object(scoped, "OPIK_CURRENT_RELEASE", str(current)),
+            ):
+                with self.assertRaisesRegex(scoped.OperatorError, "exporter_release_identity_invalid"):
+                    scoped.ScopedOperator(runner=FakeRunner()).exporter_status()
+
+    def test_duplicate_or_failed_invocations_do_not_count_as_two_cycles(self):
+        invocation = "3" * 32
+        text = "\n".join(
+            json.dumps(record)
+            for record in (
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+                 "__REALTIME_TIMESTAMP": "1766600000000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": invocation, "__REALTIME_TIMESTAMP": "1766600000100000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "done", "INVOCATION_ID": invocation,
+                 "__REALTIME_TIMESTAMP": "1766600010000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": "4" * 32, "__REALTIME_TIMESTAMP": "1766600300000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "failed", "INVOCATION_ID": "4" * 32,
+                 "__REALTIME_TIMESTAMP": "1766600310000000"},
+                {"_SYSTEMD_UNIT": "other.service", "_SYSTEMD_INVOCATION_ID": "5" * 32,
+                 "__REALTIME_TIMESTAMP": "1766600400000000", "RESULT": "success"},
+            )
+        )
+        self.assertEqual(len(scoped._journal_cycles(text)), 1)
+
+    def test_manual_successful_invocations_without_matching_timer_events_do_not_count(self):
+        text = "\n".join(
+            json.dumps(record)
+            for record in (
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+                 "__REALTIME_TIMESTAMP": "1766600300000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": "6" * 32, "__REALTIME_TIMESTAMP": "1766600000100000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "done", "INVOCATION_ID": "6" * 32,
+                 "__REALTIME_TIMESTAMP": "1766600010000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": "7" * 32, "__REALTIME_TIMESTAMP": "1766600306000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "done", "INVOCATION_ID": "7" * 32,
+                 "__REALTIME_TIMESTAMP": "1766600310000000"},
+            )
+        )
+        self.assertEqual(scoped._journal_cycles(text), [])
+
+
+class OpikTraceReadbackTests(unittest.TestCase):
+    ISSUE_ID = "11111111-1111-4111-8111-111111111111"
+    RUN_ID = "22222222-2222-4222-8222-222222222222"
+
+    def trace(self, **overrides):
+        trace = {
+            "id": self.RUN_ID,
+            "project_id": scoped.OPIK_PROJECT_ID,
+            "thread_id": self.ISSUE_ID,
+            "start_time": "2026-12-25T10:00:00Z",
+            "end_time": "2026-12-25T10:01:00Z",
+            "input": {"secret_prompt": "prompt must not escape"},
+            "output": {"secret_result": "result must not escape"},
+            "metadata": {
+                "source_issue_id": self.ISSUE_ID,
+                "source_run_id": self.RUN_ID,
+                "agent_id": "33333333-3333-4333-8333-333333333333",
+                "runtime_id": "44444444-4444-4444-8444-444444444444",
+                "run_status": "completed",
+                "payload_exported": False,
+                "opencode_reader_state": "matched",
+                "opencode_reader_reasons": ["ok", "raw prompt must not escape"],
+                "opencode_aggregates": {
+                    "message_count": 2,
+                    "tool_count": 1,
+                    "tokens": {"input_tokens": 4, "output_tokens": 5, "private": "secret"},
+                    "by_model": [{"model": {"id": "model-x"}, "message_count": 2, "tool_name": "leak"}],
+                    "by_tool_category": {"tool": {"count": 1, "status_counts": {"ok": 1}, "payload": "secret"}},
+                    "private_payload": "secret",
+                },
+                "opencode_native_usage": {
+                    "state": "match",
+                    "native_sum": {"input_tokens": 4, "output_tokens": 5, "private": "secret"},
+                },
+                "private_key": "never returned",
+            },
+            "tags": ["private-tag"],
+        }
+        trace.update(overrides)
+        return trace
+
+    def test_exact_trace_is_projected_to_identity_and_aggregate_fields(self):
+        request = FakeRequest((200, {}, json.dumps(self.trace()).encode()))
+        result = scoped.ScopedOperator(request=request).opik_trace_readback(self.ISSUE_ID, self.RUN_ID)
+        self.assertEqual(result["issue_id"], self.ISSUE_ID)
+        self.assertEqual(result["run_id"], self.RUN_ID)
+        self.assertEqual(result["metadata"]["opencode_aggregates"]["message_count"], 2)
+        self.assertEqual(result["metadata"]["opencode_aggregates"]["tokens"]["input_tokens"], 4)
+        self.assertEqual(result["metadata"]["opencode_native_usage"]["state"], "match")
+        rendered = json.dumps(result)
+        for forbidden in ("prompt must not escape", "result must not escape", "private-tag", "secret", "private_key"):
+            self.assertNotIn(forbidden, rendered)
+        self.assertEqual(
+            request.calls[0]["url"],
+            scoped.OPIK_PRIVATE_API + "/traces/" + self.RUN_ID + "?truncate=true&strip_attachments=true",
+        )
+        self.assertEqual(request.calls[0]["body"], None)
+        self.assertNotIn("Authorization", request.calls[0]["headers"])
+
+    def test_malformed_identity_is_denied_before_request(self):
+        request = FakeRequest()
+        with self.assertRaises(scoped.ScopeDenied):
+            scoped.ScopedOperator(request=request).opik_trace_readback("../foreign", self.RUN_ID)
+        self.assertEqual(request.calls, [])
+
+    def test_wrong_project_issue_or_run_identity_fails_closed(self):
+        for override in (
+            {"project_id": "55555555-5555-4555-8555-555555555555"},
+            {"thread_id": "55555555-5555-4555-8555-555555555555"},
+            {"metadata": {"source_issue_id": self.ISSUE_ID, "source_run_id": "55555555-5555-4555-8555-555555555555"}},
+        ):
+            with self.subTest(override=override):
+                request = FakeRequest((200, {}, json.dumps(self.trace(**override)).encode()))
+                with self.assertRaisesRegex(scoped.OperatorError, "trace_identity_mismatch"):
+                    scoped.ScopedOperator(request=request).opik_trace_readback(self.ISSUE_ID, self.RUN_ID)
+
+    def test_missing_trace_is_not_reported_as_empty_success(self):
+        request = FakeRequest((404, {}, b""))
+        with self.assertRaisesRegex(scoped.OperatorError, "trace_not_found"):
+            scoped.ScopedOperator(request=request).opik_trace_readback(self.ISSUE_ID, self.RUN_ID)
+
+    def test_trace_marked_with_exported_payload_is_rejected(self):
+        trace = self.trace()
+        trace["metadata"]["payload_exported"] = True
+        request = FakeRequest((200, {}, json.dumps(trace).encode()))
+        with self.assertRaisesRegex(scoped.OperatorError, "trace_identity_mismatch"):
+            scoped.ScopedOperator(request=request).opik_trace_readback(self.ISSUE_ID, self.RUN_ID)
+
+
 class ToolSurfaceTests(unittest.TestCase):
-    def test_only_the_two_read_only_tools_exist(self):
+    def test_legacy_entrypoint_keeps_only_its_existing_tools(self):
         names = {tool["name"] for tool in scoped.TOOL_DEFINITIONS}
         self.assertEqual(
             names,
@@ -437,6 +658,29 @@ class ToolSurfaceTests(unittest.TestCase):
                 )
                 self.assertTrue(response["result"]["isError"])
                 self.assertEqual(json.loads(response["result"]["content"][0]["text"]), {"error": expected})
+
+    def test_new_surfaces_are_separate_from_legacy_and_each_other(self):
+        listed = {}
+        for surface in (scoped.LEGACY_SURFACE, scoped.EXPORTER_SURFACE, scoped.OPIK_SURFACE):
+            response = scoped.handle_message(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                StubOperator(),
+                surface,
+            )
+            if response is None:
+                raise AssertionError("tools/list must return a response")
+            listed[surface] = {item["name"] for item in response["result"]["tools"]}
+        self.assertEqual(listed[scoped.EXPORTER_SURFACE], {"host_opik_exporter_status"})
+        self.assertEqual(listed[scoped.OPIK_SURFACE], {"opik_run_trace_readback"})
+        self.assertNotIn("host_opik_exporter_status", listed[scoped.LEGACY_SURFACE])
+        self.assertNotIn("opik_run_trace_readback", listed[scoped.LEGACY_SURFACE])
+        response = scoped._call_tool(
+            1,
+            {"name": "host_opik_exporter_status", "arguments": {}},
+            StubOperator(),
+            scoped.OPIK_SURFACE,
+        )
+        self.assertEqual(response["error"]["message"], "Unknown tool")
 
 
 class StdioTransportTests(unittest.TestCase):

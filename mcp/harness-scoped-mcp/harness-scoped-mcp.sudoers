@@ -1,5 +1,7 @@
-# Managed by the harness-scoped-mcp installer (ZARI-716). Fixed command, no arguments.
-# The OS user multica-zar is shared by every Multica agent on this host, so this
-# rule grants that shared identity exactly one root-owned stdio MCP - not a shell,
-# not docker, not an arbitrary command. Per-agent isolation is not claimed.
+# Managed by the harness-scoped-mcp installer (ZARI-716 / ZARI-819).
+# The OS user multica-zar is shared by every Multica agent on this host. These
+# fixed no-argument commands are separate MCP surfaces, but OS-level per-agent
+# isolation is not claimed; native role-local MCP assignment remains required.
 multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_scoped_mcp.py ""
+multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_exporter_readback.py ""
+multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_opik_trace_readback.py ""
