@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Root-operated, fixed-purpose stdio MCP for scoped Product readiness and Supabase QA.
 
-This server is the restricted operator path for ZARI-716. It exposes exactly
-two read-only tools and nothing else:
+This server is the restricted operator path for ZARI-716 and ZARI-819. The
+legacy entrypoint exposes its existing fixed tool surface; two additional
+single-tool entrypoints are installed separately for exporter and trace reads.
 
 * ``product_readiness`` - calls the canonical Coolify MCP with a root-held
   machine-principal bearer for the ``harness-product-read`` identity, invoking
@@ -27,6 +28,8 @@ depend on an agent-owned package tree.
 from __future__ import annotations
 
 import json
+import hashlib
+import math
 import os
 import re
 import stat
@@ -36,10 +39,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any, Callable, IO, Mapping, Protocol
 
 SERVER_NAME = "harness-scoped-mcp"
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.5.0"
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -94,10 +98,37 @@ SUPABASE_QA_EXEC = ("bun", "run", "dist/index.js", "--qa-probe")
 SUPABASE_QA_WORKDIR = "/app"
 SUPABASE_QA_TOOL = "qa_authorization_probe"
 
+# Fixed host exporter and Opik readback surfaces. They are installed as
+# separate entrypoints so role-local native MCP bindings do not expose each
+# other's capability or change the existing legacy surface.
+OPIK_RELEASES_DIR = "/opt/operations/multica-opik/releases"
+OPIK_CURRENT_RELEASE = OPIK_RELEASES_DIR + "/current"
+OPIK_EXPORTER_SERVICE = "multica-opik-export.service"
+OPIK_EXPORTER_TIMER = "multica-opik-export.timer"
+OPIK_PROJECT_ID = "01a1c0be-8b89-7135-9f01-bfb16d3334d8"
+OPIK_PRIVATE_API = "http://127.0.0.1:5173/api/v1/private"
+SYSTEMCTL_EXECUTABLE = "/usr/bin/systemctl"
+JOURNALCTL_EXECUTABLE = "/usr/bin/journalctl"
+RELEASE_RE = re.compile(r"^[0-9a-f]{40}$")
+INVOCATION_RE = re.compile(r"^[0-9a-f]{32}$")
+MAX_TIMER_TRIGGER_START_DELAY_US = 5_000_000
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+SAFE_METRIC_LABEL_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+SAFE_MODEL_LABEL_RE = re.compile(r"^[A-Za-z0-9_./:+-]{1,128}$")
+
+LEGACY_SURFACE = "legacy"
+EXPORTER_SURFACE = "exporter_readback"
+OPIK_SURFACE = "opik_trace_readback"
+SURFACE_ALIASES = {
+    "harness_exporter_readback.py": EXPORTER_SURFACE,
+    "harness_opik_trace_readback.py": OPIK_SURFACE,
+}
+
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_SECRET_BYTES = 4096
 MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024
+MAX_RELEASE_SOURCE_BYTES = 10 * 1024 * 1024
 
 CONTAINER_ID_RE = re.compile(r"^[a-f0-9]{12,64}$")
 
@@ -135,6 +166,232 @@ class ToolSurface(Protocol):
 
     def product_supabase_auth_action(self, action: Any) -> dict[str, Any]: ...
 
+    def exporter_status(self) -> dict[str, Any]: ...
+
+    def opik_trace_readback(self, issue_id: Any, run_id: Any) -> dict[str, Any]: ...
+
+
+def _systemd_properties(text: str, allowed: tuple[str, ...]) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key in allowed and re.fullmatch(r"[A-Za-z0-9:._+ -]{0,128}", value):
+            values[key] = value
+    return values
+
+
+def _release_file_hash(path: Path) -> str:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_RELEASE_SOURCE_BYTES:
+            raise OperatorError("exporter_source_invalid")
+        digest = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(fd, 64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_RELEASE_SOURCE_BYTES:
+                raise OperatorError("exporter_source_too_large")
+            digest.update(chunk)
+        return digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _journal_cycles(text: str) -> list[dict[str, str]]:
+    timer_triggers: set[int] = set()
+    starts: dict[str, set[int]] = {}
+    completions: dict[str, int] = {}
+    for line in text.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        timestamp = record.get("__REALTIME_TIMESTAMP")
+        if not isinstance(timestamp, str) or not timestamp.isdigit() or len(timestamp) > 20:
+            continue
+        timestamp_us = int(timestamp)
+
+        if (
+            record.get("_PID") == "1"
+            and record.get("UNIT") == OPIK_EXPORTER_TIMER
+            and record.get("MESSAGE") == "Timer elapsed."
+        ):
+            timer_triggers.add(timestamp_us)
+            continue
+
+        if record.get("_PID") == "1" and record.get("UNIT") == OPIK_EXPORTER_SERVICE:
+            invocation = record.get("INVOCATION_ID")
+            if not isinstance(invocation, str) or not INVOCATION_RE.fullmatch(invocation):
+                continue
+            if record.get("JOB_TYPE") == "start" and "JOB_RESULT" not in record:
+                starts.setdefault(invocation, set()).add(timestamp_us)
+            if record.get("JOB_TYPE") == "start" and record.get("JOB_RESULT") == "done":
+                completions[invocation] = max(timestamp_us, completions.get(invocation, 0))
+            continue
+
+        if record.get("_SYSTEMD_UNIT") != OPIK_EXPORTER_SERVICE:
+            continue
+        invocation = record.get("_SYSTEMD_INVOCATION_ID")
+        if not isinstance(invocation, str) or not INVOCATION_RE.fullmatch(invocation):
+            continue
+        if record.get("RESULT") == "success" or (
+            record.get("EXIT_CODE") == "exited" and record.get("EXIT_STATUS") == "0"
+        ):
+            completions[invocation] = max(timestamp_us, completions.get(invocation, 0))
+
+    starts_by_trigger: dict[int, list[str]] = {}
+    triggers_by_start: dict[str, list[int]] = {}
+    for invocation, timestamps in starts.items():
+        if len(timestamps) != 1:
+            continue
+        started_at = next(iter(timestamps))
+        # A stale or merely nearby timer event cannot establish this invocation's trigger.
+        matched = [
+            trigger for trigger in timer_triggers
+            if 0 <= started_at - trigger <= MAX_TIMER_TRIGGER_START_DELAY_US
+        ]
+        triggers_by_start[invocation] = matched
+        for trigger in matched:
+            starts_by_trigger.setdefault(trigger, []).append(invocation)
+
+    cycles: list[tuple[str, int]] = []
+    for invocation, matched in triggers_by_start.items():
+        if (
+            len(matched) != 1
+            or len(starts_by_trigger[matched[0]]) != 1
+            or invocation not in completions
+        ):
+            continue
+        completed_at = completions[invocation]
+        if completed_at >= next(iter(starts[invocation])):
+            cycles.append((invocation, completed_at))
+    return [
+        {"invocation_id": invocation, "completed_at_us": str(completed_at)}
+        for invocation, completed_at in sorted(cycles, key=lambda item: item[1], reverse=True)[:2]
+    ]
+
+
+def _bounded_number(value: Any) -> int | float | None:
+    if value is None:
+        return None
+    if type(value) is int:
+        return value if abs(value) < 10**12 else None
+    if type(value) is not float or not math.isfinite(value) or abs(value) >= 10**12:
+        return None
+    return value
+
+
+def _project_counts(value: Any, fields: tuple[str, ...]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        key: value[key] if value[key] is None else _bounded_number(value[key])
+        for key in fields
+        if key in value and (value[key] is None or _bounded_number(value[key]) is not None)
+    }
+
+
+def _project_tool_summary(value: Any) -> dict[str, Any]:
+    fields = (
+        "count", "duration_measured", "duration_seconds_sum", "duration_missing",
+        "wait_measured", "wait_seconds_sum", "wait_missing",
+    )
+    result = _project_counts(value, fields)
+    status_counts = value.get("status_counts") if isinstance(value, dict) else None
+    if isinstance(status_counts, dict):
+        result["status_counts"] = _project_counts(
+            {key: item for key, item in status_counts.items() if isinstance(key, str) and SAFE_METRIC_LABEL_RE.fullmatch(key)},
+            tuple(key for key in status_counts if isinstance(key, str) and SAFE_METRIC_LABEL_RE.fullmatch(key)),
+        )
+    return result
+
+
+def _project_opik_aggregates(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    fields = (
+        "message_count", "tool_count", "rejected_message_count", "rejected_tool_count",
+        "token_measured", "token_missing", "tokens_complete", "cost_reported_sum",
+        "cost_measured", "ttft_measured", "ttft_seconds_sum", "duration_measured",
+        "duration_seconds_sum", "tool_duration_seconds_sum", "tool_duration_measured",
+        "tool_duration_missing", "tool_wait_seconds_sum", "tool_wait_measured",
+        "tool_wait_missing",
+    )
+    result = _project_counts(value, fields)
+    if type(value.get("tokens_complete")) is bool:
+        result["tokens_complete"] = value["tokens_complete"]
+    result["tokens"] = _project_counts(
+        value.get("tokens"), ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    )
+    models = value.get("by_model")
+    if isinstance(models, list):
+        projected = []
+        for item in models[:20]:
+            if not isinstance(item, dict):
+                continue
+            model = item.get("model")
+            if not isinstance(model, dict):
+                continue
+            safe_model = {
+                key: model[key]
+                for key in ("id", "provider", "variant")
+                if isinstance(model.get(key), str) and SAFE_MODEL_LABEL_RE.fullmatch(model[key])
+            }
+            projected.append({
+                "model": safe_model,
+                **_project_counts(item, (
+                    "message_count", "token_measured", "token_missing", "ttft_measured",
+                    "ttft_seconds_sum", "duration_measured", "duration_seconds_sum",
+                )),
+                "tokens": _project_counts(
+                    item.get("tokens"),
+                    ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"),
+                ),
+            })
+        result["by_model"] = projected
+    for key in ("by_tool_category", "by_tool_status"):
+        groups = value.get(key)
+        if isinstance(groups, dict):
+            result[key] = {
+                label: _project_tool_summary(summary)
+                for label, summary in list(groups.items())[:32]
+                if isinstance(label, str) and SAFE_METRIC_LABEL_RE.fullmatch(label)
+            }
+    for key in ("tool_status_counts",):
+        counts = value.get(key)
+        if isinstance(counts, dict):
+            result[key] = {
+                label: _bounded_number(count)
+                for label, count in counts.items()
+                if isinstance(label, str) and SAFE_METRIC_LABEL_RE.fullmatch(label)
+                and _bounded_number(count) is not None
+            }
+    return result
+
+
+def _project_native_usage(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    state = value.get("state")
+    if state in ("match", "mismatch", "partial", "unavailable"):
+        result["state"] = state
+    reason = value.get("reason")
+    if isinstance(reason, str) and SAFE_METRIC_LABEL_RE.fullmatch(reason):
+        result["reason"] = reason
+    for key in ("native_sum", "local_sum", "deltas"):
+        projected = _project_counts(
+            value.get(key), ("input_tokens", "output_tokens", "cache_read_tokens")
+        )
+        if projected:
+            result[key] = projected
+    return result
 
 def load_config(path: str = CONFIG_PATH) -> "tuple[str, float]":
     """Strictly validate the root-only configuration file. Fails closed."""
@@ -496,6 +753,178 @@ class ScopedOperator:
             raise OperatorError("qa_probe_invalid_result")
         return _project_probe(payload)
 
+    def exporter_status(self) -> dict[str, Any]:
+        """Read only the fixed installed exporter release and its systemd evidence."""
+        try:
+            releases_path = Path(OPIK_RELEASES_DIR)
+            if releases_path.is_symlink() or not releases_path.is_dir():
+                raise OperatorError("exporter_release_unavailable")
+            releases = releases_path.resolve(strict=True)
+            current = Path(OPIK_CURRENT_RELEASE)
+            if not current.is_symlink():
+                raise OperatorError("exporter_release_unavailable")
+            release = current.resolve(strict=True)
+            revision = release.name
+            if release.parent != releases or not RELEASE_RE.fullmatch(revision):
+                raise OperatorError("exporter_release_identity_invalid")
+            source = release / "export.py"
+            if source.is_symlink() or not source.is_file():
+                raise OperatorError("exporter_source_unavailable")
+            current_hash = _release_file_hash(source)
+            rollback_artifacts = []
+            for candidate in releases.iterdir():
+                if (
+                    candidate.name == revision
+                    or not RELEASE_RE.fullmatch(candidate.name)
+                    or candidate.is_symlink()
+                    or not candidate.is_dir()
+                ):
+                    continue
+                artifact = candidate / "export.py"
+                if artifact.is_file() and not artifact.is_symlink():
+                    rollback_artifacts.append({
+                        "release_ref": f"releases/{candidate.name}",
+                        "exporter_sha256": _release_file_hash(artifact),
+                        "modified_ns": artifact.stat().st_mtime_ns,
+                    })
+            rollback_artifacts.sort(key=lambda item: item["modified_ns"], reverse=True)
+            rollback_artifacts = [
+                {key: value for key, value in item.items() if key != "modified_ns"}
+                for item in rollback_artifacts[:8]
+            ]
+        except OperatorError:
+            raise
+        except OSError:
+            raise OperatorError("exporter_release_unavailable") from None
+
+        service_fields = (
+            "ActiveState", "SubState", "UnitFileState", "Result", "ExecMainStatus",
+            "ExecMainStartTimestamp", "ExecMainExitTimestamp", "InvocationID",
+        )
+        timer_fields = (
+            "ActiveState", "SubState", "UnitFileState", "LastTriggerUSec",
+            "NextElapseUSecRealtime",
+        )
+        service = self._read_systemd_unit(OPIK_EXPORTER_SERVICE, service_fields)
+        timer = self._read_systemd_unit(OPIK_EXPORTER_TIMER, timer_fields)
+        if not {"ActiveState", "SubState", "Result", "ExecMainStatus"} <= service.keys():
+            raise OperatorError("exporter_systemd_state_incomplete")
+        if not {"ActiveState", "SubState", "UnitFileState", "LastTriggerUSec"} <= timer.keys():
+            raise OperatorError("exporter_systemd_state_incomplete")
+        code, stdout, _stderr = self._run(
+            [
+                JOURNALCTL_EXECUTABLE, "--unit", OPIK_EXPORTER_SERVICE,
+                "--unit", OPIK_EXPORTER_TIMER, "--output=json", "--no-pager", "-n", "300",
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            raise OperatorError("exporter_journal_unavailable")
+        if len(stdout) >= MAX_COMMAND_OUTPUT_BYTES:
+            raise OperatorError("exporter_journal_too_large")
+        cycles = _journal_cycles(stdout)
+        return {
+            "release_ref": f"releases/{revision}",
+            "exporter_sha256": current_hash,
+            "rollback_artifacts": rollback_artifacts,
+            "service": service,
+            "timer": timer,
+            "completed_timer_cycles": cycles,
+            "two_distinct_cycles_verified": len(cycles) == 2,
+        }
+
+    def _read_systemd_unit(self, unit: str, fields: tuple[str, ...]) -> dict[str, str]:
+        code, stdout, _stderr = self._run(
+            [
+                SYSTEMCTL_EXECUTABLE, "show", unit,
+                "--property=" + ",".join(fields), "--no-pager",
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            raise OperatorError("exporter_systemd_unavailable")
+        return _systemd_properties(stdout, fields)
+
+    def opik_trace_readback(self, issue_id: Any, run_id: Any) -> dict[str, Any]:
+        """Read one exact lifecycle trace and return aggregate fields only."""
+        if (
+            not isinstance(issue_id, str) or not UUID_RE.fullmatch(issue_id)
+            or not isinstance(run_id, str) or not UUID_RE.fullmatch(run_id)
+        ):
+            raise ScopeDenied()
+        url = (
+            OPIK_PRIVATE_API + "/traces/" + urllib.parse.quote(run_id, safe="")
+            + "?truncate=true&strip_attachments=true"
+        )
+        status, _headers, body = self._request(
+            url,
+            {"Accept": "application/json"},
+            None,
+            self.timeout_seconds,
+        )
+        if status == 404:
+            raise OperatorError("trace_not_found")
+        if status != 200:
+            raise OperatorError("opik_read_failed")
+        try:
+            trace = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
+            raise OperatorError("opik_response_invalid") from None
+        metadata = trace.get("metadata") if isinstance(trace, dict) else None
+        if (
+            not isinstance(trace, dict)
+            or trace.get("id") != run_id
+            or trace.get("project_id") != OPIK_PROJECT_ID
+            or trace.get("thread_id") != issue_id
+            or not isinstance(metadata, dict)
+            or metadata.get("source_issue_id") != issue_id
+            or metadata.get("source_run_id") != run_id
+            or metadata.get("payload_exported") is not False
+        ):
+            raise OperatorError("trace_identity_mismatch")
+        result: dict[str, Any] = {
+            "trace_id": run_id,
+            "project_id": OPIK_PROJECT_ID,
+            "issue_id": issue_id,
+            "run_id": run_id,
+            "metadata": {
+                "source_issue_id": issue_id,
+                "source_run_id": run_id,
+                "payload_exported": False,
+                "opencode_aggregates": _project_opik_aggregates(metadata.get("opencode_aggregates")),
+                "opencode_native_usage": _project_native_usage(metadata.get("opencode_native_usage")),
+            },
+        }
+        for key in ("agent_id", "runtime_id"):
+            value = metadata.get(key)
+            if isinstance(value, str) and UUID_RE.fullmatch(value):
+                result["metadata"][key] = value
+        if isinstance(metadata.get("run_status"), str) and metadata["run_status"] in (
+            "completed", "failed", "cancelled",
+        ):
+            result["metadata"]["run_status"] = metadata["run_status"]
+        state = metadata.get("opencode_reader_state")
+        if isinstance(state, str) and SAFE_METRIC_LABEL_RE.fullmatch(state):
+            result["metadata"]["opencode_reader_state"] = state
+        for key in ("opencode_session_reuse_observed",):
+            if type(metadata.get(key)) is bool:
+                result["metadata"][key] = metadata[key]
+        for key in ("opencode_out_of_bounds_messages", "opencode_enrichment_version"):
+            value = metadata.get(key)
+            if type(value) is int and 0 <= value < 10**9:
+                result["metadata"][key] = value
+        reasons = metadata.get("opencode_reader_reasons")
+        if isinstance(reasons, list):
+            result["metadata"]["opencode_reader_reasons"] = [
+                reason for reason in reasons[:8]
+                if isinstance(reason, str) and SAFE_METRIC_LABEL_RE.fullmatch(reason)
+            ]
+        for key in ("start_time", "end_time"):
+            value = trace.get(key)
+            if isinstance(value, str) and len(value) <= 40 and re.fullmatch(r"[0-9TZ:.-]+", value):
+                result[key] = value
+        return result
+
     # --- Fixed Product Supabase Auth operator (ZARI-753/744/736) ----------
 
     def _coolify_api(
@@ -803,6 +1232,51 @@ TOOL_DEFINITIONS = (
     },
 )
 
+EXPORTER_TOOL_DEFINITIONS = (
+    {
+        "name": "host_opik_exporter_status",
+        "description": (
+            "Read-only status of the fixed host-installed Multica Opik exporter: "
+            "installed release and source hash, fixed systemd service/timer state, "
+            "up to two distinct successful service invocations, and retained "
+            "release references. No host target or command is caller-selectable."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+)
+
+OPIK_TOOL_DEFINITIONS = (
+    {
+        "name": "opik_run_trace_readback",
+        "description": (
+            "Read one lifecycle trace by exact native issue and run UUID from the "
+            "fixed Żar i Szlif Opik project. Verifies all identity fields and "
+            "returns allowlisted aggregates only; prompts, outputs, tags and "
+            "unrelated trace fields are never returned."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "issue_id": {"type": "string", "pattern": UUID_RE.pattern},
+                "run_id": {"type": "string", "pattern": UUID_RE.pattern},
+            },
+            "required": ["issue_id", "run_id"],
+            "additionalProperties": False,
+        },
+    },
+)
+
+SURFACE_TOOL_DEFINITIONS = {
+    LEGACY_SURFACE: TOOL_DEFINITIONS,
+    EXPORTER_SURFACE: EXPORTER_TOOL_DEFINITIONS,
+    OPIK_SURFACE: OPIK_TOOL_DEFINITIONS,
+}
+
 
 def _response(request_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -822,7 +1296,9 @@ def _tool_result(request_id: Any, payload: Mapping[str, Any], *, is_error: bool 
     )
 
 
-def handle_message(message: Any, operator: ToolSurface) -> dict[str, Any] | None:
+def handle_message(
+    message: Any, operator: ToolSurface, surface: str = LEGACY_SURFACE
+) -> dict[str, Any] | None:
     """Dispatch one JSON-RPC message. Returns None for notifications."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _error(None, -32600, "Invalid Request")
@@ -848,22 +1324,30 @@ def handle_message(message: Any, operator: ToolSurface) -> dict[str, Any] | None
     if method == "ping":
         return _response(request_id, {})
     if method == "tools/list":
-        return _response(request_id, {"tools": list(TOOL_DEFINITIONS)})
+        return _response(request_id, {"tools": list(SURFACE_TOOL_DEFINITIONS.get(surface, ()))})
     if method == "tools/call":
-        return _call_tool(request_id, message.get("params"), operator)
+        return _call_tool(request_id, message.get("params"), operator, surface)
     if method in ("resources/list", "resources/templates/list", "prompts/list"):
         key = {"resources/list": "resources", "resources/templates/list": "resourceTemplates", "prompts/list": "prompts"}[method]
         return _response(request_id, {key: []})
     return _error(request_id, -32601, "Method not found")
 
 
-def _call_tool(request_id: Any, params: Any, operator: ToolSurface) -> dict[str, Any]:
+def _call_tool(
+    request_id: Any,
+    params: Any,
+    operator: ToolSurface,
+    surface: str = LEGACY_SURFACE,
+) -> dict[str, Any]:
     if not isinstance(params, dict):
         return _error(request_id, -32602, "Invalid params")
     name = params.get("name")
     arguments = params.get("arguments", {})
     if not isinstance(arguments, dict):
         return _error(request_id, -32602, "Invalid params")
+    allowed = {tool["name"] for tool in SURFACE_TOOL_DEFINITIONS.get(surface, ())}
+    if name not in allowed:
+        return _error(request_id, -32602, "Unknown tool")
     try:
         if name == "product_readiness":
             if set(arguments) != {"uuid"} or not isinstance(arguments["uuid"], str):
@@ -881,6 +1365,14 @@ def _call_tool(request_id: Any, params: Any, operator: ToolSurface) -> dict[str,
             if set(arguments) != {"action"} or arguments["action"] not in SUPABASE_AUTH_ACTIONS:
                 return _error(request_id, -32602, "Invalid params")
             payload = operator.product_supabase_auth_action(arguments["action"])
+        elif name == "host_opik_exporter_status":
+            if arguments:
+                return _error(request_id, -32602, "Invalid params")
+            payload = operator.exporter_status()
+        elif name == "opik_run_trace_readback":
+            if set(arguments) != {"issue_id", "run_id"}:
+                return _error(request_id, -32602, "Invalid params")
+            payload = operator.opik_trace_readback(arguments["issue_id"], arguments["run_id"])
         else:
             return _error(request_id, -32602, "Unknown tool")
     except ScopeDenied:
@@ -897,7 +1389,12 @@ def _write(stream: IO[bytes], message: Mapping[str, Any]) -> None:
     stream.flush()
 
 
-def serve(stdin: IO[bytes], stdout: IO[bytes], operator: ToolSurface) -> None:
+def serve(
+    stdin: IO[bytes],
+    stdout: IO[bytes],
+    operator: ToolSurface,
+    surface: str = LEGACY_SURFACE,
+) -> None:
     """Newline-delimited JSON-RPC over stdio, bounded and fail-closed."""
     while True:
         raw = stdin.readline(MAX_MESSAGE_BYTES + 1)
@@ -914,12 +1411,13 @@ def serve(stdin: IO[bytes], stdout: IO[bytes], operator: ToolSurface) -> None:
         if isinstance(message, list):
             _write(stdout, _error(None, -32600, "Invalid Request"))
             continue
-        response = handle_message(message, operator)
+        response = handle_message(message, operator, surface)
         if response is not None:
             _write(stdout, response)
 
 
 def main() -> int:
+    surface = SURFACE_ALIASES.get(os.path.basename(sys.argv[0]), LEGACY_SURFACE)
     try:
         coolify_mcp_url, timeout = load_config()
     except ConfigError:
@@ -930,6 +1428,7 @@ def main() -> int:
         sys.stdin.buffer,
         sys.stdout.buffer,
         ScopedOperator(coolify_mcp_url=coolify_mcp_url, timeout_seconds=timeout),
+        surface,
     )
     return 0
 
