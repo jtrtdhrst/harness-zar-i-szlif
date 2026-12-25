@@ -1,8 +1,9 @@
 # harness-scoped-mcp
 
-Root-operated, fixed-purpose stdio MCP for the ZARI-716 operator path. It
-exposes exactly two read-only capabilities and keeps every credential away from
-the calling agent.
+Root-operated, fixed-purpose stdio MCP for the operator path. The
+legacy entrypoint keeps its existing tool surface. ZARI-819 adds two separate
+single-tool entrypoints so role-local bindings do not expose the new COO and
+UI-QA capabilities to each other or to existing callers.
 
 | Tool | Scope | Backend |
 | --- | --- | --- |
@@ -10,25 +11,30 @@ the calling agent.
 | `supabase_qa_probe` | no caller input at all - no SQL, no tool name, no target, no credential | resolves the one running container labelled `coolify.applicationUuid=j2cgtpvno54pjdchn9jvmte0`, then runs the fixed `--qa-probe` CLI mode of supabase-mcp inside it |
 | `product_supabase_auth_status` | fixed Product Supabase service `r2gnunvpkqwmuew1tupbf7lx`; no caller input | reads fixed db/auth container state, Google key presence booleans, non-secret redirect/allowlist values and GoTrue external flags; never returns client ID/secret or other credential values |
 | `product_supabase_auth_action` | fixed enum only: `recover_db`, `stage_google`, `enable_google`, `disable_google`; no caller-supplied target/value | fixed-target Coolify API writes and exact db/auth container restarts; enable/disable require keys already present and never read secret values |
+| `host_opik_exporter_status` | no caller input | exact installed Opik exporter release/source hash, fixed systemd service/timer state, up to two distinct successful invocations, and retained release references; available only through `harness_exporter_readback.py` |
+| `opik_run_trace_readback` | exact issue UUID and run UUID | one trace in the fixed `multica-zar-i-szlif` project, with all project/thread/source identity fields checked and metadata projected to aggregate-only allowlisted fields; available only through `harness_opik_trace_readback.py` |
 
-There is no write tool, no shell and no caller-controlled command line or
-scope. Responses are projected onto fixed scalar fields; a backend object
-cannot smuggle extra data through.
+The two new entries expose no write tool, shell or caller-controlled command
+line. The exporter readback accepts no target. Opik readback accepts only the
+two exact UUIDs and fails closed on missing or conflicting project/run/issue
+identity. Raw trace input/output, prompts, tool payloads, tags and unrelated
+metadata are not returned.
 
 ## Identity and trust boundary
 
 - The server is installed `root:root 0755` at
-  `/usr/local/libexec/harness_scoped_mcp.py` and runs as **root** through one
-  narrow sudoers rule (`harness-scoped-mcp.sudoers`): the shared OS user
-  `multica-zar` may run exactly that command with **no arguments**. There is no
-  broad sudo, no shell and no docker grant to the agent.
+  `/usr/local/libexec/harness_scoped_mcp.py` plus two fixed entrypoint copies
+  `/usr/local/libexec/harness_exporter_readback.py` and
+  `/usr/local/libexec/harness_opik_trace_readback.py`. Each has its own exact
+  no-argument sudoers rule (`harness-scoped-mcp.sudoers`); there is no broad
+  sudo, shell or docker grant through these rules.
 - `multica-zar` is shared by every Multica agent on the host. This is a
   **shared runtime identity**: the rule bounds what the identity can execute,
-  not who the agent is. Per-agent isolation is **not claimed** - a Multica
-  stdio MCP entry is available to any agent the owner assigns it to, and the
-  sudoers rule itself does not distinguish agents. The preferred role-local
-  path remains a native Multica MCP binding with its own protected header
-  secret (owner/admin provisioning).
+  not who the agent is. OS-level per-agent isolation is **not claimed**. The
+  native Multica MCP assignments must bind `harness_exporter_readback` only to
+  COO and `harness_opik_trace_readback` only to UI QA; the legacy binding does
+  not gain either tool. Native role-local assignment is an owner/admin action
+  and is not changed by this source task.
 - The Coolify MCP machine-principal bearer lives only in
   `/etc/harness-scoped-mcp/coolify-mcp-token` (`0600 root:root`). The URL is in
   `/etc/harness-scoped-mcp/config.json` (`0600 root:root`, HTTPS only). The
@@ -39,6 +45,10 @@ cannot smuggle extra data through.
   is copied from the existing root Coolify API token, is used only by the fixed
   helper, and is never printed or returned. No arbitrary Coolify/Docker access
   is exposed.
+- The Opik readback uses the fixed loopback private API and project UUID from
+  source; it has no caller-controlled URL, project, token or request method.
+  Only a single exact trace is fetched and only aggregate identity/metrics
+  fields survive the projection.
 - **No QA JWT or standing privileged credential exists here.** The Supabase
   probe runs inside the exact deployed container, so the container's own
   backend credentials (database URL / service-role key) never leave it and are
@@ -111,7 +121,7 @@ sudo install -o root -g root -m 0600 /dev/stdin /etc/harness-scoped-mcp/coolify-
 sudo python3 mcp/harness-scoped-mcp/install_harness_scoped_mcp.py --check
 ```
 
-`--check` reports `server`, `sudoers`, `config_dir`, `config` and
+`--check` reports each server, `sudoers`, `config_dir`, `config` and
 `coolify_mcp_token` as pending until each is in place. The separate
 `coolify-api-token` used by `product_supabase_auth_action` is operator-supplied
 and is not managed by the installer; its absence fails closed as
@@ -125,10 +135,20 @@ exactly:
  "command": "sudo", "args": ["-n", "/usr/local/libexec/harness_scoped_mcp.py"]}
 ```
 
-Provision it with `multica workspace mcp add ... --server-config-stdin` and
-assign it only to the intended agents (`multica agent mcp add`). Both operations
-require a workspace owner/admin; an agent cannot provision another agent's MCP
-binding.
+The new role-specific entries use these fixed commands:
+
+```json
+{"name": "harness_exporter_readback", "transport": "stdio",
+ "command": "sudo", "args": ["-n", "/usr/local/libexec/harness_exporter_readback.py"]}
+{"name": "harness_opik_trace_readback", "transport": "stdio",
+ "command": "sudo", "args": ["-n", "/usr/local/libexec/harness_opik_trace_readback.py"]}
+```
+
+Provision/assign these with native Multica workspace/agent MCP configuration
+only after owner authorization; assign exporter status to COO and trace readback
+to UI QA. Do not share either entry with other agents. Native binding and
+role-local behavior are separate release/QA evidence and are not proven by
+these source tests.
 
 ## Rollback
 
@@ -155,11 +175,14 @@ other identifier denied without a request; MCP response projection; SSE
 initialization parsing; sanitized MCP/HTTP failures and identity mismatch;
 missing URL or bearer; exact Supabase container resolution, label mismatch,
 ambiguity, docker unavailability and exec failures all sanitized and denied
-before/without leaking output; missing token and insecure secret handling; fixed
-tool name with no caller input; rejection of SQL/extra arguments/unknown tools;
-the stdio JSON-RPC transport (initialize, tools/list, ping, notifications,
+before/without leaking output; fixed exporter release/systemd/journal readback,
+distinct-success counting and symlink escape denial; exact Opik issue/run/project
+identity, malformed/foreign trace denial, aggregate projection and payload
+redaction; legacy and single-tool surface separation; missing token and
+insecure secret handling; rejection of SQL/extra arguments/unknown tools; the
+stdio JSON-RPC transport (initialize, tools/list, ping, notifications,
 malformed and oversized messages); real loopback HTTP transport with redirect
-refusal; installer idempotency, mode/layout, preservation of the operator
+refusal; installer idempotency, mode/layout, preservation of operator
 configuration, and rollback refusal on modified files.
 
 The in-container QA mode itself is covered by
@@ -170,9 +193,10 @@ sanitized JSON line with no secret.
 
 ## What this task does and does not prove
 
-Proven in this repository by the tests above: the fixed two-tool surface, exact
-UUID allowlisting, exact container identity resolution, fixed exec argv, denial
-of everything else, no secret in output, and idempotent install/rollback.
+Proven in this repository by the tests above: the legacy surface stays fixed,
+the new exporter and Opik surfaces remain separate, host release/systemd/journal
+data is projected from fixed targets, Opik identity is exact, private trace
+payloads are excluded, and install/rollback is idempotent.
 
 **NOT verified here** (needs the real host and the owner's grants):
 - The actual root installation, the sudoers rule, and the Multica MCP binding.
@@ -188,6 +212,8 @@ of everything else, no secret in output, and idempotent install/rollback.
   remain.
 - Any service-role HTTP admission predicate: no service-role credential is
   used or shared.
+- The real host installation, exporter release/rollback contents, systemd
+  cycles, native COO/UI-QA assignments, or live Opik identity/readback.
 
 Until those are executed and read back by the authorized owner and an
 independent QA stage, the ZARI-639/ZARI-676 production predicates remain open.

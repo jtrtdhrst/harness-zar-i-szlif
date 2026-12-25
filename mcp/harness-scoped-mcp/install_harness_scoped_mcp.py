@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Idempotent installation, check and rollback for the harness-scoped-mcp operator.
 
-This is the operator half of ZARI-716: it installs the root-owned fixed stdio
-MCP and its one narrow sudoers rule, or removes exactly what it installed. It
-never creates the Coolify read token and never overwrites an existing one.
+This installs the root-owned fixed stdio MCP surfaces and their narrow sudoers
+rules, or removes exactly what it installed. It never creates the Coolify read
+token and never overwrites an existing one.
 
 Run as root on the real host:
 
@@ -32,6 +32,8 @@ SERVER_SOURCE = HERE / "harness_scoped_mcp.py"
 SUDOERS_SOURCE = HERE / "harness-scoped-mcp.sudoers"
 
 INSTALLED_SERVER = "/usr/local/libexec/harness_scoped_mcp.py"
+INSTALLED_EXPORTER_SERVER = "/usr/local/libexec/harness_exporter_readback.py"
+INSTALLED_OPIK_TRACE_SERVER = "/usr/local/libexec/harness_opik_trace_readback.py"
 SUDOERS_PATH = "/etc/sudoers.d/harness-scoped-mcp"
 CONFIG_DIR = "/etc/harness-scoped-mcp"
 CONFIG_PATH = CONFIG_DIR + "/config.json"
@@ -119,21 +121,26 @@ def _secret_state(path: Path) -> str:
 
 
 def check(root: str = "/") -> dict[str, Any]:
-    server_target = _target(root, INSTALLED_SERVER)
     sudoers_target = _target(root, SUDOERS_PATH)
     config_dir = _target(root, CONFIG_DIR)
     source = SERVER_SOURCE.read_bytes()
     sudoers = SUDOERS_SOURCE.read_bytes()
 
     result: dict[str, Any] = {"action": "check", "root": root, "ok": True, "pending": [], "errors": []}
-    try:
-        installed = _read_regular(server_target)
-        if _digest(installed) != _digest(source):
-            result["errors"].append("installed server differs from reviewed source")
-        elif stat.S_IMODE(server_target.lstat().st_mode) != SERVER_MODE:
-            result["errors"].append("installed server mode is not 0755")
-    except (OSError, InstallError):
-        result["pending"].append("server")
+    for name, fixed in (
+        ("server", INSTALLED_SERVER),
+        ("exporter_readback_server", INSTALLED_EXPORTER_SERVER),
+        ("opik_trace_readback_server", INSTALLED_OPIK_TRACE_SERVER),
+    ):
+        target = _target(root, fixed)
+        try:
+            installed = _read_regular(target)
+            if _digest(installed) != _digest(source):
+                result["errors"].append(f"{name} differs from reviewed source")
+            elif stat.S_IMODE(target.lstat().st_mode) != SERVER_MODE:
+                result["errors"].append(f"{name} mode is not 0755")
+        except (OSError, InstallError):
+            result["pending"].append(name)
 
     try:
         if _read_regular(sudoers_target) != sudoers:
@@ -162,10 +169,15 @@ def install(root: str = "/") -> dict[str, Any]:
 
     if _ensure_dir(_target(root, CONFIG_DIR), CONFIG_DIR_MODE, root):
         changed.append("config_dir")
-    for name, fixed in (("server", INSTALLED_SERVER), ("sudoers", SUDOERS_PATH)):
+    for name, fixed in (
+        ("server", INSTALLED_SERVER),
+        ("exporter_readback_server", INSTALLED_EXPORTER_SERVER),
+        ("opik_trace_readback_server", INSTALLED_OPIK_TRACE_SERVER),
+        ("sudoers", SUDOERS_PATH),
+    ):
         target = _target(root, fixed)
-        payload = source if name == "server" else sudoers
-        mode = SERVER_MODE if name == "server" else SUDOERS_MODE
+        payload = sudoers if name == "sudoers" else source
+        mode = SUDOERS_MODE if name == "sudoers" else SERVER_MODE
         if _write_atomic(target, payload, mode, root):
             changed.append(name)
 
@@ -199,13 +211,18 @@ def rollback(root: str = "/", purge_credentials: bool = False) -> dict[str, Any]
             sudoers_target.unlink()
             changed.append("sudoers")
 
-    server_target = _target(root, INSTALLED_SERVER)
-    if server_target.exists() or server_target.is_symlink():
-        if _digest(_read_regular(server_target)) != _digest(source):
-            errors.append("installed server differs from reviewed source; refusing to remove it")
-        else:
-            server_target.unlink()
-            changed.append("server")
+    for name, fixed in (
+        ("server", INSTALLED_SERVER),
+        ("exporter_readback_server", INSTALLED_EXPORTER_SERVER),
+        ("opik_trace_readback_server", INSTALLED_OPIK_TRACE_SERVER),
+    ):
+        target = _target(root, fixed)
+        if target.exists() or target.is_symlink():
+            if _digest(_read_regular(target)) != _digest(source):
+                errors.append(f"{name} differs from reviewed source; refusing to remove it")
+            else:
+                target.unlink()
+                changed.append(name)
 
     if purge_credentials:
         for name, fixed in (("config", CONFIG_PATH), ("coolify_mcp_token", COOLIFY_MCP_TOKEN_PATH)):

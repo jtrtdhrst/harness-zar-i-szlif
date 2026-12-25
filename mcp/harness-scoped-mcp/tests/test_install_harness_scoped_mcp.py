@@ -1,4 +1,4 @@
-"""Tests for the harness-scoped-mcp installer and rollback (ZARI-716).
+"""Tests for the harness-scoped-mcp installer and rollback (ZARI-716/819).
 
 The installer's real paths are fixed; ``--root`` lets these tests exercise the
 same code against a temporary directory as an unprivileged user. Ownership
@@ -43,22 +43,42 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(
             result["pending"],
-            ["server", "sudoers", "config_dir", "config", "coolify_mcp_token"],
+            [
+                "server", "exporter_readback_server", "opik_trace_readback_server",
+                "sudoers", "config_dir", "config", "coolify_mcp_token",
+            ],
         )
 
     def test_install_is_idempotent_and_preserves_operator_secrets(self):
         first = installer.install(self.root)
-        self.assertEqual(sorted(first["changed"]), ["config_dir", "server", "sudoers"])
+        self.assertEqual(
+            sorted(first["changed"]),
+            ["config_dir", "exporter_readback_server", "opik_trace_readback_server", "server", "sudoers"],
+        )
         self.assertEqual(first["pending"], ["config", "coolify_mcp_token"])
 
-        server = self.target(installer.INSTALLED_SERVER)
+        servers = (
+            installer.INSTALLED_SERVER,
+            installer.INSTALLED_EXPORTER_SERVER,
+            installer.INSTALLED_OPIK_TRACE_SERVER,
+        )
         sudoers = self.target(installer.SUDOERS_PATH)
-        self.assertEqual(stat.S_IMODE(server.lstat().st_mode), 0o755)
+        for fixed in servers:
+            server = self.target(fixed)
+            self.assertEqual(stat.S_IMODE(server.lstat().st_mode), 0o755)
+            self.assertEqual(server.read_bytes(), installer.SERVER_SOURCE.read_bytes())
         self.assertEqual(stat.S_IMODE(sudoers.lstat().st_mode), 0o440)
-        self.assertEqual(server.read_bytes(), installer.SERVER_SOURCE.read_bytes())
         self.assertEqual(sudoers.read_bytes(), installer.SUDOERS_SOURCE.read_bytes())
         self.assertIn(
             b'multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_scoped_mcp.py ""',
+            sudoers.read_bytes(),
+        )
+        self.assertIn(
+            b'multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_exporter_readback.py ""',
+            sudoers.read_bytes(),
+        )
+        self.assertIn(
+            b'multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_opik_trace_readback.py ""',
             sudoers.read_bytes(),
         )
 
@@ -94,8 +114,16 @@ class InstallerTests(unittest.TestCase):
 
         result = installer.rollback(self.root)
         self.assertTrue(result["ok"])
-        self.assertEqual(sorted(result["changed"]), ["server", "sudoers"])
-        self.assertFalse(self.target(installer.INSTALLED_SERVER).exists())
+        self.assertEqual(
+            sorted(result["changed"]),
+            ["exporter_readback_server", "opik_trace_readback_server", "server", "sudoers"],
+        )
+        for fixed in (
+            installer.INSTALLED_SERVER,
+            installer.INSTALLED_EXPORTER_SERVER,
+            installer.INSTALLED_OPIK_TRACE_SERVER,
+        ):
+            self.assertFalse(self.target(fixed).exists())
         self.assertFalse(self.target(installer.SUDOERS_PATH).exists())
         self.assertTrue(token.exists())
 
