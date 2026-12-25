@@ -1090,7 +1090,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
               }
               return {
                 map: {
-                  [exprId]: { ...template, __type: "CustomCode", code, uuid: `${exprId}-uuid` },
+                  [exprId]: { __type: "CustomCode", code, fallback: template.fallback ?? null },
                   [settingId]: {
                     ...setting,
                     attrs: { ...attrs, [a.propName as string]: { __ref: exprId } },
