@@ -24,6 +24,9 @@ const seed = (): Map => ({
   vs1: { __type: "VariantSetting", attrs: {}, rs: { __ref: "rs1" } },
   rs1: { __type: "RuleSet", values: {} },
   tag1: { __type: "TplTag", name: "div", vsettings: [{ __ref: "vs1" }] },
+  link1: { __type: "TplTag", tag: "a", vsettings: [{ __ref: "linkVs1" }] },
+  linkVs1: { __type: "VariantSetting", attrs: { title: { __ref: "linkTitle" } }, rs: { __ref: "rs1" } },
+  linkTitle: { __type: "CustomCode", code: '"keep me"', fallback: null },
   holder: { __type: "TplTag", name: "holder", child: { __ref: "tag1" } },
   inst1: {
     __type: "TplComponent", name: "Inst", component: { __ref: "comp1" },
@@ -39,6 +42,7 @@ async function setup() {
   let map = seed();
   let revision = 4;
   const calls: Array<{ method: string; args: unknown[] }> = [];
+  let mutateCalls = 0;
   const client = new PlasmicClient({
     baseUrl: "https://wab.fixture.invalid",
     teamToken: "test-token-no-production-secret",
@@ -62,6 +66,7 @@ async function setup() {
       fn: (b: { map: Map }) => { map?: Map; toDeleteIids?: string[] } | undefined,
       opts?: { dryRun?: boolean },
     ) => {
+      mutateCalls += 1;
       const patch = fn({ map: structuredClone(map) });
       const changed = [
         ...Object.keys(patch?.map ?? {}),
@@ -90,7 +95,7 @@ async function setup() {
     assert.ok(found, `missing tool ${name}`);
     return found!;
   };
-  return { tool, calls, mapNow: () => map, revisionNow: () => revision };
+  return { tool, calls, mapNow: () => map, revisionNow: () => revision, mutateCalls: () => mutateCalls };
 }
 
 test("matrix: list_projects returns the fixture project", async () => {
@@ -181,6 +186,31 @@ test("matrix: set_props writes attrs for TplTag", async () => {
     const iid = (ref as { __ref: string }).__ref;
     assert.equal((mapNow()[iid] as { __type?: string }).__type, "CustomCode");
   }
+});
+
+test("matrix: set_link_destination writes the native anchor href Expr ref and preserves attrs", async () => {
+  const { tool, mapNow } = await setup();
+  await tool("plasmic_set_link_destination").handler({
+    projectId: "project-1", elementId: "link1", href: "https://zariszlif.pl/",
+  });
+  const attrs = (mapNow().linkVs1 as { attrs: Record<string, { __ref: string }> }).attrs;
+  assert.deepEqual(attrs.title, { __ref: "linkTitle" });
+  const expr = mapNow()[attrs.href!.__ref] as { __type: string; code: string; fallback: unknown };
+  assert.deepEqual(expr, {
+    __type: "CustomCode", code: '"https://zariszlif.pl/"', fallback: null,
+  });
+});
+
+test("matrix: set_link_destination rejects non-string href before WAB mutation", async () => {
+  const { tool, mutateCalls } = await setup();
+  const setDestination = tool("plasmic_set_link_destination").handler;
+  for (const href of [1, { url: "/" }]) {
+    await assert.rejects(
+      setDestination({ projectId: "project-1", elementId: "link1", href }),
+      /INVALID_HREF/,
+    );
+  }
+  assert.equal(mutateCalls(), 0);
 });
 
 test("matrix: use_component clones an existing instance with private style entries", async () => {
