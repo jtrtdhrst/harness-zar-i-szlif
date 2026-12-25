@@ -8,6 +8,7 @@ Type=oneshot
 User=root
 Group=root
 UMask=0077
+Environment=OPENCODE_DB=/srv/multica-zar/.local/share/opencode/opencode.db
 NoNewPrivileges=true
 PrivateTmp=true
 ExecStartPre=/usr/bin/logger --priority=info --tag=multica-opik-export -- "timer-authorized service invocation"
