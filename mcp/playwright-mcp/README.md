@@ -51,6 +51,16 @@ spawns a fresh one; that is the only path that discards sessions.
 `BACKEND_ENTRY` (default `/app/cli.js`) exists so the lifecycle regression
 suite can drive a stub backend. Do not change it in production.
 
+The Coolify Compose template sets `init: true`. Keep this enabled so Docker's
+init process reaps orphaned Chromium descendants when the idle proxy stops the
+backend. After an authorized live apply, verify the exact image and
+`HostConfig.Init=true`, then run three sequential browser cycles: launch and
+navigate a harmless page, close it, wait past `IDLE_SECONDS` with no MCP
+traffic, and confirm the next launch succeeds. After every idle stop, record
+`pids.current` and zombie count; require zero zombies, no cumulative pids
+growth, and values safely below `pids_limit`. Reverting to the retained
+pre-change Compose/image is the rollback, but restores the zombie-leak risk.
+
 ```bash
 npm test           # lifecycle regression suite (stub backend, no Chromium)
 ```
