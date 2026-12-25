@@ -415,16 +415,25 @@ class HostExporterReadbackTests(unittest.TestCase):
             current.symlink_to(releases / release_id)
             service = "ActiveState=inactive\nSubState=dead\nUnitFileState=static\nResult=success\nExecMainStatus=0\n"
             timer = "ActiveState=active\nSubState=waiting\nUnitFileState=enabled\nLastTriggerUSec=2026-12-25 00:00:00 UTC\n"
-            journal = "\n".join(
-                json.dumps({
-                    "_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
-                    "_SYSTEMD_INVOCATION_ID": inv,
-                    "__REALTIME_TIMESTAMP": stamp,
-                    "RESULT": "success",
-                    "MESSAGE": "irrelevant detail",
-                })
-                for inv, stamp in (("1" * 32, "1766600000000000"), ("2" * 32, "1766600300000000"))
-            )
+            journal_records = []
+            for inv, stamp in (("1" * 32, "1766600000000000"), ("2" * 32, "1766600300000000")):
+                trigger = int(stamp)
+                journal_records.extend((
+                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+                     "__REALTIME_TIMESTAMP": stamp},
+                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                     "INVOCATION_ID": inv, "__REALTIME_TIMESTAMP": str(trigger + 100_000)},
+                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                     "JOB_RESULT": "done", "INVOCATION_ID": inv,
+                     "__REALTIME_TIMESTAMP": str(trigger + 2_000_000)},
+                ))
+            journal_records.append({
+                "_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
+                "_SYSTEMD_INVOCATION_ID": "1" * 32,
+                "__REALTIME_TIMESTAMP": "1766600002000001",
+                "MESSAGE": "irrelevant detail",
+            })
+            journal = "\n".join(json.dumps(record) for record in journal_records)
             runner = FakeRunner((0, service, ""), (0, timer, ""), (0, journal, ""))
             operator = scoped.ScopedOperator(runner=runner)
             with (
@@ -453,7 +462,7 @@ class HostExporterReadbackTests(unittest.TestCase):
             self.assertEqual(
                 runner.calls[2],
                 [scoped.JOURNALCTL_EXECUTABLE, "--unit", scoped.OPIK_EXPORTER_SERVICE,
-                 "--output=json", "--no-pager", "-n", "300"],
+                 "--unit", scoped.OPIK_EXPORTER_TIMER, "--output=json", "--no-pager", "-n", "300"],
             )
 
     def test_release_symlink_escape_fails_closed(self):
@@ -477,17 +486,43 @@ class HostExporterReadbackTests(unittest.TestCase):
         text = "\n".join(
             json.dumps(record)
             for record in (
-                {"UNIT": scoped.OPIK_EXPORTER_SERVICE, "_SYSTEMD_INVOCATION_ID": invocation,
-                 "__REALTIME_TIMESTAMP": "1766600000000000", "RESULT": "success"},
-                {"_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE, "_SYSTEMD_INVOCATION_ID": invocation,
-                 "__REALTIME_TIMESTAMP": "1766600000000001", "RESULT": "success"},
-                {"_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE, "_SYSTEMD_INVOCATION_ID": "4" * 32,
-                 "__REALTIME_TIMESTAMP": "1766600300000000", "RESULT": "exit-code"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+                 "__REALTIME_TIMESTAMP": "1766600000000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": invocation, "__REALTIME_TIMESTAMP": "1766600000100000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "done", "INVOCATION_ID": invocation,
+                 "__REALTIME_TIMESTAMP": "1766600010000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": "4" * 32, "__REALTIME_TIMESTAMP": "1766600300000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "failed", "INVOCATION_ID": "4" * 32,
+                 "__REALTIME_TIMESTAMP": "1766600310000000"},
                 {"_SYSTEMD_UNIT": "other.service", "_SYSTEMD_INVOCATION_ID": "5" * 32,
                  "__REALTIME_TIMESTAMP": "1766600400000000", "RESULT": "success"},
             )
         )
         self.assertEqual(len(scoped._journal_cycles(text)), 1)
+
+    def test_manual_successful_invocations_without_matching_timer_events_do_not_count(self):
+        text = "\n".join(
+            json.dumps(record)
+            for record in (
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER, "MESSAGE": "Timer elapsed.",
+                 "__REALTIME_TIMESTAMP": "1766600300000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": "6" * 32, "__REALTIME_TIMESTAMP": "1766600000100000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "done", "INVOCATION_ID": "6" * 32,
+                 "__REALTIME_TIMESTAMP": "1766600010000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": "7" * 32, "__REALTIME_TIMESTAMP": "1766600306000000"},
+                {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "JOB_RESULT": "done", "INVOCATION_ID": "7" * 32,
+                 "__REALTIME_TIMESTAMP": "1766600310000000"},
+            )
+        )
+        self.assertEqual(scoped._journal_cycles(text), [])
 
 
 class OpikTraceReadbackTests(unittest.TestCase):

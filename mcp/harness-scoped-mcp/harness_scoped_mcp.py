@@ -111,6 +111,7 @@ SYSTEMCTL_EXECUTABLE = "/usr/bin/systemctl"
 JOURNALCTL_EXECUTABLE = "/usr/bin/journalctl"
 RELEASE_RE = re.compile(r"^[0-9a-f]{40}$")
 INVOCATION_RE = re.compile(r"^[0-9a-f]{32}$")
+MAX_TIMER_TRIGGER_START_DELAY_US = 5_000_000
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 SAFE_METRIC_LABEL_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 SAFE_MODEL_LABEL_RE = re.compile(r"^[A-Za-z0-9_./:+-]{1,128}$")
@@ -201,7 +202,9 @@ def _release_file_hash(path: Path) -> str:
 
 
 def _journal_cycles(text: str) -> list[dict[str, str]]:
-    cycles: dict[str, str] = {}
+    timer_triggers: set[int] = set()
+    starts: dict[str, set[int]] = {}
+    completions: dict[str, int] = {}
     for line in text.splitlines():
         try:
             record = json.loads(line)
@@ -209,25 +212,68 @@ def _journal_cycles(text: str) -> list[dict[str, str]]:
             continue
         if not isinstance(record, dict):
             continue
+        timestamp = record.get("__REALTIME_TIMESTAMP")
+        if not isinstance(timestamp, str) or not timestamp.isdigit() or len(timestamp) > 20:
+            continue
+        timestamp_us = int(timestamp)
+
         if (
-            record.get("_SYSTEMD_UNIT") != OPIK_EXPORTER_SERVICE
-            and record.get("UNIT") != OPIK_EXPORTER_SERVICE
+            record.get("_PID") == "1"
+            and record.get("UNIT") == OPIK_EXPORTER_TIMER
+            and record.get("MESSAGE") == "Timer elapsed."
         ):
+            timer_triggers.add(timestamp_us)
+            continue
+
+        if record.get("_PID") == "1" and record.get("UNIT") == OPIK_EXPORTER_SERVICE:
+            invocation = record.get("INVOCATION_ID")
+            if not isinstance(invocation, str) or not INVOCATION_RE.fullmatch(invocation):
+                continue
+            if record.get("JOB_TYPE") == "start" and "JOB_RESULT" not in record:
+                starts.setdefault(invocation, set()).add(timestamp_us)
+            if record.get("JOB_TYPE") == "start" and record.get("JOB_RESULT") == "done":
+                completions[invocation] = max(timestamp_us, completions.get(invocation, 0))
+            continue
+
+        if record.get("_SYSTEMD_UNIT") != OPIK_EXPORTER_SERVICE:
             continue
         invocation = record.get("_SYSTEMD_INVOCATION_ID")
         if not isinstance(invocation, str) or not INVOCATION_RE.fullmatch(invocation):
             continue
-        if record.get("RESULT") != "success" and not (
+        if record.get("RESULT") == "success" or (
             record.get("EXIT_CODE") == "exited" and record.get("EXIT_STATUS") == "0"
         ):
+            completions[invocation] = max(timestamp_us, completions.get(invocation, 0))
+
+    starts_by_trigger: dict[int, list[str]] = {}
+    triggers_by_start: dict[str, list[int]] = {}
+    for invocation, timestamps in starts.items():
+        if len(timestamps) != 1:
             continue
-        timestamp = record.get("__REALTIME_TIMESTAMP")
-        if not isinstance(timestamp, str) or not timestamp.isdigit():
+        started_at = next(iter(timestamps))
+        # A stale or merely nearby timer event cannot establish this invocation's trigger.
+        matched = [
+            trigger for trigger in timer_triggers
+            if 0 <= started_at - trigger <= MAX_TIMER_TRIGGER_START_DELAY_US
+        ]
+        triggers_by_start[invocation] = matched
+        for trigger in matched:
+            starts_by_trigger.setdefault(trigger, []).append(invocation)
+
+    cycles: list[tuple[str, int]] = []
+    for invocation, matched in triggers_by_start.items():
+        if (
+            len(matched) != 1
+            or len(starts_by_trigger[matched[0]]) != 1
+            or invocation not in completions
+        ):
             continue
-        cycles[invocation] = timestamp
+        completed_at = completions[invocation]
+        if completed_at >= next(iter(starts[invocation])):
+            cycles.append((invocation, completed_at))
     return [
-        {"invocation_id": invocation, "completed_at_us": timestamp}
-        for invocation, timestamp in sorted(cycles.items(), key=lambda item: item[1], reverse=True)[:2]
+        {"invocation_id": invocation, "completed_at_us": str(completed_at)}
+        for invocation, completed_at in sorted(cycles, key=lambda item: item[1], reverse=True)[:2]
     ]
 
 
@@ -768,7 +814,7 @@ class ScopedOperator:
         code, stdout, _stderr = self._run(
             [
                 JOURNALCTL_EXECUTABLE, "--unit", OPIK_EXPORTER_SERVICE,
-                "--output=json", "--no-pager", "-n", "300",
+                "--unit", OPIK_EXPORTER_TIMER, "--output=json", "--no-pager", "-n", "300",
             ],
             self.timeout_seconds,
         )

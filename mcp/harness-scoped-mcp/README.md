@@ -20,6 +20,11 @@ two exact UUIDs and fails closed on missing or conflicting project/run/issue
 identity. Raw trace input/output, prompts, tool payloads, tags and unrelated
 metadata are not returned.
 
+Completed timer cycles require a systemd-manager `Timer elapsed.` journal
+record paired to one successful service invocation. That timer record is debug
+level; if it is absent or the pairing is ambiguous, the readback fails closed
+and does not count the service run as a timer cycle.
+
 ## Identity and trust boundary
 
 - The server is installed `root:root 0755` at
