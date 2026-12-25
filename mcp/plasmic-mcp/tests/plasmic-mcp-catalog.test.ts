@@ -43,6 +43,7 @@ const EXPECTED_TOOLS = [
   "plasmic_delete",
   "plasmic_set_props",
   "plasmic_set_link_destination",
+  "plasmic_set_variant_text",
   "plasmic_set_styles",
   "plasmic_use_component",
   "plasmic_validate",
@@ -109,6 +110,7 @@ const WRITE_TOOLS = [
   "plasmic_delete",
   "plasmic_set_props",
   "plasmic_set_link_destination",
+  "plasmic_set_variant_text",
   "plasmic_set_styles",
   "plasmic_use_component",
   "plasmic_append_ui_tree",
@@ -220,7 +222,7 @@ async function withServer<T>(
 }
 
 describe("Plasmic MCP: katalog MCP == tools/list żywego serwera", () => {
-  it("tools/list zwraca dokładnie 45 narzędzi zgodne z kontraktem", async () => {
+  it("tools/list zwraca dokładnie 46 narzędzi zgodne z kontraktem", async () => {
     const tools = await withServer(async (client) => {
       const res = await client.request("tools/list", {});
       assert.ok(res.result, `tools/list nie powiodło się: ${JSON.stringify(res.error)}`);
@@ -343,5 +345,31 @@ describe("Plasmic MCP: katalog MCP == tools/list żywego serwera", () => {
     assert.equal(response.result?.isError, true);
     const text = (response.result?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ");
     assert.match(text, /body|required|invalid/i);
+  });
+
+  it("ZARI-827: tools/list exposes the explicit named-variant RawText setter schema", async () => {
+    const tools = await withServer(async client => {
+      const res = await client.request("tools/list", {});
+      assert.ok(res.result, `tools/list nie powiodło się: ${JSON.stringify(res.error)}`);
+      return res.result.tools ?? [];
+    });
+    const setter = tools.find(t => t.name === "plasmic_set_variant_text") as
+      | { inputSchema?: { properties?: Record<string, unknown>; required?: string[] }; annotations?: ToolAnnotations }
+      | undefined;
+    assert.ok(setter?.inputSchema, "variant text setter must publish its schema");
+    assert.deepEqual(
+      [...(setter.inputSchema.required ?? [])].sort(),
+      ["componentId", "projectId", "rawTextId", "text", "variantName"],
+    );
+    for (const field of ["componentId", "projectId", "rawTextId", "text", "variantName", "branchId", "dryRun"]) {
+      assert.ok(field in (setter.inputSchema.properties ?? {}), `missing ${field} in setter schema`);
+    }
+    assert.equal(
+      (setter.inputSchema.properties?.variantName as { minLength?: number }).minLength,
+      1,
+    );
+    assert.equal(setter.annotations?.readOnlyHint, false);
+    assert.equal(setter.annotations?.destructiveHint, true);
+    assert.equal(setter.annotations?.idempotentHint, true);
   });
 });
