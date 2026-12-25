@@ -42,6 +42,7 @@ const EXPECTED_TOOLS = [
   "plasmic_update",
   "plasmic_delete",
   "plasmic_set_props",
+  "plasmic_set_link_destination",
   "plasmic_set_styles",
   "plasmic_use_component",
   "plasmic_validate",
@@ -107,6 +108,7 @@ const WRITE_TOOLS = [
   "plasmic_update",
   "plasmic_delete",
   "plasmic_set_props",
+  "plasmic_set_link_destination",
   "plasmic_set_styles",
   "plasmic_use_component",
   "plasmic_append_ui_tree",
@@ -218,7 +220,7 @@ async function withServer<T>(
 }
 
 describe("Plasmic MCP: katalog MCP == tools/list żywego serwera", () => {
-  it("tools/list zwraca dokładnie 44 narzędzia zgodne z kontraktem", async () => {
+  it("tools/list zwraca dokładnie 45 narzędzi zgodne z kontraktem", async () => {
     const tools = await withServer(async (client) => {
       const res = await client.request("tools/list", {});
       assert.ok(res.result, `tools/list nie powiodło się: ${JSON.stringify(res.error)}`);
@@ -284,6 +286,7 @@ describe("Plasmic MCP: katalog MCP == tools/list żywego serwera", () => {
     assert.equal(byName.get("plasmic_update")?.destructiveHint, true);
     // set_props tworzy nowe wpisy Expr przy każdym wywołaniu — nie jest idempotentne.
     assert.equal(byName.get("plasmic_set_props")?.idempotentHint, false);
+    assert.equal(byName.get("plasmic_set_link_destination")?.idempotentHint, false);
     // ZARI-229: kompozycja zapisuje jeden revision-safe mutation — idempotentna
     // po kluczu, nie destrukcyjna (nie nadpisuje istniejących wpisów).
     assert.equal(byName.get("plasmic_compose_components")?.destructiveHint, false);
