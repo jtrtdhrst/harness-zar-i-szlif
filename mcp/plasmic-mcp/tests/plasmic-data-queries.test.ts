@@ -705,9 +705,18 @@ test("bind: writes native $q data to the requested VariantSetting prop and fails
       __type: "CustomCode",
       code: "$q.sessions.data",
       fallback: null,
-      uuid: `${newExprId}-uuid`,
     });
     assert.equal(serialized.viewVs.attrs.items.__ref, newExprId);
+    for (const [iid, entry] of Object.entries(serialized)) {
+      if (entry.__type === "CustomCode") {
+        assert.deepEqual(
+          Object.keys(entry).sort(),
+          ["__type", "code", "fallback"],
+          `merged CustomCode ${iid} matches the WAB model`,
+        );
+      }
+    }
+    assert.ok(Object.hasOwn(serialized, newExprId), "the merged VariantSetting ref resolves");
   });
 
   const malformed = await setup({ capability: "declared" });
