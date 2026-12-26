@@ -92,7 +92,7 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: 'create_tag',
-    description: 'Create new tag',
+    description: 'Create a tag only if an exact-name lookup does not find it, then verify it by read-back',
     inputSchema: {
       type: 'object',
       properties: {
@@ -105,12 +105,25 @@ export const toolDefinitions: ToolDefinition[] = [
     name: 'add_contact_tags',
     description:
       'Add tags to a contact. Uses the contact edit route with the merged tag set (existing tags are preserved) and ' +
-      'fails unless the provider reads the full merged set back.',
+      'fails unless the provider reads the full merged set back. Concurrent contact edits can race.',
     inputSchema: {
       type: 'object',
       properties: {
         contactId: { type: 'number', description: 'Contact ID' },
         tags: { type: 'array', items: { type: 'string' }, description: 'Array of tag names' },
+      },
+      required: ['contactId', 'tags'],
+    },
+  },
+  {
+    name: 'remove_contact_tags',
+    description:
+      'Remove tags from a contact. Preserves other tags and verifies the remaining set; concurrent contact edits can race.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        contactId: { type: 'number', description: 'Contact ID' },
+        tags: { type: 'array', items: { type: 'string' }, description: 'Array of tag names to remove' },
       },
       required: ['contactId', 'tags'],
     },
@@ -205,9 +218,29 @@ export const toolHandlers: Record<string, ToolHandler> = {
   },
 
   async create_tag(client: MauticApiClient, args: any) {
-    const response = await client.v1.post('/tags/new', { tag: args.tag });
+    const tag = typeof args?.tag === 'string' ? args.tag.trim() : '';
+    if (!tag) {
+      throw new McpError(ErrorCode.InvalidParams, 'create_tag: tag must be a non-empty string');
+    }
+
+    // shortcut: concurrent creators can race unless Mautic enforces unique tag names.
+    const readTag = async () => {
+      const response = await client.v1.get('/tags', { params: { search: tag, limit: 200 } });
+      return normalizeTagList(response?.data?.tags).includes(tag);
+    };
+    if (await readTag()) {
+      return { content: [{ type: 'text', text: `Tag already exists (read back): ${tag}` }] };
+    }
+
+    await client.v1.post('/tags/new', { tag });
+    if (!(await readTag())) {
+      throw new McpError(
+        ErrorCode.InternalError,
+        `create_tag: provider accepted tag '${tag}' but it was not present in read-back; do not treat this as success.`,
+      );
+    }
     return {
-      content: [{ type: 'text', text: `Tag created successfully:\n${JSON.stringify(response.data.tag, null, 2)}` }],
+      content: [{ type: 'text', text: `Tag created and read back successfully: ${tag}` }],
     };
   },
 
@@ -226,11 +259,13 @@ export const toolHandlers: Record<string, ToolHandler> = {
 
     // Mautic has no "add one tag" endpoint: the supported write is the contact
     // edit route with the full tag set, so merge with what the contact already
-    // carries and never drop existing tags.
+    // carries and never drop existing tags in sequential use.
     const existing = await readContactTags(client, contactId);
     const merged = mergeTagLists(existing, requested);
 
-    await client.v1.patch(`/contacts/${contactId}/edit`, { tags: merged });
+    if (merged.length !== existing.length || merged.some((tag, index) => tag !== existing[index])) {
+      await client.v1.patch(`/contacts/${contactId}/edit`, { tags: merged });
+    }
 
     const confirmed = await verifyContactTags(client, contactId, merged, 'add_contact_tags');
 
@@ -240,6 +275,40 @@ export const toolHandlers: Record<string, ToolHandler> = {
           type: 'text',
           text:
             `Tags confirmed on contact ${contactId} (added: ${JSON.stringify(requested)}).\n` +
+            `Tags read back from the provider: ${JSON.stringify(confirmed)}`,
+        },
+      ],
+    };
+  },
+
+  async remove_contact_tags(client: MauticApiClient, args: any) {
+    const contactId = args?.contactId;
+    if (contactId === undefined || contactId === null) {
+      throw new McpError(ErrorCode.InvalidParams, 'remove_contact_tags: contactId is required');
+    }
+    const requested = normalizeTagList(args?.tags);
+    if (requested.length === 0) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'remove_contact_tags: tags must contain at least one non-empty tag name',
+      );
+    }
+
+    const existing = await readContactTags(client, contactId);
+    const removed = new Set(requested);
+    const remaining = existing.filter((tag) => !removed.has(tag));
+
+    if (remaining.length !== existing.length) {
+      await client.v1.patch(`/contacts/${contactId}/edit`, { tags: remaining });
+    }
+    const confirmed = await verifyContactTags(client, contactId, remaining, 'remove_contact_tags');
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text:
+            `Tags confirmed on contact ${contactId} (removed: ${JSON.stringify(requested)}).\n` +
             `Tags read back from the provider: ${JSON.stringify(confirmed)}`,
         },
       ],

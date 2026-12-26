@@ -25,10 +25,19 @@ the caller must correlate it with the controlled idle-stop cycle because the
 snapshot cannot prove that an idle-stop event occurred. Raw process command
 lines are neither collected nor returned.
 
-Completed timer cycles require a systemd-manager `Timer elapsed.` journal
-record paired to one successful service invocation. That timer record is debug
-level; if it is absent or the pairing is ambiguous, the readback fails closed
-and does not count the service run as a timer cycle.
+Timer cycles require a unique systemd service start, a successful completion,
+and either the historical exact timer-elapsed record or the fixed
+`timer-authorized service invocation` marker. The versioned exporter service
+sets `RefuseManualStart=yes` and emits that marker at info priority from
+`ExecStartPre`; readback also requires the loaded service policy and the timer's
+exact `Triggers` relationship. A manual start is refused before the marker can
+run. Missing policy, duplicate/ambiguous evidence, or a trigger/start gap over
+five seconds fails closed.
+
+The journal query is bounded to 1,024 entries and an explicit field allowlist,
+so ordinary runuser/PAM log volume does not crowd out two complete exporter
+cycles or expose unrelated journal fields. The existing 1 MiB command-output
+limit remains fail-closed.
 
 ## Identity and trust boundary
 

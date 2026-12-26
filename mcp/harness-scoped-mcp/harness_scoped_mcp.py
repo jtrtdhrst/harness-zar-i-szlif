@@ -106,6 +106,8 @@ OPIK_RELEASES_DIR = "/opt/operations/multica-opik/releases"
 OPIK_CURRENT_RELEASE = OPIK_RELEASES_DIR + "/current"
 OPIK_EXPORTER_SERVICE = "multica-opik-export.service"
 OPIK_EXPORTER_TIMER = "multica-opik-export.timer"
+OPIK_EXPORTER_TIMER_MARKER = "multica-opik-export"
+OPIK_EXPORTER_TIMER_MARKER_MESSAGE = "timer-authorized service invocation"
 OPIK_PROJECT_ID = "01a1c0be-8b89-7135-9f01-bfb16d3334d8"
 OPIK_PRIVATE_API = "http://127.0.0.1:5173/api/v1/private"
 SYSTEMCTL_EXECUTABLE = "/usr/bin/systemctl"
@@ -113,6 +115,12 @@ JOURNALCTL_EXECUTABLE = "/usr/bin/journalctl"
 RELEASE_RE = re.compile(r"^[0-9a-f]{40}$")
 INVOCATION_RE = re.compile(r"^[0-9a-f]{32}$")
 MAX_TIMER_TRIGGER_START_DELAY_US = 5_000_000
+MAX_JOURNAL_ENTRIES = 1024
+JOURNAL_OUTPUT_FIELDS = (
+    "_PID", "UNIT", "MESSAGE", "__REALTIME_TIMESTAMP", "INVOCATION_ID",
+    "JOB_TYPE", "JOB_RESULT", "_SYSTEMD_UNIT", "_SYSTEMD_INVOCATION_ID",
+    "RESULT", "EXIT_CODE", "EXIT_STATUS", "SYSLOG_IDENTIFIER", "PRIORITY",
+)
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 SAFE_METRIC_LABEL_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 SAFE_MODEL_LABEL_RE = re.compile(r"^[A-Za-z0-9_./:+-]{1,128}$")
@@ -279,10 +287,13 @@ def _release_file_hash(path: Path) -> str:
         os.close(fd)
 
 
-def _journal_cycles(text: str) -> list[dict[str, str]]:
-    timer_triggers: set[int] = set()
-    starts: dict[str, set[int]] = {}
+def _journal_cycles(
+    text: str, *, timer_only_policy_enabled: bool = False
+) -> list[dict[str, str]]:
+    timer_triggers: list[int] = []
+    starts: dict[str, list[int]] = {}
     completions: dict[str, int] = {}
+    info_markers: dict[str, list[int]] = {}
     for line in text.splitlines():
         try:
             record = json.loads(line)
@@ -303,7 +314,19 @@ def _journal_cycles(text: str) -> list[dict[str, str]]:
                 f"{OPIK_EXPORTER_TIMER}: Timer elapsed.",
             }
         ):
-            timer_triggers.add(timestamp_us)
+            timer_triggers.append(timestamp_us)
+            continue
+
+        invocation = record.get("_SYSTEMD_INVOCATION_ID")
+        if (
+            record.get("_SYSTEMD_UNIT") == OPIK_EXPORTER_SERVICE
+            and record.get("SYSLOG_IDENTIFIER") == OPIK_EXPORTER_TIMER_MARKER
+            and record.get("MESSAGE") == OPIK_EXPORTER_TIMER_MARKER_MESSAGE
+            and record.get("PRIORITY") == "6"
+            and isinstance(invocation, str)
+            and INVOCATION_RE.fullmatch(invocation)
+        ):
+            info_markers.setdefault(invocation, []).append(timestamp_us)
             continue
 
         if record.get("_PID") == "1" and record.get("UNIT") == OPIK_EXPORTER_SERVICE:
@@ -311,7 +334,7 @@ def _journal_cycles(text: str) -> list[dict[str, str]]:
             if not isinstance(invocation, str) or not INVOCATION_RE.fullmatch(invocation):
                 continue
             if record.get("JOB_TYPE") == "start" and "JOB_RESULT" not in record:
-                starts.setdefault(invocation, set()).add(timestamp_us)
+                starts.setdefault(invocation, []).append(timestamp_us)
             if record.get("JOB_TYPE") == "start" and record.get("JOB_RESULT") == "done":
                 completions[invocation] = max(timestamp_us, completions.get(invocation, 0))
             continue
@@ -326,31 +349,44 @@ def _journal_cycles(text: str) -> list[dict[str, str]]:
         ):
             completions[invocation] = max(timestamp_us, completions.get(invocation, 0))
 
+    unique_starts = {
+        invocation: timestamps[0]
+        for invocation, timestamps in starts.items()
+        if len(timestamps) == 1
+    }
     starts_by_trigger: dict[int, list[str]] = {}
     triggers_by_start: dict[str, list[int]] = {}
-    for invocation, timestamps in starts.items():
-        if len(timestamps) != 1:
-            continue
-        started_at = next(iter(timestamps))
+    for invocation, started_at in unique_starts.items():
         # A stale or merely nearby timer event cannot establish this invocation's trigger.
         matched = [
             trigger for trigger in timer_triggers
             if 0 <= started_at - trigger <= MAX_TIMER_TRIGGER_START_DELAY_US
         ]
         triggers_by_start[invocation] = matched
-        for trigger in matched:
-            starts_by_trigger.setdefault(trigger, []).append(invocation)
+        if len(matched) == 1:
+            starts_by_trigger.setdefault(matched[0], []).append(invocation)
 
     cycles: list[tuple[str, int]] = []
-    for invocation, matched in triggers_by_start.items():
+    for invocation, started_at in unique_starts.items():
+        matched = triggers_by_start[invocation]
+        legacy_timer_evidence = (
+            len(matched) == 1
+            and len(starts_by_trigger.get(matched[0], [])) == 1
+        )
+        marker_times = info_markers.get(invocation, [])
+        info_timer_evidence = (
+            timer_only_policy_enabled
+            and len(marker_times) == 1
+            and 0 <= marker_times[0] - started_at
+            <= MAX_TIMER_TRIGGER_START_DELAY_US
+        )
         if (
-            len(matched) != 1
-            or len(starts_by_trigger[matched[0]]) != 1
+            not (legacy_timer_evidence or info_timer_evidence)
             or invocation not in completions
         ):
             continue
         completed_at = completions[invocation]
-        if completed_at >= next(iter(starts[invocation])):
+        if completed_at >= started_at:
             cycles.append((invocation, completed_at))
     return [
         {"invocation_id": invocation, "completed_at_us": str(completed_at)}
@@ -881,10 +917,11 @@ class ScopedOperator:
         service_fields = (
             "ActiveState", "SubState", "UnitFileState", "Result", "ExecMainStatus",
             "ExecMainStartTimestamp", "ExecMainExitTimestamp", "InvocationID",
+            "RefuseManualStart", "NeedDaemonReload",
         )
         timer_fields = (
             "ActiveState", "SubState", "UnitFileState", "LastTriggerUSec",
-            "NextElapseUSecRealtime",
+            "NextElapseUSecRealtime", "Triggers",
         )
         service = self._read_systemd_unit(OPIK_EXPORTER_SERVICE, service_fields)
         timer = self._read_systemd_unit(OPIK_EXPORTER_TIMER, timer_fields)
@@ -892,10 +929,18 @@ class ScopedOperator:
             raise OperatorError("exporter_systemd_state_incomplete")
         if not {"ActiveState", "SubState", "UnitFileState", "LastTriggerUSec"} <= timer.keys():
             raise OperatorError("exporter_systemd_state_incomplete")
+        if (
+            service.get("RefuseManualStart") != "yes"
+            or service.get("NeedDaemonReload") != "no"
+            or OPIK_EXPORTER_SERVICE not in timer.get("Triggers", "").split()
+        ):
+            raise OperatorError("exporter_timer_evidence_unavailable")
         code, stdout, _stderr = self._run(
             [
                 JOURNALCTL_EXECUTABLE, "--unit", OPIK_EXPORTER_SERVICE,
-                "--unit", OPIK_EXPORTER_TIMER, "--output=json", "--no-pager", "-n", "300",
+                "--unit", OPIK_EXPORTER_TIMER, "--output=json", "--no-pager",
+                "--output-fields=" + ",".join(JOURNAL_OUTPUT_FIELDS),
+                "-n", str(MAX_JOURNAL_ENTRIES),
             ],
             self.timeout_seconds,
         )
@@ -903,7 +948,7 @@ class ScopedOperator:
             raise OperatorError("exporter_journal_unavailable")
         if len(stdout) >= MAX_COMMAND_OUTPUT_BYTES:
             raise OperatorError("exporter_journal_too_large")
-        cycles = _journal_cycles(stdout)
+        cycles = _journal_cycles(stdout, timer_only_policy_enabled=True)
         return {
             "release_ref": f"releases/{revision}",
             "exporter_sha256": current_hash,
