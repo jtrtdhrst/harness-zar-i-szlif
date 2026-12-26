@@ -62,12 +62,15 @@ def tool(message_id, ordinal, created, ran, completed, *, status='completed', na
     return (message_id, session, ordinal, 'tool', call_id, created, completed, json.dumps(data))
 
 
-def write_db(path, messages=(), parts=()):
+def write_db(path, messages=(), parts=(), *, directory=None, sessions=None):
     con = sqlite3.connect(path)
+    con.execute('CREATE TABLE session (id TEXT, directory TEXT)')
     con.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, '
                 'time_created INTEGER, time_updated INTEGER, data TEXT)')
     con.execute('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, '
                 'call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)')
+    session_rows = [(SESSION, str(directory or path.parent))] if sessions is None else sessions
+    con.executemany('insert into session values (?,?)', session_rows)
     con.executemany('insert into session_message values (?,?,?,?,?,?,?)', messages)
     con.executemany('insert into session_part values (?,?,?,?,?,?,?,?)', parts)
     con.commit()
@@ -88,6 +91,9 @@ class ReaderTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='opencode-reader-')
         self.addCleanup(tmp.cleanup)
+        env = patch.dict('os.environ', {'OPENCODE_DB': ''})
+        env.start()
+        self.addCleanup(env.stop)
         self.root = Path(tmp.name) / 'workspace'
         self.work = self.root / 'task' / 'workdir'
         self.work.mkdir(parents=True)
@@ -366,6 +372,71 @@ class ReaderTest(unittest.TestCase):
         result = self.read()
         self.assertEqual(result['state'], 'unavailable')
         self.assertEqual(result['reasons'], ['session_absent'])
+
+    def test_global_database_matches_exact_session_and_work_dir(self):
+        global_db = self.root / 'opencode.db'
+        other_session = 'ses_other123456'
+        write_db(global_db, [
+            message('msg_target', 1, START_MS + 1000, START_MS + 2000, usage=tokens()),
+            message('msg_other', 2, START_MS + 1000, START_MS + 2000, usage=tokens(),
+                    session=other_session),
+        ], directory=self.work,
+           sessions=[(SESSION, str(self.work)), (other_session, str(self.root / 'other'))])
+        with patch.dict('os.environ', {'OPENCODE_DB': str(global_db)}):
+            first, second = self.read(), self.read()
+        self.assertEqual(first['state'], 'verified')
+        self.assertEqual(first, second)
+        self.assertEqual(first['aggregates']['message_count'], 1)
+        self.assertEqual(first['messages'][0]['tokens']['input'], 10)
+        serialized = json.dumps(first, sort_keys=True)
+        self.assertNotIn(str(global_db), serialized)
+        self.assertNotIn(str(self.work), serialized)
+        self.assertNotIn(SECRET, serialized)
+
+    def test_global_database_rejects_foreign_session_location(self):
+        global_db = self.root / 'opencode.db'
+        write_db(global_db, [message('msg_foreign', 1, START_MS + 1000, START_MS + 2000,
+                                     usage=tokens())],
+                 directory=self.root / 'other')
+        with patch.dict('os.environ', {'OPENCODE_DB': str(global_db)}):
+            result = self.read()
+        self.assertEqual(result['state'], 'unavailable')
+        self.assertEqual(result['reasons'], ['session_location_mismatch'])
+        self.assertEqual(result['messages'], [])
+        self.assertEqual(result['aggregates']['message_count'], 0)
+
+    def test_global_database_rejects_unresolvable_session_location(self):
+        global_db = self.root / 'opencode.db'
+        write_db(global_db, [message('msg_1', 1, START_MS + 1000, START_MS + 2000,
+                                     usage=tokens())],
+                 sessions=[(SESSION, '/\0')])
+        with patch.dict('os.environ', {'OPENCODE_DB': str(global_db)}):
+            result = self.read()
+        self.assertEqual(result['state'], 'unavailable')
+        self.assertEqual(result['reasons'], ['session_location_invalid'])
+        self.assertEqual(result['messages'], [])
+
+    def test_global_database_missing_session_mapping_is_explicit(self):
+        global_db = self.root / 'opencode.db'
+        write_db(global_db, [message('msg_1', 1, START_MS + 1000, START_MS + 2000,
+                                     usage=tokens())], sessions=[])
+        with patch.dict('os.environ', {'OPENCODE_DB': str(global_db)}):
+            result = self.read()
+        self.assertEqual(result['state'], 'unavailable')
+        self.assertEqual(result['reasons'], ['session_absent'])
+        self.assertEqual(result['messages'], [])
+
+    def test_global_database_ambiguous_session_mapping_fails_closed(self):
+        global_db = self.root / 'opencode.db'
+        write_db(global_db, [message('msg_1', 1, START_MS + 1000, START_MS + 2000,
+                                     usage=tokens())],
+                 sessions=[(SESSION, str(self.work)), (SESSION, str(self.work))])
+        with patch.dict('os.environ', {'OPENCODE_DB': str(global_db)}):
+            result = self.read()
+        self.assertEqual(result['state'], 'ambiguous')
+        self.assertEqual(result['reasons'], ['ambiguous_session_mapping'])
+        self.assertEqual(result['messages'], [])
+        self.assertEqual(result['aggregates']['message_count'], 0)
 
     def test_no_assistant_messages_is_explicit(self):
         write_db(self.db, [message('msg_user', 1, START_MS + 1000, START_MS + 2000, mtype='user')])
