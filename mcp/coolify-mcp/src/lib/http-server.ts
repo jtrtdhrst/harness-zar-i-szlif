@@ -40,7 +40,7 @@ const MACHINE_MAX_PAGE_SIZE = 10;
  * allowlist and target scope are enforced inside each handler as well, so this
  * list is defense in depth rather than the sole gate.
  */
-const OPERATOR_ALLOWED_TOOLS: readonly ToolName[] = ['get_service', 'service'];
+const OPERATOR_ALLOWED_TOOLS: readonly ToolName[] = ['get_service', 'service', 'env_vars'];
 
 export interface HttpServerConfig {
   /** The default instance: what tier-2 proof of access validates against. */

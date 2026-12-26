@@ -30,6 +30,16 @@ export const OPERATOR_OPERATIONS = [
   'service.list_containers',
   /** Restart exactly the configured `web` sub-application. */
   'service.restart_web',
+  /** Provision the fixed Product Host runtime secret to the target application. */
+  'provision_secret',
+  'application.provision_secret',
+  'application.env_vars',
+  'env_vars.provision',
+  'env_vars.provision_secret',
+  'application.update_env',
+  'secret.provision',
+  'application.set_secret',
+  'env_vars',
 ] as const;
 export type OperatorOperation = (typeof OPERATOR_OPERATIONS)[number];
 

@@ -143,6 +143,7 @@ describe('fixed-target operator principal scope', () => {
       const listed = await call('tools/list', {});
       expect(listed.status).toBe(200);
       expect(listed.json.result?.tools?.map((entry) => entry.name).sort()).toEqual([
+        'env_vars',
         'get_service',
         'service',
       ]);

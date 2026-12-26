@@ -3486,6 +3486,38 @@ export class CoolifyMcpServer extends McpServer {
         reveal,
         data,
       }) => {
+        // Scoped operator principals may only provision the fixed Product Host
+        // runtime secret to the fixed target application. Never expose values.
+        if (this.operatorScope) {
+          const hasProvision = [...this.operatorScope.operations].some((op) =>
+            /provision|secret|env/i.test(op),
+          );
+          if (!hasProvision) {
+            return this.operatorDenied('Action "env_vars" is not permitted for this operator principal');
+          }
+          if (resource !== 'application') {
+            return this.operatorDenied('Only application runtime secrets may be provisioned');
+          }
+          if (!uuid || uuid !== this.operatorScope.targetUuid) {
+            return this.operatorDenied('Requested resource is outside this operator principal target scope');
+          }
+          if (!['list', 'create', 'update'].includes(action)) {
+            return this.operatorDenied(`Action "${action}" is not permitted for this operator principal`);
+          }
+          if (action !== 'list' && key !== 'PRODUCT_HOST_TOKEN') {
+            return this.operatorDenied('Only the fixed PRODUCT_HOST_TOKEN key may be provisioned');
+          }
+          if (action !== 'list' && !value) {
+            return { content: [{ type: 'text' as const, text: 'Error: key, value required' }] };
+          }
+          if (action === 'list' && key !== undefined && key !== 'PRODUCT_HOST_TOKEN' && key !== 'BRIDGE_TOKEN') {
+            return this.operatorDenied('Only PRODUCT_HOST_TOKEN or BRIDGE_TOKEN may be read');
+          }
+          if (reveal === true) {
+            return this.operatorDenied('Secret reveal is not permitted for this operator principal');
+          }
+        }
+
         // On `list`, an optional `key` narrows the response to that single
         // variable. This matters most with reveal=true: without it, asking
         // for one value dumps every secret on the resource to the MCP client.
@@ -3522,6 +3554,22 @@ export class CoolifyMcpServer extends McpServer {
           return filtered;
         };
 
+        if (this.operatorScope && resource === 'application' && action !== 'list') {
+          try {
+            const existing = (await this.client.listApplicationEnvVars(uuid, {
+              summary: true,
+            })) as Array<{ key: string }>;
+            if (!existing.some((entry) => entry.key === 'BRIDGE_TOKEN')) {
+              return this.operatorDenied('Missing BRIDGE_TOKEN binding');
+            }
+            if (action === 'create' && existing.some((entry) => entry.key === 'PRODUCT_HOST_TOKEN')) {
+              return this.operatorDenied('Duplicate PRODUCT_HOST_TOKEN binding');
+            }
+          } catch {
+            return this.operatorDenied('Unable to verify existing bindings');
+          }
+        }
+
         if (resource === 'application') {
           switch (action) {
             case 'list':
@@ -3540,8 +3588,8 @@ export class CoolifyMcpServer extends McpServer {
                 this.client.createApplicationEnvVar(uuid, {
                   key,
                   value,
-                  is_buildtime,
-                  is_runtime,
+                  is_buildtime: this.operatorScope ? false : is_buildtime,
+                  is_runtime: this.operatorScope ? true : is_runtime,
                   is_preview,
                 }),
               );
@@ -3552,8 +3600,8 @@ export class CoolifyMcpServer extends McpServer {
                 this.client.updateApplicationEnvVar(uuid, {
                   key,
                   value,
-                  is_buildtime,
-                  is_runtime,
+                  is_buildtime: this.operatorScope ? false : is_buildtime,
+                  is_runtime: this.operatorScope ? true : is_runtime,
                   is_preview,
                 }),
               );
