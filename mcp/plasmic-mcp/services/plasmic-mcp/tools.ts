@@ -724,6 +724,123 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       },
     },
     {
+      name: "plasmic_set_variant_text",
+      annotations: A_OVERWRITE,
+      description: "Set an existing RawText entry through exactly one named VariantSetting; no default-variant fallback.",
+      schema: {
+        projectId: z.string().min(1),
+        componentId: z.string().min(1),
+        rawTextId: z.string().min(1).describe("Exact iid of an existing RawText entry"),
+        variantName: z.string().min(1).refine(value => value.trim().length > 0)
+          .describe("Exact non-empty name of one variant in componentId"),
+        text: z.string().max(5000),
+        branchId: z.string().optional(),
+        ...dry,
+      },
+      handler: async a => {
+        if (typeof a.text !== "string") throw new Error("INVALID_TEXT: expected a string");
+        if (typeof a.variantName !== "string" || !a.variantName.trim()) {
+          throw new Error("INVALID_VARIANT_NAME: expected a non-empty exact name");
+        }
+        return writeOp(ctx, "plasmic_set_variant_text", a.projectId as string,
+          a.rawTextId as string,
+          JSON.stringify({ componentId: a.componentId, variantName: a.variantName, text: a.text }),
+          () => c.mutate(a.projectId as string, a.branchId as string | undefined, bundle => {
+            const map = bundle.map;
+            const component = map[a.componentId as string];
+            if (component?.__type !== "Component") {
+              throw new Error(`COMPONENT_NOT_FOUND_OR_INVALID "${a.componentId}"`);
+            }
+            const rawText = map[a.rawTextId as string];
+            if (rawText?.__type !== "RawText") {
+              throw new Error(`WRONG_NODE_TYPE "${a.rawTextId}": expected RawText`);
+            }
+            if (typeof rawText.text !== "string") {
+              throw new Error(`RAW_TEXT_INVALID "${a.rawTextId}": text must be a string`);
+            }
+            const refId = (value: unknown, label: string, expectedType?: string): string => {
+              const iid = value && typeof value === "object" && !Array.isArray(value)
+                ? (value as { __ref?: unknown }).__ref
+                : undefined;
+              if (typeof iid !== "string" || !iid ||
+                  !map[iid] || (expectedType && map[iid]!.__type !== expectedType)) {
+                throw new Error(`MALFORMED_REFERENCE "${label}"`);
+              }
+              return iid;
+            };
+            const componentVariants = component.variants;
+            if (!Array.isArray(componentVariants)) {
+              throw new Error(`VARIANTS_INVALID "${a.componentId}"`);
+            }
+            const namedVariants = componentVariants
+              .map(ref => refId(ref, `${a.componentId}.variants`, "Variant"))
+              .filter(iid => map[iid]!.name === a.variantName);
+            if (namedVariants.length === 0) {
+              throw new Error(`VARIANT_NOT_FOUND "${a.variantName}" in "${a.componentId}"`);
+            }
+            if (namedVariants.length !== 1) {
+              throw new Error(`VARIANT_AMBIGUOUS "${a.variantName}" in "${a.componentId}"`);
+            }
+            const variantId = namedVariants[0]!;
+            const rootId = refId(component.tplTree, `${a.componentId}.tplTree`);
+            if (!["TplTag", "TplComponent"].includes(map[rootId]!.__type as string)) {
+              throw new Error(`WRONG_COMPONENT_ROOT_TYPE "${a.componentId}"`);
+            }
+            const stack = [rootId];
+            const visited = new Set<string>();
+            let targetSettings = 0;
+            while (stack.length) {
+              const iid = stack.pop()!;
+              if (visited.has(iid)) throw new Error(`TPL_TREE_CYCLE_OR_SHARED_NODE "${iid}"`);
+              visited.add(iid);
+              const node = map[iid]!;
+              if (node.__type === "TplComponent") continue;
+              if (node.__type !== "TplTag") throw new Error(`WRONG_NODE_TYPE "${iid}": expected TplTag`);
+              if (!Array.isArray(node.vsettings) || !Array.isArray(node.children)) {
+                throw new Error(`TPL_TAG_INVALID "${iid}"`);
+              }
+              for (const settingRef of node.vsettings) {
+                const settingId = refId(settingRef, `${iid}.vsettings`, "VariantSetting");
+                const setting = map[settingId]!;
+                if (!Array.isArray(setting.variants)) {
+                  throw new Error(`VARIANT_SETTING_INVALID "${settingId}"`);
+                }
+                const settingVariants = setting.variants.map(ref =>
+                  refId(ref, `${settingId}.variants`, "Variant"));
+                if (settingVariants.length === 1 && settingVariants[0] === variantId) {
+                  if (setting.text !== null && setting.text !== undefined) {
+                    const settingRawTextId = refId(setting.text, `${settingId}.text`, "RawText");
+                    if (settingRawTextId === a.rawTextId) targetSettings += 1;
+                  }
+                }
+              }
+              for (const childRef of node.children) {
+                const childId = refId(childRef, `${iid}.children`);
+                if (!["TplTag", "TplComponent"].includes(map[childId]!.__type as string)) {
+                  throw new Error(`WRONG_CHILD_TYPE "${childId}"`);
+                }
+                stack.push(childId);
+              }
+            }
+            if (targetSettings === 0) {
+              throw new Error(`VARIANT_SETTING_NOT_FOUND "${a.variantName}" for "${a.rawTextId}"`);
+            }
+            if (targetSettings !== 1) {
+              throw new Error(`VARIANT_SETTING_AMBIGUOUS "${a.variantName}" for "${a.rawTextId}"`);
+            }
+            const rawTextOwners = Object.values(map).filter(entry =>
+              entry.__type === "VariantSetting" &&
+              entry.text && typeof entry.text === "object" &&
+              (entry.text as { __ref?: unknown }).__ref === a.rawTextId);
+            if (rawTextOwners.length !== 1) {
+              throw new Error(`RAW_TEXT_SHARED "${a.rawTextId}"`);
+            }
+            return { map: { [a.rawTextId as string]: { ...rawText, text: a.text as string } } };
+          }, { dryRun: a.dryRun as boolean | undefined }),
+        );
+      },
+    },
+    {
       name: "plasmic_set_styles",
       annotations: A_WRITE,
       description: "Scal style CSS (RuleSet.values) przez base VariantSetting węzła Tpl.",
