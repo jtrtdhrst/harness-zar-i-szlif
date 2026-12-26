@@ -156,24 +156,14 @@ class ProductSquashTests(unittest.TestCase):
 
 
     def test_native_product_ci_uses_hosted_runner_and_exact_sha(self):
+        # The native-product-release-ci.yml workflow has been retired (ZARI-855);
+        # orphaned Paperclip product release gate entrypoints have been removed.
+        # Product services now deploy through native Coolify webhooks.
         from pathlib import Path
-        workflow=(Path(__file__).resolve().parent.parent /
-                  ".github/workflows/native-product-release-ci.yml").read_text()
-        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'",workflow)
-        self.assertIn("runs-on: ubuntu-latest",workflow)
-        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',workflow)
-        self.assertIn("  contents: read",workflow)
-        self.assertIn("persist-credentials: false",workflow)
-        # The product squash controller's own suite is no longer part of this
-        # workflow; it now validates the surviving Paperclip native release gate.
-        self.assertNotIn("test_product_squash_release.py -v",workflow)
-        self.assertIn("test_paperclip_native_release_gate.py -v",workflow)
-        self.assertIn("py_compile scripts/paperclip_native_release_gate.py",workflow)
-        self.assertNotIn("  pull_request:",workflow)
-        self.assertNotIn("  pull_request_target:",workflow)
-
-
-
+        workflow_path = Path(__file__).resolve().parent.parent / ".github/workflows/native-product-release-ci.yml"
+        # The workflow has been retired as part of ZARI-855; file should not exist.
+        self.assertFalse(workflow_path.exists(),
+                         "native-product-release-ci.yml should be retired as orphaned entrypoint")
     def test_release_lanes_policy_uses_hosted_runner_and_exact_sha(self):
         from pathlib import Path
         workflow=(Path(__file__).resolve().parent.parent /
