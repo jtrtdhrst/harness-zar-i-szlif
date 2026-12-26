@@ -119,6 +119,20 @@ test('update_contact tags replace the set instead of merging it', async () => {
   assert.deepEqual(client.calls[0].body.tags, [TAG]);
 });
 
+test('update_contact verifies an explicitly empty tag set', async () => {
+  const client = mockClient({
+    routes: {
+      'v1:PATCH:/contacts/2/edit': { status: 200, data: { contact: { id: 2 } } },
+      'v1:GET:/contacts/2': { status: 200, data: { contact: { id: 2, tags: [] } } },
+    },
+  });
+
+  const result = await toolHandlers.update_contact(client, { id: 2, tags: [] });
+
+  assert.match(result.content[0].text, /Confirmed tags \(read back\): \[\]/);
+  assert.equal(client.calls.filter((call) => call.method === 'GET').length, 1);
+});
+
 test('update_contact with a stale read reports an explicit error, not success', async () => {
   const client = mockClient({
     routes: {
@@ -134,6 +148,20 @@ test('update_contact with a stale read reports an explicit error, not success', 
       assert.doesNotMatch(error.message, /updated successfully/i);
       return true;
     },
+  );
+});
+
+test('tag replacement fails when the provider reads back an unexpected tag', async () => {
+  const client = mockClient({
+    routes: {
+      'v1:PATCH:/contacts/2/edit': { status: 200, data: { contact: { id: 2 } } },
+      'v1:GET:/contacts/2': { status: 200, data: { contact: { id: 2, tags: [TAG, 'unexpected'] } } },
+    },
+  });
+
+  await assert.rejects(
+    () => toolHandlers.update_contact(client, { id: 2, tags: [TAG] }),
+    /unexpected: unexpected/,
   );
 });
 
