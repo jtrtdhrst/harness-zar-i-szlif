@@ -212,8 +212,14 @@ def _container_cgroup_dir(text: str, container_id: str) -> str:
 
 
 def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
+    lines = [line for line in text.splitlines() if line.strip()]
+    # Docker's `ps` emits a header row for the non-suppressed `-eo` form;
+    # accept either the header-bearing or headerless output, but only one
+    # leading header. A header's first token is never a bare integer.
+    if lines and not lines[0].split()[0].isdigit():
+        lines = lines[1:]
     processes = []
-    for line in text.splitlines():
+    for line in lines:
         fields = line.split()
         if (
             len(fields) != 4
@@ -1023,7 +1029,7 @@ class ScopedOperator:
                 "top",
                 PLAYWRIGHT_CONTAINER_NAME,
                 "-eo",
-                "pid=,ppid=,stat=,comm=",
+                "pid,ppid,stat,comm",
             ],
             self.timeout_seconds,
         )
