@@ -21,6 +21,7 @@ export const toolDefinitions: ToolDefinition[] = [
         phone: { type: 'string', description: 'Phone number' },
         company: { type: 'string', description: 'Company name' },
         position: { type: 'string', description: 'Job position' },
+        tags: { type: 'array', items: { type: 'string' }, description: 'Tag names to attach to the new contact' },
         customFields: { type: 'object', description: CUSTOM_FIELDS_DESCRIPTION },
       },
       required: ['email'],
@@ -40,6 +41,7 @@ export const toolDefinitions: ToolDefinition[] = [
         phone: { type: 'string', description: 'Phone number' },
         company: { type: 'string', description: 'Company name' },
         position: { type: 'string', description: 'Job position' },
+        tags: { type: 'array', items: { type: 'string' }, description: 'Replace the contact tag set with these names' },
         customFields: { type: 'object', description: CUSTOM_FIELDS_DESCRIPTION },
       },
       required: ['id'],
@@ -103,6 +105,7 @@ export const toolHandlers: Record<string, ToolHandler> = {
     if (typeof payload.email !== 'string' || payload.email.trim() === '') {
       throw new McpError(ErrorCode.InvalidParams, 'create_contact: email is required');
     }
+    const hasTags = Object.prototype.hasOwnProperty.call(payload, 'tags');
     const requestedTags = normalizeTagList(payload.tags);
 
     const response = await client.v1.post('/contacts/new', payload);
@@ -110,7 +113,7 @@ export const toolHandlers: Record<string, ToolHandler> = {
     const contactId = contact?.id;
 
     let confirmedTags: string[] = [];
-    if (requestedTags.length > 0) {
+    if (hasTags) {
       if (contactId === undefined || contactId === null) {
         throw new McpError(
           ErrorCode.InternalError,
@@ -121,8 +124,7 @@ export const toolHandlers: Record<string, ToolHandler> = {
       confirmedTags = await verifyContactTags(client, contactId, requestedTags, 'create_contact');
     }
 
-    const tagLine =
-      requestedTags.length > 0 ? `\nConfirmed tags (read back): ${JSON.stringify(confirmedTags)}` : '';
+    const tagLine = hasTags ? `\nConfirmed tags (read back): ${JSON.stringify(confirmedTags)}` : '';
     return {
       content: [{ type: 'text', text: `Contact created successfully:\n${JSON.stringify(contact, null, 2)}${tagLine}` }],
     };
@@ -140,17 +142,18 @@ export const toolHandlers: Record<string, ToolHandler> = {
         'update_contact: at least one field besides id must be provided',
       );
     }
+    const hasTags = Object.prototype.hasOwnProperty.call(payload, 'tags');
     const requestedTags = normalizeTagList(payload.tags);
 
     const response = await client.v1.patch(`/contacts/${id}/edit`, payload);
 
     let confirmedTags: string[] = [];
-    if (requestedTags.length > 0) {
+    if (hasTags) {
       confirmedTags = await verifyContactTags(client, id, requestedTags, 'update_contact');
     }
 
     const tagLine =
-      requestedTags.length > 0 ? `\nConfirmed tags (read back): ${JSON.stringify(confirmedTags)}` : '';
+      hasTags ? `\nConfirmed tags (read back): ${JSON.stringify(confirmedTags)}` : '';
     return {
       content: [
         {
