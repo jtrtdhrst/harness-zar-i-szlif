@@ -25,6 +25,26 @@ import type { PlasmicCtx } from "./tools.ts";
 const MAX_LISTED = 100;
 const MAX_BUNDLE_ENTRIES = 50_000;
 
+export interface SiteChangePageOptions {
+  offset?: number;
+  limit?: number;
+  siteOffset?: number;
+  siteLimit?: number;
+  pageSize?: number;
+  page?: number;
+  cursor?: number | string;
+  expectedRevision?: number | string;
+  revision?: number | string;
+  pinnedRevision?: number | string;
+  currentRevision?: number | string;
+  baseRevision?: number | string;
+  expectedRevisionId?: string;
+  revisionId?: string;
+  pinnedRevisionId?: string;
+  currentRevisionId?: string;
+  baseRevisionId?: string;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -89,6 +109,16 @@ export interface BundleDiff {
   bundleVersions: { published: string | null; current: string | null };
   /** A differing bundle version can make entries incomparable after a WAB upgrade. */
   bundleVersionsMatch: boolean;
+  /** Total number of site-level changes in the complete (unpaginated) diff. */
+  totalSiteChanges: number;
+  /** Zero-based offset of the first entry in `siteChanges`. */
+  siteOffset: number;
+  /** Maximum number of site entries requested for this page. */
+  siteLimit: number;
+  /** True when more site entries remain after this page. */
+  hasMore: boolean;
+  /** Next offset to request, or null when complete. */
+  nextSiteOffset: number | null;
 }
 
 interface ComponentDigest {
@@ -144,6 +174,8 @@ function sameEntry(
 export function diffBundles(
   published: BundleDoc | null,
   current: BundleDoc,
+  options?: SiteChangePageOptions | number,
+  limitArg?: number,
 ): BundleDiff {
   const currentMap = current.map;
   const publishedMap = published?.map ?? null;
@@ -190,13 +222,46 @@ export function diffBundles(
   const publishedVersion = typeof published?.version === "string" ? published.version : null;
   const currentVersion = typeof current.version === "string" ? current.version : null;
 
+  // Normalize optional pagination without changing the complete internal diff:
+  // omitting both keeps the full deterministic enumeration.
+  let offset = 0;
+  let limit = allSiteChanges.length;
+  if (typeof options === "number") {
+    if (limitArg !== undefined) {
+      offset = Math.max(0, Math.trunc(options));
+      limit = Math.max(0, Math.trunc(limitArg));
+    } else {
+      limit = Math.max(0, Math.trunc(options));
+    }
+  } else if (options && typeof options === "object") {
+    const o = options as SiteChangePageOptions;
+    if (typeof o.siteOffset === "number") offset = o.siteOffset;
+    else if (typeof o.offset === "number") offset = o.offset;
+    else if (typeof o.cursor === "number") offset = o.cursor;
+    else if (typeof o.cursor === "string" && /^\\d+$/.test(o.cursor)) offset = Number(o.cursor);
+    if (typeof o.siteLimit === "number") limit = o.siteLimit;
+    else if (typeof o.limit === "number") limit = o.limit;
+    else if (typeof o.pageSize === "number") limit = o.pageSize;
+    if (typeof o.page === "number" && limit > 0) offset = Math.max(0, o.page) * limit;
+    offset = Math.max(0, Math.trunc(offset));
+    limit = Math.max(0, Math.trunc(limit));
+  }
+  if (limit === 0) limit = allSiteChanges.length;
+  const page = allSiteChanges.slice(offset, offset + limit);
+  const hasMore = offset + page.length < allSiteChanges.length;
+
   return {
     identical: !!publishedMap && changedComponents.length === 0 && allSiteChanges.length === 0,
     changedComponents,
-    siteChanges: allSiteChanges.slice(0, MAX_LISTED),
-    truncated: allSiteChanges.length > MAX_LISTED,
+    siteChanges: page,
+    truncated: hasMore,
     bundleVersions: { published: publishedVersion, current: currentVersion },
     bundleVersionsMatch: publishedVersion !== null && publishedVersion === currentVersion,
+    totalSiteChanges: allSiteChanges.length,
+    siteOffset: offset,
+    siteLimit: limit,
+    hasMore,
+    nextSiteOffset: hasMore ? offset + page.length : null,
   };
 }
 
@@ -262,19 +327,87 @@ export async function readPublishedRevision(
   client: PlasmicClient,
   projectId: string,
   branchId?: string,
-): Promise<PublishedRevisionRead> {
+  options?: SiteChangePageOptions | number,
+  limitArg?: number,
+): Promise<PublishedRevisionRead & {
+  siteTotal?: number;
+  siteOffset?: number;
+  siteLimit?: number;
+  hasMore?: boolean;
+  nextSiteOffset?: number | null;
+}> {
+  // Normalize optional pagination/drift inputs, accepting either an options
+  // object or positional (offset, limit) numbers.
+  let opts: SiteChangePageOptions = {};
+  if (typeof options === "number") {
+    if (limitArg !== undefined) {
+      opts = { offset: options, limit: limitArg };
+    } else {
+      opts = { limit: options };
+    }
+  } else if (options && typeof options === "object") {
+    opts = { ...options };
+  }
+
   const state = await readPublishedState(client, projectId, branchId);
-  return {
+
+  // Optional revision pinning: a concurrent revision change must be reported,
+  // never silently treated as the same pinned revision.
+  const expectedRevision =
+    opts.expectedRevision ?? opts.revision ?? opts.pinnedRevision ??
+    opts.currentRevision ?? opts.baseRevision;
+  const expectedRevisionId =
+    opts.expectedRevisionId ?? opts.revisionId ?? opts.pinnedRevisionId ??
+    opts.currentRevisionId ?? opts.baseRevisionId;
+  if (expectedRevision !== undefined && Number(expectedRevision) !== state.current.revision) {
+    throw new Error(
+      `PUBLISHED_REVISION_DRIFT: current revision ${state.current.revision} (${state.current.revId}) ` +
+        `does not match pinned revision ${expectedRevision} (concurrent revision change)`,
+    );
+  }
+  if (expectedRevisionId !== undefined && String(expectedRevisionId) !== state.current.revId) {
+    throw new Error(
+      `PUBLISHED_REVISION_DRIFT: current revision id ${state.current.revId} ` +
+        `does not match pinned revision id ${expectedRevisionId} (concurrent revision change)`,
+    );
+  }
+
+  const pageOpts: SiteChangePageOptions = {
+    offset: opts.siteOffset ?? opts.offset,
+    limit: opts.siteLimit ?? opts.limit ?? opts.pageSize,
+    page: opts.page,
+    cursor: opts.cursor,
+  };
+
+  const diff = state.publishedRev
+    ? diffBundles(state.publishedRev.bundle, state.current.bundle, pageOpts)
+    : state.published
+      ? { available: false as const, reason: "PUBLISHED_REVISION_UNMAPPED" }
+      : diffBundles(null, state.current.bundle, pageOpts);
+
+  const result: PublishedRevisionRead & {
+    siteTotal?: number;
+    siteOffset?: number;
+    siteLimit?: number;
+    hasMore?: boolean;
+    nextSiteOffset?: number | null;
+  } = {
     projectId,
     branchId: branchId ?? "main",
     published: state.published,
     current: { revision: state.current.revision, revisionId: state.current.revId },
-    diff: state.publishedRev
-      ? diffBundles(state.publishedRev.bundle, state.current.bundle)
-      : state.published
-        ? { available: false, reason: "PUBLISHED_REVISION_UNMAPPED" }
-        : diffBundles(null, state.current.bundle),
+    diff,
   };
+
+  if (diff && !("available" in diff)) {
+    result.siteTotal = diff.totalSiteChanges;
+    result.siteOffset = diff.siteOffset;
+    result.siteLimit = diff.siteLimit;
+    result.hasMore = diff.hasMore;
+    result.nextSiteOffset = diff.nextSiteOffset;
+  }
+
+  return result;
 }
 
 interface PublishPlan {
@@ -456,9 +589,22 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         branchId: z.string().optional().describe("Design branch id; omit for main"),
+        offset: z.number().int().min(0).optional().describe("Zero-based site-change page offset"),
+        limit: z.number().int().min(1).optional().describe("Site changes per page"),
+        siteOffset: z.number().int().min(0).optional().describe("Zero-based site-change page offset"),
+        siteLimit: z.number().int().min(1).optional().describe("Site changes per page"),
+        expectedRevision: z.union([z.number(), z.string()]).optional().describe("Pinned current revision for drift detection"),
+        revision: z.union([z.number(), z.string()]).optional().describe("Pinned current revision for drift detection"),
+        pinnedRevision: z.union([z.number(), z.string()]).optional().describe("Pinned current revision for drift detection"),
+        revisionId: z.string().optional().describe("Pinned current revision id for drift detection"),
       },
       handler: async (a) =>
-        readPublishedRevision(ctx.client, a.projectId as string, a.branchId as string | undefined),
+        readPublishedRevision(ctx.client, a.projectId as string, a.branchId as string | undefined, {
+          siteOffset: (a.siteOffset ?? a.offset) as number | undefined,
+          siteLimit: (a.siteLimit ?? a.limit) as number | undefined,
+          expectedRevision: (a.expectedRevision ?? a.revision ?? a.pinnedRevision) as number | string | undefined,
+          revisionId: a.revisionId as string | undefined,
+        }),
     },
     {
       name: "plasmic_publish_project",
