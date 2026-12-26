@@ -140,12 +140,15 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_SECRET_BYTES = 4096
 MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024
 MAX_RELEASE_SOURCE_BYTES = 10 * 1024 * 1024
+MAX_HOST_FILE_BYTES = 16 * 1024
+MAX_PROC_EXE_BYTES = 4096
 
 CONTAINER_ID_RE = re.compile(r"^[a-f0-9]{12,64}$")
 PLAYWRIGHT_SERVICE_UUID = "9e4fzsodixl4qzzap4zg0ntp"
 PLAYWRIGHT_SUB_APP_UUID = "buwob80mlgbtouaazlwmev0b"
 PLAYWRIGHT_CONTAINER_NAME = "playwright-mcp-" + PLAYWRIGHT_SERVICE_UUID
 PROCESS_NAME_RE = re.compile(r"^[A-Za-z0-9_.:+-]{1,128}$")
+NODE_PROCESS_COMMS = ("node", "MainThread")
 
 # The only fields returned to the caller. Nested values are explicit.
 APPLICATION_SCALARS = ("requested_uuid", "provenance_status", "provenance_verified")
@@ -190,9 +193,30 @@ class ToolSurface(Protocol):
 
 def _read_host_file(path: str) -> str:
     try:
-        return Path(path).read_text(encoding="utf-8")
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read(MAX_HOST_FILE_BYTES + 1)
     except (OSError, UnicodeError):
         raise OperatorError("playwright_telemetry_unavailable") from None
+    if len(text) > MAX_HOST_FILE_BYTES:
+        raise OperatorError("playwright_telemetry_unavailable")
+    return text
+
+
+def _read_host_link(path: str) -> str:
+    try:
+        target = os.readlink(path)
+    except OSError:
+        raise OperatorError("playwright_process_state_invalid") from None
+    if not target or len(target) > MAX_PROC_EXE_BYTES:
+        raise OperatorError("playwright_process_state_invalid")
+    return target
+
+
+def _read_proc_identity_file(path: str) -> str:
+    try:
+        return _read_host_file(path)
+    except OperatorError:
+        raise OperatorError("playwright_process_state_invalid") from None
 
 
 def _container_cgroup_dir(text: str, container_id: str) -> str:
@@ -211,7 +235,73 @@ def _container_cgroup_dir(text: str, container_id: str) -> str:
     return "/sys/fs/cgroup/" + "/".join(parts)
 
 
-def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
+def _proc_node_identity(
+    pid: int,
+    *,
+    comm: str,
+    ppid: int,
+    state: str,
+    cgroup_dir: str,
+    container_id: str,
+) -> bool:
+    """Resolve one ambiguous process name from exact kernel process identity.
+
+    A `MainThread` comm alone is never Node. The live `/proc` entry must match
+    the observed pid/parent/state/comm, belong to the exact target cgroup, and
+    point at an executable named `node`. A readable non-Node executable with
+    comm `MainThread` is classified as non-Node; missing, racing or unexpected
+    identity fails closed.
+    """
+    stat_text = _read_proc_identity_file(f"/proc/{pid}/stat")
+    lparen = stat_text.find("(")
+    rparen = stat_text.rfind(")")
+    if lparen <= 0 or rparen <= lparen or stat_text[:lparen].strip() != str(pid):
+        raise OperatorError("playwright_process_state_invalid")
+    stat_name = stat_text[lparen + 1:rparen]
+    trailing = stat_text[rparen + 1:].split()
+    if (
+        stat_name != comm
+        or len(trailing) < 2
+        or len(trailing[0]) != 1
+        or not trailing[1].isdigit()
+        or trailing[0] != state[:1]
+        or int(trailing[1]) != ppid
+    ):
+        raise OperatorError("playwright_process_state_invalid")
+
+    try:
+        candidate_cgroup = _container_cgroup_dir(
+            _read_proc_identity_file(f"/proc/{pid}/cgroup"),
+            container_id,
+        )
+    except OperatorError:
+        raise OperatorError("playwright_process_state_invalid") from None
+    if candidate_cgroup != cgroup_dir:
+        raise OperatorError("playwright_process_state_invalid")
+
+    if state.startswith("Z"):
+        # A zombie keeps comm/cgroup/ppid but has no executable link; it is
+        # counted as a zombie and cannot be a running Node proxy or backend.
+        return False
+
+    executable = _read_host_link(f"/proc/{pid}/exe")
+    if executable.endswith(" (deleted)"):
+        raise OperatorError("playwright_process_state_invalid")
+    basename = executable.rsplit("/", 1)[-1]
+    if basename == "node":
+        return True
+    if comm == "MainThread":
+        return False
+    raise OperatorError("playwright_process_state_invalid")
+
+
+def _process_snapshot(
+    text: str,
+    pid1: int,
+    *,
+    container_id: str,
+    cgroup_dir: str,
+) -> dict[str, Any]:
     lines = [line for line in text.splitlines() if line.strip()]
     # Docker's `ps` emits a single header row for the non-suppressed `-eo`
     # form; skip at most that one leading header. Any other non-process line
@@ -243,11 +333,29 @@ def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
     if len(pid1_matches) != 1:
         raise OperatorError("playwright_process_state_invalid")
     zombies = sum(state.startswith("Z") for _, _, state, _ in processes)
-    _, _, pid1_state, pid1_name = pid1_matches[0]
-    if pid1_name in ("node",):
+
+    def is_node_process(pid: int, ppid: int, state: str, name: str) -> bool:
+        if name not in NODE_PROCESS_COMMS:
+            return False
+        return _proc_node_identity(
+            pid,
+            comm=name,
+            ppid=ppid,
+            state=state,
+            cgroup_dir=cgroup_dir,
+            container_id=container_id,
+        )
+
+    _, pid1_ppid, pid1_state, pid1_name = pid1_matches[0]
+    if pid1_name in NODE_PROCESS_COMMS:
+        if not is_node_process(pid1, pid1_ppid, pid1_state, pid1_name):
+            raise OperatorError("playwright_process_state_invalid")
         proxy_pid = pid1
     elif pid1_name in ("docker-init", "tini", "init"):
-        proxies = [pid for pid, ppid, _, name in processes if ppid == pid1 and name == "node"]
+        proxies = [
+            pid for pid, ppid, state, name in processes
+            if ppid == pid1 and is_node_process(pid, ppid, state, name)
+        ]
         # Ambiguous proxy selection is ambiguous process state: fail closed
         # rather than guess, so ZARI-822 evidence cannot be fabricated.
         if len(proxies) != 1:
@@ -256,8 +364,10 @@ def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
     else:
         raise OperatorError("playwright_process_state_invalid")
     backend_running = any(
-        pid != proxy_pid and ppid == proxy_pid and name == "node"
-        for pid, ppid, _, name in processes
+        pid != proxy_pid
+        and ppid == proxy_pid
+        and is_node_process(pid, ppid, state, name)
+        for pid, ppid, state, name in processes
     )
     browser_process_count = sum(
         name == "chromium" or name.startswith("chrome")
@@ -1044,7 +1154,12 @@ class ScopedOperator:
         )
         if code != 0:
             raise OperatorError("playwright_telemetry_unavailable")
-        processes = _process_snapshot(process_text, int(pid_text))
+        processes = _process_snapshot(
+            process_text,
+            int(pid_text),
+            container_id=container_id,
+            cgroup_dir=cgroup,
+        )
         return {
             "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "target": {

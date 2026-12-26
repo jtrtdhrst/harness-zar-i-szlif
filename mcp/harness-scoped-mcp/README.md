@@ -13,7 +13,7 @@ each other's bindings.
 | `product_supabase_auth_action` | fixed enum only: `recover_db`, `stage_google`, `enable_google`, `disable_google`; no caller-supplied target/value | fixed-target Coolify API writes and exact db/auth container restarts; enable/disable require keys already present and never read secret values |
 | `host_opik_exporter_status` | no caller input | exact installed Opik exporter release/source hash, fixed systemd service/timer state, up to two distinct successful invocations, and retained release references; available only through `harness_exporter_readback.py` |
 | `opik_run_trace_readback` | exact issue UUID and run UUID | one trace in the fixed `multica-zar-i-szlif` project, with all project/thread/source identity fields checked and metadata projected to aggregate-only allowlisted fields; available only through `harness_opik_trace_readback.py` |
-| `playwright_process_snapshot` | no caller input | timestamped snapshot of exact Playwright service `9e4fzsodixl4qzzap4zg0ntp`, sub-app `buwob80mlgbtouaazlwmev0b`, and container `playwright-mcp-9e4fzsodixl4qzzap4zg0ntp`; reports container/init/PID-1 state, cgroup `pids.current`/`pids.max`, zombie count, and backend/Chromium process presence; available only through `harness_playwright_readback.py` |
+| `playwright_process_snapshot` | no caller input | timestamped snapshot of exact Playwright service `9e4fzsodixl4qzzap4zg0ntp`, sub-app `buwob80mlgbtouaazlwmev0b`, and container `playwright-mcp-9e4fzsodixl4qzzap4zg0ntp`; verifies live process identity through `/proc` (exact cgroup, parent tree, state and `node` executable basename, including the real `MainThread` comm) and reports container/init/PID-1 state, cgroup `pids.current`/`pids.max`, zombie count, and backend/Chromium process presence; available only through `harness_playwright_readback.py` |
 
 The separate readback entries expose no write tool, shell or caller-controlled command
 line. The exporter readback accepts no target. Opik readback accepts only the
@@ -70,9 +70,12 @@ limit remains fail-closed.
   Only a single exact trace is fetched and only aggregate identity/metrics
   fields survive the projection.
 - The Playwright readback uses only the fixed container name and verifies its
-  exact Docker name and cgroup path before returning counters. It returns no
-  process IDs, command lines, environment values, logs or unrelated container
-  data.
+  exact Docker name and cgroup path before returning counters. Each Node
+  candidate must match its live `/proc` pid/parent/state/comm, exact target
+  cgroup and `node` executable basename; a `MainThread` comm is never treated
+  as Node without that proof, and missing, racing or ambiguous identity fails
+  closed. It returns no process IDs, command lines, environment values, logs or
+  unrelated container data.
 - **No QA JWT or standing privileged credential exists here.** The Supabase
   probe runs inside the exact deployed container, so the container's own
   backend credentials (database URL / service-role key) never leave it and are

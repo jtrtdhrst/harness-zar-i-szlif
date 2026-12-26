@@ -419,21 +419,47 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
     def process_output(self, *rows):
         return (0, "\n".join(rows) + "\n", "")
 
-    def host_files(self, *, current="33", maximum="256"):
+    def proc_stat(self, pid, comm, state, ppid):
+        return (
+            f"{pid} ({comm}) {state[0]} {ppid} 1 1 0 -1 0 0 0 0 0 0 0 0 "
+            f"20 0 1 0 {pid} 0\n"
+        )
+
+    def proc_files(self, *processes, exe="/usr/bin/node"):
         cgroup = f"/system.slice/docker-{self.CONTAINER_ID}.scope"
-        return {
+        files = {}
+        for item in processes:
+            pid, ppid, state, comm = item.split(maxsplit=3)
+            files[f"/proc/{pid}/stat"] = self.proc_stat(pid, comm, state, ppid)
+            files[f"/proc/{pid}/cgroup"] = f"0::{cgroup}\n"
+            files[f"/proc/{pid}/exe"] = exe
+        return files
+
+    def host_files(self, *, current="33", maximum="256", processes=()):
+        cgroup = f"/system.slice/docker-{self.CONTAINER_ID}.scope"
+        files = {
             f"/proc/{self.PID1}/cgroup": f"0::{cgroup}\n",
             f"/sys/fs/cgroup{cgroup}/pids.current": current,
             f"/sys/fs/cgroup{cgroup}/pids.max": maximum,
         }
+        for process in processes:
+            files.update(self.proc_files(process))
+        return files
 
     def run_snapshot(self, runner, files):
         def read(path):
-            if path not in files:
+            if path not in files or files[path] is None:
                 raise scoped.OperatorError("playwright_telemetry_unavailable")
             return files[path]
 
-        with patch.object(scoped, "_read_host_file", side_effect=read):
+        def readlink(path):
+            if path not in files or files[path] is None:
+                raise scoped.OperatorError("playwright_process_state_invalid")
+            return files[path]
+
+        with patch.object(scoped, "_read_host_file", side_effect=read), patch.object(
+            scoped, "_read_host_link", side_effect=readlink
+        ):
             return scoped.ScopedOperator(runner=runner).playwright_process_snapshot()
 
     def test_exact_target_snapshot_projects_only_sanitized_process_evidence(self):
@@ -447,7 +473,13 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
                 "987654324 987654322 S chrome_crashpad_raw_command_marker",
             ),
         )
-        result = self.run_snapshot(runner, self.host_files())
+        files = self.host_files(
+            processes=(
+                "987654321 100 S node",
+                "987654322 987654321 S node",
+            )
+        )
+        result = self.run_snapshot(runner, files)
 
         self.assertEqual(
             runner.calls,
@@ -517,7 +549,10 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             self.inspect_output(),
             self.process_output("100 1 S docker-init", "101 100 S node"),
         )
-        result = self.run_snapshot(runner, self.host_files(current="10"))
+        result = self.run_snapshot(
+            runner,
+            self.host_files(current="10", processes=("101 100 S node",)),
+        )
         self.assertEqual(result["zombie_count"], 0)
         self.assertFalse(result["browser_backend_running"])
         self.assertEqual(result["browser_process_count"], 0)
@@ -529,7 +564,10 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             self.inspect_output(),
             (0, "PID PPID STAT COMMAND\n100 1 S docker-init\n101 100 S node\n", ""),
         )
-        result = self.run_snapshot(runner, self.host_files(current="10"))
+        result = self.run_snapshot(
+            runner,
+            self.host_files(current="10", processes=("101 100 S node",)),
+        )
         self.assertEqual(result["zombie_count"], 0)
         self.assertFalse(result["browser_backend_running"])
         self.assertEqual(result["browser_process_count"], 0)
@@ -562,7 +600,17 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             ),
         )
         with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
-            self.run_snapshot(runner, self.host_files(current="10"))
+            self.run_snapshot(
+                runner,
+                self.host_files(
+                    current="10",
+                    processes=(
+                        "101 100 S node",
+                        "102 100 S node",
+                        "103 101 S node",
+                    ),
+                ),
+            )
 
     def test_process_name_with_special_chars_is_accepted(self):
         runner = FakeRunner(
@@ -573,7 +621,10 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
                 "102 101 Z chrome (deleted)",
             ),
         )
-        result = self.run_snapshot(runner, self.host_files())
+        result = self.run_snapshot(
+            runner,
+            self.host_files(processes=("101 100 S node",)),
+        )
         self.assertEqual(result["zombie_count"], 1)
 
     def test_duplicate_process_ids_fail_closed(self):
@@ -587,8 +638,153 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             ),
         )
         with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
-            self.run_snapshot(runner, self.host_files())
+            self.run_snapshot(
+                runner,
+                self.host_files(processes=("101 100 S node",)),
+            )
         self.assertEqual(len(runner.calls), 2)
+
+    def test_mainthread_comm_with_node_executable_projects_sanitized_evidence(self):
+        # Live regression fixture after #515: docker-init -> MainThread node
+        # proxy -> MainThread node backend, plus an unrelated same-cgroup node
+        # process under a runtime shim that must not be selected as proxy/backend.
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "987654201 100 S MainThread",
+                "987654202 987654201 S MainThread",
+                "987654203 987654202 Z chrome_raw_process_marker",
+                "987654204 999 S MainThread",
+            ),
+        )
+        files = self.host_files(
+            current="14",
+            processes=(
+                "987654201 100 S MainThread",
+                "987654202 987654201 S MainThread",
+                "987654204 999 S MainThread",
+            ),
+        )
+        result = self.run_snapshot(runner, files)
+
+        self.assertEqual(result["pid1"], {"name": "docker-init", "state": "S"})
+        self.assertEqual((result["pids_current"], result["pids_max"]), (14, 256))
+        self.assertTrue(result["browser_backend_running"])
+        self.assertEqual(result["browser_process_count"], 1)
+        self.assertEqual(result["zombie_count"], 1)
+        self.assertFalse(result["backend_and_browser_processes_exited"])
+        rendered = json.dumps(result)
+        for forbidden in (
+            "987654201",
+            "987654202",
+            "987654203",
+            "987654204",
+            "MainThread",
+            "node",
+            "chrome_raw_process_marker",
+        ):
+            self.assertNotIn(forbidden, rendered)
+        self.assertFalse(any(call[1] in {"start", "stop", "restart"} for call in runner.calls))
+
+    def test_mainthread_comm_is_not_equated_with_node(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "101 100 S MainThread",
+                "102 101 S MainThread",
+            ),
+        )
+        files = self.host_files(
+            processes=("101 100 S MainThread", "102 101 S MainThread")
+        )
+        files["/proc/102/exe"] = "/usr/bin/python3"
+        result = self.run_snapshot(runner, files)
+        self.assertFalse(result["browser_backend_running"])
+        self.assertTrue(result["backend_and_browser_processes_exited"])
+
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "101 100 S MainThread",
+            ),
+        )
+        files = self.host_files(processes=("101 100 S MainThread",))
+        files["/proc/101/exe"] = "/usr/bin/python3"
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
+            self.run_snapshot(runner, files)
+
+    def test_zombie_mainthread_is_counted_without_claiming_running_backend(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "101 100 S MainThread",
+                "102 101 Z MainThread",
+            ),
+        )
+        files = self.host_files(
+            processes=("101 100 S MainThread", "102 101 Z MainThread")
+        )
+        files.pop("/proc/102/exe")
+        result = self.run_snapshot(runner, files)
+        self.assertFalse(result["browser_backend_running"])
+        self.assertEqual(result["zombie_count"], 1)
+        self.assertTrue(result["backend_and_browser_processes_exited"])
+
+    def test_mainthread_missing_racing_or_ambiguous_identity_fails_closed(self):
+        cgroup = f"/system.slice/docker-{self.CONTAINER_ID}.scope"
+
+        def files_with(**updates):
+            files = self.host_files(processes=("101 100 S MainThread",))
+            for path, value in updates.items():
+                files[path] = value
+            return files
+
+        cases = {
+            "missing_exe": self.host_files(processes=("101 100 S MainThread",)),
+            "deleted_exe": files_with(**{"/proc/101/exe": "/usr/bin/node (deleted)"}),
+            "node_comm_wrong_exe": files_with(
+                **{
+                    "/proc/101/stat": self.proc_stat(101, "node", "S", 100),
+                    "/proc/101/exe": "/usr/bin/python3",
+                }
+            ),
+            "missing_stat": files_with(**{"/proc/101/stat": None}),
+            "missing_cgroup": files_with(**{"/proc/101/cgroup": None}),
+            "ppid_mismatch": files_with(
+                **{"/proc/101/stat": self.proc_stat(101, "MainThread", "S", 999)}
+            ),
+            "comm_mismatch": files_with(
+                **{"/proc/101/stat": self.proc_stat(101, "node", "S", 100)}
+            ),
+            "state_race": files_with(
+                **{"/proc/101/stat": self.proc_stat(101, "MainThread", "R", 100)}
+            ),
+            "pid_mismatch": files_with(
+                **{"/proc/101/stat": self.proc_stat(102, "MainThread", "S", 100)}
+            ),
+            "other_cgroup": files_with(
+                **{"/proc/101/cgroup": f"0::/system.slice/other.slice/docker-{self.CONTAINER_ID}.scope\n"}
+            ),
+            "child_cgroup": files_with(**{"/proc/101/cgroup": f"0::{cgroup}/nested\n"}),
+        }
+        cases["missing_exe"].pop("/proc/101/exe")
+        for name, files in cases.items():
+            with self.subTest(name=name):
+                runner = FakeRunner(
+                    self.inspect_output(),
+                    self.process_output(
+                        "100 1 S docker-init",
+                        "101 100 S MainThread",
+                    ),
+                )
+                with self.assertRaisesRegex(
+                    scoped.OperatorError, "playwright_process_state_invalid"
+                ):
+                    self.run_snapshot(runner, files)
 
     def test_malformed_process_cgroup_and_absent_telemetry_fail_closed(self):
         runner = FakeRunner(self.inspect_output(), self.process_output("malformed"))
