@@ -466,7 +466,7 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
                     "top",
                     scoped.PLAYWRIGHT_CONTAINER_NAME,
                     "-eo",
-                    "pid=,ppid=,stat=,comm=",
+                    "pid,ppid,stat,comm",
                 ],
             ],
         )
@@ -522,6 +522,23 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
         self.assertFalse(result["browser_backend_running"])
         self.assertEqual(result["browser_process_count"], 0)
         self.assertTrue(result["backend_and_browser_processes_exited"])
+
+    def test_docker_top_header_output_is_accepted(self):
+        # Real Docker `ps` output includes a header row for `-eo` without `=`.
+        runner = FakeRunner(
+            self.inspect_output(),
+            (0, "PID PPID STAT COMMAND\n100 1 S docker-init\n101 100 S node\n", ""),
+        )
+        result = self.run_snapshot(runner, self.host_files(current="10"))
+        self.assertEqual(result["zombie_count"], 0)
+        self.assertFalse(result["browser_backend_running"])
+        self.assertEqual(result["browser_process_count"], 0)
+        self.assertTrue(result["backend_and_browser_processes_exited"])
+
+    def test_docker_top_header_only_or_empty_fails_closed(self):
+        runner = FakeRunner(self.inspect_output(), (0, "PID PPID STAT COMMAND\n", ""))
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
+            self.run_snapshot(runner, self.host_files())
 
     def test_wrong_container_and_nonrunning_state_fail_closed(self):
         runner = FakeRunner(self.inspect_output(name="/other-container"))
