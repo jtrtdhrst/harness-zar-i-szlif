@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { PlasmicClient } from "../libs/plasmic-client/client.ts";
 import {
   diffBundles,
+  pageBundleDiff,
   publishProjectRevision,
   readPublishedRevision,
 } from "../services/plasmic-mcp/publish-tools.ts";
@@ -467,21 +468,30 @@ test("a baseline publish with empty expectedSiteEntries refuses site changes", a
   assert.equal(requests.filter((r) => r.method === "POST").length, 0);
 });
 
-test("a truncated site diff is refused even when every listed iid is allowed", async () => {
+test("a large site diff is accepted with an exact allowlist", async () => {
   const { client, requests, setMain } = mockWab();
   const ctx = await ctxFor(client);
-  const extra = siteTokens(101);
+  const extra = siteTokens(212);
   setMain(bundle({ extra }));
-  await assert.rejects(
-    publishProjectRevision(ctx, {
-      projectId: "project-1",
-      expectedComponents: ["Panel użytkownika", "Google CTA"],
-      expectedSiteEntries: Object.keys(extra),
-      dryRun: true,
-    }),
-    /PUBLISH_DIFF_REFUSED.*site diff truncated/s,
-  );
+  const plan = await publishProjectRevision(ctx, {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: Object.keys(extra),
+    dryRun: true,
+  });
+  assert.ok("dryRun" in plan, "expected a dry-run plan");
+  assert.equal(plan.diff.totalSiteChanges, 212);
+  assert.equal(plan.diff.siteChanges.length, 212);
+  assert.equal(plan.diff.truncated, false);
   assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+
+  const result = live(await publishProjectRevision(ctx, {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: Object.keys(extra),
+    confirm: true,
+  }));
+  assert.equal(result.status, "published");
 });
 
 test("an already-published revision with listed site entries stays idempotent", async () => {
@@ -519,4 +529,238 @@ test("the first publish needs an explicit site-entry allowlist", async () => {
   assert.equal(result.status, "published");
   assert.equal(result.previousPublished, null);
   assert.equal(requests.filter((r) => r.method === "POST").length, 1);
+});
+
+test("unexpected site additions beyond index 100 are refused with no publish", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  const extra = siteTokens(212);
+  extra["tok-extra-212"] = { __type: "StyleToken", name: "Late", value: "#000" };
+  setMain(bundle({ extra }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: Object.keys(siteTokens(212)),
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*unexpectedSiteEntries=\[tok-extra-212\]/,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("unexpected site removals beyond index 100 are refused with no publish", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  const baseExtra = siteTokens(150);
+  const currentExtra = siteTokens(150);
+  delete currentExtra["tok-149"];
+  // publish baseline with 150 tokens
+  setMain(bundle({ extra: baseExtra }));
+  // baseline has no published revision mapping in this mock? mockWab sets published rev-20 to bundle({codeA:'"published"'})
+  // so baseline is rev-20 (no tokens) and current has 149 tokens; to test removal beyond 100 against baseline,
+  // make published baseline include tokens and current remove one.
+  // Use a direct diffBundles check for removal detection.
+  const before = bundle({ extra: baseExtra });
+  const after = bundle({ extra: currentExtra });
+  const diff = diffBundles(before, after);
+  assert.equal(diff.totalSiteChanges, 1);
+  assert.deepEqual(diff.siteChanges, [
+    { iid: "tok-149", type: "StyleToken", name: "Tok 149", change: "removed" },
+  ]);
+  // Guard path: publish against published baseline that has tokens, current removed tok-149.
+  const { client: c2, requests: r2, setMain: set2 } = mockWab();
+  // set published baseline by making rev-20 contain baseExtra and then publishing once; easier to use unmapped? no.
+  // Simpler: use a fresh mock where we publish baseline state first.
+  const ctx2 = await ctxFor(c2);
+  set2(bundle({ extra: baseExtra }));
+  await publishProjectRevision(ctx2, {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: Object.keys(baseExtra),
+    confirm: true,
+  });
+  // now remove tok-149 (beyond 100)
+  set2(bundle({ extra: currentExtra }));
+  await assert.rejects(
+    publishProjectRevision(ctx2, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: [],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*tok-149:StyleToken:removed.*unexpectedSiteEntries=\[tok-149\]/s,
+  );
+  assert.equal(r2.filter((r) => r.method === "POST").length, 1); // only the initial publish
+});
+
+test("unexpected site modifications beyond index 100 are refused with no publish", async () => {
+  const { client, requests, setMain } = mockWab();
+  const ctx = await ctxFor(client);
+  const baseExtra = siteTokens(150);
+  const currentExtra = siteTokens(150);
+  currentExtra["tok-120"] = { __type: "StyleToken", name: "Tok 120", value: "#000" };
+  setMain(bundle({ extra: baseExtra }));
+  await publishProjectRevision(ctx, {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: Object.keys(baseExtra),
+    confirm: true,
+  });
+  setMain(bundle({ extra: currentExtra }));
+  await assert.rejects(
+    publishProjectRevision(ctx, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: [],
+      confirm: true,
+    }),
+    /PUBLISH_DIFF_REFUSED.*tok-120:StyleToken:modified.*unexpectedSiteEntries=\[tok-120\]/s,
+  );
+  assert.equal(requests.filter((r) => r.method === "POST").length, 1);
+});
+
+test("readPublishedRevision paginates site changes deterministically with a bounded default", async () => {
+  const { client, setMain } = mockWab();
+  setMain(bundle({ extra: siteTokens(212) }));
+  const first = await readPublishedRevision(client, "project-1");
+  assert.ok(!("available" in first.diff));
+  const d1 = first.diff as ReturnType<typeof diffBundles>;
+  assert.equal(first.siteTotal, 212);
+  assert.equal(d1.totalSiteChanges, 212);
+  assert.equal(d1.siteChanges.length, 100);
+  assert.equal(d1.siteOffset, 0);
+  assert.equal(d1.siteLimit, 100);
+  assert.equal(d1.hasMore, true);
+  assert.equal(d1.nextSiteOffset, 100);
+  assert.equal(first.hasMore, true);
+  assert.equal(first.nextSiteOffset, 100);
+
+  const second = await readPublishedRevision(client, "project-1", undefined, { offset: 100, limit: 100 });
+  const d2 = (second.diff as ReturnType<typeof diffBundles>);
+  assert.equal(d2.siteChanges.length, 100);
+  assert.equal(d2.siteOffset, 100);
+  assert.equal(d2.hasMore, true);
+  assert.equal(d2.nextSiteOffset, 200);
+
+  const third = await readPublishedRevision(client, "project-1", undefined, { offset: 200, limit: 100 });
+  const d3 = (third.diff as ReturnType<typeof diffBundles>);
+  assert.equal(d3.siteChanges.length, 12);
+  assert.equal(d3.siteOffset, 200);
+  assert.equal(d3.hasMore, false);
+  assert.equal(d3.nextSiteOffset, null);
+
+  const allIds = [...d1.siteChanges, ...d2.siteChanges, ...d3.siteChanges].map((e) => e.iid);
+  assert.deepEqual(allIds, Object.keys(siteTokens(212)));
+  // stable across reads
+  const firstAgain = await readPublishedRevision(client, "project-1");
+  assert.deepEqual((firstAgain.diff as any).siteChanges.map((e: any) => e.iid), d1.siteChanges.map((e) => e.iid));
+});
+
+test("readPublishedRevision clamps oversized limit and defaults invalid limits", async () => {
+  const { client, setMain } = mockWab();
+  setMain(bundle({ extra: siteTokens(212) }));
+  const oversized = await readPublishedRevision(client, "project-1", undefined, { limit: 1000000 });
+  const d = oversized.diff as ReturnType<typeof diffBundles>;
+  assert.equal(d.siteChanges.length, 100);
+  assert.equal(d.siteLimit, 100);
+  assert.equal(d.hasMore, true);
+
+  const zero = await readPublishedRevision(client, "project-1", undefined, { limit: 0 });
+  const dz = zero.diff as ReturnType<typeof diffBundles>;
+  assert.equal(dz.siteChanges.length, 100);
+  assert.equal(dz.siteLimit, 100);
+
+  const negative = await readPublishedRevision(client, "project-1", undefined, { limit: -5, offset: -10 });
+  const dn = negative.diff as ReturnType<typeof diffBundles>;
+  assert.equal(dn.siteChanges.length, 100);
+  assert.equal(dn.siteOffset, 0);
+});
+
+test("readPublishedRevision enforces pinned revision and revision id", async () => {
+  const { client } = mockWab();
+  const read = await readPublishedRevision(client, "project-1", undefined, { expectedRevision: 22, expectedRevisionId: "rev-22" });
+  assert.equal(read.current.revision, 22);
+
+  await assert.rejects(
+    readPublishedRevision(client, "project-1", undefined, { expectedRevision: 21 }),
+    /PUBLISHED_REVISION_DRIFT.*current revision 22 .*pinned revision 21/,
+  );
+  await assert.rejects(
+    readPublishedRevision(client, "project-1", undefined, { expectedRevisionId: "rev-21" }),
+    /PUBLISHED_REVISION_DRIFT.*current revision id rev-22 .*pinned revision id rev-21/,
+  );
+});
+
+test("bounded refusal error does not dump every site entry", async () => {
+  const { client, requests } = mockWab({ hasPkg: false });
+  const ctx = await ctxFor(client);
+  // first publish with many unexpected site entries (site + 212 tokens in bundle? no, default bundle has just site)
+  // Build a case with 212 unexpected site changes on first publish by using a custom current bundle.
+  const { client: c2, requests: r2, setMain: set2 } = mockWab();
+  const ctx2 = await ctxFor(c2);
+  const extra = siteTokens(212);
+  set2(bundle({ extra }));
+  await assert.rejects(
+    publishProjectRevision(ctx2, {
+      projectId: "project-1",
+      expectedComponents: ["Panel użytkownika", "Google CTA"],
+      expectedSiteEntries: [],
+      confirm: true,
+    }),
+    (err: Error) => {
+      assert.match(err.message, /PUBLISH_DIFF_REFUSED/);
+      assert.match(err.message, /unexpectedSiteEntries=\[/);
+      assert.match(err.message, /\.\.\. \(\+112 more\)/); // 212 - 100 = 112
+      assert.doesNotMatch(err.message, /tok-150/); // beyond bounded listing
+      assert.doesNotMatch(err.message, /tok-211/);
+      assert.match(err.message, /tok-0:StyleToken:added/);
+      return true;
+    },
+  );
+  assert.equal(r2.filter((r) => r.method === "POST").length, 0);
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+});
+
+test("readPublishedRevision ignores legacy alias pagination fields", async () => {
+  const { client, setMain } = mockWab();
+  setMain(bundle({ extra: siteTokens(212) }));
+  const read = await readPublishedRevision(client, "project-1", undefined, {
+    cursor: "100",
+    page: 1,
+    pageSize: 10,
+    siteOffset: 100,
+    siteLimit: 10,
+  } as any);
+  const d = read.diff as ReturnType<typeof diffBundles>;
+  // aliases are ignored: default bounded page 0 is returned
+  assert.equal(d.siteOffset, 0);
+  assert.equal(d.siteLimit, 100);
+  assert.equal(d.siteChanges.length, 100);
+  assert.equal(d.siteChanges[0]?.iid, "tok-0");
+});
+
+test("pageBundleDiff returns stable bounded pages over a full diff", () => {
+  const extra = siteTokens(212);
+  const full = diffBundles(bundle(), bundle({ extra }));
+  assert.equal(full.totalSiteChanges, 212);
+  assert.equal(full.siteChanges.length, 212);
+  assert.equal(full.truncated, false);
+
+  const p0 = pageBundleDiff(full, { offset: 0, limit: 100 });
+  const p1 = pageBundleDiff(full, { offset: 100, limit: 100 });
+  const p2 = pageBundleDiff(full, { offset: 200, limit: 100 });
+  assert.equal(p0.siteChanges.length, 100);
+  assert.equal(p1.siteChanges.length, 100);
+  assert.equal(p2.siteChanges.length, 12);
+  assert.equal(p2.hasMore, false);
+  assert.deepEqual([...p0.siteChanges, ...p1.siteChanges, ...p2.siteChanges].map((e) => e.iid), full.siteChanges.map((e) => e.iid));
+
+  // oversized/invalid limits are clamped
+  const huge = pageBundleDiff(full, { limit: 999999 });
+  assert.equal(huge.siteChanges.length, 100);
+  assert.equal(huge.siteLimit, 100);
+  const bad = pageBundleDiff(full, { limit: 0, offset: -1 });
+  assert.equal(bad.siteChanges.length, 100);
+  assert.equal(bad.siteOffset, 0);
 });
