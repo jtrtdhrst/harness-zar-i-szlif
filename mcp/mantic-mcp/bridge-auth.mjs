@@ -14,8 +14,16 @@ export function startupToken(value) {
 // Optional second bearer binding for the Product Host. It uses the same
 // fail-closed parsing as the primary bridge token, so an unset/blank value
 // disables the binding instead of creating an anonymous path.
-export function productHostToken(value) {
-  return startupToken(value);
+// Optional second bearer binding for the Product Host. It uses the same
+// fail-closed parsing as the primary bridge token, so an unset/blank value
+// disables the binding instead of creating an anonymous path. An identical
+// bearer is rejected so the scoped identity can never resolve as the
+// unrestricted bridge binding.
+export function productHostToken(value, primaryToken = null) {
+  const token = startupToken(value);
+  if (!token) return null;
+  if (primaryToken && token === startupToken(primaryToken)) return null;
+  return token;
 }
 
 export function bearerToken(req) {
@@ -85,3 +93,105 @@ export const requestAuthorization = resolveBinding;
 export const productHostAllowedTools = PRODUCT_HOST_ALLOWED_TOOLS;
 export const allowedProductHostTools = PRODUCT_HOST_ALLOWED_TOOLS;
 export const productHostAllowedToolNames = PRODUCT_HOST_ALLOWED_TOOLS;
+
+
+// Strict per-tool argument allowlist for the Product Host binding.
+// Only the declared arguments for each allowed tool may pass through; unknown,
+// custom, consent/DNC and tag-replacement fields are rejected before the
+// request reaches the upstream Mautic MCP. This keeps a scoped bearer from
+// bypassing the no-consent/DNC boundary through undeclared arguments.
+export const PRODUCT_HOST_ALLOWED_ARGS = Object.freeze({
+  get_contact: Object.freeze(["id", "email"]),
+  search_contacts: Object.freeze([
+    "search",
+    "limit",
+    "start",
+    "orderBy",
+    "orderByDir",
+    "publishedOnly",
+    "minimal",
+  ]),
+  create_contact: Object.freeze([
+    "email",
+    "firstName",
+    "lastName",
+    "phone",
+    "company",
+    "position",
+    "tags",
+  ]),
+  // Tags are intentionally excluded: Product Host must add tags through
+  // add_contact_tags, which preserves existing tags instead of replacing them.
+  update_contact: Object.freeze([
+    "id",
+    "email",
+    "firstName",
+    "lastName",
+    "phone",
+    "company",
+    "position",
+  ]),
+  list_tags: Object.freeze(["search", "limit"]),
+  add_contact_tags: Object.freeze(["contactId", "tags"]),
+});
+
+export const PRODUCT_HOST_ARG_ALLOWLIST = PRODUCT_HOST_ALLOWED_ARGS;
+export const productHostAllowedArgs = PRODUCT_HOST_ALLOWED_ARGS;
+export const productHostArgAllowlist = PRODUCT_HOST_ALLOWED_ARGS;
+
+export function productHostAllowedArguments(toolName) {
+  return Object.prototype.hasOwnProperty.call(PRODUCT_HOST_ALLOWED_ARGS, toolName)
+    ? [...PRODUCT_HOST_ALLOWED_ARGS[toolName]]
+    : null;
+}
+
+export function productHostAllowedArgsFor(toolName) {
+  return productHostAllowedArguments(toolName);
+}
+
+export function isProductHostArgumentAllowed(toolName, argName) {
+  const allowed = productHostAllowedArguments(toolName);
+  return !!allowed && allowed.includes(argName);
+}
+
+export function productHostUnknownArguments(toolName, args) {
+  if (args === undefined || args === null) return [];
+  if (typeof args !== "object" || Array.isArray(args)) return ["<invalid>"];
+  const allowed = new Set(productHostAllowedArguments(toolName) ?? []);
+  return Object.keys(args).filter((key) => !allowed.has(key));
+}
+
+export function validateProductHostArgs(toolName, args = {}) {
+  const allowed = productHostAllowedArguments(toolName);
+  if (!allowed) {
+    return { ok: false, toolAllowed: false, unknown: [], allowed: [] };
+  }
+  if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) {
+    return { ok: false, toolAllowed: true, unknown: ["<invalid>"], allowed: [...allowed] };
+  }
+  const unknown = productHostUnknownArguments(toolName, args ?? {});
+  return {
+    ok: unknown.length === 0,
+    toolAllowed: true,
+    unknown,
+    allowed: [...allowed],
+  };
+}
+
+export function validateProductHostToolArguments(toolName, args) {
+  return validateProductHostArgs(toolName, args);
+}
+
+export function assertProductHostArgs(toolName, args) {
+  const result = validateProductHostArgs(toolName, args);
+  if (!result.ok) {
+    throw new Error(
+      `Arguments not allowed for Product Host binding (${toolName}): ${(result.unknown || []).join(", ")}`,
+    );
+  }
+  return true;
+}
+
+// Alias names for callers/tests using either wording.
+export const productHostArgsValid = validateProductHostArgs;
+export const validateProductHostArguments = validateProductHostArgs;

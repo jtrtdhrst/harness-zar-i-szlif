@@ -13,6 +13,7 @@ import {
   productHostToken,
   resolveBinding,
   PRODUCT_HOST_ALLOWED_TOOLS,
+  validateProductHostArgs,
 } from "./bridge-auth.mjs";
 
 // mantic-mcp (stdio) -> MCP Streamable HTTP bridge.
@@ -27,9 +28,15 @@ import {
 const PORT = Number(process.env.BRIDGE_PORT || 8090);
 const HOST = process.env.BRIDGE_HOST || "0.0.0.0";
 const BRIDGE_TOKEN = startupToken(process.env.BRIDGE_TOKEN);
-const PRODUCT_HOST_TOKEN = productHostToken(
-  process.env.PRODUCT_HOST_TOKEN ?? process.env.PRODUCT_HOST_BRIDGE_TOKEN,
-);
+const RAW_PRODUCT_HOST_TOKEN =
+  (process.env.PRODUCT_HOST_TOKEN ?? process.env.PRODUCT_HOST_BRIDGE_TOKEN ?? "").trim();
+// Reject an identical scoped bearer at startup so it can never resolve as the
+// unrestricted bridge binding.
+if (BRIDGE_TOKEN && RAW_PRODUCT_HOST_TOKEN && RAW_PRODUCT_HOST_TOKEN === BRIDGE_TOKEN) {
+  console.error("mantic-bridge refuses to start: PRODUCT_HOST_TOKEN must differ from BRIDGE_TOKEN");
+  process.exit(1);
+}
+const PRODUCT_HOST_TOKEN = productHostToken(RAW_PRODUCT_HOST_TOKEN, BRIDGE_TOKEN);
 const CHILD_PATH = process.env.MANTIC_ENTRYPOINT || "/app/build/index.js";
 const TOOL_CACHE_TTL_MS = 60_000;
 
@@ -152,6 +159,20 @@ function createFacade(scope = "bridge") {
         ],
         isError: true,
       };
+    }
+    if (productHost) {
+      const argCheck = validateProductHostArgs(toolName, request.params.arguments);
+      if (!argCheck.ok) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Arguments not allowed for Product Host binding: ${toolName} (${(argCheck.unknown || []).join(", ")})`,
+            },
+          ],
+          isError: true,
+        };
+      }
     }
     try {
       return await callUpstreamTool(toolName, request.params.arguments);
