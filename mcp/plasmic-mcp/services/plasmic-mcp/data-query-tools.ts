@@ -26,6 +26,7 @@ import { sha256 } from "@design-stack/contracts/sync";
 import type { ToolDef } from "@design-stack/mcp-server";
 import type { BundleDoc } from "@design-stack/plasmic-client";
 import { writeOp, type PlasmicCtx, type WabProbeResult } from "./tools.ts";
+import { assertPageAncestry } from "./page-ancestry.ts";
 
 type Entry = Record<string, unknown>;
 type EntryMap = Record<string, Entry>;
@@ -1022,6 +1023,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
         branchId: z.string().optional(),
         queryId: z.string().min(1),
         elementId: z.string().min(1),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         propName: z.string().min(1).max(80),
         templateId: z.string().optional(),
         dryRun: z.boolean().optional(),
@@ -1048,6 +1050,7 @@ export function plasmicDataQueryTools(ctx: PlasmicCtx): ToolDef[] {
               }
               const element = map[a.elementId as string];
               if (!element) throw new Error(`ELEMENT_NOT_FOUND "${a.elementId}"`);
+              assertPageAncestry(map as Record<string, unknown>, a.elementId as string, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               if (typeOf(element) !== "TplTag" || !Array.isArray(element.vsettings)) {
                 throw new Error(
                   `VARIANT_SETTINGS_UNAVAILABLE "${a.elementId}" (${typeOf(element)}): expected a TplTag with VariantSetting references`,
