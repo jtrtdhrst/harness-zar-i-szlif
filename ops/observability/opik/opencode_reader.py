@@ -32,13 +32,17 @@ import os
 import re
 import sqlite3
 import stat
+import time
 import urllib.parse
 import uuid
 from pathlib import Path
 
 READER_SCHEMA_VERSION = 1
 DB_NAME = '.opencode-runtime.db'
-MAX_DB_BYTES = 512 * 1024 * 1024
+# The global runtime DB grows past 512 MiB; indexed reads stay bounded by rows
+# and MAX_READ_SECONDS rather than loading the file into memory.
+MAX_DB_BYTES = 8 * 1024 * 1024 * 1024
+MAX_READ_SECONDS = 30.0
 MAX_MESSAGES = 10000
 MAX_PARTS_PER_MESSAGE = 1000
 
@@ -48,8 +52,13 @@ SAFE_PROVIDER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,63}$')
 SAFE_VARIANT = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,63}$')
 SAFE_FINISH = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
 
-REQUIRED_TABLES = {
+# session_v2 is the installed schema; legacy session is accepted only when it
+# is the sole session table present and has the verified columns.
+SESSION_TABLES = {
+    'session_v2': {'id', 'directory'},
     'session': {'id', 'directory'},
+}
+REQUIRED_TABLES = {
     'session_message': {'id', 'session_id', 'type', 'seq', 'time_created', 'time_updated', 'data'},
     'session_part': {'message_id', 'session_id', 'ordinal', 'type', 'time_created', 'time_updated', 'data'},
 }
@@ -215,12 +224,18 @@ def _database_file(work_dir, root, max_db_bytes):
     return resolved
 
 
-def _session_location_reason(con, run, work_dir):
+def _read_error(exc):
+    return ReaderError('runtime_db_read_timeout' if 'interrupted' in str(exc).lower()
+                       else 'runtime_db_read_failed')
+
+
+def _session_location_reason(con, run, work_dir, session_table):
     try:
         rows = con.execute(
-            'select directory from session where id=? limit 2', (run['session_id'],)).fetchall()
+            'select directory from "%s" where id=? limit 2' % session_table,
+            (run['session_id'],)).fetchall()
     except sqlite3.Error as exc:
-        raise ReaderError('runtime_db_read_failed') from exc
+        raise _read_error(exc) from exc
     if not rows:
         return 'session_absent'
     if len(rows) > 1:
@@ -237,10 +252,14 @@ def _session_location_reason(con, run, work_dir):
     return None
 
 
-def _open_read_only(path):
+def _open_read_only(path, deadline):
     uri = 'file:' + urllib.parse.quote(str(path)) + '?mode=ro'
     try:
         con = sqlite3.connect(uri, uri=True, timeout=5.0)
+        con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+        if time.monotonic() >= deadline:
+            con.close()
+            raise ReaderError('runtime_db_read_timeout')
         con.execute('PRAGMA query_only=ON')
         if con.execute('PRAGMA query_only').fetchone()[0] != 1:
             con.close()
@@ -250,18 +269,32 @@ def _open_read_only(path):
             con.close()
             raise ReaderError('runtime_db_identity_mismatch')
     except sqlite3.Error as exc:
+        if 'con' in locals():
+            con.close()
+        if 'interrupted' in str(exc).lower():
+            raise ReaderError('runtime_db_read_timeout') from exc
         raise ReaderError('runtime_db_unreadable') from exc
     return con
 
 
 def _check_schema(con):
-    tables = {row[0] for row in con.execute("select name from sqlite_master where type='table'")}
-    for table, columns in REQUIRED_TABLES.items():
-        if table not in tables:
-            raise ReaderError('runtime_db_wrong_schema')
-        have = {row[1] for row in con.execute('PRAGMA table_info("%s")' % table)}
-        if not columns <= have:
-            raise ReaderError('runtime_db_wrong_schema')
+    try:
+        tables = {row[0] for row in con.execute("select name from sqlite_master where type='table'")}
+        present = [table for table in SESSION_TABLES if table in tables]
+        if len(present) != 1:
+            raise ReaderError('runtime_db_ambiguous_schema' if len(present) > 1
+                              else 'runtime_db_wrong_schema')
+        session_table = present[0]
+        for table, columns in list(REQUIRED_TABLES.items()) + [
+                (session_table, SESSION_TABLES[session_table])]:
+            if table not in tables:
+                raise ReaderError('runtime_db_wrong_schema')
+            have = {row[1] for row in con.execute('PRAGMA table_info("%s")' % table)}
+            if not columns <= have:
+                raise ReaderError('runtime_db_wrong_schema')
+    except sqlite3.Error as exc:
+        raise _read_error(exc) from exc
+    return session_table
 
 
 def _tokens(data):
@@ -338,7 +371,7 @@ def _read_parts(con, run, message_id, scan):
             'where message_id=? and session_id=? order by ordinal,rowid limit ?',
             (message_id, run['session_id'], MAX_PARTS_PER_MESSAGE + 1)).fetchall()
     except sqlite3.Error as exc:
-        raise ReaderError('runtime_db_read_failed') from exc
+        raise _read_error(exc) from exc
     if len(rows) > MAX_PARTS_PER_MESSAGE:
         scan.hard.add('part_limit_exceeded')
         return
@@ -406,7 +439,7 @@ def _read_session(con, run):
             'where session_id=? order by seq,id limit ?',
             (run['session_id'], MAX_MESSAGES + 1)).fetchall()
     except sqlite3.Error as exc:
-        raise ReaderError('runtime_db_read_failed') from exc
+        raise _read_error(exc) from exc
     if len(rows) > MAX_MESSAGES:
         scan.hard.add('message_limit_exceeded')
         return scan
@@ -615,10 +648,10 @@ def read_run(native_run, workspace_root, *, native_usage=None, max_db_bytes=MAX_
     db = _database_file(work_dir, root, max_db_bytes)
     if db is None:
         return _conclude(result, 'unavailable', ['runtime_db_missing'])
-    con = _open_read_only(db)
+    con = _open_read_only(db, time.monotonic() + MAX_READ_SECONDS)
     try:
-        _check_schema(con)
-        location_reason = _session_location_reason(con, run, work_dir)
+        session_table = _check_schema(con)
+        location_reason = _session_location_reason(con, run, work_dir, session_table)
         if location_reason:
             state = 'ambiguous' if location_reason == 'ambiguous_session_mapping' else 'unavailable'
             return _conclude(result, state, [location_reason])

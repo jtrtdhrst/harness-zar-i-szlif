@@ -8,6 +8,7 @@ message/tool content to prove it never leaves the reader.
 import datetime
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -52,25 +53,34 @@ def message(mid, seq, created, completed, *, mtype='assistant', usage=None, firs
 
 
 def tool(message_id, ordinal, created, ran, completed, *, status='completed', name='bash',
-         session=SESSION, part_id=None, call_id='call_1'):
+         session=SESSION, part_id=None, call_id='call_1', extra=None):
     data = {'type': 'tool', 'id': part_id or 'prt_%s' % ordinal, 'name': name,
             'state': {'status': status,
                       'input': {'command': SECRET, 'workdir': '/private/path'},
                       'content': [{'text': SECRET}],
                       'metadata': {'status': status, 'truncated': False, 'exit': 0}},
             'time': {'created': created, 'ran': ran, 'completed': completed}}
+    if extra:
+        data.update(extra)
     return (message_id, session, ordinal, 'tool', call_id, created, completed, json.dumps(data))
 
 
-def write_db(path, messages=(), parts=(), *, directory=None, sessions=None):
+def write_db(path, messages=(), parts=(), *, directory=None, sessions=None,
+             schema='session', version='2.5.1'):
     con = sqlite3.connect(path)
-    con.execute('CREATE TABLE session (id TEXT, directory TEXT)')
+    if schema == 'session_v2':
+        con.execute('CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, '
+                    'version TEXT NOT NULL)')
+        session_rows = [(SESSION, str(directory or path.parent), version)] if sessions is None else sessions
+        con.executemany('insert into session_v2 values (?,?,?)', session_rows)
+    else:
+        con.execute('CREATE TABLE session (id TEXT, directory TEXT)')
+        session_rows = [(SESSION, str(directory or path.parent))] if sessions is None else sessions
+        con.executemany('insert into session values (?,?)', session_rows)
     con.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, '
                 'time_created INTEGER, time_updated INTEGER, data TEXT)')
     con.execute('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, '
                 'call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)')
-    session_rows = [(SESSION, str(directory or path.parent))] if sessions is None else sessions
-    con.executemany('insert into session values (?,?)', session_rows)
     con.executemany('insert into session_message values (?,?,?,?,?,?,?)', messages)
     con.executemany('insert into session_part values (?,?,?,?,?,?,?,?)', parts)
     con.commit()
@@ -483,6 +493,99 @@ class ReaderTest(unittest.TestCase):
                     walk(child)
 
         walk(json.loads(serialized))
+
+    # --- installed session_v2 schema and large global DB -----------------------
+    def test_session_v2_version_2_5_1_payload_shape(self):
+        created, completed = START_MS + 1000, START_MS + 5000
+        write_db(self.db, [
+            message('msg_1', 1, created, completed, usage=tokens(),
+                    first=created + 500, streamed=4000,
+                    extra={'agent': 'build', 'rawFinish': 'stop',
+                           'content': [{'type': 'text', 'text': SECRET}]})],
+            [tool('msg_1', 0, created + 100, created + 600, completed,
+                  extra={'executed': True})],
+            schema='session_v2', version='2.5.1')
+        result = self.read()
+        self.assertEqual(result['state'], 'verified')
+        self.assertEqual(result['messages'][0]['tokens']['input'], 10)
+        self.assertEqual(result['tools'][0]['category'], 'shell')
+        serialized = json.dumps(result, sort_keys=True)
+        self.assertNotIn(SECRET, serialized)
+        self.assertNotIn('"build"', serialized)
+        self.assertNotIn(str(self.work), serialized)
+
+    def test_session_v2_version_2_2_5_message_shape_without_tokens(self):
+        created, completed = START_MS + 1000, START_MS + 4000
+        # 2.2.5 error assistant records omit tokens/cost/firstToken.
+        write_db(self.db, [
+            message('msg_err', 1, created, completed, usage=None, cost=None,
+                    extra={'agent': 'build', 'error': SECRET, 'finish': 'error',
+                           'content': [{'type': 'text', 'text': SECRET}]})],
+            schema='session_v2', version='2.2.5')
+        result = self.read()
+        self.assertEqual(result['state'], 'partial')
+        self.assertIn('partial_message_tokens', result['reasons'])
+        self.assertEqual(result['aggregates']['message_count'], 1)
+        self.assertIsNone(result['messages'][0]['tokens']['input'])
+        self.assertNotIn(SECRET, json.dumps(result, sort_keys=True))
+
+    def test_session_v2_rejects_both_session_tables_as_ambiguous(self):
+        write_db(self.db, [message('msg_1', 1, START_MS + 1000, START_MS + 2000, usage=tokens())],
+                 schema='session_v2')
+        con = sqlite3.connect(self.db)
+        con.execute('CREATE TABLE session (id TEXT, directory TEXT)')
+        con.commit()
+        con.close()
+        with self.assertRaisesRegex(reader.ReaderError, 'runtime_db_ambiguous_schema'):
+            self.read()
+
+    def test_session_v2_requires_verified_columns(self):
+        con = sqlite3.connect(self.db)
+        con.execute('CREATE TABLE session_v2 (id TEXT PRIMARY KEY, version TEXT)')
+        con.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, '
+                    'time_created INTEGER, time_updated INTEGER, data TEXT)')
+        con.execute('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, '
+                    'time_created INTEGER, time_updated INTEGER, data TEXT)')
+        con.commit()
+        con.close()
+        with self.assertRaisesRegex(reader.ReaderError, 'runtime_db_wrong_schema'):
+            self.read()
+
+    def test_synthetic_database_above_512_mib_is_readable_by_default(self):
+        write_db(self.db, [message('msg_1', 1, START_MS + 1000, START_MS + 2000, usage=tokens())],
+                 schema='session_v2')
+        os.truncate(self.db, 600 * 1024 * 1024)
+        result = self.read()
+        self.assertEqual(result['state'], 'verified')
+        self.assertEqual(result['aggregates']['tokens']['input'], 10)
+
+    def test_concurrent_wal_reader_uses_committed_snapshot(self):
+        write_db(self.db, [message('msg_committed', 1, START_MS + 1000, START_MS + 2000,
+                                   usage=tokens())], schema='session_v2')
+        con = sqlite3.connect(self.db)
+        con.execute('PRAGMA journal_mode=WAL')
+        con.execute('BEGIN IMMEDIATE')
+        created, completed = START_MS + 3000, START_MS + 4000
+        con.execute('insert into session_message values (?,?,?,?,?,?,?)',
+                    ('msg_uncommitted', SESSION, 'assistant', 2, created, completed,
+                     json.dumps({'time': {'created': created, 'completed': completed},
+                                 'tokens': tokens(), 'cost': 0.25, 'finish': 'stop',
+                                 'model': {'id': 'm', 'providerID': 'p', 'variant': 'v'}})))
+        try:
+            result = self.read()
+            self.assertEqual(result['state'], 'verified')
+            self.assertEqual([m['span_key'] for m in result['messages']],
+                             [reader._span_key(RUN_ID, 'llm', 'msg_committed')])
+        finally:
+            con.rollback()
+            con.close()
+
+    def test_read_timeout_fails_closed(self):
+        write_db(self.db, [message('msg_%d' % i, i, START_MS + 1000, START_MS + 1500,
+                                   usage=tokens()) for i in range(50)], schema='session_v2')
+        with patch.object(reader, 'MAX_READ_SECONDS', 0.0):
+            with self.assertRaisesRegex(reader.ReaderError, 'runtime_db_read_timeout'):
+                self.read()
 
     # --- native run identity -------------------------------------------------
     def test_invalid_native_run_inputs_rejected(self):

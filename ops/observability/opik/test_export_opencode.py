@@ -35,14 +35,19 @@ def tokens(input=10, output=5, reasoning=2, cache_read=3, cache_write=1):
 
 
 def write_runtime_db(path, session=SESSION, created=START_MS + 1000, completed=START_MS + 5000,
-                     directory=None):
+                     directory=None, schema='session'):
     con = sqlite3.connect(path)
-    con.execute('CREATE TABLE session (id TEXT, directory TEXT)')
+    if schema == 'session_v2':
+        con.execute('CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, '
+                    'version TEXT NOT NULL)')
+        con.execute('insert into session_v2 values (?,?,?)', (session, str(directory or path.parent), '2.5.1'))
+    else:
+        con.execute('CREATE TABLE session (id TEXT, directory TEXT)')
+        con.execute('insert into session values (?,?)', (session, str(directory or path.parent)))
     con.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, '
                 'time_created INTEGER, time_updated INTEGER, data TEXT)')
     con.execute('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, '
                 'call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)')
-    con.execute('insert into session values (?,?)', (session, str(directory or path.parent)))
     message = {'time': {'created': created, 'completed': completed, 'firstToken': created + 500},
                'model': {'id': 'subq-savant-1.4-free', 'providerID': 'opencode-go', 'variant': 'free'},
                'cost': 0.25, 'finish': 'stop', 'tokens': tokens(),
@@ -139,6 +144,18 @@ class OpencodeEvidenceTest(TempWorkspaceTest):
         self.assertNotIn(SECRET, serialized)
 
 
+    def test_global_session_v2_database_is_read_by_exporter(self):
+        global_db = self.root.parent / 'opencode-v2.db'
+        write_runtime_db(global_db, directory=self.work, schema='session_v2')
+        with patch.dict('os.environ', {'OPENCODE_DB': str(global_db)}):
+            meta = export.opencode_evidence(self.run_record(), self.root)
+        self.assertEqual(meta['opencode_reader_state'], 'verified')
+        self.assertEqual(meta['opencode_aggregates']['message_count'], 1)
+        self.assertEqual(meta['opencode_enrichment_version'], 2)
+        self.assertNotIn(SECRET, json.dumps(meta))
+        self.assertNotIn(str(self.work), json.dumps(meta))
+
+
 class HandoffEvidenceTest(unittest.TestCase):
     def run_fixture(self, run_id, started, completed, agent=AGENT_ID):
         return {'id': run_id, 'agent_id': agent, 'issue_id': ISSUE_ID,
@@ -211,7 +228,7 @@ class ExportIntegrationTest(TempWorkspaceTest):
         run = self.run_record()
         item = self.payload(run)
         self.assertEqual(item['metadata']['sdk_session_kind'], 'multica_opencode')
-        self.assertEqual(item['metadata']['opencode_enrichment_version'], 1)
+        self.assertEqual(item['metadata']['opencode_enrichment_version'], 2)
         old_meta = {key: value for key, value in item['metadata'].items() if not key.startswith('opencode_')}
         self.assertEqual(export.destination_state(item, self.old_trace(old_meta), OPIK_ID), 'stale')
         enriched_meta = dict(old_meta)
@@ -292,7 +309,7 @@ class ExportIntegrationTest(TempWorkspaceTest):
         self.assertEqual(len(timeline_calls), 1)
         meta = saved[0]['metadata']
         self.assertEqual(meta['opencode_reader_state'], 'verified')
-        self.assertEqual(meta['opencode_enrichment_version'], 1)
+        self.assertEqual(meta['opencode_enrichment_version'], 2)
         self.assertEqual(meta['opencode_aggregates']['message_count'], 1)
         self.assertEqual(meta['source_run_handoff_state'], 'verified')
         self.assertEqual(meta['source_run_handoff_from_status'], 'in_progress')
