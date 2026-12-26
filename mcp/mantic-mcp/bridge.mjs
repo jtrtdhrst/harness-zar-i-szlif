@@ -7,7 +7,14 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { authorized, startupToken } from "./bridge-auth.mjs";
+import {
+  authorized,
+  startupToken,
+  productHostToken,
+  resolveBinding,
+  PRODUCT_HOST_ALLOWED_TOOLS,
+  validateProductHostArgs,
+} from "./bridge-auth.mjs";
 
 // mantic-mcp (stdio) -> MCP Streamable HTTP bridge.
 // Lets Paperclip "Connect with a link" talk to the Mautic MCP server:
@@ -21,6 +28,15 @@ import { authorized, startupToken } from "./bridge-auth.mjs";
 const PORT = Number(process.env.BRIDGE_PORT || 8090);
 const HOST = process.env.BRIDGE_HOST || "0.0.0.0";
 const BRIDGE_TOKEN = startupToken(process.env.BRIDGE_TOKEN);
+const RAW_PRODUCT_HOST_TOKEN =
+  (process.env.PRODUCT_HOST_TOKEN ?? process.env.PRODUCT_HOST_BRIDGE_TOKEN ?? "").trim();
+// Reject an identical scoped bearer at startup so it can never resolve as the
+// unrestricted bridge binding.
+if (BRIDGE_TOKEN && RAW_PRODUCT_HOST_TOKEN && RAW_PRODUCT_HOST_TOKEN === BRIDGE_TOKEN) {
+  console.error("mantic-bridge refuses to start: PRODUCT_HOST_TOKEN must differ from BRIDGE_TOKEN");
+  process.exit(1);
+}
+const PRODUCT_HOST_TOKEN = productHostToken(RAW_PRODUCT_HOST_TOKEN, BRIDGE_TOKEN);
 const CHILD_PATH = process.env.MANTIC_ENTRYPOINT || "/app/build/index.js";
 const TOOL_CACHE_TTL_MS = 60_000;
 
@@ -34,6 +50,8 @@ if (!BRIDGE_TOKEN) {
 function childEnv() {
   const env = { ...process.env };
   delete env.BRIDGE_TOKEN;
+  delete env.PRODUCT_HOST_TOKEN;
+  delete env.PRODUCT_HOST_BRIDGE_TOKEN;
   return env;
 }
 
@@ -112,22 +130,52 @@ async function callUpstreamTool(name, args) {
   }
 }
 
-function createFacade() {
+function createFacade(scope = "bridge") {
+  const productHost = scope === "product-host";
+  const allowedTools = productHost ? new Set(PRODUCT_HOST_ALLOWED_TOOLS) : null;
   const facade = new Server(
     { name: "mantic-bridge", version: "1.0.0" },
     { capabilities: { tools: {} } },
   );
 
-  facade.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: await refreshTools(),
-  }));
+  facade.setRequestHandler(ListToolsRequestSchema, async () => {
+    const tools = await refreshTools();
+    return {
+      tools: allowedTools
+        ? tools.filter((tool) => allowedTools.has(tool.name))
+        : tools,
+    };
+  });
 
   facade.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const toolName = request.params.name;
+    if (allowedTools && !allowedTools.has(toolName)) {
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Tool not allowed for Product Host binding: ${toolName}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+    if (productHost) {
+      const argCheck = validateProductHostArgs(toolName, request.params.arguments);
+      if (!argCheck.ok) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Arguments not allowed for Product Host binding: ${toolName} (${(argCheck.unknown || []).join(", ")})`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
     try {
-      return await callUpstreamTool(
-        request.params.name,
-        request.params.arguments,
-      );
+      return await callUpstreamTool(toolName, request.params.arguments);
     } catch (error) {
       return {
         content: [
@@ -187,7 +235,8 @@ const httpServer = createServer((req, res) => {
       sendJson(res, 405, { error: "Method not allowed; use POST" }, { allow: "POST" });
       return;
     }
-    if (!authorized(req, BRIDGE_TOKEN)) {
+    const binding = resolveBinding(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN);
+    if (!binding.authorized) {
       sendJson(
         res,
         401,
@@ -200,6 +249,7 @@ const httpServer = createServer((req, res) => {
       );
       return;
     }
+    const requestScope = binding.scope;
     let body;
     try {
       body = await readBody(req);
@@ -212,7 +262,7 @@ const httpServer = createServer((req, res) => {
       return;
     }
 
-    const facade = createFacade();
+    const facade = createFacade(requestScope);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless: each POST stands alone
     });
