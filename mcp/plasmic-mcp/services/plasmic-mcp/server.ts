@@ -6,6 +6,7 @@ import { serve } from "@design-stack/mcp-server";
 import { probeStateDir } from "@design-stack/contracts/state";
 import { plasmicTools, type PlasmicCtx } from "./tools.ts";
 import { publishedReadTools } from "./published-read-tools.ts";
+import { parsePlasmicPolicies, toolsForPolicy } from "./auth-policy.ts";
 
 const env = (k: string, d?: string) => process.env[k] ?? d;
 const req = (k: string) => {
@@ -22,6 +23,7 @@ const PLASMIC_BASE_URL = (
 // Fixed published read-only deployment for independent Product QA. It exposes
 // only the two published read tools and never the WAB editor surface.
 const publishedReadOnly = env("PLASMIC_PUBLISHED_READ_ONLY", "") === "1";
+const authPolicies = parsePlasmicPolicies(env("MCP_AUTH_POLICIES"));
 
 const client = new PlasmicClient({
   baseUrl: PLASMIC_BASE_URL,
@@ -58,18 +60,51 @@ if (!publishedReadOnly) {
 
 const httpPort = env("MCP_HTTP_PORT") ? Number(env("MCP_HTTP_PORT")) : undefined;
 const authTokens: string[] = [
-  env("MCP_AUTH_TOKEN", ""),
-  ...(env("MCP_AUTH_TOKENS", "")?.split(",") ?? []),
-].filter((t): t is string => !!t);
+  ...authPolicies.keys(),
+];
+const publishedTools = publishedReadTools(ctx);
+const availableTools = publishedReadOnly
+  ? publishedTools
+  : [
+      ...plasmicTools(ctx),
+      ...(ctx.publishedRead?.projectToken ? publishedTools : []),
+    ];
+const authPoliciesReady = () => {
+  const publishedProfileConfigured = [...authPolicies.values()]
+    .some((policy) => policy.profile === "published_read");
+  const modeMatches = publishedReadOnly
+    ? [...authPolicies.values()].every((policy) => policy.profile === "published_read")
+    : true;
+  const publishedTokenAvailable = !publishedProfileConfigured || !!ctx.publishedRead?.projectToken;
+  const ok = authPolicies.size > 0 && modeMatches && publishedTokenAvailable;
+  return {
+    ok,
+    detail: ok
+      ? undefined
+      : authPolicies.size === 0
+        ? "MCP_AUTH_POLICIES is not configured"
+        : !modeMatches
+          ? "Published read-only mode requires published_read policies only"
+          : "published_read requires PLASMIC_PUBLIC_API_TOKEN",
+  };
+};
 
 await serve({
   name: "plasmic",
   version: "0.1.0",
-  tools: publishedReadOnly ? publishedReadTools(ctx) : plasmicTools(ctx),
+  tools: availableTools,
+  authTokens: [...authPolicies.keys()],
+  toolsForToken: (token) => {
+    const policy = authPolicies.get(token);
+    return policy ? toolsForPolicy(
+      availableTools,
+      policy,
+    ) : undefined;
+  },
   httpPort,
-  authTokens,
   readyChecks: publishedReadOnly
     ? {
+        authPolicies: async () => authPoliciesReady(),
         wab: async () => {
           try {
             const res = await fetch(`${PLASMIC_BASE_URL}/healthcheck`);
@@ -87,6 +122,7 @@ await serve({
         }),
       }
     : {
+        authPolicies: async () => authPoliciesReady(),
         wab: async () => {
           try {
             const res = await fetch(`${PLASMIC_BASE_URL}/healthcheck`);

@@ -286,7 +286,34 @@ Writing tools default to \`dryRun=true\` and require an \`idempotencyKey\` for \
 
 ### WAB identity is separate from MCP bearer auth
 
-The MCP's \`MCP_AUTH_TOKEN\` secures the transport but does **not** authenticate to WAB. For real project access configure a WAB-authorized \`PLASMIC_EMAIL\` and \`PLASMIC_PASSWORD\`, or a supported WAB team identity where the endpoint permits it. The underlying user must have project permission. \`/health=200\` checks the transport only; \`/ready=200\` requires WAB health **and** authenticated \`listProjects()\`. A \`403 Must be a normal user\` is not an MCP outage and must not be bypassed by disabling authorization.
+The MCP's role-scoped bearer secures the transport but does **not** authenticate to WAB. For real project access configure a WAB-authorized \`PLASMIC_EMAIL\` and \`PLASMIC_PASSWORD\`, or a supported WAB team identity where the endpoint permits it. The underlying user must have project permission. \`/health=200\` checks the transport only; \`/ready=200\` requires auth policy, WAB health **and** authenticated \`listProjects()\`. A \`403 Must be a normal user\` is not an MCP outage and must not be bypassed by disabling authorization.
+
+### Role-scoped HTTP authorization
+
+HTTP requests require \`MCP_AUTH_POLICIES\`, a protected JSON object keyed by
+opaque bearer values. Each value must set one supported profile and the fixed
+Product project id, for example:
+
+\`\`\`json
+{
+  "<role-scoped-bearer>": {
+    "profile": "draft_read",
+    "projectId": "uSQPKY9PsZvrZSxJGSdBbi"
+  }
+}
+\`\`\`
+
+\`draft_read\` exposes only project-scoped read tools; \`draft_write\` adds the
+explicit draft-writing allowlist but excludes publish and delete; and
+\`published_read\` exposes only the two fixed-project published read tools when
+the existing \`PLASMIC_PUBLIC_API_TOKEN\` is configured. In
+\`PLASMIC_PUBLISHED_READ_ONLY=1\` mode, every token must use that profile and
+the service exposes no editor tools. The bearer is resolved on every HTTP
+request, and each request receives only that profile's catalog. Project ids
+are checked again inside every editor tool call, before the WAB handler runs.
+The old global \`MCP_AUTH_TOKEN(S)\` values are not an authorization fallback.
+With no policy, \`/health\` stays available, \`/ready\` fails its auth-policy
+check, and \`/mcp\` rejects requests with 401.
 
 ## Fixed published read-only mode for independent QA
 
@@ -305,13 +332,13 @@ for the fixed Product project \`uSQPKY9PsZvrZSxJGSdBbi\`:
 - no caller-selected project or host; the component name must exist in that
   project and path-like values are rejected before any request.
 
-The editor deployment is unchanged: without the flag the catalog stays as it
-was. This mode is a separate protected deployment configuration (its own
-\`MCP_AUTH_TOKEN\`, \`PLASMIC_BASE_URL\` and \`PLASMIC_PUBLIC_API_TOKEN\`); the token
-is the existing approved project read token, never a new one, and it is never
-logged or returned. The WAB published routes answer \`401\` without a token and
-\`401\` for an invalid token; a positive read requires the real token plus an
-authorized Multica MCP binding for the QA role.
+The editor deployment is unchanged: without the flag the editor catalog stays
+available to its scoped profiles. This mode is a separate protected deployment
+configuration (its own \`MCP_AUTH_POLICIES\`, \`PLASMIC_BASE_URL\` and
+\`PLASMIC_PUBLIC_API_TOKEN\`); use the existing approved project read token,
+never a new one, and never log or return it. The WAB published routes answer
+\`401\` without a token and \`401\` for an invalid token; a positive read
+requires the real token plus an authorized Multica MCP binding for the QA role.
 
 ## Published revision read and guarded publish (ZARI-755)
 
