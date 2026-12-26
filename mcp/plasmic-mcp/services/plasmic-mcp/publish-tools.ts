@@ -22,27 +22,16 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import type { PlasmicCtx } from "./tools.ts";
 
-const MAX_LISTED = 100;
+const DEFAULT_SITE_LIMIT = 100;
+const MAX_SITE_LIMIT = 100;
 const MAX_BUNDLE_ENTRIES = 50_000;
+const MAX_ERROR_ENTRIES = 100;
 
 export interface SiteChangePageOptions {
   offset?: number;
   limit?: number;
-  siteOffset?: number;
-  siteLimit?: number;
-  pageSize?: number;
-  page?: number;
-  cursor?: number | string;
   expectedRevision?: number | string;
-  revision?: number | string;
-  pinnedRevision?: number | string;
-  currentRevision?: number | string;
-  baseRevision?: number | string;
   expectedRevisionId?: string;
-  revisionId?: string;
-  pinnedRevisionId?: string;
-  currentRevisionId?: string;
-  baseRevisionId?: string;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -166,16 +155,29 @@ function sameEntry(
   return stableStringify(a) === stableStringify(b);
 }
 
+function normalizePageLimit(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_SITE_LIMIT;
+  const n = Math.trunc(value);
+  if (n <= 0) return DEFAULT_SITE_LIMIT;
+  return Math.min(n, MAX_SITE_LIMIT);
+}
+
+function normalizePageOffset(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.trunc(value));
+}
+
 /**
  * Attribute every entry difference to its owning component, or to the site
  * bucket when no component reaches it. A change shared by two components is
  * attributed to both, so the publish guard cannot misattribute it.
+ *
+ * Returns the complete diff (all site changes). Use `pageBundleDiff` for a
+ * bounded read view; the publish guard must validate the full diff.
  */
 export function diffBundles(
   published: BundleDoc | null,
   current: BundleDoc,
-  options?: SiteChangePageOptions | number,
-  limitArg?: number,
 ): BundleDiff {
   const currentMap = current.map;
   const publishedMap = published?.map ?? null;
@@ -204,60 +206,52 @@ export function diffBundles(
     ...curDigests.values(),
   ].map((d) => d.reachable));
 
-  const allSiteChanges: EntryChange[] = [];
+  const siteChanges: EntryChange[] = [];
   for (const [iid, raw] of Object.entries(currentMap)) {
     if (owned.has(iid)) continue;
     const before = publishedMap?.[iid];
     if (!before) {
-      allSiteChanges.push({ iid, type: entryType(raw), name: entryName(raw, iid), change: "added" });
+      siteChanges.push({ iid, type: entryType(raw), name: entryName(raw, iid), change: "added" });
     } else if (!sameEntry(before, raw)) {
-      allSiteChanges.push({ iid, type: entryType(raw), name: entryName(raw, iid), change: "modified" });
+      siteChanges.push({ iid, type: entryType(raw), name: entryName(raw, iid), change: "modified" });
     }
   }
   for (const [iid, raw] of Object.entries(publishedMap ?? {})) {
     if (owned.has(iid) || currentMap[iid]) continue;
-    allSiteChanges.push({ iid, type: entryType(raw), name: entryName(raw, iid), change: "removed" });
+    siteChanges.push({ iid, type: entryType(raw), name: entryName(raw, iid), change: "removed" });
   }
 
   const publishedVersion = typeof published?.version === "string" ? published.version : null;
   const currentVersion = typeof current.version === "string" ? current.version : null;
 
-  // Normalize optional pagination without changing the complete internal diff:
-  // omitting both keeps the full deterministic enumeration.
-  let offset = 0;
-  let limit = allSiteChanges.length;
-  if (typeof options === "number") {
-    if (limitArg !== undefined) {
-      offset = Math.max(0, Math.trunc(options));
-      limit = Math.max(0, Math.trunc(limitArg));
-    } else {
-      limit = Math.max(0, Math.trunc(options));
-    }
-  } else if (options && typeof options === "object") {
-    const o = options as SiteChangePageOptions;
-    if (typeof o.siteOffset === "number") offset = o.siteOffset;
-    else if (typeof o.offset === "number") offset = o.offset;
-    else if (typeof o.cursor === "number") offset = o.cursor;
-    else if (typeof o.cursor === "string" && /^\\d+$/.test(o.cursor)) offset = Number(o.cursor);
-    if (typeof o.siteLimit === "number") limit = o.siteLimit;
-    else if (typeof o.limit === "number") limit = o.limit;
-    else if (typeof o.pageSize === "number") limit = o.pageSize;
-    if (typeof o.page === "number" && limit > 0) offset = Math.max(0, o.page) * limit;
-    offset = Math.max(0, Math.trunc(offset));
-    limit = Math.max(0, Math.trunc(limit));
-  }
-  if (limit === 0) limit = allSiteChanges.length;
-  const page = allSiteChanges.slice(offset, offset + limit);
-  const hasMore = offset + page.length < allSiteChanges.length;
-
   return {
-    identical: !!publishedMap && changedComponents.length === 0 && allSiteChanges.length === 0,
+    identical: !!publishedMap && changedComponents.length === 0 && siteChanges.length === 0,
     changedComponents,
-    siteChanges: page,
-    truncated: hasMore,
+    siteChanges,
+    truncated: false,
     bundleVersions: { published: publishedVersion, current: currentVersion },
     bundleVersionsMatch: publishedVersion !== null && publishedVersion === currentVersion,
-    totalSiteChanges: allSiteChanges.length,
+    totalSiteChanges: siteChanges.length,
+    siteOffset: 0,
+    siteLimit: siteChanges.length,
+    hasMore: false,
+    nextSiteOffset: null,
+  };
+}
+
+/** Bounded page view over a complete diff. Does not mutate the source diff. */
+export function pageBundleDiff(
+  diff: BundleDiff,
+  options?: SiteChangePageOptions,
+): BundleDiff {
+  const offset = normalizePageOffset(options?.offset);
+  const limit = normalizePageLimit(options?.limit);
+  const page = diff.siteChanges.slice(offset, offset + limit);
+  const hasMore = offset + page.length < diff.siteChanges.length;
+  return {
+    ...diff,
+    siteChanges: page,
+    truncated: hasMore,
     siteOffset: offset,
     siteLimit: limit,
     hasMore,
@@ -320,6 +314,12 @@ export interface PublishedRevisionRead {
   published: PublishedState["published"];
   current: { revision: number; revisionId: string };
   diff: BundleDiff | { available: false; reason: string };
+  /** Total site-level changes in the complete diff (when diff is available). */
+  siteTotal?: number;
+  siteOffset?: number;
+  siteLimit?: number;
+  hasMore?: boolean;
+  nextSiteOffset?: number | null;
 }
 
 /** Read-only: published revision of a project plus its diff against the current revision. */
@@ -327,93 +327,71 @@ export async function readPublishedRevision(
   client: PlasmicClient,
   projectId: string,
   branchId?: string,
-  options?: SiteChangePageOptions | number,
-  limitArg?: number,
-): Promise<PublishedRevisionRead & {
-  siteTotal?: number;
-  siteOffset?: number;
-  siteLimit?: number;
-  hasMore?: boolean;
-  nextSiteOffset?: number | null;
-}> {
-  // Normalize optional pagination/drift inputs, accepting either an options
-  // object or positional (offset, limit) numbers.
-  let opts: SiteChangePageOptions = {};
-  if (typeof options === "number") {
-    if (limitArg !== undefined) {
-      opts = { offset: options, limit: limitArg };
-    } else {
-      opts = { limit: options };
-    }
-  } else if (options && typeof options === "object") {
-    opts = { ...options };
-  }
-
+  options?: SiteChangePageOptions,
+): Promise<PublishedRevisionRead> {
+  const opts = options ?? {};
   const state = await readPublishedState(client, projectId, branchId);
 
   // Optional revision pinning: a concurrent revision change must be reported,
   // never silently treated as the same pinned revision.
-  const expectedRevision =
-    opts.expectedRevision ?? opts.revision ?? opts.pinnedRevision ??
-    opts.currentRevision ?? opts.baseRevision;
-  const expectedRevisionId =
-    opts.expectedRevisionId ?? opts.revisionId ?? opts.pinnedRevisionId ??
-    opts.currentRevisionId ?? opts.baseRevisionId;
-  if (expectedRevision !== undefined && Number(expectedRevision) !== state.current.revision) {
+  if (opts.expectedRevision !== undefined && Number(opts.expectedRevision) !== state.current.revision) {
     throw new Error(
       `PUBLISHED_REVISION_DRIFT: current revision ${state.current.revision} (${state.current.revId}) ` +
-        `does not match pinned revision ${expectedRevision} (concurrent revision change)`,
+        `does not match pinned revision ${opts.expectedRevision} (concurrent revision change)`,
     );
   }
-  if (expectedRevisionId !== undefined && String(expectedRevisionId) !== state.current.revId) {
+  if (opts.expectedRevisionId !== undefined && String(opts.expectedRevisionId) !== state.current.revId) {
     throw new Error(
       `PUBLISHED_REVISION_DRIFT: current revision id ${state.current.revId} ` +
-        `does not match pinned revision id ${expectedRevisionId} (concurrent revision change)`,
+        `does not match pinned revision id ${opts.expectedRevisionId} (concurrent revision change)`,
     );
   }
 
-  const pageOpts: SiteChangePageOptions = {
-    offset: opts.siteOffset ?? opts.offset,
-    limit: opts.siteLimit ?? opts.limit ?? opts.pageSize,
-    page: opts.page,
-    cursor: opts.cursor,
-  };
+  if (state.published && !state.publishedRev) {
+    return {
+      projectId,
+      branchId: branchId ?? "main",
+      published: state.published,
+      current: { revision: state.current.revision, revisionId: state.current.revId },
+      diff: { available: false, reason: "PUBLISHED_REVISION_UNMAPPED" },
+    };
+  }
 
-  const diff = state.publishedRev
-    ? diffBundles(state.publishedRev.bundle, state.current.bundle, pageOpts)
-    : state.published
-      ? { available: false as const, reason: "PUBLISHED_REVISION_UNMAPPED" }
-      : diffBundles(null, state.current.bundle, pageOpts);
+  const full = state.publishedRev
+    ? diffBundles(state.publishedRev.bundle, state.current.bundle)
+    : diffBundles(null, state.current.bundle);
+  const diff = pageBundleDiff(full, { offset: opts.offset, limit: opts.limit });
 
-  const result: PublishedRevisionRead & {
-    siteTotal?: number;
-    siteOffset?: number;
-    siteLimit?: number;
-    hasMore?: boolean;
-    nextSiteOffset?: number | null;
-  } = {
+  return {
     projectId,
     branchId: branchId ?? "main",
     published: state.published,
     current: { revision: state.current.revision, revisionId: state.current.revId },
     diff,
+    siteTotal: full.totalSiteChanges,
+    siteOffset: diff.siteOffset,
+    siteLimit: diff.siteLimit,
+    hasMore: diff.hasMore,
+    nextSiteOffset: diff.nextSiteOffset,
   };
-
-  if (diff && !("available" in diff)) {
-    result.siteTotal = diff.totalSiteChanges;
-    result.siteOffset = diff.siteOffset;
-    result.siteLimit = diff.siteLimit;
-    result.hasMore = diff.hasMore;
-    result.nextSiteOffset = diff.nextSiteOffset;
-  }
-
-  return result;
 }
 
 interface PublishPlan {
   state: PublishedState;
   diff: BundleDiff;
   alreadyPublished: boolean;
+}
+
+function formatEntryList(entries: EntryChange[], max: number): string {
+  const shown = entries.slice(0, max).map((e) => `${e.iid}:${e.type}:${e.change}`);
+  const extra = entries.length - shown.length;
+  return extra > 0 ? `${shown.join(", ")} ... (+${extra} more)` : shown.join(", ");
+}
+
+function formatIidList(iids: string[], max: number): string {
+  const shown = iids.slice(0, max);
+  const extra = iids.length - shown.length;
+  return extra > 0 ? `${shown.join(", ")} ... (+${extra} more)` : shown.join(", ");
 }
 
 async function planPublish(
@@ -445,16 +423,18 @@ async function planPublish(
   const unexpected = diff.changedComponents.filter((c) => !allowed.has(c.name));
   // Every site-level change needs an explicit iid allowlist entry, on both the
   // first publish and against a published baseline; absent/empty refuses all.
+  // Validates the complete diff (all entries), not a paginated view.
   const allowedSite = new Set(expectedSite);
   const unexpectedSite = diff.siteChanges.filter((e) => !allowedSite.has(e.iid));
-  if (unexpected.length || unexpectedSite.length || diff.truncated) {
+  if (unexpected.length || unexpectedSite.length) {
     throw new Error(
       "PUBLISH_DIFF_REFUSED: the pending diff is not only the expected components; nothing was published. " +
       `expected=[${expected.join(", ")}] ` +
       `unexpectedComponents=[${unexpected.map((c) => `${c.name}:${c.change}`).join(", ")}] ` +
-      `siteChanges=[${diff.siteChanges.map((e) => `${e.iid}:${e.type}:${e.change}`).join(", ")}]` +
-      (unexpectedSite.length ? ` unexpectedSiteEntries=[${unexpectedSite.map((e) => e.iid).join(", ")}]` : "") +
-      (diff.truncated ? " (site diff truncated)" : ""),
+      `siteChanges=[${formatEntryList(diff.siteChanges, MAX_ERROR_ENTRIES)}]` +
+      (unexpectedSite.length
+        ? ` unexpectedSiteEntries=[${formatIidList(unexpectedSite.map((e) => e.iid), MAX_ERROR_ENTRIES)}]`
+        : ""),
     );
   }
   return { state, diff, alreadyPublished: false };
@@ -585,25 +565,21 @@ export function plasmicPublishTools(ctx: PlasmicCtx): ToolDef[] {
       name: "plasmic_get_published_revision",
       annotations: { readOnlyHint: true },
       description:
-        "Read the latest published revision of a project/branch (version, revision id/number) and diff it against the current revision, attributed per component and per site entry. Read-only; no publish.",
+        "Read the latest published revision of a project/branch (version, revision id/number) and diff it against the current revision, attributed per component and per site entry. Read-only; bounded paginated site diff (default/max 100 entries per page); no publish.",
       schema: {
         projectId: z.string(),
         branchId: z.string().optional().describe("Design branch id; omit for main"),
-        offset: z.number().int().min(0).optional().describe("Zero-based site-change page offset"),
-        limit: z.number().int().min(1).optional().describe("Site changes per page"),
-        siteOffset: z.number().int().min(0).optional().describe("Zero-based site-change page offset"),
-        siteLimit: z.number().int().min(1).optional().describe("Site changes per page"),
-        expectedRevision: z.union([z.number(), z.string()]).optional().describe("Pinned current revision for drift detection"),
-        revision: z.union([z.number(), z.string()]).optional().describe("Pinned current revision for drift detection"),
-        pinnedRevision: z.union([z.number(), z.string()]).optional().describe("Pinned current revision for drift detection"),
-        revisionId: z.string().optional().describe("Pinned current revision id for drift detection"),
+        offset: z.number().int().min(0).optional().describe("Zero-based site-change offset"),
+        limit: z.number().int().min(1).max(MAX_SITE_LIMIT).optional().describe(`Site changes per page (default ${DEFAULT_SITE_LIMIT}, max ${MAX_SITE_LIMIT})`),
+        expectedRevision: z.number().int().optional().describe("Pinned current revision number; errors on drift"),
+        expectedRevisionId: z.string().optional().describe("Pinned current revision id; errors on drift"),
       },
       handler: async (a) =>
         readPublishedRevision(ctx.client, a.projectId as string, a.branchId as string | undefined, {
-          siteOffset: (a.siteOffset ?? a.offset) as number | undefined,
-          siteLimit: (a.siteLimit ?? a.limit) as number | undefined,
-          expectedRevision: (a.expectedRevision ?? a.revision ?? a.pinnedRevision) as number | string | undefined,
-          revisionId: a.revisionId as string | undefined,
+          offset: a.offset as number | undefined,
+          limit: a.limit as number | undefined,
+          expectedRevision: a.expectedRevision as number | undefined,
+          expectedRevisionId: a.expectedRevisionId as string | undefined,
         }),
     },
     {
