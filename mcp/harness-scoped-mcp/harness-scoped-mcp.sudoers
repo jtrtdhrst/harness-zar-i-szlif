@@ -1,7 +1,8 @@
-# Managed by the harness-scoped-mcp installer (ZARI-716 / ZARI-819).
+# Managed by the harness-scoped-mcp installer (ZARI-716 / ZARI-819 / ZARI-829).
 # The OS user multica-zar is shared by every Multica agent on this host. These
 # fixed no-argument commands are separate MCP surfaces, but OS-level per-agent
 # isolation is not claimed; native role-local MCP assignment remains required.
 multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_scoped_mcp.py ""
 multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_exporter_readback.py ""
 multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_opik_trace_readback.py ""
+multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_playwright_readback.py ""

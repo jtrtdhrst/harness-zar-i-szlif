@@ -146,6 +146,9 @@ class StubOperator:
     def opik_trace_readback(self, issue_id, run_id):
         return {"issue_id": issue_id, "run_id": run_id}
 
+    def playwright_process_snapshot(self):
+        return {"container_running": True}
+
 
 class ConfigTests(unittest.TestCase):
     def write(self, directory: str, document: object) -> str:
@@ -399,6 +402,207 @@ class SupabaseContainerProbeTests(unittest.TestCase):
             operator.product_readiness(scoped.APPROVED_PRODUCT_UUIDS[0])
         with self.assertRaisesRegex(scoped.OperatorError, "docker_unavailable"):
             operator.supabase_qa_probe()
+
+
+class PlaywrightProcessSnapshotTests(unittest.TestCase):
+    CONTAINER_ID = "a" * 64
+    PID1 = 100
+
+    def inspect_output(self, *, name=None, status="running", pid=PID1, init="true"):
+        name = name or "/" + scoped.PLAYWRIGHT_CONTAINER_NAME
+        return (
+            0,
+            f"{name}|{self.CONTAINER_ID}|{status}|{pid}|{init}\n",
+            "",
+        )
+
+    def process_output(self, *rows):
+        return (0, "\n".join(rows) + "\n", "")
+
+    def host_files(self, *, current="33", maximum="256"):
+        cgroup = f"/system.slice/docker-{self.CONTAINER_ID}.scope"
+        return {
+            f"/proc/{self.PID1}/cgroup": f"0::{cgroup}\n",
+            f"/sys/fs/cgroup{cgroup}/pids.current": current,
+            f"/sys/fs/cgroup{cgroup}/pids.max": maximum,
+        }
+
+    def run_snapshot(self, runner, files):
+        def read(path):
+            if path not in files:
+                raise scoped.OperatorError("playwright_telemetry_unavailable")
+            return files[path]
+
+        with patch.object(scoped, "_read_host_file", side_effect=read):
+            return scoped.ScopedOperator(runner=runner).playwright_process_snapshot()
+
+    def test_exact_target_snapshot_projects_only_sanitized_process_evidence(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "987654321 100 S node",
+                "987654322 987654321 S node",
+                "987654323 987654322 Z chrome_raw_process_detail_marker",
+                "987654324 987654322 S chrome_crashpad_raw_command_marker",
+            ),
+        )
+        result = self.run_snapshot(runner, self.host_files())
+
+        self.assertEqual(
+            runner.calls,
+            [
+                [
+                    scoped.DOCKER_EXECUTABLE,
+                    "inspect",
+                    "--type",
+                    "container",
+                    "--format",
+                    "{{.Name}}|{{.Id}}|{{.State.Status}}|{{.State.Pid}}|{{.HostConfig.Init}}",
+                    scoped.PLAYWRIGHT_CONTAINER_NAME,
+                ],
+                [
+                    scoped.DOCKER_EXECUTABLE,
+                    "top",
+                    scoped.PLAYWRIGHT_CONTAINER_NAME,
+                    "-eo",
+                    "pid=,ppid=,stat=,comm=",
+                ],
+            ],
+        )
+        self.assertEqual(
+            set(result),
+            {
+                "observed_at",
+                "target",
+                "container_running",
+                "init_enabled",
+                "pid1",
+                "pids_current",
+                "pids_max",
+                "zombie_count",
+                "browser_backend_running",
+                "browser_process_count",
+                "backend_and_browser_processes_exited",
+            },
+        )
+        self.assertEqual(result["target"], {
+            "service_uuid": scoped.PLAYWRIGHT_SERVICE_UUID,
+            "sub_app_uuid": scoped.PLAYWRIGHT_SUB_APP_UUID,
+            "container_name": scoped.PLAYWRIGHT_CONTAINER_NAME,
+        })
+        self.assertTrue(result["container_running"])
+        self.assertTrue(result["init_enabled"])
+        self.assertEqual(result["pid1"], {"name": "docker-init", "state": "S"})
+        self.assertEqual((result["pids_current"], result["pids_max"]), (33, 256))
+        self.assertEqual(result["zombie_count"], 1)
+        self.assertTrue(result["browser_backend_running"])
+        self.assertEqual(result["browser_process_count"], 2)
+        self.assertFalse(result["backend_and_browser_processes_exited"])
+        self.assertRegex(result["observed_at"], r"^\d{4}-\d\d-\d\dT.*Z$")
+        rendered = json.dumps(result)
+        for forbidden in (
+            "987654321",
+            "987654322",
+            "987654323",
+            "987654324",
+            "chrome_raw_process_detail_marker",
+            "chrome_crashpad_raw_command_marker",
+        ):
+            self.assertNotIn(forbidden, rendered)
+        self.assertFalse(any(call[1] in {"start", "stop", "restart"} for call in runner.calls))
+
+    def test_idle_snapshot_reports_no_backend_browser_or_zombies(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output("100 1 S docker-init", "101 100 S node"),
+        )
+        result = self.run_snapshot(runner, self.host_files(current="10"))
+        self.assertEqual(result["zombie_count"], 0)
+        self.assertFalse(result["browser_backend_running"])
+        self.assertEqual(result["browser_process_count"], 0)
+        self.assertTrue(result["backend_and_browser_processes_exited"])
+
+    def test_wrong_container_and_nonrunning_state_fail_closed(self):
+        runner = FakeRunner(self.inspect_output(name="/other-container"))
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_container_identity_invalid"):
+            self.run_snapshot(runner, {})
+        self.assertEqual(len(runner.calls), 1)
+
+        runner = FakeRunner(self.inspect_output(status="exited"))
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_container_not_running"):
+            self.run_snapshot(runner, {})
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_duplicate_process_ids_fail_closed(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "101 100 S node",
+                "102 101 Z chrome",
+                "102 101 Z chrome",
+            ),
+        )
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
+            self.run_snapshot(runner, self.host_files())
+        self.assertEqual(len(runner.calls), 2)
+
+    def test_malformed_process_cgroup_and_absent_telemetry_fail_closed(self):
+        runner = FakeRunner(self.inspect_output(), self.process_output("malformed"))
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
+            self.run_snapshot(runner, self.host_files())
+
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output("100 1 S docker-init", "101 1 S node"),
+        )
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
+            self.run_snapshot(runner, self.host_files())
+
+        files = self.host_files()
+        files[f"/proc/{self.PID1}/cgroup"] = "0::/system.slice/docker-" + "b" * 64 + ".scope\n"
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output("100 1 S docker-init", "101 100 S node"),
+        )
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_cgroup_state_invalid"):
+            self.run_snapshot(runner, files)
+
+        files = self.host_files(current="257")
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output("100 1 S docker-init", "101 100 S node"),
+        )
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_cgroup_state_invalid"):
+            self.run_snapshot(runner, files)
+
+        files = self.host_files()
+        files.pop(f"/sys/fs/cgroup/system.slice/docker-{self.CONTAINER_ID}.scope/pids.max")
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output("100 1 S docker-init", "101 100 S node"),
+        )
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_telemetry_unavailable"):
+            self.run_snapshot(runner, files)
+
+    def test_process_tool_has_no_caller_selectable_arguments_or_legacy_binding(self):
+        operator = StubOperator()
+        for args in ({"service_uuid": scoped.PLAYWRIGHT_SERVICE_UUID}, {"command": "docker ps"}):
+            response = scoped._call_tool(
+                1,
+                {"name": "playwright_process_snapshot", "arguments": args},
+                operator,
+                scoped.PLAYWRIGHT_SURFACE,
+            )
+            self.assertEqual(response["error"]["code"], -32602)
+        denied = scoped._call_tool(
+            1,
+            {"name": "playwright_process_snapshot", "arguments": {}},
+            operator,
+            scoped.LEGACY_SURFACE,
+        )
+        self.assertEqual(denied["error"]["message"], "Unknown tool")
 
 
 class HostExporterReadbackTests(unittest.TestCase):
@@ -879,7 +1083,12 @@ class ToolSurfaceTests(unittest.TestCase):
 
     def test_new_surfaces_are_separate_from_legacy_and_each_other(self):
         listed = {}
-        for surface in (scoped.LEGACY_SURFACE, scoped.EXPORTER_SURFACE, scoped.OPIK_SURFACE):
+        for surface in (
+            scoped.LEGACY_SURFACE,
+            scoped.EXPORTER_SURFACE,
+            scoped.OPIK_SURFACE,
+            scoped.PLAYWRIGHT_SURFACE,
+        ):
             response = scoped.handle_message(
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
                 StubOperator(),
@@ -890,8 +1099,10 @@ class ToolSurfaceTests(unittest.TestCase):
             listed[surface] = {item["name"] for item in response["result"]["tools"]}
         self.assertEqual(listed[scoped.EXPORTER_SURFACE], {"host_opik_exporter_status"})
         self.assertEqual(listed[scoped.OPIK_SURFACE], {"opik_run_trace_readback"})
+        self.assertEqual(listed[scoped.PLAYWRIGHT_SURFACE], {"playwright_process_snapshot"})
         self.assertNotIn("host_opik_exporter_status", listed[scoped.LEGACY_SURFACE])
         self.assertNotIn("opik_run_trace_readback", listed[scoped.LEGACY_SURFACE])
+        self.assertNotIn("playwright_process_snapshot", listed[scoped.LEGACY_SURFACE])
         response = scoped._call_tool(
             1,
             {"name": "host_opik_exporter_status", "arguments": {}},

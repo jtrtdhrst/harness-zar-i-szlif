@@ -39,11 +39,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, IO, Mapping, Protocol
 
 SERVER_NAME = "harness-scoped-mcp"
-SERVER_VERSION = "0.5.0"
+SERVER_VERSION = "0.6.0"
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -127,9 +128,11 @@ SAFE_MODEL_LABEL_RE = re.compile(r"^[A-Za-z0-9_./:+-]{1,128}$")
 LEGACY_SURFACE = "legacy"
 EXPORTER_SURFACE = "exporter_readback"
 OPIK_SURFACE = "opik_trace_readback"
+PLAYWRIGHT_SURFACE = "playwright_process_readback"
 SURFACE_ALIASES = {
     "harness_exporter_readback.py": EXPORTER_SURFACE,
     "harness_opik_trace_readback.py": OPIK_SURFACE,
+    "harness_playwright_readback.py": PLAYWRIGHT_SURFACE,
 }
 
 MAX_MESSAGE_BYTES = 64 * 1024
@@ -139,6 +142,10 @@ MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024
 MAX_RELEASE_SOURCE_BYTES = 10 * 1024 * 1024
 
 CONTAINER_ID_RE = re.compile(r"^[a-f0-9]{12,64}$")
+PLAYWRIGHT_SERVICE_UUID = "9e4fzsodixl4qzzap4zg0ntp"
+PLAYWRIGHT_SUB_APP_UUID = "buwob80mlgbtouaazlwmev0b"
+PLAYWRIGHT_CONTAINER_NAME = "playwright-mcp-" + PLAYWRIGHT_SERVICE_UUID
+PROCESS_NAME_RE = re.compile(r"^[A-Za-z0-9_.:+-]{1,128}$")
 
 # The only fields returned to the caller. Nested values are explicit.
 APPLICATION_SCALARS = ("requested_uuid", "provenance_status", "provenance_verified")
@@ -178,6 +185,77 @@ class ToolSurface(Protocol):
 
     def opik_trace_readback(self, issue_id: Any, run_id: Any) -> dict[str, Any]: ...
 
+    def playwright_process_snapshot(self) -> dict[str, Any]: ...
+
+
+def _read_host_file(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise OperatorError("playwright_telemetry_unavailable") from None
+
+
+def _container_cgroup_dir(text: str, container_id: str) -> str:
+    entries = [line[3:] for line in text.splitlines() if line.startswith("0::")]
+    if len(entries) != 1:
+        raise OperatorError("playwright_cgroup_state_invalid")
+    cgroup = entries[0]
+    parts = cgroup.strip("/").split("/")
+    if (
+        not cgroup.startswith("/")
+        or not parts
+        or any(part in ("", ".", "..") for part in parts)
+        or parts[-1] not in (container_id, f"docker-{container_id}.scope")
+    ):
+        raise OperatorError("playwright_cgroup_state_invalid")
+    return "/sys/fs/cgroup/" + "/".join(parts)
+
+
+def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
+    processes = []
+    for line in text.splitlines():
+        fields = line.split()
+        if (
+            len(fields) != 4
+            or not fields[0].isdigit()
+            or not fields[1].isdigit()
+            or not re.fullmatch(r"[A-Za-z<+]+", fields[2])
+            or not PROCESS_NAME_RE.fullmatch(fields[3])
+        ):
+            raise OperatorError("playwright_process_state_invalid")
+        processes.append((int(fields[0]), int(fields[1]), fields[2], fields[3]))
+    if not processes or len({pid for pid, _, _, _ in processes}) != len(processes):
+        raise OperatorError("playwright_process_state_invalid")
+    pid1_matches = [item for item in processes if item[0] == pid1]
+    if len(pid1_matches) != 1:
+        raise OperatorError("playwright_process_state_invalid")
+    zombies = sum(state.startswith("Z") for _, _, state, _ in processes)
+    _, _, pid1_state, pid1_name = pid1_matches[0]
+    if pid1_name == "node":
+        proxy_pid = pid1
+    elif pid1_name == "docker-init":
+        proxies = [pid for pid, ppid, _, name in processes if ppid == pid1 and name == "node"]
+        if len(proxies) != 1:
+            raise OperatorError("playwright_process_state_invalid")
+        proxy_pid = proxies[0]
+    else:
+        raise OperatorError("playwright_process_state_invalid")
+    backend_running = any(
+        pid != proxy_pid and ppid == proxy_pid and name == "node"
+        for pid, ppid, _, name in processes
+    )
+    browser_process_count = sum(
+        name == "chromium" or name.startswith("chrome")
+        for _, _, _, name in processes
+    )
+    return {
+        "pid1_state": pid1_state,
+        "pid1_name": pid1_name,
+        "zombie_count": zombies,
+        "browser_backend_running": backend_running,
+        "browser_process_count": browser_process_count,
+        "backend_and_browser_processes_exited": not backend_running and browser_process_count == 0,
+    }
 
 def _systemd_properties(text: str, allowed: tuple[str, ...]) -> dict[str, str]:
     values: dict[str, str] = {}
@@ -893,6 +971,83 @@ class ScopedOperator:
             raise OperatorError("exporter_systemd_unavailable")
         return _systemd_properties(stdout, fields)
 
+    def playwright_process_snapshot(self) -> dict[str, Any]:
+        """Return only fixed-target process and pids counters; never mutate the service."""
+        code, stdout, _stderr = self._run(
+            [
+                DOCKER_EXECUTABLE,
+                "inspect",
+                "--type",
+                "container",
+                "--format",
+                "{{.Name}}|{{.Id}}|{{.State.Status}}|{{.State.Pid}}|{{.HostConfig.Init}}",
+                PLAYWRIGHT_CONTAINER_NAME,
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            raise OperatorError("playwright_telemetry_unavailable")
+        fields = stdout.strip().split("|")
+        if (
+            len(fields) != 5
+            or fields[0] != "/" + PLAYWRIGHT_CONTAINER_NAME
+            or not re.fullmatch(r"[a-f0-9]{64}", fields[1])
+            or fields[3] == ""
+            or not fields[3].isdigit()
+            or fields[4] not in ("true", "false", "<nil>")
+        ):
+            raise OperatorError("playwright_container_identity_invalid")
+        container_id, status, pid_text, init_value = fields[1:]
+        if status != "running" or int(pid_text) < 1:
+            raise OperatorError("playwright_container_not_running")
+
+        cgroup = _container_cgroup_dir(
+            _read_host_file(f"/proc/{pid_text}/cgroup"),
+            container_id,
+        )
+        try:
+            pids_current = int(_read_host_file(cgroup + "/pids.current").strip())
+            pids_max_text = _read_host_file(cgroup + "/pids.max").strip()
+            pids_max: int | str = "max" if pids_max_text == "max" else int(pids_max_text)
+        except ValueError:
+            raise OperatorError("playwright_cgroup_state_invalid") from None
+        if (
+            pids_current < 0
+            or (isinstance(pids_max, int) and (pids_max < 1 or pids_current > pids_max))
+        ):
+            raise OperatorError("playwright_cgroup_state_invalid")
+
+        code, process_text, _stderr = self._run(
+            [
+                DOCKER_EXECUTABLE,
+                "top",
+                PLAYWRIGHT_CONTAINER_NAME,
+                "-eo",
+                "pid=,ppid=,stat=,comm=",
+            ],
+            self.timeout_seconds,
+        )
+        if code != 0:
+            raise OperatorError("playwright_telemetry_unavailable")
+        processes = _process_snapshot(process_text, int(pid_text))
+        return {
+            "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "target": {
+                "service_uuid": PLAYWRIGHT_SERVICE_UUID,
+                "sub_app_uuid": PLAYWRIGHT_SUB_APP_UUID,
+                "container_name": PLAYWRIGHT_CONTAINER_NAME,
+            },
+            "container_running": True,
+            "init_enabled": init_value == "true",
+            "pid1": {"name": processes["pid1_name"], "state": processes["pid1_state"]},
+            "pids_current": pids_current,
+            "pids_max": pids_max,
+            "zombie_count": processes["zombie_count"],
+            "browser_backend_running": processes["browser_backend_running"],
+            "browser_process_count": processes["browser_process_count"],
+            "backend_and_browser_processes_exited": processes["backend_and_browser_processes_exited"],
+        }
+
     def opik_trace_readback(self, issue_id: Any, run_id: Any) -> dict[str, Any]:
         """Read one exact lifecycle trace and return aggregate fields only."""
         if (
@@ -1319,10 +1474,30 @@ OPIK_TOOL_DEFINITIONS = (
     },
 )
 
+PLAYWRIGHT_TOOL_DEFINITIONS = (
+    {
+        "name": "playwright_process_snapshot",
+        "description": (
+            "Timestamped, read-only process snapshot for the exact Playwright MCP "
+            "service and sub-app. Reports container/init/PID-1 state, cgroup "
+            "pids.current/pids.max, zombie count, and whether the backend and "
+            "Chromium processes are currently absent. Use after a controlled idle "
+            "stop; this snapshot does not itself prove an idle-stop event. No input."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+)
+
 SURFACE_TOOL_DEFINITIONS = {
     LEGACY_SURFACE: TOOL_DEFINITIONS,
     EXPORTER_SURFACE: EXPORTER_TOOL_DEFINITIONS,
     OPIK_SURFACE: OPIK_TOOL_DEFINITIONS,
+    PLAYWRIGHT_SURFACE: PLAYWRIGHT_TOOL_DEFINITIONS,
 }
 
 
@@ -1421,6 +1596,10 @@ def _call_tool(
             if set(arguments) != {"issue_id", "run_id"}:
                 return _error(request_id, -32602, "Invalid params")
             payload = operator.opik_trace_readback(arguments["issue_id"], arguments["run_id"])
+        elif name == "playwright_process_snapshot":
+            if arguments:
+                return _error(request_id, -32602, "Invalid params")
+            payload = operator.playwright_process_snapshot()
         else:
             return _error(request_id, -32602, "Unknown tool")
     except ScopeDenied:
