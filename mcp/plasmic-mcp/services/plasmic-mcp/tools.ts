@@ -18,6 +18,7 @@ import { plasmicUiTools } from "./ui-tools.ts";
 import { plasmicCatalogTools } from "./catalog-tools.ts";
 import { cloneInstanceAsPrivate, plasmicCompositionTools } from "./composition-tools.ts";
 import { plasmicDataQueryTools } from "./data-query-tools.ts";
+import { assertPageAncestry } from "./page-ancestry.ts";
 import { plasmicPublishTools } from "./publish-tools.ts";
 
 export interface PlasmicCtx {
@@ -581,6 +582,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         patch: z.record(z.string(), z.unknown()),
         branchId: z.string().optional(),
         ...dry,
@@ -591,6 +593,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
           () =>
             c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
               const { iid, entry } = resolve(bundle, a.elementId as string);
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               return { map: { [iid]: { ...entry.raw, ...(a.patch as object) } } };
             }, { dryRun: a.dryRun as boolean | undefined }),
         ),
@@ -602,6 +605,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         force: z.boolean().optional(),
         branchId: z.string().optional(),
         ...dry,
@@ -612,6 +616,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
           () =>
             c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
               const { iid } = resolve(bundle, a.elementId as string);
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               if (!a.force) {
                 const refs = Object.entries(bundle.map)
                   .filter(([k, v]) => k !== iid && JSON.stringify(v).includes(iid))
@@ -631,6 +636,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         props: z.record(z.string(), z.unknown()),
         branchId: z.string().optional(),
         ...dry,
@@ -648,6 +654,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                   `Pola modelu ${entry.type} sprawdź przez read.`,
                 );
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} nie ma vsettings`);
               const vs = bundle.map[vsRef.__ref] as Record<string, unknown> | undefined;
@@ -686,6 +693,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         href: z.string(),
         branchId: z.string().optional(),
         ...dry,
@@ -702,6 +710,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
               if (entry.type !== "TplTag" || entry.raw.tag !== "a") {
                 throw new Error(`MODEL_LIMIT: link destination requires a native anchor TplTag, got ${entry.type}`);
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} has no VariantSetting`);
               const vs = bundle.map[vsRef.__ref];
@@ -731,6 +740,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
         projectId: z.string().min(1),
         componentId: z.string().min(1),
         rawTextId: z.string().min(1).describe("Exact iid of an existing RawText entry"),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         variantName: z.string().min(1).refine(value => value.trim().length > 0)
           .describe("Exact non-empty name of one variant in componentId"),
         text: z.string().max(5000),
@@ -755,6 +765,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
             if (rawText?.__type !== "RawText") {
               throw new Error(`WRONG_NODE_TYPE "${a.rawTextId}": expected RawText`);
             }
+            assertPageAncestry(map as Record<string, unknown>, a.rawTextId as string, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
             if (typeof rawText.text !== "string") {
               throw new Error(`RAW_TEXT_INVALID "${a.rawTextId}": text must be a string`);
             }
@@ -847,6 +858,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         styles: z.record(z.string(), z.unknown()),
         branchId: z.string().optional(),
         ...dry,
@@ -863,6 +875,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                   `MODEL_LIMIT: set_styles wspiera TplTag/TplComponent, a ${iid} to ${entry.type}.`,
                 );
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} nie ma vsettings`);
               const vs = bundle.map[vsRef.__ref] as Record<string, unknown> | undefined;
@@ -900,6 +913,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         componentId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, parent must belong to this Page"),
         parentElementId: z.string().optional().describe(
           "Kontener (TplTag), do którego children dopinamy instancję; domyślnie rodzic wzorcowej instancji",
         ),
@@ -949,6 +963,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                         `PARENT_NOT_A_CONTAINER "${targetParent}" — pass the iid of an existing TplTag container`,
                       );
                     }
+                    assertPageAncestry(map as Record<string, unknown>, targetParent, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
                     const index = (a.index as number | undefined) ?? children.length;
                     if (!Number.isInteger(index) || index < 0 || index > children.length) {
                       throw new Error(`INDEX_OUT_OF_RANGE ${index} — parent has ${children.length} children`);
