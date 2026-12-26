@@ -551,6 +551,33 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             self.run_snapshot(runner, {})
         self.assertEqual(len(runner.calls), 1)
 
+    def test_multiple_node_children_of_init_do_not_fail(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "101 100 S node",
+                "102 100 S node",
+                "103 101 S node",
+            ),
+        )
+        result = self.run_snapshot(runner, self.host_files(current="10"))
+        self.assertTrue(result["container_running"])
+        self.assertTrue(result["browser_backend_running"])
+        self.assertEqual(result["browser_process_count"], 0)
+
+    def test_process_name_with_special_chars_is_accepted(self):
+        runner = FakeRunner(
+            self.inspect_output(),
+            self.process_output(
+                "100 1 S docker-init",
+                "101 100 S node",
+                "102 101 Z chrome (deleted)",
+            ),
+        )
+        result = self.run_snapshot(runner, self.host_files())
+        self.assertEqual(result["zombie_count"], 1)
+
     def test_duplicate_process_ids_fail_closed(self):
         runner = FakeRunner(
             self.inspect_output(),

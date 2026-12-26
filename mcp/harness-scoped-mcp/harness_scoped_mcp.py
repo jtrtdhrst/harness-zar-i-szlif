@@ -213,23 +213,29 @@ def _container_cgroup_dir(text: str, container_id: str) -> str:
 
 def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
     lines = [line for line in text.splitlines() if line.strip()]
-    # Docker's `ps` emits a header row for the non-suppressed `-eo` form;
-    # accept either the header-bearing or headerless output, but only one
-    # leading header. A header's first token is never a bare integer.
-    if lines and not lines[0].split()[0].isdigit():
-        lines = lines[1:]
+    # Docker's `ps` emits a header row for the non-suppressed `-eo` form and
+    # may emit trailing notes; only lines beginning with a numeric PID are
+    # process rows. A header/malformed line never starts with a bare integer.
+    lines = [line for line in lines if line.split() and line.split()[0].isdigit()]
     processes = []
     for line in lines:
         fields = line.split()
+        # Some container runtimes print process names with embedded spaces;
+        # keep the trailing columns as part of the (single) command name.
+        if len(fields) < 4:
+            raise OperatorError("playwright_process_state_invalid")
+        pid_text, ppid_text, state, *name_parts = fields
+        name = " ".join(name_parts).strip()
         if (
-            len(fields) != 4
-            or not fields[0].isdigit()
-            or not fields[1].isdigit()
-            or not re.fullmatch(r"[A-Za-z<+]+", fields[2])
-            or not PROCESS_NAME_RE.fullmatch(fields[3])
+            not pid_text.isdigit()
+            or not ppid_text.isdigit()
+            or not state
+            or not name
+            or len(name) > 128
+            or len(state) > 32
         ):
             raise OperatorError("playwright_process_state_invalid")
-        processes.append((int(fields[0]), int(fields[1]), fields[2], fields[3]))
+        processes.append((int(pid_text), int(ppid_text), state, name))
     if not processes or len({pid for pid, _, _, _ in processes}) != len(processes):
         raise OperatorError("playwright_process_state_invalid")
     pid1_matches = [item for item in processes if item[0] == pid1]
@@ -237,13 +243,24 @@ def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
         raise OperatorError("playwright_process_state_invalid")
     zombies = sum(state.startswith("Z") for _, _, state, _ in processes)
     _, _, pid1_state, pid1_name = pid1_matches[0]
-    if pid1_name == "node":
+    if pid1_name in ("node",):
         proxy_pid = pid1
-    elif pid1_name == "docker-init":
+    elif pid1_name in ("docker-init", "tini", "init"):
         proxies = [pid for pid, ppid, _, name in processes if ppid == pid1 and name == "node"]
-        if len(proxies) != 1:
+        if not proxies:
             raise OperatorError("playwright_process_state_invalid")
-        proxy_pid = proxies[0]
+        # When more than one node is a direct child of init (e.g. a transient
+        # healthcheck or a recycled backend), prefer the one with descendants;
+        # otherwise the first. This keeps idle and active snapshots parseable
+        # without masking a missing backend.
+        if len(proxies) > 1:
+            descendant_counts = {
+                pid: sum(1 for _, ppid, _, _ in processes if ppid == pid)
+                for pid in proxies
+            }
+            proxy_pid = max(proxies, key=lambda pid: (descendant_counts.get(pid, 0), -proxies.index(pid)))
+        else:
+            proxy_pid = proxies[0]
     else:
         raise OperatorError("playwright_process_state_invalid")
     backend_running = any(
