@@ -34,12 +34,15 @@ def tokens(input=10, output=5, reasoning=2, cache_read=3, cache_write=1):
             'cache': {'read': cache_read, 'write': cache_write}}
 
 
-def write_runtime_db(path, session=SESSION, created=START_MS + 1000, completed=START_MS + 5000):
+def write_runtime_db(path, session=SESSION, created=START_MS + 1000, completed=START_MS + 5000,
+                     directory=None):
     con = sqlite3.connect(path)
+    con.execute('CREATE TABLE session (id TEXT, directory TEXT)')
     con.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, '
                 'time_created INTEGER, time_updated INTEGER, data TEXT)')
     con.execute('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, '
                 'call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)')
+    con.execute('insert into session values (?,?)', (session, str(directory or path.parent)))
     message = {'time': {'created': created, 'completed': completed, 'firstToken': created + 500},
                'model': {'id': 'subq-savant-1.4-free', 'providerID': 'opencode-go', 'variant': 'free'},
                'cost': 0.25, 'finish': 'stop', 'tokens': tokens(),
@@ -78,7 +81,8 @@ class TempWorkspaceTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='opencode-export-')
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name) / 'workspace'
+        self.root.mkdir()
         self.work = self.root / 'task' / 'workdir'
         self.work.mkdir(parents=True)
         self.db = self.work / '.opencode-runtime.db'
@@ -119,6 +123,20 @@ class OpencodeEvidenceTest(TempWorkspaceTest):
         self.assertNotIn(SECRET, serialized)
         self.assertNotIn(str(self.work), serialized)
         self.assertNotIn('"bash"', serialized)
+
+    def test_global_database_is_used_by_exporter_for_matching_work_dir(self):
+        global_db = self.root.parent / 'opencode.db'
+        write_runtime_db(global_db, directory=self.work)
+        with patch.dict('os.environ', {'OPENCODE_DB': str(global_db)}):
+            first = export.opencode_evidence(self.run_record(), self.root)
+            second = export.opencode_evidence(self.run_record(), self.root)
+        self.assertEqual(first, second)
+        self.assertEqual(first['opencode_reader_state'], 'verified')
+        self.assertEqual(first['opencode_aggregates']['message_count'], 1)
+        serialized = json.dumps(first)
+        self.assertNotIn(str(global_db), serialized)
+        self.assertNotIn(str(self.work), serialized)
+        self.assertNotIn(SECRET, serialized)
 
 
 class HandoffEvidenceTest(unittest.TestCase):
