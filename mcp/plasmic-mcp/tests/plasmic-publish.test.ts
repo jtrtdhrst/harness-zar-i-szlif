@@ -467,21 +467,30 @@ test("a baseline publish with empty expectedSiteEntries refuses site changes", a
   assert.equal(requests.filter((r) => r.method === "POST").length, 0);
 });
 
-test("a truncated site diff is refused even when every listed iid is allowed", async () => {
+test("a large site diff is accepted with an exact allowlist", async () => {
   const { client, requests, setMain } = mockWab();
   const ctx = await ctxFor(client);
-  const extra = siteTokens(101);
+  const extra = siteTokens(212);
   setMain(bundle({ extra }));
-  await assert.rejects(
-    publishProjectRevision(ctx, {
-      projectId: "project-1",
-      expectedComponents: ["Panel użytkownika", "Google CTA"],
-      expectedSiteEntries: Object.keys(extra),
-      dryRun: true,
-    }),
-    /PUBLISH_DIFF_REFUSED.*site diff truncated/s,
-  );
+  const plan = await publishProjectRevision(ctx, {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: Object.keys(extra),
+    dryRun: true,
+  });
+  assert.ok("dryRun" in plan, "expected a dry-run plan");
+  assert.equal(plan.diff.totalSiteChanges, 212);
+  assert.equal(plan.diff.siteChanges.length, 212);
+  assert.equal(plan.diff.truncated, false);
   assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+
+  const result = live(await publishProjectRevision(ctx, {
+    projectId: "project-1",
+    expectedComponents: ["Panel użytkownika", "Google CTA"],
+    expectedSiteEntries: Object.keys(extra),
+    confirm: true,
+  }));
+  assert.equal(result.status, "published");
 });
 
 test("an already-published revision with listed site entries stays idempotent", async () => {
