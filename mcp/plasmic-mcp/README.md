@@ -12,7 +12,7 @@ CI checks belong to GitHub MCP.
 
 | Server | Command | Port | Function |
 | --- | --- | --- | --- |
-| Plasmic MCP | `node services/plasmic-mcp/server.ts` | 8091 | 44 agent-visible tools (projects, branches, catalog, composition, data queries, design reading/editing, validation, anchored Studio comments) |
+| Plasmic MCP | `node services/plasmic-mcp/server.ts` | 8091 | 46 agent-visible tools (projects, branches, catalog, composition, data queries, design reading/editing, validation, anchored Studio comments) |
 | OpenDesign bridge MCP | `node services/opendesign-bridge-mcp/server.ts` | 8092 | OpenDesign brand/design sync |
 
 The Plasmic tool catalog is asserted against a real **local stdio MCP server**
@@ -22,6 +22,10 @@ Branch creation **never** accepts WAB `base: "new"`, which could implicitly
 publish a project. It uses `base: "latest"` and serializes/idempotently
 deduplicates calls by project. Merge preview uses WAB `pretend: true` only;
 the MCP tool **does not** commit a design merge.
+
+## Explicit named-variant RawText editing
+
+`plasmic_set_variant_text(projectId, componentId, rawTextId, variantName, text, branchId?, dryRun?)` updates the existing `RawText.text` referenced by exactly one `VariantSetting` for the exact named variant in the component. It refuses missing or ambiguous variants/settings, malformed references, wrong node types, and RawText entries shared by multiple settings; it never falls back to a default setting. `dryRun: true` computes the revisioned patch without saving. No publication occurs.
 
 ## Human comments on Plasmic elements (AI-readable, anchored)
 
@@ -72,7 +76,7 @@ review. Attachment metadata is never downloaded or proxied.
 
 Before considering production E2E complete, verify a real disposable Studio
 project with one pinned element comment, a reply, an edited own reply and a
-resolved thread, then check `tools/list` returns 44 tools, project+branch
+resolved thread, then check `tools/list` returns 46 tools, project+branch
 isolation, author/subject data, 401/403 and the same comment texts as Studio.
 Local contract tests use fixtures and do not establish a live WAB read or write.
 
@@ -81,7 +85,7 @@ save a complete WAB bundle to preserve cross-entry references; tests reject
 dangling fixture references. Verify live disposable-project readback before
 claiming 23/23 E2E.
 
-The MCP catalog has 44 tools. E2E branch cleanup is an opt-in support
+The MCP catalog has 46 tools. E2E branch cleanup is an opt-in support
 script: set `PLASMIC_ALLOW_E2E_BRANCH_DELETE=true` and
 `PLASMIC_E2E_PROJECT_ID`, then run `npm run cleanup:e2e-branch -- <branchId>`.
 It deletes only an existing `mcp-e2e-` branch and verifies its removal; use a
@@ -254,7 +258,7 @@ host release lane remain required):
    `IMAGE_TAG=<verified-main-SHA>`, snapshot state, pull/recreate the service
    and confirm the resulting image digest. Cloudflare routing alone cannot
    deploy the container.
-5. Run authenticated `initialize`/`tools/list` for all 44 tools, WAB API
+5. Run authenticated `initialize`/`tools/list` for all 46 tools, WAB API
    read and isolated disposable project/branch create/write/readback/rollback,
    plus an unauthorized 401 negative case. **The `base:latest` design
    branch requires a published package in the disposable WAB project;
