@@ -402,7 +402,7 @@ class SupabaseContainerProbeTests(unittest.TestCase):
 
 
 class HostExporterReadbackTests(unittest.TestCase):
-    def test_fixed_release_systemd_and_two_distinct_successful_cycles(self):
+    def test_info_level_timer_markers_survive_pam_noise_without_debug_events(self):
         with tempfile.TemporaryDirectory() as directory:
             releases = Path(directory) / "releases"
             current = releases / "current"
@@ -413,21 +413,44 @@ class HostExporterReadbackTests(unittest.TestCase):
             (releases / rollback_id).mkdir()
             (releases / rollback_id / "export.py").write_text("rollback exporter")
             current.symlink_to(releases / release_id)
-            service = "ActiveState=inactive\nSubState=dead\nUnitFileState=static\nResult=success\nExecMainStatus=0\n"
-            timer = "ActiveState=active\nSubState=waiting\nUnitFileState=enabled\nLastTriggerUSec=2026-12-25 00:00:00 UTC\n"
+            service = (
+                "ActiveState=inactive\nSubState=dead\nUnitFileState=static\n"
+                "Result=success\nExecMainStatus=0\nRefuseManualStart=yes\n"
+                "NeedDaemonReload=no\n"
+            )
+            timer = (
+                "ActiveState=active\nSubState=waiting\nUnitFileState=enabled\n"
+                "LastTriggerUSec=2026-12-25 00:00:00 UTC\n"
+                f"Triggers={scoped.OPIK_EXPORTER_SERVICE}\n"
+            )
             journal_records = []
             for inv, stamp in (("1" * 32, "1766600000000000"), ("2" * 32, "1766600300000000")):
                 trigger = int(stamp)
                 journal_records.extend((
-                    {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_TIMER,
-                     "MESSAGE": f"{scoped.OPIK_EXPORTER_TIMER}: Timer elapsed.",
-                     "__REALTIME_TIMESTAMP": stamp},
                     {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
                      "INVOCATION_ID": inv, "__REALTIME_TIMESTAMP": str(trigger + 100_000)},
+                    {"_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
+                     "_SYSTEMD_INVOCATION_ID": inv,
+                     "SYSLOG_IDENTIFIER": scoped.OPIK_EXPORTER_TIMER_MARKER,
+                     "MESSAGE": scoped.OPIK_EXPORTER_TIMER_MARKER_MESSAGE, "PRIORITY": "6",
+                     "__REALTIME_TIMESTAMP": str(trigger + 200_000)},
+                ))
+                journal_records.extend(
+                    {
+                        "_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
+                        "_SYSTEMD_INVOCATION_ID": inv,
+                        "SYSLOG_IDENTIFIER": "runuser",
+                        "MESSAGE": "pam_unix(runuser:session): session opened for user root(uid=0) by (uid=0)",
+                        "PRIORITY": "6",
+                        "__REALTIME_TIMESTAMP": str(trigger + 300_000 + noise * 1_000),
+                    }
+                    for noise in range(250)
+                )
+                journal_records.append(
                     {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
                      "JOB_RESULT": "done", "INVOCATION_ID": inv,
-                     "__REALTIME_TIMESTAMP": str(trigger + 2_000_000)},
-                ))
+                     "__REALTIME_TIMESTAMP": str(trigger + 2_000_000)}
+                )
             journal_records.append({
                 "_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
                 "_SYSTEMD_INVOCATION_ID": "1" * 32,
@@ -450,6 +473,9 @@ class HostExporterReadbackTests(unittest.TestCase):
             )
             self.assertEqual(result["service"]["Result"], "success")
             self.assertEqual(result["timer"]["ActiveState"], "active")
+            self.assertGreater(len(journal_records), 500)
+            self.assertLess(len(journal.encode()), scoped.MAX_COMMAND_OUTPUT_BYTES)
+            self.assertNotIn("Timer elapsed.", journal)
             self.assertTrue(result["two_distinct_cycles_verified"])
             self.assertEqual(
                 [cycle["invocation_id"] for cycle in result["completed_timer_cycles"]],
@@ -463,8 +489,82 @@ class HostExporterReadbackTests(unittest.TestCase):
             self.assertEqual(
                 runner.calls[2],
                 [scoped.JOURNALCTL_EXECUTABLE, "--unit", scoped.OPIK_EXPORTER_SERVICE,
-                 "--unit", scoped.OPIK_EXPORTER_TIMER, "--output=json", "--no-pager", "-n", "300"],
+                 "--unit", scoped.OPIK_EXPORTER_TIMER, "--output=json", "--no-pager",
+                 "--output-fields=" + ",".join(scoped.JOURNAL_OUTPUT_FIELDS),
+                 "-n", str(scoped.MAX_JOURNAL_ENTRIES)],
             )
+
+    def test_timer_only_systemd_policy_is_versioned(self):
+        root = Path(__file__).resolve().parents[3]
+        service = (root / "ops/observability/opik/multica-opik-export.service").read_text()
+        timer = (root / "ops/observability/opik/multica-opik-export.timer").read_text()
+        self.assertIn("RefuseManualStart=yes", service)
+        self.assertIn(
+            "ExecStartPre=/usr/bin/logger --priority=info --tag=multica-opik-export -- "
+            '"timer-authorized service invocation"',
+            service,
+        )
+        self.assertIn(f"Unit={scoped.OPIK_EXPORTER_SERVICE}", timer)
+
+    def test_exporter_status_fails_closed_without_active_timer_only_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            releases = Path(directory) / "releases"
+            current = releases / "current"
+            release_id = "a" * 40
+            (releases / release_id).mkdir(parents=True)
+            (releases / release_id / "export.py").write_text("current exporter")
+            current.symlink_to(releases / release_id)
+            service = (
+                "ActiveState=inactive\nSubState=dead\nUnitFileState=static\n"
+                "Result=success\nExecMainStatus=0\nRefuseManualStart=no\n"
+                "NeedDaemonReload=no\n"
+            )
+            timer = (
+                "ActiveState=active\nSubState=waiting\nUnitFileState=enabled\n"
+                "LastTriggerUSec=2026-12-25 00:00:00 UTC\n"
+                f"Triggers={scoped.OPIK_EXPORTER_SERVICE}\n"
+            )
+            runner = FakeRunner((0, service, ""), (0, timer, ""))
+            operator = scoped.ScopedOperator(runner=runner)
+            with (
+                patch.object(scoped, "OPIK_RELEASES_DIR", str(releases)),
+                patch.object(scoped, "OPIK_CURRENT_RELEASE", str(current)),
+            ):
+                with self.assertRaisesRegex(
+                    scoped.OperatorError, "exporter_timer_evidence_unavailable"
+                ):
+                    operator.exporter_status()
+            self.assertEqual(len(runner.calls), 2)
+
+    def test_exporter_status_fails_closed_without_exact_timer_trigger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            releases = Path(directory) / "releases"
+            current = releases / "current"
+            release_id = "a" * 40
+            (releases / release_id).mkdir(parents=True)
+            (releases / release_id / "export.py").write_text("current exporter")
+            current.symlink_to(releases / release_id)
+            service = (
+                "ActiveState=inactive\nSubState=dead\nUnitFileState=static\n"
+                "Result=success\nExecMainStatus=0\nRefuseManualStart=yes\n"
+                "NeedDaemonReload=no\n"
+            )
+            timer = (
+                "ActiveState=active\nSubState=waiting\nUnitFileState=enabled\n"
+                "LastTriggerUSec=2026-12-25 00:00:00 UTC\n"
+                "Triggers=other.service\n"
+            )
+            runner = FakeRunner((0, service, ""), (0, timer, ""))
+            operator = scoped.ScopedOperator(runner=runner)
+            with (
+                patch.object(scoped, "OPIK_RELEASES_DIR", str(releases)),
+                patch.object(scoped, "OPIK_CURRENT_RELEASE", str(current)),
+            ):
+                with self.assertRaisesRegex(
+                    scoped.OperatorError, "exporter_timer_evidence_unavailable"
+                ):
+                    operator.exporter_status()
+            self.assertEqual(len(runner.calls), 2)
 
     def test_historical_timer_elapsed_message_remains_accepted(self):
         records = (
@@ -478,6 +578,46 @@ class HostExporterReadbackTests(unittest.TestCase):
         )
         text = "\n".join(json.dumps(record) for record in records)
         self.assertEqual(len(scoped._journal_cycles(text)), 1)
+
+    def test_info_marker_requires_the_validated_timer_only_policy(self):
+        invocation = "e" * 32
+        records = (
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "INVOCATION_ID": invocation, "__REALTIME_TIMESTAMP": "1766600000100000"},
+            {"_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
+             "_SYSTEMD_INVOCATION_ID": invocation,
+             "SYSLOG_IDENTIFIER": scoped.OPIK_EXPORTER_TIMER_MARKER,
+             "MESSAGE": scoped.OPIK_EXPORTER_TIMER_MARKER_MESSAGE, "PRIORITY": "6",
+             "__REALTIME_TIMESTAMP": "1766600000200000"},
+            {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+             "JOB_RESULT": "done", "INVOCATION_ID": invocation,
+             "__REALTIME_TIMESTAMP": "1766600002000000"},
+        )
+        text = "\n".join(json.dumps(record) for record in records)
+        self.assertEqual(scoped._journal_cycles(text), [])
+        cycles = scoped._journal_cycles(text, timer_only_policy_enabled=True)
+        self.assertEqual([cycle["invocation_id"] for cycle in cycles], [invocation])
+
+    def test_info_marker_rejects_wrong_invocation_and_late_timestamp(self):
+        start = {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                 "INVOCATION_ID": "f" * 32, "__REALTIME_TIMESTAMP": "1766600000000000"}
+        completion = {"_PID": "1", "UNIT": scoped.OPIK_EXPORTER_SERVICE, "JOB_TYPE": "start",
+                      "JOB_RESULT": "done", "INVOCATION_ID": "f" * 32,
+                      "__REALTIME_TIMESTAMP": "1766600010000000"}
+        for invocation, stamp in (("0" * 32, "1766600000100000"),
+                                  ("f" * 32, "1766600005000001")):
+            marker = {
+                "_SYSTEMD_UNIT": scoped.OPIK_EXPORTER_SERVICE,
+                "_SYSTEMD_INVOCATION_ID": invocation,
+                "SYSLOG_IDENTIFIER": scoped.OPIK_EXPORTER_TIMER_MARKER,
+                "MESSAGE": scoped.OPIK_EXPORTER_TIMER_MARKER_MESSAGE,
+                "PRIORITY": "6",
+                "__REALTIME_TIMESTAMP": stamp,
+            }
+            text = "\n".join(json.dumps(record) for record in (start, marker, completion))
+            self.assertEqual(
+                scoped._journal_cycles(text, timer_only_policy_enabled=True), []
+            )
 
     def test_release_symlink_escape_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
