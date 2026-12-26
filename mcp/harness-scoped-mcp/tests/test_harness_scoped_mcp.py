@@ -551,7 +551,7 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
             self.run_snapshot(runner, {})
         self.assertEqual(len(runner.calls), 1)
 
-    def test_multiple_node_children_of_init_do_not_fail(self):
+    def test_multiple_node_children_of_init_fail_closed(self):
         runner = FakeRunner(
             self.inspect_output(),
             self.process_output(
@@ -561,10 +561,8 @@ class PlaywrightProcessSnapshotTests(unittest.TestCase):
                 "103 101 S node",
             ),
         )
-        result = self.run_snapshot(runner, self.host_files(current="10"))
-        self.assertTrue(result["container_running"])
-        self.assertTrue(result["browser_backend_running"])
-        self.assertEqual(result["browser_process_count"], 0)
+        with self.assertRaisesRegex(scoped.OperatorError, "playwright_process_state_invalid"):
+            self.run_snapshot(runner, self.host_files(current="10"))
 
     def test_process_name_with_special_chars_is_accepted(self):
         runner = FakeRunner(

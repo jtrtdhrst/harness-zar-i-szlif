@@ -213,10 +213,11 @@ def _container_cgroup_dir(text: str, container_id: str) -> str:
 
 def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
     lines = [line for line in text.splitlines() if line.strip()]
-    # Docker's `ps` emits a header row for the non-suppressed `-eo` form and
-    # may emit trailing notes; only lines beginning with a numeric PID are
-    # process rows. A header/malformed line never starts with a bare integer.
-    lines = [line for line in lines if line.split() and line.split()[0].isdigit()]
+    # Docker's `ps` emits a single header row for the non-suppressed `-eo`
+    # form; skip at most that one leading header. Any other non-process line
+    # is malformed state and must fail closed rather than be silently dropped.
+    if lines and lines[0].split() and not lines[0].split()[0].isdigit():
+        lines = lines[1:]
     processes = []
     for line in lines:
         fields = line.split()
@@ -247,20 +248,11 @@ def _process_snapshot(text: str, pid1: int) -> dict[str, Any]:
         proxy_pid = pid1
     elif pid1_name in ("docker-init", "tini", "init"):
         proxies = [pid for pid, ppid, _, name in processes if ppid == pid1 and name == "node"]
-        if not proxies:
+        # Ambiguous proxy selection is ambiguous process state: fail closed
+        # rather than guess, so ZARI-822 evidence cannot be fabricated.
+        if len(proxies) != 1:
             raise OperatorError("playwright_process_state_invalid")
-        # When more than one node is a direct child of init (e.g. a transient
-        # healthcheck or a recycled backend), prefer the one with descendants;
-        # otherwise the first. This keeps idle and active snapshots parseable
-        # without masking a missing backend.
-        if len(proxies) > 1:
-            descendant_counts = {
-                pid: sum(1 for _, ppid, _, _ in processes if ppid == pid)
-                for pid in proxies
-            }
-            proxy_pid = max(proxies, key=lambda pid: (descendant_counts.get(pid, 0), -proxies.index(pid)))
-        else:
-            proxy_pid = proxies[0]
+        proxy_pid = proxies[0]
     else:
         raise OperatorError("playwright_process_state_invalid")
     backend_running = any(
