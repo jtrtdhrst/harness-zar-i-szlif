@@ -10,7 +10,7 @@ import { sha256 } from "@design-stack/contracts/sync";
 import type { ToolDef } from "@design-stack/mcp-server";
 import type { BundleDoc } from "@design-stack/plasmic-client";
 import { writeOp, type PlasmicCtx } from "./tools.ts";
-import { assertPageAncestry, collectPageElementIds } from "./page-ancestry.ts";
+import { assertPageAncestry } from "./page-ancestry.ts";
 
 type Entry = Record<string, unknown>;
 type EntryMap = Record<string, Entry>;
@@ -73,13 +73,13 @@ function baseVariants(map: EntryMap, parent: Entry): Ref[] {
   return structuredClone(variants) as Ref[];
 }
 export function planNativeTree(
-  map: EntryMap, parentIid: string, nodes: UiNode[],
+  map: EntryMap, parentIid: string, nodes: UiNode[], pageId?: string,
 ): { patch: EntryMap; created: string[] } {
   const parent = map[parentIid];
   if (!parent || parent.__type !== "TplTag") {
     throw new Error("PARENT_NOT_TPLTAG: use the iid of an existing native TplTag");
   }
-  assertPageAncestry(map, parentIid);
+  assertPageAncestry(map, parentIid, pageId ? { pageId } : undefined);
   const childRefs = parent.children;
   if (!Array.isArray(childRefs)) throw new Error("PARENT_CHILDREN_INVALID");
   const variants = baseVariants(map, parent);
@@ -199,6 +199,7 @@ export function plasmicUiTools(ctx: PlasmicCtx): ToolDef[] {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       schema: {
         projectId, branchId, parentElementId: z.string().min(1),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, parent must belong to this Page"),
         nodes: z.array(nodeSchema).min(1).max(20),
         dryRun, idempotencyKey: key,
       },
@@ -214,7 +215,7 @@ export function plasmicUiTools(ctx: PlasmicCtx): ToolDef[] {
             const result = await c.mutate(a.projectId as string,
               a.branchId as string | undefined,
               (bundle: BundleDoc) => {
-                const plan = planNativeTree(bundle.map as EntryMap, a.parentElementId as string, nodes);
+                const plan = planNativeTree(bundle.map as EntryMap, a.parentElementId as string, nodes, a.pageId as string | undefined);
                 created = plan.created;
                 return { map: plan.patch };
               }, { dryRun: preview, saveMode: "full" });
@@ -228,6 +229,7 @@ export function plasmicUiTools(ctx: PlasmicCtx): ToolDef[] {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       schema: {
         projectId, branchId, dryRun, idempotencyKey: key,
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, targets must belong to this Page"),
         edits: z.array(z.object({
           elementId: z.string().min(1), styles: stylesSchema,
         }).strict()).min(1).max(25),
@@ -249,7 +251,7 @@ export function plasmicUiTools(ctx: PlasmicCtx): ToolDef[] {
                 for (const e of edits) {
                   const tag = get(map, e.elementId);
                   if (tag?.__type !== "TplTag") throw new Error("NOT_TPLTAG " + e.elementId);
-                  assertPageAncestry(map, e.elementId);
+                  assertPageAncestry(map, e.elementId, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
                   const vs = get(map, refId((tag.vsettings as unknown[] | undefined)?.[0]));
                   const rsId = refId(vs?.rs), rs = get(map, rsId);
                   if (!rs || rs.__type !== "RuleSet" || !rsId) throw new Error("RULESET_NOT_FOUND " + e.elementId);

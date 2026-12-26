@@ -1,11 +1,9 @@
 /**
  * Exact project/page ancestry helpers.
  *
- * A native element is considered page-owned only when it is reachable from the
- * tplTree of at least one Component that carries a pageMeta (a Page) within
- * the same bundle. Bundles without any page root disable the check so legacy
- * component-level fixtures keep working; once a page root exists, foreign or
- * unreachable elements are rejected before any save.
+ * Validates that a write target belongs to the intended selected Page, or to a
+ * reusable Component when no page ownership applies. Foreign/unreachable
+ * elements are rejected before save when the bundle has page roots.
  */
 type Entry = Record<string, unknown>;
 
@@ -19,43 +17,61 @@ const refId = (value: unknown): string | undefined => {
 };
 
 export const FOREIGN_ELEMENT_ERROR =
-  "WRONG_PAGE_OR_FOREIGN_ELEMENT: target is not reachable from any native Page in this project " +
+  "WRONG_PAGE_OR_FOREIGN_ELEMENT: target is not reachable from the selected native Page in this project " +
   "(FOREIGN_ELEMENT/UNREACHABLE_ELEMENT/ELEMENT_NOT_IN_PAGE/NOT_PAGE_ELEMENT/PAGE_ANCESTRY/PAGE_OWNERSHIP)";
 
-export function collectPageRoots(map: Record<string, unknown>): string[] {
-  const roots: string[] = [];
-  for (const entry of Object.values(map)) {
+function walkReachableIds(map: Record<string, unknown>, rootIid: string): Set<string> {
+  const result = new Set<string>();
+  const stack = [rootIid];
+  const push = (v: unknown) => {
+    if (Array.isArray(v)) { for (const item of v) push(item); return; }
+    if (v && typeof v === "object") {
+      const r = (v as { __ref?: unknown }).__ref;
+      if (typeof r === "string") { if (!result.has(r)) stack.push(r); return; }
+      for (const inner of Object.values(v as Entry)) push(inner);
+    }
+  };
+  while (stack.length > 0) {
+    const iid = stack.pop()!;
+    if (result.has(iid)) continue;
+    const entry = map[iid];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    result.add(iid);
+    for (const value of Object.values(entry as Entry)) push(value);
+  }
+  return result;
+}
+
+export function collectPageRoots(map: Record<string, unknown>): Array<{ pageId: string; rootIid: string }> {
+  const roots: Array<{ pageId: string; rootIid: string }> = [];
+  for (const [iid, entry] of Object.entries(map)) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const e = entry as Entry;
     if (e.__type !== "Component" || !e.pageMeta) continue;
     const root = refId(e.tplTree);
-    if (root && map[root]) roots.push(root);
+    if (root && map[root]) roots.push({ pageId: iid, rootIid: root });
+  }
+  return roots;
+}
+
+export function collectComponentRoots(map: Record<string, unknown>): Array<{ componentId: string; rootIid: string; isPage: boolean }> {
+  const roots: Array<{ componentId: string; rootIid: string; isPage: boolean }> = [];
+  for (const [iid, entry] of Object.entries(map)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const e = entry as Entry;
+    if (e.__type !== "Component") continue;
+    const root = refId(e.tplTree);
+    if (!root || !map[root]) continue;
+    roots.push({ componentId: iid, rootIid: root, isPage: !!e.pageMeta });
   }
   return roots;
 }
 
 export function collectPageElementIds(map: Record<string, unknown>): Set<string> {
   const result = new Set<string>();
-  const roots = collectPageRoots(map);
-  const walk = (iid: string, visited: Set<string>) => {
-    if (visited.has(iid)) return;
-    visited.add(iid);
-    if (!map[iid]) return;
-    result.add(iid);
-    const entry = map[iid];
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
-    const children = (entry as Entry).children;
-    if (Array.isArray(children)) {
-      for (const child of children) {
-        const cid = refId(child);
-        if (cid) walk(cid, visited);
-      }
-    }
-    // Some roots store their subtree under tplTree; follow it once.
-    const tplTree = refId((entry as Entry).tplTree);
-    if (tplTree && tplTree !== iid) walk(tplTree, visited);
-  };
-  for (const root of roots) walk(root, new Set());
+  for (const { rootIid } of collectPageRoots(map)) {
+    for (const id of walkReachableIds(map, rootIid)) result.add(id);
+  }
   return result;
 }
 
@@ -63,16 +79,37 @@ export function hasPageRoots(map: Record<string, unknown>): boolean {
   return collectPageRoots(map).length > 0;
 }
 
-export function assertPageAncestry(map: Record<string, unknown>, targetId: string): void {
-  const pageElements = collectPageElementIds(map);
-  if (pageElements.size === 0) return;
+export function assertPageAncestry(
+  map: Record<string, unknown>,
+  targetId: string,
+  opts?: { pageId?: string },
+): void {
+  const pageRoots = collectPageRoots(map);
+  if (pageRoots.length === 0) return;
+
   const entry = map[targetId];
   const type = entry && typeof entry === "object" && !Array.isArray(entry)
     ? (entry as Record<string, unknown>).__type : undefined;
-  // Page ancestry applies to native elements (TplTag/TplComponent), not to
-  // component/token entries, which are validated by their own operations.
-  if (type !== "TplTag" && type !== "TplComponent") return;
-  if (!pageElements.has(targetId)) {
-    throw new Error(FOREIGN_ELEMENT_ERROR);
+  // Native element/text nodes that can be targeted by write tools.
+  const isTargetNode = type === "TplTag" || type === "TplComponent" || type === "RawText";
+  if (!isTargetNode) return;
+
+  // Explicit page selection: target must be reachable from that page's tree.
+  if (opts?.pageId) {
+    const selected = pageRoots.find((p) => p.pageId === opts.pageId);
+    if (!selected) throw new Error(`WRONG_PAGE_OR_FOREIGN_ELEMENT: selected pageId "${opts.pageId}" not found`);
+    const allowed = walkReachableIds(map, selected.rootIid);
+    if (!allowed.has(targetId)) throw new Error(FOREIGN_ELEMENT_ERROR);
+    return;
   }
+
+  // No explicit page: allow targets owned by any page OR by any reusable
+  // component. Reject only foreign/unreachable targets (not in any component
+  // tree) so component-edit operations keep working in projects that also have
+  // pages.
+  for (const { rootIid } of collectComponentRoots(map)) {
+    const allowed = walkReachableIds(map, rootIid);
+    if (allowed.has(targetId)) return;
+  }
+  throw new Error(FOREIGN_ELEMENT_ERROR);
 }

@@ -217,11 +217,11 @@ function assertNoDanglingRefs(patch: EntryMap, map: EntryMap): void {
  */
 export function planComposition(
   map: EntryMap,
-  opts: { parentElementId: string; index?: number; items: ComposeItem[]; seed: string },
+  opts: { parentElementId: string; index?: number; items: ComposeItem[]; seed: string; pageId?: string },
 ): PlanResult {
   const parent = map[opts.parentElementId];
   if (!parent) throw new Error(`PARENT_NOT_FOUND "${opts.parentElementId}"`);
-  assertPageAncestry(map, opts.parentElementId);
+  assertPageAncestry(map, opts.parentElementId, opts.pageId ? { pageId: opts.pageId } : undefined);
   const children = Array.isArray(parent.children) ? [...parent.children] : undefined;
   if (!children) {
     throw new Error(
@@ -294,6 +294,7 @@ export function plasmicCompositionTools(ctx: PlasmicCtx): ToolDef[] {
         projectId: z.string().min(1),
         branchId: z.string().optional(),
         parentElementId: z.string().min(1),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, parent must belong to this Page"),
         items: z.array(itemSchema).min(1).max(10),
         index: z.number().int().min(0).optional(),
         idempotencyKey: z.string().min(8).max(120).optional().describe(
@@ -312,6 +313,7 @@ export function plasmicCompositionTools(ctx: PlasmicCtx): ToolDef[] {
           ...(a.index !== undefined ? { index: a.index as number } : {}),
           items,
           seed,
+          ...(a.pageId ? { pageId: a.pageId as string } : {}),
         });
         return {
           revision: rev.revision,
@@ -333,6 +335,7 @@ export function plasmicCompositionTools(ctx: PlasmicCtx): ToolDef[] {
         projectId: z.string().min(1),
         branchId: z.string().optional(),
         parentElementId: z.string().min(1),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, parent must belong to this Page"),
         items: z.array(itemSchema).min(1).max(10),
         index: z.number().int().min(0).optional(),
         dryRun: z.boolean().optional(),
@@ -357,6 +360,7 @@ export function plasmicCompositionTools(ctx: PlasmicCtx): ToolDef[] {
               ...(a.index !== undefined ? { index: a.index as number } : {}),
               items,
               seed,
+              ...(a.pageId ? { pageId: a.pageId as string } : {}),
             });
             planned = plan;
             // Deterministic ids make a retry a no-op instead of a duplicate node.
