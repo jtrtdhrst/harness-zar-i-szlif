@@ -17,6 +17,7 @@ import { idempotent } from "@design-stack/contracts/idempotency";
 import { sha256 } from "@design-stack/contracts/sync";
 import type { ToolDef } from "@design-stack/mcp-server";
 import { writeOp, type PlasmicCtx } from "./tools.ts";
+import { assertPageAncestry } from "./page-ancestry.ts";
 
 type Entry = Record<string, unknown>;
 type EntryMap = Record<string, Entry>;
@@ -220,6 +221,7 @@ export function planComposition(
 ): PlanResult {
   const parent = map[opts.parentElementId];
   if (!parent) throw new Error(`PARENT_NOT_FOUND "${opts.parentElementId}"`);
+  assertPageAncestry(map, opts.parentElementId);
   const children = Array.isArray(parent.children) ? [...parent.children] : undefined;
   if (!children) {
     throw new Error(

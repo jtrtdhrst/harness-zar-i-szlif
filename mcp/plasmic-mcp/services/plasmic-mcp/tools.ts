@@ -18,6 +18,7 @@ import { plasmicUiTools } from "./ui-tools.ts";
 import { plasmicCatalogTools } from "./catalog-tools.ts";
 import { cloneInstanceAsPrivate, plasmicCompositionTools } from "./composition-tools.ts";
 import { plasmicDataQueryTools } from "./data-query-tools.ts";
+import { assertPageAncestry } from "./page-ancestry.ts";
 import { plasmicPublishTools } from "./publish-tools.ts";
 
 export interface PlasmicCtx {
@@ -591,6 +592,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
           () =>
             c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
               const { iid, entry } = resolve(bundle, a.elementId as string);
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid);
               return { map: { [iid]: { ...entry.raw, ...(a.patch as object) } } };
             }, { dryRun: a.dryRun as boolean | undefined }),
         ),
@@ -612,6 +614,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
           () =>
             c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
               const { iid } = resolve(bundle, a.elementId as string);
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid);
               if (!a.force) {
                 const refs = Object.entries(bundle.map)
                   .filter(([k, v]) => k !== iid && JSON.stringify(v).includes(iid))
@@ -648,6 +651,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                   `Pola modelu ${entry.type} sprawdź przez read.`,
                 );
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} nie ma vsettings`);
               const vs = bundle.map[vsRef.__ref] as Record<string, unknown> | undefined;
@@ -702,6 +706,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
               if (entry.type !== "TplTag" || entry.raw.tag !== "a") {
                 throw new Error(`MODEL_LIMIT: link destination requires a native anchor TplTag, got ${entry.type}`);
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} has no VariantSetting`);
               const vs = bundle.map[vsRef.__ref];
@@ -755,6 +760,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
             if (rawText?.__type !== "RawText") {
               throw new Error(`WRONG_NODE_TYPE "${a.rawTextId}": expected RawText`);
             }
+            assertPageAncestry(map as Record<string, unknown>, a.rawTextId as string);
             if (typeof rawText.text !== "string") {
               throw new Error(`RAW_TEXT_INVALID "${a.rawTextId}": text must be a string`);
             }
@@ -863,6 +869,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                   `MODEL_LIMIT: set_styles wspiera TplTag/TplComponent, a ${iid} to ${entry.type}.`,
                 );
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} nie ma vsettings`);
               const vs = bundle.map[vsRef.__ref] as Record<string, unknown> | undefined;

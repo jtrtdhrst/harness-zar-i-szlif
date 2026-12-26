@@ -10,6 +10,7 @@ import { sha256 } from "@design-stack/contracts/sync";
 import type { ToolDef } from "@design-stack/mcp-server";
 import type { BundleDoc } from "@design-stack/plasmic-client";
 import { writeOp, type PlasmicCtx } from "./tools.ts";
+import { assertPageAncestry, collectPageElementIds } from "./page-ancestry.ts";
 
 type Entry = Record<string, unknown>;
 type EntryMap = Record<string, Entry>;
@@ -78,6 +79,7 @@ export function planNativeTree(
   if (!parent || parent.__type !== "TplTag") {
     throw new Error("PARENT_NOT_TPLTAG: use the iid of an existing native TplTag");
   }
+  assertPageAncestry(map, parentIid);
   const childRefs = parent.children;
   if (!Array.isArray(childRefs)) throw new Error("PARENT_CHILDREN_INVALID");
   const variants = baseVariants(map, parent);
@@ -247,6 +249,7 @@ export function plasmicUiTools(ctx: PlasmicCtx): ToolDef[] {
                 for (const e of edits) {
                   const tag = get(map, e.elementId);
                   if (tag?.__type !== "TplTag") throw new Error("NOT_TPLTAG " + e.elementId);
+                  assertPageAncestry(map, e.elementId);
                   const vs = get(map, refId((tag.vsettings as unknown[] | undefined)?.[0]));
                   const rsId = refId(vs?.rs), rs = get(map, rsId);
                   if (!rs || rs.__type !== "RuleSet" || !rsId) throw new Error("RULESET_NOT_FOUND " + e.elementId);
