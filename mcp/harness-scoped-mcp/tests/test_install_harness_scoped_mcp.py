@@ -45,6 +45,7 @@ class InstallerTests(unittest.TestCase):
             result["pending"],
             [
                 "server", "exporter_readback_server", "opik_trace_readback_server",
+                "playwright_readback_server",
                 "sudoers", "config_dir", "config", "coolify_mcp_token",
             ],
         )
@@ -53,7 +54,10 @@ class InstallerTests(unittest.TestCase):
         first = installer.install(self.root)
         self.assertEqual(
             sorted(first["changed"]),
-            ["config_dir", "exporter_readback_server", "opik_trace_readback_server", "server", "sudoers"],
+            [
+                "config_dir", "exporter_readback_server", "opik_trace_readback_server",
+                "playwright_readback_server", "server", "sudoers",
+            ],
         )
         self.assertEqual(first["pending"], ["config", "coolify_mcp_token"])
 
@@ -61,6 +65,7 @@ class InstallerTests(unittest.TestCase):
             installer.INSTALLED_SERVER,
             installer.INSTALLED_EXPORTER_SERVER,
             installer.INSTALLED_OPIK_TRACE_SERVER,
+            installer.INSTALLED_PLAYWRIGHT_SERVER,
         )
         sudoers = self.target(installer.SUDOERS_PATH)
         for fixed in servers:
@@ -79,6 +84,10 @@ class InstallerTests(unittest.TestCase):
         )
         self.assertIn(
             b'multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_opik_trace_readback.py ""',
+            sudoers.read_bytes(),
+        )
+        self.assertIn(
+            b'multica-zar ALL=(root) NOPASSWD: /usr/local/libexec/harness_playwright_readback.py ""',
             sudoers.read_bytes(),
         )
 
@@ -116,12 +125,16 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(
             sorted(result["changed"]),
-            ["exporter_readback_server", "opik_trace_readback_server", "server", "sudoers"],
+            [
+                "exporter_readback_server", "opik_trace_readback_server",
+                "playwright_readback_server", "server", "sudoers",
+            ],
         )
         for fixed in (
             installer.INSTALLED_SERVER,
             installer.INSTALLED_EXPORTER_SERVER,
             installer.INSTALLED_OPIK_TRACE_SERVER,
+            installer.INSTALLED_PLAYWRIGHT_SERVER,
         ):
             self.assertFalse(self.target(fixed).exists())
         self.assertFalse(self.target(installer.SUDOERS_PATH).exists())

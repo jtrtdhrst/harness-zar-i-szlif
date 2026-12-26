@@ -34,6 +34,7 @@ SUDOERS_SOURCE = HERE / "harness-scoped-mcp.sudoers"
 INSTALLED_SERVER = "/usr/local/libexec/harness_scoped_mcp.py"
 INSTALLED_EXPORTER_SERVER = "/usr/local/libexec/harness_exporter_readback.py"
 INSTALLED_OPIK_TRACE_SERVER = "/usr/local/libexec/harness_opik_trace_readback.py"
+INSTALLED_PLAYWRIGHT_SERVER = "/usr/local/libexec/harness_playwright_readback.py"
 SUDOERS_PATH = "/etc/sudoers.d/harness-scoped-mcp"
 CONFIG_DIR = "/etc/harness-scoped-mcp"
 CONFIG_PATH = CONFIG_DIR + "/config.json"
@@ -131,6 +132,7 @@ def check(root: str = "/") -> dict[str, Any]:
         ("server", INSTALLED_SERVER),
         ("exporter_readback_server", INSTALLED_EXPORTER_SERVER),
         ("opik_trace_readback_server", INSTALLED_OPIK_TRACE_SERVER),
+        ("playwright_readback_server", INSTALLED_PLAYWRIGHT_SERVER),
     ):
         target = _target(root, fixed)
         try:
@@ -173,6 +175,7 @@ def install(root: str = "/") -> dict[str, Any]:
         ("server", INSTALLED_SERVER),
         ("exporter_readback_server", INSTALLED_EXPORTER_SERVER),
         ("opik_trace_readback_server", INSTALLED_OPIK_TRACE_SERVER),
+        ("playwright_readback_server", INSTALLED_PLAYWRIGHT_SERVER),
         ("sudoers", SUDOERS_PATH),
     ):
         target = _target(root, fixed)
@@ -215,6 +218,7 @@ def rollback(root: str = "/", purge_credentials: bool = False) -> dict[str, Any]
         ("server", INSTALLED_SERVER),
         ("exporter_readback_server", INSTALLED_EXPORTER_SERVER),
         ("opik_trace_readback_server", INSTALLED_OPIK_TRACE_SERVER),
+        ("playwright_readback_server", INSTALLED_PLAYWRIGHT_SERVER),
     ):
         target = _target(root, fixed)
         if target.exists() or target.is_symlink():
