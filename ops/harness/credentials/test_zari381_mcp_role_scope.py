@@ -19,7 +19,7 @@ class ScopedMcpWriter(unittest.TestCase):
 
     def test_exact_agent_mapping_and_separate_grant(self):
         bindings = self.mod["_selected_agent_bindings"]()
-        self.assertEqual(bindings[MCP_AGENT], {"GH_TOKEN": "implementer-mcp-product", "GH_TOKEN_HARNESS": "implementer-mcp-harness"})
+        self.assertEqual(bindings[MCP_AGENT], {"GH_TOKEN": "implementer-mcp-product"})
         self.assertEqual(bindings[ENGINEER], {"GH_TOKEN": "implementer-product"})
         self.assertEqual(bindings[COO], {"GH_TOKEN": "release"})
         self.assertEqual(len(bindings), 4)
@@ -89,8 +89,7 @@ class ScopedMcpWriter(unittest.TestCase):
                              if "container_memory" in text else text)
         self.assertEqual(
             self.mod["AGENT_BINDINGS"][MCP_AGENT],
-            {"GH_TOKEN": "implementer-mcp-product",
-             "GH_TOKEN_HARNESS": "implementer-mcp-harness"},
+            {"GH_TOKEN": "implementer-mcp-product"},
         )
         for marker in ("ghs_", "ghp_", "gho_", "ghu_", "ghr_", "github_pat_"):
             self.assertNotIn(marker, mcp_text.lower())
