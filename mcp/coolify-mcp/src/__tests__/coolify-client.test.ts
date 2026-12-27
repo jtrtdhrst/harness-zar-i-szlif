@@ -6072,6 +6072,18 @@ describe('CoolifyClient', () => {
     });
   });
 
+  describe('executeApplicationScheduledTask', () => {
+    it('queues the exact scheduled task once', async () => {
+      mockFetch.mockResolvedValueOnce(mockResponse({ message: 'Scheduled task execution queued.' }));
+      const result = await client.executeApplicationScheduledTask('app-uuid', 'task-1');
+      expect(result).toEqual({ message: 'Scheduled task execution queued.' });
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://localhost:3000/api/v1/applications/app-uuid/scheduled-tasks/task-1/execute',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+  });
+
   describe('updateApplicationScheduledTask', () => {
     it('should update a scheduled task', async () => {
       const mockTask = {
@@ -6442,6 +6454,18 @@ describe('CoolifyClient', () => {
       expect(result).toEqual(mockTask);
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:3000/api/v1/services/svc-uuid/scheduled-tasks',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+  });
+
+  describe('executeServiceScheduledTask', () => {
+    it('queues the exact scheduled task once', async () => {
+      mockFetch.mockResolvedValueOnce(mockResponse({ message: 'Scheduled task execution queued.' }));
+      const result = await client.executeServiceScheduledTask('svc-uuid', 'task-1');
+      expect(result).toEqual({ message: 'Scheduled task execution queued.' });
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://localhost:3000/api/v1/services/svc-uuid/scheduled-tasks/task-1/execute',
         expect.objectContaining({ method: 'POST' }),
       );
     });

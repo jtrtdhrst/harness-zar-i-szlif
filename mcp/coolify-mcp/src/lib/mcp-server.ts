@@ -4512,10 +4512,10 @@ export class CoolifyMcpServer extends McpServer {
       'scheduled_tasks',
       'Manage scheduled tasks for app or service: list/create/update/delete/list_executions/run_once. ' +
         "list_executions: the command's stdout comes back in the execution's message field. " +
-        'run_once: composite that creates a throwaway "* * * * *" task, polls list_executions every ~5s ' +
-        'for the first terminal execution (or until wait_seconds elapses, default 90), deletes the task, ' +
-        'and returns status+message. WARNING: the underlying cron may fire more than once before cleanup ' +
-        'completes — make the command idempotent (e.g. `where not exists`) or tolerate re-execution. ' +
+        'run_once: creates a disabled temporary task, queues it once through Coolify, polls for its ' +
+        'terminal execution (wait_seconds defaults to 90), deletes the task, and returns status+message. ' +
+        'The container is optional for a single running container and required for multiple containers. ' +
+        'Coolify requires deploy permission to queue execution. ' +
         'Coolify stores `command` in a varchar(255) column and rejects longer commands with a bodyless ' +
         'HTTP 500 — keep commands to 255 chars or fewer (#234).',
       {
@@ -4532,7 +4532,7 @@ export class CoolifyMcpServer extends McpServer {
           )
           .optional(),
         frequency: z.string().optional(),
-        container: z.string().optional(),
+        container: z.string().nullable().optional(),
         timeout: z.number().optional(),
         enabled: z.boolean().optional(),
         wait_seconds: z
@@ -4562,7 +4562,7 @@ export class CoolifyMcpServer extends McpServer {
                 name: args.name!,
                 command: args.command!,
                 frequency: args.frequency!,
-                container: args.container,
+                container: args.container ?? undefined,
                 timeout: args.timeout,
                 enabled: args.enabled,
               };
@@ -4578,7 +4578,7 @@ export class CoolifyMcpServer extends McpServer {
                 name: args.name,
                 command: args.command,
                 frequency: args.frequency,
-                container: args.container,
+                container: args.container ?? undefined,
                 timeout: args.timeout,
                 enabled: args.enabled,
               };
@@ -4605,15 +4605,15 @@ export class CoolifyMcpServer extends McpServer {
                 : this.client.listServiceScheduledTaskExecutions(uuid, task_uuid),
             );
           case 'run_once':
-            if (!args.command || !args.container)
-              return {
-                content: [{ type: 'text' as const, text: 'Error: command, container required' }],
-              };
+            if (!args.command)
+              return { content: [{ type: 'text' as const, text: 'Error: command required' }] };
+            if (args.container != null && !args.container.trim())
+              return { content: [{ type: 'text' as const, text: 'Error: container must be non-empty when provided' }] };
             return this.runOnceScheduledTask(
               resource,
               uuid,
               args.command,
-              args.container,
+              args.container ?? undefined,
               args.timeout,
               args.wait_seconds,
             );
@@ -5046,21 +5046,15 @@ export class CoolifyMcpServer extends McpServer {
   }
 
   /**
-   * Composite one-off command execution (#233 / #208): there is no upstream
-   * "run now" endpoint for scheduled tasks, so this creates a throwaway
-   * `* * * * *` task, polls list_executions until the first execution reaches a
-   * terminal status (or the poll budget runs out), and returns its status+message.
-   *
-   * The task is deleted in a finally-equivalent (try/finally-style) block so cleanup
-   * always runs — on success, on timeout, and on a polling error. If cleanup itself
-   * fails, the returned message says so loudly with the task UUID so a human can
-   * remove it manually (it would otherwise keep firing every minute).
+   * Create a disabled temporary task, queue it once through Coolify's execute
+   * endpoint, and remove it after polling. Coolify selects the sole running
+   * container when none is specified and rejects ambiguous targets.
    */
   private async runOnceScheduledTask(
     resource: 'application' | 'service',
     uuid: string,
     command: string,
-    container: string,
+    container: string | undefined,
     timeout: number | undefined,
     waitSeconds: number | undefined,
   ): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
@@ -5079,7 +5073,7 @@ export class CoolifyMcpServer extends McpServer {
             frequency: '* * * * *',
             container,
             timeout,
-            enabled: true,
+            enabled: false,
           })
         : await this.client.createServiceScheduledTask(uuid, {
             name,
@@ -5087,7 +5081,7 @@ export class CoolifyMcpServer extends McpServer {
             frequency: '* * * * *',
             container,
             timeout,
-            enabled: true,
+            enabled: false,
           });
       taskUuid = task.uuid;
     } catch (error) {
@@ -5103,14 +5097,22 @@ export class CoolifyMcpServer extends McpServer {
 
     let execution: ScheduledTaskExecution | undefined;
     let pollErrorMessage: string | undefined;
+    let executeErrorMessage: string | undefined;
 
     try {
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (isApp) await this.client.executeApplicationScheduledTask(uuid, taskUuid);
+      else await this.client.executeServiceScheduledTask(uuid, taskUuid);
+    } catch (error) {
+      executeErrorMessage = (error instanceof Error ? error.message : String(error)) || 'Unknown error';
+    }
+
+    try {
+      for (let attempt = 0; !executeErrorMessage && attempt < maxAttempts; attempt++) {
         const executions = isApp
           ? await this.client.listApplicationScheduledTaskExecutions(uuid, taskUuid)
           : await this.client.listServiceScheduledTaskExecutions(uuid, taskUuid);
         const first = executions[0];
-        if (first && first.status !== 'running') {
+        if (first && (first.status === 'success' || first.status === 'failed' || first.status === 'skipped')) {
           execution = first;
           break;
         }
@@ -5133,9 +5135,19 @@ export class CoolifyMcpServer extends McpServer {
     }
 
     const cleanupNote = deleteErrorMessage
-      ? `WARNING: failed to delete one-off task ${taskUuid} — it will keep firing every minute ` +
-        `until it is removed manually. Delete error: ${deleteErrorMessage}`
+      ? `WARNING: failed to delete disabled one-off task ${taskUuid}. ` +
+        `Remove it manually. Delete error: ${deleteErrorMessage}`
       : `One-off task ${taskUuid} deleted.`;
+
+    if (executeErrorMessage) {
+      return {
+        content: [{
+          type: 'text' as const,
+          text: `Error queuing one-off task ${taskUuid}: ${executeErrorMessage}. ` +
+            `Execution may already have been queued. ${cleanupNote}`,
+        }],
+      };
+    }
 
     if (pollErrorMessage) {
       return {

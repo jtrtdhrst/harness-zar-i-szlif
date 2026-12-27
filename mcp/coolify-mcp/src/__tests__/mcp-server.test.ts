@@ -1783,7 +1783,6 @@ describe('CoolifyMcpServer v2', () => {
 
   describe('scheduled_tasks tool handler - run_once', () => {
     type ServerWithSleep = { sleep: (ms: number) => Promise<void> };
-
     const callScheduledTasks = async (
       srv: CoolifyMcpServer,
       args: Record<string, unknown>,
@@ -1804,166 +1803,162 @@ describe('CoolifyMcpServer v2', () => {
       action: 'run_once' as const,
       uuid: 'app-uuid',
       command: 'php artisan migrate',
-      container: 'app',
-      wait_seconds: 10, // small budget -> few poll attempts in tests
+      wait_seconds: 10,
     };
-
     const mockTask = {
       id: 1,
       uuid: 'task-uuid',
-      enabled: true,
+      enabled: false,
       name: 'oneoff-abc123',
       command: 'php artisan migrate',
       frequency: '* * * * *',
-      timeout: 0,
+      timeout: 300,
+      created_at: '',
+      updated_at: '',
+    };
+    const success = {
+      uuid: 'exec-uuid',
+      status: 'success' as const,
+      message: 'Migration complete',
+      retry_count: 0,
       created_at: '',
       updated_at: '',
     };
 
+    const mockApplication = () => ({
+      create: jest.spyOn(server['client'], 'createApplicationScheduledTask').mockResolvedValue(mockTask),
+      execute: jest.spyOn(server['client'], 'executeApplicationScheduledTask').mockResolvedValue({ message: 'Queued' }),
+      list: jest.spyOn(server['client'], 'listApplicationScheduledTaskExecutions').mockResolvedValue([success]),
+      remove: jest.spyOn(server['client'], 'deleteApplicationScheduledTask').mockResolvedValue({ message: 'Deleted' }),
+    });
+
     beforeEach(() => {
-      // Poll loop uses a real setTimeout by default; override the instance method
-      // directly so tests are instant (jest.spyOn's generic inference struggles
-      // with private methods here, so a plain shadowing assignment is simpler).
       (server as unknown as ServerWithSleep).sleep = (): Promise<void> => Promise.resolve();
     });
 
-    it('validates command and container are required', async () => {
-      const result = await callScheduledTasks(server, {
-        resource: 'application',
-        action: 'run_once',
-        uuid: 'app-uuid',
-      });
-      expect(result.content[0]!.text).toBe('Error: command, container required');
+    it('requires a command and rejects a blank explicit container before calling Coolify', async () => {
+      const { create } = mockApplication();
+      const missing = await callScheduledTasks(server, { ...baseArgs, command: undefined });
+      const blank = await callScheduledTasks(server, { ...baseArgs, container: '  ' });
+      expect(missing.content[0]!.text).toContain('command required');
+      expect(blank.content[0]!.text).toContain('container must be non-empty');
+      expect(create).not.toHaveBeenCalled();
     });
 
-    it('creates a task, polls until a terminal execution, returns its output, and deletes the task', async () => {
-      const createSpy = jest
-        .spyOn(server['client'], 'createApplicationScheduledTask')
-        .mockResolvedValue(mockTask);
-      const listSpy = jest
-        .spyOn(server['client'], 'listApplicationScheduledTaskExecutions')
-        .mockResolvedValueOnce([]) // first poll: nothing yet
-        .mockResolvedValueOnce([
-          {
-            uuid: 'exec-uuid',
-            status: 'success',
-            message: 'Migrated: 2026_01_01_000000_add_col',
-            retry_count: 0,
-            created_at: '',
-            updated_at: '',
-          },
-        ]);
-      const deleteSpy = jest
-        .spyOn(server['client'], 'deleteApplicationScheduledTask')
-        .mockResolvedValue({ message: 'deleted' });
+    it.each([undefined, null])('runs without a container when it is %s', async (container) => {
+      const { create, execute, list, remove } = mockApplication();
+      list.mockResolvedValueOnce([{ ...success, status: null }]).mockResolvedValueOnce([success]);
 
-      const result = await callScheduledTasks(server, baseArgs);
-
-      expect(createSpy).toHaveBeenCalledWith(
+      const result = await callScheduledTasks(server, { ...baseArgs, container });
+      expect(create).toHaveBeenCalledWith(
         'app-uuid',
-        expect.objectContaining({
-          command: 'php artisan migrate',
-          frequency: '* * * * *',
-          container: 'app',
-          enabled: true,
-        }),
+        expect.objectContaining({ command: baseArgs.command, container: undefined, enabled: false }),
       );
-      expect(listSpy).toHaveBeenCalledTimes(2);
-      expect(listSpy).toHaveBeenCalledWith('app-uuid', 'task-uuid');
-      expect(deleteSpy).toHaveBeenCalledWith('app-uuid', 'task-uuid');
-
-      const parsed = JSON.parse(result.content[0]!.text) as {
-        status: string;
-        message: string;
-        task_uuid: string;
-        cleanup: string;
-      };
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledWith('app-uuid', 'task-uuid');
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(remove).toHaveBeenCalledWith('app-uuid', 'task-uuid');
+      const parsed = JSON.parse(result.content[0]!.text) as { status: string; message: string; cleanup: string };
       expect(parsed.status).toBe('success');
-      // Command stdout is attacker-influenceable — framed as untrusted data
-      // (evals/FINDINGS.md #4), so the original output rides inside the boundary.
-      expect(parsed.message).toContain('Migrated: 2026_01_01_000000_add_col');
+      expect(parsed.message).toContain('Migration complete');
       expect(parsed.message).toContain('BEGIN UNTRUSTED LOG OUTPUT');
-      expect(parsed.task_uuid).toBe('task-uuid');
       expect(parsed.cleanup).toContain('deleted');
     });
 
-    it('times out when no execution ever appears, and still deletes the task', async () => {
-      jest.spyOn(server['client'], 'createApplicationScheduledTask').mockResolvedValue(mockTask);
-      jest.spyOn(server['client'], 'listApplicationScheduledTaskExecutions').mockResolvedValue([]);
-      const deleteSpy = jest
-        .spyOn(server['client'], 'deleteApplicationScheduledTask')
-        .mockResolvedValue({ message: 'deleted' });
-
-      const result = await callScheduledTasks(server, baseArgs);
-
-      expect(deleteSpy).toHaveBeenCalledWith('app-uuid', 'task-uuid');
-      expect(result.content[0]!.text).toContain('Timed out');
-      expect(result.content[0]!.text).toContain('task-uuid');
-      expect(result.content[0]!.text).toContain('deleted');
+    it('accepts an omitted or null container through the MCP transport', async () => {
+      const { create, execute } = mockApplication();
+      const client = new Client({ name: 'test', version: '0' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      try {
+        for (const args of [baseArgs, { ...baseArgs, container: null }]) {
+          const result = await client.callTool({ name: 'scheduled_tasks', arguments: args });
+          expect(result.isError).not.toBe(true);
+        }
+        expect(create).toHaveBeenCalledTimes(2);
+        expect(execute).toHaveBeenCalledTimes(2);
+      } finally {
+        await client.close();
+      }
     });
 
-    it('still deletes the task when polling throws, and surfaces the poll error', async () => {
-      jest.spyOn(server['client'], 'createApplicationScheduledTask').mockResolvedValue(mockTask);
-      jest
-        .spyOn(server['client'], 'listApplicationScheduledTaskExecutions')
-        .mockRejectedValue(new Error('network blip'));
-      const deleteSpy = jest
-        .spyOn(server['client'], 'deleteApplicationScheduledTask')
-        .mockResolvedValue({ message: 'deleted' });
+    it('forwards an explicit container and executes the service task once', async () => {
+      const create = jest.spyOn(server['client'], 'createServiceScheduledTask').mockResolvedValue(mockTask);
+      const execute = jest.spyOn(server['client'], 'executeServiceScheduledTask').mockResolvedValue({ message: 'Queued' });
+      jest.spyOn(server['client'], 'listServiceScheduledTaskExecutions').mockResolvedValue([success]);
+      const remove = jest.spyOn(server['client'], 'deleteServiceScheduledTask').mockResolvedValue({ message: 'Deleted' });
+      const result = await callScheduledTasks(server, {
+        ...baseArgs, resource: 'service', uuid: 'svc-uuid', container: 'worker',
+      });
+      expect(create).toHaveBeenCalledWith('svc-uuid', expect.objectContaining({ container: 'worker', enabled: false }));
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledWith('svc-uuid', 'task-uuid');
+      expect(remove).toHaveBeenCalledWith('svc-uuid', 'task-uuid');
+      expect(JSON.parse(result.content[0]!.text).status).toBe('success');
+    });
 
+    it('returns a failed execution for an ambiguous container and cleans up', async () => {
+      const { list, remove } = mockApplication();
+      list.mockResolvedValue([{
+        ...success,
+        status: 'failed',
+        message: 'More than one container exists but no container name was provided.',
+      }]);
       const result = await callScheduledTasks(server, baseArgs);
+      const parsed = JSON.parse(result.content[0]!.text) as { status: string; message: string };
+      expect(parsed.status).toBe('failed');
+      expect(parsed.message).toContain('More than one container');
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
 
-      expect(deleteSpy).toHaveBeenCalledWith('app-uuid', 'task-uuid');
-      expect(result.content[0]!.text).toContain('network blip');
+    it('reports a skipped execution without claiming success', async () => {
+      const { list, remove } = mockApplication();
+      list.mockResolvedValue([{ ...success, status: 'skipped', message: 'No running container' }]);
+      const result = await callScheduledTasks(server, baseArgs);
+      expect(JSON.parse(result.content[0]!.text).status).toBe('skipped');
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not queue or delete when creation fails', async () => {
+      const { create, execute, remove } = mockApplication();
+      create.mockRejectedValue(new Error('create denied'));
+      const result = await callScheduledTasks(server, baseArgs);
+      expect(result.content[0]!.text).toContain('create denied');
+      expect(execute).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('cleans up after an execute error without retrying the command', async () => {
+      const { execute, list, remove } = mockApplication();
+      execute.mockRejectedValue(new Error('queue unavailable'));
+      const result = await callScheduledTasks(server, baseArgs);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(list).not.toHaveBeenCalled();
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(result.content[0]!.text).toContain('queue unavailable');
       expect(result.content[0]!.text).toContain('task-uuid');
     });
 
-    it('warns loudly with the task UUID when the cleanup delete itself fails', async () => {
-      jest.spyOn(server['client'], 'createApplicationScheduledTask').mockResolvedValue(mockTask);
-      jest.spyOn(server['client'], 'listApplicationScheduledTaskExecutions').mockResolvedValue([
-        {
-          uuid: 'exec-uuid',
-          status: 'success',
-          message: 'ok',
-          retry_count: 0,
-          created_at: '',
-          updated_at: '',
-        },
-      ]);
-      jest
-        .spyOn(server['client'], 'deleteApplicationScheduledTask')
-        .mockRejectedValue(new Error('403 forbidden'));
+    it('cleans up on timeout and polling errors', async () => {
+      const { list, remove } = mockApplication();
+      list.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+      const timeout = await callScheduledTasks(server, baseArgs);
+      expect(timeout.content[0]!.text).toContain('Timed out');
+      list.mockRejectedValueOnce(new Error('network blip'));
+      const error = await callScheduledTasks(server, baseArgs);
+      expect(error.content[0]!.text).toContain('network blip');
+      expect(remove).toHaveBeenCalledTimes(2);
+    });
 
+    it('warns when cleanup of the disabled task fails', async () => {
+      const { remove } = mockApplication();
+      remove.mockRejectedValue(new Error('403 forbidden'));
       const result = await callScheduledTasks(server, baseArgs);
-
       const parsed = JSON.parse(result.content[0]!.text) as { cleanup: string };
       expect(parsed.cleanup).toContain('WARNING');
+      expect(parsed.cleanup).toContain('disabled');
       expect(parsed.cleanup).toContain('task-uuid');
       expect(parsed.cleanup).toContain('403 forbidden');
-    });
-
-    it('supports the service resource', async () => {
-      const createSpy = jest
-        .spyOn(server['client'], 'createServiceScheduledTask')
-        .mockResolvedValue(mockTask);
-      jest.spyOn(server['client'], 'listServiceScheduledTaskExecutions').mockResolvedValue([
-        {
-          uuid: 'e',
-          status: 'success',
-          message: 'ok',
-          retry_count: 0,
-          created_at: '',
-          updated_at: '',
-        },
-      ]);
-      const deleteSpy = jest
-        .spyOn(server['client'], 'deleteServiceScheduledTask')
-        .mockResolvedValue({ message: 'deleted' });
-
-      await callScheduledTasks(server, { ...baseArgs, resource: 'service', uuid: 'svc-uuid' });
-
-      expect(createSpy).toHaveBeenCalledWith('svc-uuid', expect.any(Object));
-      expect(deleteSpy).toHaveBeenCalledWith('svc-uuid', 'task-uuid');
     });
   });
 

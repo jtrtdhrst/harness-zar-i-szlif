@@ -1502,7 +1502,7 @@ export interface ScheduledTask {
 
 export interface ScheduledTaskExecution {
   uuid: string;
-  status: 'success' | 'failed' | 'running';
+  status: 'success' | 'failed' | 'running' | 'skipped' | null;
   message?: string;
   retry_count: number;
   duration?: number;
