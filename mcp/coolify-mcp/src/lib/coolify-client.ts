@@ -2867,6 +2867,13 @@ export class CoolifyClient {
     });
   }
 
+  async executeApplicationScheduledTask(uuid: string, taskUuid: string): Promise<MessageResponse> {
+    return this.request<MessageResponse>(
+      `/applications/${pathSegment(uuid)}/scheduled-tasks/${pathSegment(taskUuid)}/execute`,
+      { method: 'POST' },
+    );
+  }
+
   async updateApplicationScheduledTask(
     uuid: string,
     taskUuid: string,
@@ -3075,6 +3082,13 @@ export class CoolifyClient {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  }
+
+  async executeServiceScheduledTask(uuid: string, taskUuid: string): Promise<MessageResponse> {
+    return this.request<MessageResponse>(
+      `/services/${pathSegment(uuid)}/scheduled-tasks/${pathSegment(taskUuid)}/execute`,
+      { method: 'POST' },
+    );
   }
 
   async updateServiceScheduledTask(
