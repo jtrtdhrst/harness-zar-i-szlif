@@ -172,7 +172,7 @@ class ScopedRotationTests(unittest.TestCase):
     def test_roles_have_exact_scopes_without_generic_writer(self):
         self.assertEqual(len(m.AGENT_BINDINGS), 4)
         self.assertFalse(hasattr(m, "PRIVILEGED_AGENT_BINDINGS"))
-        expected_roles = {"implementer-harness", "implementer-product", "implementer-mcp-product", "implementer-mcp-harness", "release"}
+        expected_roles = {"implementer-harness", "implementer-product", "implementer-mcp-product", "release"}
         self.assertEqual({v for env in m.AGENT_BINDINGS.values()
                           for v in env.values()}, expected_roles)
         for role in expected_roles - {"release"}:
@@ -290,7 +290,7 @@ class ScopedRotationTests(unittest.TestCase):
             self.assertEqual(len(m._selected_agent_bindings()), 4)
             self.assertEqual(set(valid_grants()), {
                 "implementer-harness", "implementer-product",
-                "implementer-mcp-product", "implementer-mcp-harness", "release"})
+                "implementer-mcp-product", "release"})
 
     def test_wrong_codex_binding_denies_batch_before_writes(self):
         for field, value in (("runtime_bound", False), ("runtime_mode", "cloud"),
@@ -353,10 +353,8 @@ class ScopedRotationTests(unittest.TestCase):
             grant["token"] += "_renewed"
         m.project_scoped_agent_grants(renewed)
         for agent, targets in m.AGENT_BINDINGS.items():
-            expected = dict(self.native.initial[agent])
-            for var, role in targets.items():
-                expected[var] = renewed[role]["token"]
-            self.assertEqual(self.native.state[agent], expected)
+            self.assertEqual(self.native.state[agent], {
+                **self.native.initial[agent], "GH_TOKEN": renewed[targets["GH_TOKEN"]]["token"]})
 
     def test_release_grant_rejects_foreign_repo_and_added_permissions(self):
         for replacement in (
