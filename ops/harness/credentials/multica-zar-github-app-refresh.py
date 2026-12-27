@@ -97,6 +97,13 @@ ROLE_PERMISSIONS["implementer-mcp-product"] = {
 }
 ROLE_REPOS["implementer-mcp-product"] = (REPOS[1],)
 ROLE_REPO_NAMES["implementer-mcp-product"] = (REPO_NAMES[1],)
+# Separate repository-scoped Harness writer for the same MCP Engineer.
+ROLE_PERMISSIONS["implementer-mcp-harness"] = {
+    "contents": "write", "pull_requests": "write",
+    "checks": "read", "metadata": "read",
+}
+ROLE_REPOS["implementer-mcp-harness"] = (REPOS[0],)
+ROLE_REPO_NAMES["implementer-mcp-harness"] = (REPO_NAMES[0],)
 RUNTIME_GID = 981
 # The writer role is not automatically activated by a source deployment.
 # Until independent release authorization is present, the root-owned systemd
@@ -837,7 +844,10 @@ AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
 AGENT_BINDINGS = {
     "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
     "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
-    "25699638-4a0f-4a0d-acdb-01aad0a27ba6": {"GH_TOKEN": "implementer-mcp-product"},
+    "25699638-4a0f-4a0d-acdb-01aad0a27ba6": {
+        "GH_TOKEN": "implementer-mcp-product",
+        "GH_TOKEN_HARNESS": "implementer-mcp-harness",
+    },
     "774ab8a9-4e60-42a1-af03-c1c09860c15f": {"GH_TOKEN": "release"},
 }
 COO_RELEASE_APPROVAL_BINDINGS = {
@@ -968,10 +978,14 @@ def _checked_agent_environment(agent_id, expected_runtime_id=None):
         _verify_reviewer_identity_mode()
         expected.update(REVIEWER_GIT_ISOLATION_ENV)
         expected[REVIEWER_IDENTITY_MODE] = "runtime"
+    # Only the explicitly bound MCP Engineer may hold a second GitHub slot.
+    allowed_github_tokens = {"GH_TOKEN"}
+    if AGENT_BINDINGS.get(agent_id, {}).get("GH_TOKEN_HARNESS") == "implementer-mcp-harness":
+        allowed_github_tokens.add("GH_TOKEN_HARNESS")
     if (not values.get("GH_TOKEN") or
             values.get("GH_CONFIG_DIR") not in (".gh", f"/tmp/multica-gh-{agent_id}") or
             any(values.get(k) != v for k, v in expected.items()) or
-            any(v and k != "GH_TOKEN" and "TOKEN" in k and
+            any(v and k not in allowed_github_tokens and "TOKEN" in k and
                 ("GITHUB" in k or "GH_" in k) for k, v in values.items())):
         raise RuntimeError("Agent token precedence/isolation not proven")
     return values
