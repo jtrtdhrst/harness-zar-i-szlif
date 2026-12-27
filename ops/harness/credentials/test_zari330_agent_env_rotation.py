@@ -290,7 +290,7 @@ class ScopedRotationTests(unittest.TestCase):
             self.assertEqual(len(m._selected_agent_bindings()), 4)
             self.assertEqual(set(valid_grants()), {
                 "implementer-harness", "implementer-product",
-                "implementer-mcp-product", "release"})
+                "implementer-mcp-product", "implementer-mcp-harness", "release"})
 
     def test_wrong_codex_binding_denies_batch_before_writes(self):
         for field, value in (("runtime_bound", False), ("runtime_mode", "cloud"),
