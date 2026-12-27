@@ -89,7 +89,8 @@ class ScopedMcpWriter(unittest.TestCase):
                              if "container_memory" in text else text)
         self.assertEqual(
             self.mod["AGENT_BINDINGS"][MCP_AGENT],
-            {"GH_TOKEN": "implementer-mcp-product"},
+            {"GH_TOKEN": "implementer-mcp-product",
+             "GH_TOKEN_HARNESS": "implementer-mcp-harness"},
         )
         for marker in ("ghs_", "ghp_", "gho_", "ghu_", "ghr_", "github_pat_"):
             self.assertNotIn(marker, mcp_text.lower())
