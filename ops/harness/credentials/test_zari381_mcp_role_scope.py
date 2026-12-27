@@ -19,7 +19,7 @@ class ScopedMcpWriter(unittest.TestCase):
 
     def test_exact_agent_mapping_and_separate_grant(self):
         bindings = self.mod["_selected_agent_bindings"]()
-        self.assertEqual(bindings[MCP_AGENT], {"GH_TOKEN": "implementer-mcp-product"})
+        self.assertEqual(bindings[MCP_AGENT], {"GH_TOKEN": "implementer-mcp-product", "GH_TOKEN_HARNESS": "implementer-mcp-harness"})
         self.assertEqual(bindings[ENGINEER], {"GH_TOKEN": "implementer-product"})
         self.assertEqual(bindings[COO], {"GH_TOKEN": "release"})
         self.assertEqual(len(bindings), 4)
