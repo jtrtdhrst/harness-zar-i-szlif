@@ -353,8 +353,10 @@ class ScopedRotationTests(unittest.TestCase):
             grant["token"] += "_renewed"
         m.project_scoped_agent_grants(renewed)
         for agent, targets in m.AGENT_BINDINGS.items():
-            self.assertEqual(self.native.state[agent], {
-                **self.native.initial[agent], "GH_TOKEN": renewed[targets["GH_TOKEN"]]["token"]})
+            expected = dict(self.native.initial[agent])
+            for var, role in targets.items():
+                expected[var] = renewed[role]["token"]
+            self.assertEqual(self.native.state[agent], expected)
 
     def test_release_grant_rejects_foreign_repo_and_added_permissions(self):
         for replacement in (
