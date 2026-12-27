@@ -172,7 +172,7 @@ class ScopedRotationTests(unittest.TestCase):
     def test_roles_have_exact_scopes_without_generic_writer(self):
         self.assertEqual(len(m.AGENT_BINDINGS), 4)
         self.assertFalse(hasattr(m, "PRIVILEGED_AGENT_BINDINGS"))
-        expected_roles = {"implementer-harness", "implementer-product", "implementer-mcp-product", "release"}
+        expected_roles = {"implementer-harness", "implementer-product", "implementer-mcp-product", "implementer-mcp-harness", "release"}
         self.assertEqual({v for env in m.AGENT_BINDINGS.values()
                           for v in env.values()}, expected_roles)
         for role in expected_roles - {"release"}:
