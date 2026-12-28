@@ -144,7 +144,7 @@ function createFacade(scope = "bridge") {
   const productHost = scope === "product-host";
   const mauticRead = scope === "mautic-read";
   const mauticEdit = scope === "mautic-edit";
-  const allowedTools = productHost ? new Set(PRODUCT_HOST_ALLOWED_TOOLS) : mauticRead ? new Set(MAUTIC_READ_ALLOWED_TOOLS) : mauticEdit ? new Set(MAUTIC_EDIT_ALLOWED_TOOLS) : null;
+  const allowedTools = productHost ? new Set(PRODUCT_HOST_ALLOWED_TOOLS) : mauticRead ? new Set(MAUTIC_READ_ALLOWED_TOOLS) : mauticEdit ? new Set(MAUTIC_READ_ALLOWED_TOOLS.concat(MAUTIC_EDIT_ALLOWED_TOOLS)) : null;
   const facade = new Server(
     { name: "mantic-bridge", version: "1.0.0" },
     { capabilities: { tools: {} } },
@@ -187,7 +187,7 @@ function createFacade(scope = "bridge") {
       }
     }
     if (mauticRead || mauticEdit) {
-      const allowedArgs = mauticRead ? MAUTIC_READ_ALLOWED_ARGS : MAUTIC_EDIT_ALLOWED_ARGS;
+      const allowedArgs = mauticRead ? MAUTIC_READ_ALLOWED_ARGS : Object.assign({}, MAUTIC_READ_ALLOWED_ARGS, MAUTIC_EDIT_ALLOWED_ARGS);
       const argCheck = validateMauticArgs(allowedArgs, toolName, request.params.arguments);
       if (!argCheck.ok) return { content: [{ type: "text", text: "Arguments not allowed for Mautic binding: " + toolName + " (" + argCheck.unknown.join(", ") + ")" }], isError: true };
     }
