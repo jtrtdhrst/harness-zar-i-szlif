@@ -580,11 +580,9 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             with patch.object(m, "DEST", roles), \
                     patch.object(m.os, "geteuid", return_value=0), \
                     patch.object(m.os, "fstat", side_effect=root_owned_fstat), \
-                    patch.object(m, "selected_roles", return_value=[
-                        m.WRITER_ROLE, m.CHECK_PUBLISHER_ROLE, role]), \
+                    patch.object(m, "selected_roles", return_value=[m.WRITER_ROLE, role]), \
                     patch.object(m, "mint", side_effect=[
                         {"expires_at": "2099-01-01T00:00:00Z", "token": "writer-fixture"},
-                        {"expires_at": "2099-01-01T00:00:00Z", "token": "publisher-fixture"},
                         RuntimeError("fixture reviewer mint failure"),
                     ]), \
                     patch.object(m, "write_token"), \
@@ -596,7 +594,7 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             revoke.assert_called_once_with(grant["token"])
             self.assertFalse(path.exists())
             writer_cleanup.assert_not_called()
-            publisher_cleanup.assert_not_called()
+            publisher_cleanup.assert_called_once_with()
 
 if __name__ == "__main__":
     unittest.main()
