@@ -24,21 +24,21 @@ const SYNTHETIC_TOKEN = "synthetic-bridge-token";
 
 function validate({ bridge, auth, dockerfile, template }) {
   // The startup gate trims the environment token and has no fallback literal.
-  assert.match(bridge, /import \{ authorized, startupToken \} from "\.\/bridge-auth\.mjs";/);
+  assert.match(bridge, /import \{[\s\S]*authorized[\s\S]*startupToken[\s\S]*\} from "\.\/bridge-auth\.mjs";/);
   assert.match(bridge, /const BRIDGE_TOKEN = startupToken\(process\.env\.BRIDGE_TOKEN\);/);
   // Startup fails closed before any listener exists when the token is missing
   // or only whitespace.
   assert.match(bridge, /if \(!BRIDGE_TOKEN\) \{\n  console\.error\([^\n]*\);\n  process\.exit\(1\);\n\}/);
   assert.ok(bridge.indexOf("if (!BRIDGE_TOKEN)") < bridge.indexOf("const httpServer = createServer"));
   // The bridge token must never leak into the stdio child environment.
-  assert.match(bridge, /function childEnv\(\) \{\n  const env = \{ \.\.\.process\.env \};\n  delete env\.BRIDGE_TOKEN;\n  return env;\n\}/);
+  assert.match(bridge, /function childEnv\(\) \{\n  const env = \{ \.\.\.process\.env \};\n  delete env\.BRIDGE_TOKEN;\n  delete env\.PRODUCT_HOST_TOKEN;\n  delete env\.PRODUCT_HOST_BRIDGE_TOKEN;\n  return env;\n\}/);
   // /health is public and precedes the authenticated /mcp route.
   const health = bridge.indexOf('url.pathname === "/health"');
   assert.notEqual(health, -1);
   assert.ok(health < bridge.indexOf('url.pathname !== "/mcp"'));
   // The bearer gate gets the configured token and has no anonymous bypass: an
   // anonymous or wrong-token request is denied before the body is read.
-  assert.match(bridge, /if \(!authorized\(req, BRIDGE_TOKEN\)\) \{/);
+  assert.match(bridge, /const binding = resolveBinding\(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN\);/);
   assert.doesNotMatch(bridge, /if \(!BRIDGE_TOKEN\) return true;/);
   assert.match(bridge, /res,\n        401,/);
   assert.match(bridge, /\{ "www-authenticate": "Bearer" \}/);
@@ -52,7 +52,7 @@ function validate({ bridge, auth, dockerfile, template }) {
   // tools/list relays the complete upstream list through the cache.
   assert.match(bridge, /const result = await client\.listTools\(\);/);
   assert.match(bridge, /toolCache = \{ at: Date\.now\(\), tools: result\.tools \?\? \[\] \};/);
-  assert.match(bridge, /ListToolsRequestSchema, async \(\) => \(\{\n    tools: await refreshTools\(\),\n  \}\)\);/);
+  assert.match(bridge, /ListToolsRequestSchema, async \(\) => \{/);
   // Image entrypoint, copied auth module and port.
   assert.match(dockerfile, /COPY bridge\.mjs bridge-auth\.mjs \.\//);
   assert.match(dockerfile, /ENV BRIDGE_PORT=8090/);

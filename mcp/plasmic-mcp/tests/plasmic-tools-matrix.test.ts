@@ -24,6 +24,38 @@ const seed = (): Map => ({
   vs1: { __type: "VariantSetting", attrs: {}, rs: { __ref: "rs1" } },
   rs1: { __type: "RuleSet", values: {} },
   tag1: { __type: "TplTag", name: "div", vsettings: [{ __ref: "vs1" }] },
+  link1: { __type: "TplTag", tag: "a", vsettings: [{ __ref: "linkVs1" }] },
+  linkVs1: { __type: "VariantSetting", attrs: { title: { __ref: "linkTitle" } }, rs: { __ref: "rs1" } },
+  linkTitle: { __type: "CustomCode", code: '"keep me"', fallback: null },
+  textBaseVariant: { __type: "Variant", name: "Base" },
+  textScreenVariant: { __type: "Variant", name: "Screen" },
+  textComp: {
+    __type: "Component", name: "Text component",
+    variants: [{ __ref: "textBaseVariant" }, { __ref: "textScreenVariant" }],
+    tplTree: { __ref: "textRoot" },
+  },
+  textRoot: {
+    __type: "TplTag", tag: "div", children: [{ __ref: "textTarget" }],
+    vsettings: [{ __ref: "textRootVs" }],
+  },
+  textRootVs: {
+    __type: "VariantSetting", variants: [{ __ref: "textBaseVariant" }],
+    text: null, attrs: { title: { __ref: "linkTitle" } },
+  },
+  textTarget: {
+    __type: "TplTag", tag: "p", children: [],
+    vsettings: [{ __ref: "textBaseVs" }, { __ref: "textScreenVs" }],
+  },
+  textBaseVs: {
+    __type: "VariantSetting", variants: [{ __ref: "textBaseVariant" }],
+    text: { __ref: "textBase" }, attrs: {},
+  },
+  textScreenVs: {
+    __type: "VariantSetting", variants: [{ __ref: "textScreenVariant" }],
+    text: { __ref: "textScreen" }, attrs: { title: { __ref: "linkTitle" } },
+  },
+  textBase: { __type: "RawText", text: "Default text", markers: [] },
+  textScreen: { __type: "RawText", text: "Old screen text", markers: [] },
   holder: { __type: "TplTag", name: "holder", child: { __ref: "tag1" } },
   inst1: {
     __type: "TplComponent", name: "Inst", component: { __ref: "comp1" },
@@ -35,10 +67,12 @@ const seed = (): Map => ({
   orphan: { __type: "TplTag", name: "orphan" },
 });
 
-async function setup() {
-  let map = seed();
+async function setup(initialMap: Map = seed()) {
+  let map = structuredClone(initialMap);
   let revision = 4;
   const calls: Array<{ method: string; args: unknown[] }> = [];
+  let mutateCalls = 0;
+  let saveCalls = 0;
   const client = new PlasmicClient({
     baseUrl: "https://wab.fixture.invalid",
     teamToken: "test-token-no-production-secret",
@@ -62,6 +96,7 @@ async function setup() {
       fn: (b: { map: Map }) => { map?: Map; toDeleteIids?: string[] } | undefined,
       opts?: { dryRun?: boolean },
     ) => {
+      mutateCalls += 1;
       const patch = fn({ map: structuredClone(map) });
       const changed = [
         ...Object.keys(patch?.map ?? {}),
@@ -69,6 +104,7 @@ async function setup() {
       ];
       if (!patch || changed.length === 0) return { revision, dryRun: true, changed: [] };
       if (opts?.dryRun) return { revision, dryRun: true, changed };
+      saveCalls += 1;
       map = { ...map, ...(patch.map ?? {}) };
       for (const iid of patch.toDeleteIids ?? []) delete map[iid];
       revision += 1;
@@ -90,7 +126,10 @@ async function setup() {
     assert.ok(found, `missing tool ${name}`);
     return found!;
   };
-  return { tool, calls, mapNow: () => map, revisionNow: () => revision };
+  return {
+    tool, calls, mapNow: () => map, revisionNow: () => revision,
+    mutateCalls: () => mutateCalls, saveCalls: () => saveCalls,
+  };
 }
 
 test("matrix: list_projects returns the fixture project", async () => {
@@ -181,6 +220,110 @@ test("matrix: set_props writes attrs for TplTag", async () => {
     const iid = (ref as { __ref: string }).__ref;
     assert.equal((mapNow()[iid] as { __type?: string }).__type, "CustomCode");
   }
+});
+
+test("matrix: set_link_destination writes the native anchor href Expr ref and preserves attrs", async () => {
+  const { tool, mapNow } = await setup();
+  await tool("plasmic_set_link_destination").handler({
+    projectId: "project-1", elementId: "link1", href: "https://zariszlif.pl/",
+  });
+  const attrs = (mapNow().linkVs1 as { attrs: Record<string, { __ref: string }> }).attrs;
+  assert.deepEqual(attrs.title, { __ref: "linkTitle" });
+  const expr = mapNow()[attrs.href!.__ref] as { __type: string; code: string; fallback: unknown };
+  assert.deepEqual(expr, {
+    __type: "CustomCode", code: '"https://zariszlif.pl/"', fallback: null,
+  });
+});
+
+test("matrix: set_link_destination rejects non-string href before WAB mutation", async () => {
+  const { tool, mutateCalls } = await setup();
+  const setDestination = tool("plasmic_set_link_destination").handler;
+  for (const href of [1, { url: "/" }]) {
+    await assert.rejects(
+      setDestination({ projectId: "project-1", elementId: "link1", href }),
+      /INVALID_HREF/,
+    );
+  }
+  assert.equal(mutateCalls(), 0);
+});
+
+test("matrix: set_variant_text changes only the named Screen RawText and validates the bundle", async () => {
+  const { tool, mapNow, revisionNow } = await setup();
+  const before = structuredClone(mapNow());
+  await tool("plasmic_set_variant_text").handler({
+    projectId: "project-1", componentId: "textComp", rawTextId: "textScreen",
+    variantName: "Screen", text: "Updated screen text",
+  });
+  assert.equal(revisionNow(), 5);
+  assert.equal(mapNow().textScreen!.text, "Updated screen text");
+  assert.deepEqual(mapNow().textBase, before.textBase);
+  assert.deepEqual(mapNow().textBaseVs, before.textBaseVs);
+  assert.deepEqual(mapNow().textScreenVs, before.textScreenVs);
+  assert.deepEqual(mapNow().textRootVs, before.textRootVs);
+  assert.deepEqual(mapNow().textComp, before.textComp);
+  assert.deepEqual(Object.keys(mapNow()).sort(), Object.keys(before).sort());
+  for (const [iid, entry] of Object.entries(before)) {
+    if (iid !== "textScreen") assert.deepEqual(mapNow()[iid], entry, `${iid} must remain unchanged`);
+  }
+  const validation = await tool("plasmic_validate").handler({ projectId: "project-1" }) as { valid: boolean };
+  assert.equal(validation.valid, true);
+});
+
+test("matrix: set_variant_text dry-run leaves the WAB revision and entries unchanged", async () => {
+  const { tool, mapNow, revisionNow, saveCalls } = await setup();
+  const before = structuredClone(mapNow());
+  await tool("plasmic_set_variant_text").handler({
+    projectId: "project-1", componentId: "textComp", rawTextId: "textScreen",
+    variantName: "Screen", text: "Preview only", dryRun: true,
+  });
+  assert.equal(revisionNow(), 4);
+  assert.equal(saveCalls(), 0);
+  assert.deepEqual(mapNow(), before);
+});
+
+test("matrix: set_variant_text rejects invalid targets before a WAB save", async () => {
+  const { tool, mapNow, revisionNow, saveCalls } = await setup();
+  const setText = tool("plasmic_set_variant_text").handler;
+  const before = structuredClone(mapNow());
+  for (const args of [
+    { projectId: "project-1", componentId: "textComp", rawTextId: "tag1", variantName: "Screen", text: "x" },
+    { projectId: "project-1", componentId: "textComp", rawTextId: "textScreen", variantName: "Missing", text: "x" },
+    { projectId: "project-1", componentId: "textComp", rawTextId: "textBase", variantName: "Screen", text: "x" },
+  ]) {
+    await assert.rejects(setText(args));
+  }
+  await assert.rejects(setText({
+    projectId: "project-1", componentId: "textComp", rawTextId: "textScreen",
+    variantName: "Screen", text: 42,
+  }), /INVALID_TEXT/);
+  assert.equal(revisionNow(), 4);
+  assert.equal(saveCalls(), 0);
+  assert.deepEqual(mapNow(), before);
+  const ambiguousSeed = seed();
+  ambiguousSeed.ambiguousTextComp = {
+    __type: "Component", name: "Ambiguous text component",
+    variants: [{ __ref: "textScreenVariant" }, { __ref: "duplicateScreenVariant" }],
+    tplTree: { __ref: "textRoot" },
+  };
+  ambiguousSeed.duplicateScreenVariant = { __type: "Variant", name: "Screen" };
+  const ambiguous = await setup(ambiguousSeed);
+  await assert.rejects(ambiguous.tool("plasmic_set_variant_text").handler({
+    projectId: "project-1", componentId: "ambiguousTextComp", rawTextId: "textScreen",
+    variantName: "Screen", text: "x",
+  }), /VARIANT_AMBIGUOUS/);
+  const malformedSeed = seed();
+  malformedSeed.brokenTextComp = {
+    __type: "Component", name: "Broken text component",
+    variants: [{ __ref: "textBaseVariant" }, { __ref: "textScreenVariant" }],
+    tplTree: { __ref: "missingTextRoot" },
+  };
+  const malformed = await setup(malformedSeed);
+  await assert.rejects(malformed.tool("plasmic_set_variant_text").handler({
+    projectId: "project-1", componentId: "brokenTextComp", rawTextId: "textScreen",
+    variantName: "Screen", text: "x",
+  }), /MALFORMED_REFERENCE/);
+  assert.equal(malformed.revisionNow(), 4);
+  assert.equal(malformed.saveCalls(), 0);
 });
 
 test("matrix: use_component clones an existing instance with private style entries", async () => {

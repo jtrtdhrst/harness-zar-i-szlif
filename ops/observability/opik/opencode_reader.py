@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Independent, read-only OpenCode per-run telemetry reader.
 
-Reads the task-local ``.opencode-runtime.db`` of one completed native Multica
-run and returns allowlisted per-message/per-tool segments bounded by the
-authenticated native ``started_at``/``completed_at`` interval.  The SQLite
-database is opened read-only (``mode=ro`` plus ``query_only``); it is never
-written.
+Reads the configured ``OPENCODE_DB`` (or, when unset, the task-local
+``.opencode-runtime.db``) for one completed native Multica run and returns
+allowlisted per-message/per-tool segments bounded by the authenticated native
+``started_at``/``completed_at`` interval. The SQLite database is opened
+read-only (``mode=ro`` plus ``query_only``); it is never written.
 
 What may leave the host: allowlisted model/provider identifiers, numerical
 token/cache/reasoning usage, per-response timing and TTFT, tool
@@ -14,8 +14,9 @@ tool arguments or results, file paths and credentials are never returned.
 
 Verified limits
 - OpenCode sessions are reused across runs, so a ``ses_...`` join alone is
-  never run attribution.  Only messages inside the native run bounds are
-  attributed; out-of-bounds messages are reported as observed session reuse.
+  never run attribution. A global DB session must map to the exact native
+  ``work_dir`` before messages inside the native run bounds are attributed;
+  out-of-bounds messages are reported as observed session reuse.
 - Child-span keys are deterministic for idempotent linkage, but writing them to
   Opik belongs to the exporter integration stage (ZARI-708 / PR #477).  This
   reader therefore returns accurately segmented spans and aggregates only.
@@ -48,6 +49,7 @@ SAFE_VARIANT = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,63}$')
 SAFE_FINISH = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
 
 REQUIRED_TABLES = {
+    'session': {'id', 'directory'},
     'session_message': {'id', 'session_id', 'type', 'seq', 'time_created', 'time_updated', 'data'},
     'session_part': {'message_id', 'session_id', 'ordinal', 'type', 'time_created', 'time_updated', 'data'},
 }
@@ -191,12 +193,17 @@ def _contained_work_dir(value, root):
 
 
 def _database_file(work_dir, root, max_db_bytes):
-    db = work_dir / DB_NAME
+    configured = os.environ.get('OPENCODE_DB')
+    db = Path(configured) if configured else work_dir / DB_NAME
+    if not db.is_absolute():
+        raise ReaderError('runtime_db_path_not_absolute')
     if db.is_symlink():
         raise ReaderError('runtime_db_symlink')
     resolved = db.resolve()
-    if resolved != root and root not in resolved.parents:
+    if not configured and resolved != root and root not in resolved.parents:
         raise ReaderError('runtime_db_outside_workspace_root')
+    if configured and resolved != db.absolute():
+        raise ReaderError('runtime_db_symlink')
     try:
         info = resolved.stat()
     except FileNotFoundError:
@@ -206,6 +213,28 @@ def _database_file(work_dir, root, max_db_bytes):
     if info.st_size > max_db_bytes:
         raise ReaderError('runtime_db_oversized')
     return resolved
+
+
+def _session_location_reason(con, run, work_dir):
+    try:
+        rows = con.execute(
+            'select directory from session where id=? limit 2', (run['session_id'],)).fetchall()
+    except sqlite3.Error as exc:
+        raise ReaderError('runtime_db_read_failed') from exc
+    if not rows:
+        return 'session_absent'
+    if len(rows) > 1:
+        return 'ambiguous_session_mapping'
+    directory = rows[0][0]
+    if not isinstance(directory, str) or not Path(directory).is_absolute():
+        return 'session_location_invalid'
+    try:
+        session_work_dir = Path(directory).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return 'session_location_invalid'
+    if session_work_dir != work_dir:
+        return 'session_location_mismatch'
+    return None
 
 
 def _open_read_only(path):
@@ -582,12 +611,17 @@ def read_run(native_run, workspace_root, *, native_usage=None, max_db_bytes=MAX_
     work_dir = _contained_work_dir(run['work_dir'], root)
     if work_dir is None:
         return _conclude(result, 'unavailable', ['work_dir_missing'])
+    run['work_dir'] = str(work_dir)
     db = _database_file(work_dir, root, max_db_bytes)
     if db is None:
         return _conclude(result, 'unavailable', ['runtime_db_missing'])
     con = _open_read_only(db)
     try:
         _check_schema(con)
+        location_reason = _session_location_reason(con, run, work_dir)
+        if location_reason:
+            state = 'ambiguous' if location_reason == 'ambiguous_session_mapping' else 'unavailable'
+            return _conclude(result, state, [location_reason])
         scan = _read_session(con, run)
     finally:
         con.close()

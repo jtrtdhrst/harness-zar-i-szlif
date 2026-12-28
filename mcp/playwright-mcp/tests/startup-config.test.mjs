@@ -39,6 +39,8 @@ function validate({ proxy, dockerfile, template }) {
   assert.match(template, /MCP_AUTH_TOKEN: '\$\{PLAYWRIGHT_MCP_TOKEN:-\}'/);
   assert.match(template, /LISTEN_PORTS: '8932,8761'/);
   assert.match(template, /connect\(8932,'127\.0\.0\.1'\)/);
+  // Docker's init process must reap orphaned Chromium children after idle stop.
+  assert.match(template, /^    init: true$/m);
   assert.doesNotMatch(template, SECRET);
 }
 
@@ -72,6 +74,9 @@ test("negative controls: unsafe mutations are rejected", () => {
       input.template = input.template.replace(
         "MCP_AUTH_TOKEN: '${PLAYWRIGHT_MCP_TOKEN:-}'",
         "MCP_AUTH_TOKEN: 'not-a-real-token'");
+    },
+    "init-reaper-disabled": (input) => {
+      input.template = input.template.replace("    init: true\n", "");
     },
     "wrong-health-port": (input) => {
       input.dockerfile = input.dockerfile.replace("8932/healthz", "9999/healthz");

@@ -18,6 +18,7 @@ import { plasmicUiTools } from "./ui-tools.ts";
 import { plasmicCatalogTools } from "./catalog-tools.ts";
 import { cloneInstanceAsPrivate, plasmicCompositionTools } from "./composition-tools.ts";
 import { plasmicDataQueryTools } from "./data-query-tools.ts";
+import { assertPageAncestry } from "./page-ancestry.ts";
 import { plasmicPublishTools } from "./publish-tools.ts";
 
 export interface PlasmicCtx {
@@ -581,6 +582,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         patch: z.record(z.string(), z.unknown()),
         branchId: z.string().optional(),
         ...dry,
@@ -591,6 +593,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
           () =>
             c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
               const { iid, entry } = resolve(bundle, a.elementId as string);
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               return { map: { [iid]: { ...entry.raw, ...(a.patch as object) } } };
             }, { dryRun: a.dryRun as boolean | undefined }),
         ),
@@ -602,6 +605,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         force: z.boolean().optional(),
         branchId: z.string().optional(),
         ...dry,
@@ -612,6 +616,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
           () =>
             c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
               const { iid } = resolve(bundle, a.elementId as string);
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               if (!a.force) {
                 const refs = Object.entries(bundle.map)
                   .filter(([k, v]) => k !== iid && JSON.stringify(v).includes(iid))
@@ -631,6 +636,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         props: z.record(z.string(), z.unknown()),
         branchId: z.string().optional(),
         ...dry,
@@ -648,6 +654,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                   `Pola modelu ${entry.type} sprawdź przez read.`,
                 );
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} nie ma vsettings`);
               const vs = bundle.map[vsRef.__ref] as Record<string, unknown> | undefined;
@@ -680,12 +687,178 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
         ),
     },
     {
+      name: "plasmic_set_link_destination",
+      annotations: A_ADD,
+      description: "Set a static string destination on an existing native anchor TplTag.",
+      schema: {
+        projectId: z.string(),
+        elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
+        href: z.string(),
+        branchId: z.string().optional(),
+        ...dry,
+      },
+      handler: async (a) => {
+        if (typeof a.href !== "string") {
+          throw new Error("INVALID_HREF: expected a string");
+        }
+        return writeOp(ctx, "plasmic_set_link_destination", a.projectId as string, a.elementId as string,
+          JSON.stringify(a.href),
+          () =>
+            c.mutate(a.projectId as string, a.branchId as string | undefined, (bundle) => {
+              const { iid, entry } = resolve(bundle, a.elementId as string);
+              if (entry.type !== "TplTag" || entry.raw.tag !== "a") {
+                throw new Error(`MODEL_LIMIT: link destination requires a native anchor TplTag, got ${entry.type}`);
+              }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
+              const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
+              if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} has no VariantSetting`);
+              const vs = bundle.map[vsRef.__ref];
+              if (!vs || typeof vs !== "object") throw new Error(`MODEL_LIMIT: missing VariantSetting ${vsRef.__ref}`);
+              const exprIid = newIid();
+              return {
+                map: {
+                  [exprIid]: { __type: "CustomCode", code: JSON.stringify(a.href), fallback: null },
+                  [vsRef.__ref]: {
+                    ...vs,
+                    attrs: {
+                      ...((vs.attrs as Record<string, unknown> | undefined) ?? {}),
+                      href: { __ref: exprIid },
+                    },
+                  },
+                },
+              };
+            }, { dryRun: a.dryRun as boolean | undefined }),
+        );
+      },
+    },
+    {
+      name: "plasmic_set_variant_text",
+      annotations: A_OVERWRITE,
+      description: "Set an existing RawText entry through exactly one named VariantSetting; no default-variant fallback.",
+      schema: {
+        projectId: z.string().min(1),
+        componentId: z.string().min(1),
+        rawTextId: z.string().min(1).describe("Exact iid of an existing RawText entry"),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
+        variantName: z.string().min(1).refine(value => value.trim().length > 0)
+          .describe("Exact non-empty name of one variant in componentId"),
+        text: z.string().max(5000),
+        branchId: z.string().optional(),
+        ...dry,
+      },
+      handler: async a => {
+        if (typeof a.text !== "string") throw new Error("INVALID_TEXT: expected a string");
+        if (typeof a.variantName !== "string" || !a.variantName.trim()) {
+          throw new Error("INVALID_VARIANT_NAME: expected a non-empty exact name");
+        }
+        return writeOp(ctx, "plasmic_set_variant_text", a.projectId as string,
+          a.rawTextId as string,
+          JSON.stringify({ componentId: a.componentId, variantName: a.variantName, text: a.text }),
+          () => c.mutate(a.projectId as string, a.branchId as string | undefined, bundle => {
+            const map = bundle.map;
+            const component = map[a.componentId as string];
+            if (component?.__type !== "Component") {
+              throw new Error(`COMPONENT_NOT_FOUND_OR_INVALID "${a.componentId}"`);
+            }
+            const rawText = map[a.rawTextId as string];
+            if (rawText?.__type !== "RawText") {
+              throw new Error(`WRONG_NODE_TYPE "${a.rawTextId}": expected RawText`);
+            }
+            assertPageAncestry(map as Record<string, unknown>, a.rawTextId as string, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
+            if (typeof rawText.text !== "string") {
+              throw new Error(`RAW_TEXT_INVALID "${a.rawTextId}": text must be a string`);
+            }
+            const refId = (value: unknown, label: string, expectedType?: string): string => {
+              const iid = value && typeof value === "object" && !Array.isArray(value)
+                ? (value as { __ref?: unknown }).__ref
+                : undefined;
+              if (typeof iid !== "string" || !iid ||
+                  !map[iid] || (expectedType && map[iid]!.__type !== expectedType)) {
+                throw new Error(`MALFORMED_REFERENCE "${label}"`);
+              }
+              return iid;
+            };
+            const componentVariants = component.variants;
+            if (!Array.isArray(componentVariants)) {
+              throw new Error(`VARIANTS_INVALID "${a.componentId}"`);
+            }
+            const namedVariants = componentVariants
+              .map(ref => refId(ref, `${a.componentId}.variants`, "Variant"))
+              .filter(iid => map[iid]!.name === a.variantName);
+            if (namedVariants.length === 0) {
+              throw new Error(`VARIANT_NOT_FOUND "${a.variantName}" in "${a.componentId}"`);
+            }
+            if (namedVariants.length !== 1) {
+              throw new Error(`VARIANT_AMBIGUOUS "${a.variantName}" in "${a.componentId}"`);
+            }
+            const variantId = namedVariants[0]!;
+            const rootId = refId(component.tplTree, `${a.componentId}.tplTree`);
+            if (!["TplTag", "TplComponent"].includes(map[rootId]!.__type as string)) {
+              throw new Error(`WRONG_COMPONENT_ROOT_TYPE "${a.componentId}"`);
+            }
+            const stack = [rootId];
+            const visited = new Set<string>();
+            let targetSettings = 0;
+            while (stack.length) {
+              const iid = stack.pop()!;
+              if (visited.has(iid)) throw new Error(`TPL_TREE_CYCLE_OR_SHARED_NODE "${iid}"`);
+              visited.add(iid);
+              const node = map[iid]!;
+              if (node.__type === "TplComponent") continue;
+              if (node.__type !== "TplTag") throw new Error(`WRONG_NODE_TYPE "${iid}": expected TplTag`);
+              if (!Array.isArray(node.vsettings) || !Array.isArray(node.children)) {
+                throw new Error(`TPL_TAG_INVALID "${iid}"`);
+              }
+              for (const settingRef of node.vsettings) {
+                const settingId = refId(settingRef, `${iid}.vsettings`, "VariantSetting");
+                const setting = map[settingId]!;
+                if (!Array.isArray(setting.variants)) {
+                  throw new Error(`VARIANT_SETTING_INVALID "${settingId}"`);
+                }
+                const settingVariants = setting.variants.map(ref =>
+                  refId(ref, `${settingId}.variants`, "Variant"));
+                if (settingVariants.length === 1 && settingVariants[0] === variantId) {
+                  if (setting.text !== null && setting.text !== undefined) {
+                    const settingRawTextId = refId(setting.text, `${settingId}.text`, "RawText");
+                    if (settingRawTextId === a.rawTextId) targetSettings += 1;
+                  }
+                }
+              }
+              for (const childRef of node.children) {
+                const childId = refId(childRef, `${iid}.children`);
+                if (!["TplTag", "TplComponent"].includes(map[childId]!.__type as string)) {
+                  throw new Error(`WRONG_CHILD_TYPE "${childId}"`);
+                }
+                stack.push(childId);
+              }
+            }
+            if (targetSettings === 0) {
+              throw new Error(`VARIANT_SETTING_NOT_FOUND "${a.variantName}" for "${a.rawTextId}"`);
+            }
+            if (targetSettings !== 1) {
+              throw new Error(`VARIANT_SETTING_AMBIGUOUS "${a.variantName}" for "${a.rawTextId}"`);
+            }
+            const rawTextOwners = Object.values(map).filter(entry =>
+              entry.__type === "VariantSetting" &&
+              entry.text && typeof entry.text === "object" &&
+              (entry.text as { __ref?: unknown }).__ref === a.rawTextId);
+            if (rawTextOwners.length !== 1) {
+              throw new Error(`RAW_TEXT_SHARED "${a.rawTextId}"`);
+            }
+            return { map: { [a.rawTextId as string]: { ...rawText, text: a.text as string } } };
+          }, { dryRun: a.dryRun as boolean | undefined }),
+        );
+      },
+    },
+    {
       name: "plasmic_set_styles",
       annotations: A_WRITE,
       description: "Scal style CSS (RuleSet.values) przez base VariantSetting węzła Tpl.",
       schema: {
         projectId: z.string(),
         elementId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, target must belong to this Page"),
         styles: z.record(z.string(), z.unknown()),
         branchId: z.string().optional(),
         ...dry,
@@ -702,6 +875,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                   `MODEL_LIMIT: set_styles wspiera TplTag/TplComponent, a ${iid} to ${entry.type}.`,
                 );
               }
+              assertPageAncestry(bundle.map as Record<string, unknown>, iid, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
               const vsRef = (entry.raw.vsettings as Array<{ __ref: string }> | undefined)?.[0];
               if (!vsRef) throw new Error(`MODEL_LIMIT: ${iid} nie ma vsettings`);
               const vs = bundle.map[vsRef.__ref] as Record<string, unknown> | undefined;
@@ -739,6 +913,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
       schema: {
         projectId: z.string(),
         componentId: z.string(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, parent must belong to this Page"),
         parentElementId: z.string().optional().describe(
           "Kontener (TplTag), do którego children dopinamy instancję; domyślnie rodzic wzorcowej instancji",
         ),
@@ -788,6 +963,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
                         `PARENT_NOT_A_CONTAINER "${targetParent}" — pass the iid of an existing TplTag container`,
                       );
                     }
+                    assertPageAncestry(map as Record<string, unknown>, targetParent, (a.pageId as string | undefined) ? { pageId: a.pageId as string } : undefined);
                     const index = (a.index as number | undefined) ?? children.length;
                     if (!Number.isInteger(index) || index < 0 || index > children.length) {
                       throw new Error(`INDEX_OUT_OF_RANGE ${index} — parent has ${children.length} children`);

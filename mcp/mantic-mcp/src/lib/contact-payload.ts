@@ -163,12 +163,16 @@ export async function verifyContactTags(
   toolName: string,
 ): Promise<string[]> {
   const confirmed = await readContactTags(client, contactId);
-  const missing = expected.filter((tag) => !confirmed.includes(tag));
-  if (missing.length > 0) {
+  const expectedSet = new Set(normalizeTagList(expected));
+  const confirmedSet = new Set(confirmed);
+  const missing = [...expectedSet].filter((tag) => !confirmedSet.has(tag));
+  const unexpected = [...confirmedSet].filter((tag) => !expectedSet.has(tag));
+  if (missing.length > 0 || unexpected.length > 0) {
     throw new McpError(
       ErrorCode.InternalError,
-      `${toolName}: tag write not confirmed for contact ${contactId}. Read-back is missing: ${missing.join(', ')}. ` +
-        'The provider accepted the request but did not persist these tags; do not treat this as success.',
+      `${toolName}: tag write not confirmed for contact ${contactId}. Missing: ${missing.join(', ') || 'none'}; ` +
+        `unexpected: ${unexpected.join(', ') || 'none'}. ` +
+        'The provider accepted the request but did not persist the exact requested tag set; do not treat this as success.',
     );
   }
   return confirmed;

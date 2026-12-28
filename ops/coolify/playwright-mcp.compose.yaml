@@ -3,6 +3,7 @@ services:
     image: '__APPROVED_IMAGE__'
     pull_policy: missing
     restart: unless-stopped
+    init: true
     environment:
       MCP_AUTH_TOKEN: '${PLAYWRIGHT_MCP_TOKEN:-}'
       IDLE_SECONDS: '600'

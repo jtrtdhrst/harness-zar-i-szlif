@@ -517,10 +517,10 @@ class ProductPromotionTests(unittest.TestCase):
             p.github_api("/repos/"+p.REPO+"/commits/"+SOURCE,method="delete")
 
     def test_invalid_database_container_denied_before_execution(self):
-        gate=__import__("paperclip_native_release_gate")
-        with patch.object(p,"run",side_effect=AssertionError("must not execute")):
-            with self.assertRaisesRegex(gate.Denied,"invalid_database_container"):
-                gate.read_rows(p.REPO,155,"bad/name")
+        # The Paperclip gate has been retired (ZARI-855); importing it now raises
+        # ImportError since the module and its database dependency have been removed.
+        with self.assertRaises(ImportError):
+            __import__("paperclip_native_release_gate")
 
     def test_patch_payload_is_escaped_json_decoded_as_php_associative_array(self):
         import json

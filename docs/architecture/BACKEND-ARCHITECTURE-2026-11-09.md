@@ -414,7 +414,7 @@ Najważniejsze kwestie do sprawdzenia: Qdrant 6333, Paperclip Core 3100, Supabas
 - `product/ops/coolify/Dockerfile` — build/test i Nginx.
 - `product/ops/coolify/40-release-provenance.sh` — wstrzyknięcie identyfikatora wydania.
 - `product/scripts/assert-release-provenance.mjs`, `coolify-healthz-smoke.mjs` — inwarianty i smoke.
-- `harness/.github/workflows/native-product-release-ci.yml`, `release-lanes-policy.yml`, `hermes-gateway-image.yml`, `paperclip-mcp-ci.yml` — linie i kontrakty platformowe.
+- `harness/.github/workflows/release-lanes-policy.yml`, `hermes-gateway-image.yml`, `paperclip-mcp-ci.yml` — linie i kontrakty platformowe.
 - `harness/docs/RELEASE-POLICY.md` oraz `ops/release-lanes.json` — polityka wydań; historyczne snapshoty wymagają świeżego reskanu zasobów.
 
 ### 10.2 Standard poprawnego E2E wydania
