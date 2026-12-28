@@ -13,6 +13,7 @@ import {
   PRODUCT_HOST_ALLOWED_ARGS,
   productHostAllowedArguments,
   validateProductHostArgs,
+  mauticScopedToken, validateMauticArgs, MAUTIC_READ_ALLOWED_TOOLS, MAUTIC_EDIT_ALLOWED_TOOLS, MAUTIC_READ_ALLOWED_ARGS, MAUTIC_EDIT_ALLOWED_ARGS,
   productHostUnknownArguments,
 } from "../bridge-auth.mjs";
 
@@ -106,4 +107,22 @@ test("bridge source rejects identical scoped bearer and validates args before up
   );
   assert.match(bridge, /delete env\.PRODUCT_HOST_TOKEN;/);
   assert.match(bridge, /delete env\.PRODUCT_HOST_BRIDGE_TOKEN;/);
+});
+
+test("Mautic scoped credentials and arguments fail closed", function () {
+  assert.equal(mauticScopedToken("read", ["read"]), null);
+  assert.equal(mauticScopedToken("", ["other"]), null);
+  assert.equal(mauticScopedToken("read", ["other"]), "read");
+  assert.equal(MAUTIC_READ_ALLOWED_TOOLS.includes("create_contact"), false);
+  assert.equal(MAUTIC_EDIT_ALLOWED_TOOLS.includes("update_contact"), true);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "get_contact", { id: 1 }).ok, true);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "create_contact", { email: "a@example.invalid" }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, email: { consent: true } }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, consent: true }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, tags: ["x"] }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1 }).ok, true);
+  var req = function (token) { return { headers: { authorization: "Bearer " + token } }; };
+  assert.equal(resolveBinding(req("read"), "bridge", "product", "read", "edit").scope, "mautic-read");
+  assert.equal(resolveBinding(req("edit"), "bridge", "product", "read", "edit").scope, "mautic-edit");
+  assert.equal(resolveBinding(req("unknown"), "bridge", "product", "read", "edit").authorized, false);
 });
