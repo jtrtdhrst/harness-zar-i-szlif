@@ -195,3 +195,5 @@ export function assertProductHostArgs(toolName, args) {
 // Alias names for callers/tests using either wording.
 export const productHostArgsValid = validateProductHostArgs;
 export const validateProductHostArguments = validateProductHostArgs;
+
+export const MAUTIC_READ_ALLOWED_TOOLS = Object.freeze(["get_contact", "search_contacts"])
