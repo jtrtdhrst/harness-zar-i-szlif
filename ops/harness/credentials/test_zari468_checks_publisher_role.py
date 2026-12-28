@@ -15,9 +15,6 @@ spec.loader.exec_module(refresh)
 
 class ChecksPublisherScopeTests(unittest.TestCase):
     def test_coo_release_can_read_ruleset_but_writer_and_publisher_cannot_administer(self):
-        coo_role = refresh.AGENT_BINDINGS[
-            "774ab8a9-4e60-42a1-af03-c1c09860c15f"]["GH_TOKEN"]
-        self.assertEqual(coo_role, "release")
         release = refresh.ROLE_PERMISSIONS["release"]
         self.assertEqual(release.get("administration"), "read")
         self.assertNotEqual(release.get("administration"), "write")
@@ -49,8 +46,7 @@ class ChecksPublisherScopeTests(unittest.TestCase):
         self.assertEqual(refresh.ROLE_REPO_NAMES[role], refresh.REPO_NAMES)
         for forbidden in ("administration", "actions", "deployments", "workflows"):
             self.assertNotIn(forbidden, refresh.ROLE_PERMISSIONS[role])
-        self.assertNotIn(role, {r for targets in refresh.AGENT_BINDINGS.values()
-                                for r in targets.values()})
+        self.assertFalse(hasattr(refresh, "AGENT_BINDINGS"))
 
     def test_opt_in_disabled_by_default_and_rejects_malformed_value(self):
         with patch.dict(refresh.os.environ, {}, clear=True):
