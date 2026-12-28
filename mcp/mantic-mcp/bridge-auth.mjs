@@ -196,4 +196,4 @@ export function assertProductHostArgs(toolName, args) {
 export const productHostArgsValid = validateProductHostArgs;
 export const validateProductHostArguments = validateProductHostArgs;
 
-export const MAUTIC_READ_ALLOWED_TOOLS = Object.freeze(["get_contact", "search_contacts"])
+export const MAUTIC_EDIT_ALLOWED_TOOLS = Object.freeze([\"create_contact\", \"update_contact\"]);\nexport const MAUTIC_READ_ALLOWED_TOOLS = Object.freeze(["get_contact", "search_contacts"])
