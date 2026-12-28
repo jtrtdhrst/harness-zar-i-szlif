@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { authorized, hasDuplicateTokens, startupToken } from "../bridge-auth.mjs";
 import "./product-host-auth.test.mjs";
+import "./product-host-bridge.test.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
