@@ -116,7 +116,7 @@ class RetiredCooApprovalTests(unittest.TestCase):
         with patch.object(m, "_github_api_opener", return_value=DeniedOpener()), \
                 patch("urllib.request.urlopen", side_effect=AssertionError("network fallback")):
             with self.assertRaises(HTTPError) as caught:
-                m.revoke_new_writer_token("synthetic-token")
+                m.revoke_new_writer_token("synthetic-token-" + "x" * 48)
             caught.exception.close()
 
 
