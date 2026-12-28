@@ -59,14 +59,14 @@ class NativeRotationTests(unittest.TestCase):
         self.assertEqual([call.args[0]["role"] for call in image["project"].call_args_list],
                          ["github-ops-reader", "github-ops-reader-image"])
 
-    def test_root_review_and_release_scopes_remain_distinct(self):
+    def test_root_reviewer_scopes_and_retired_status_roles_remain_distinct(self):
         for role, pair in m.INDEPENDENT_REVIEWER_ROLES.items():
             self.assertEqual(m.ROLE_REPOS[role], (pair[0],))
             self.assertNotEqual(m._issuer_for_role(role), (m.APP_ID, m.INSTALLATION_ID))
             self.assertEqual(m.ROLE_PERMISSIONS[role]["contents"], "read")
-        for role, pair in m.COO_RELEASE_APPROVAL_ROLES.items():
-            self.assertEqual(m.ROLE_REPOS[role], (pair[0],))
-            self.assertEqual(m.ROLE_PERMISSIONS[role], m.COO_RELEASE_APPROVAL_PERMISSIONS)
+        for role in m.RETIRED_COO_RELEASE_APPROVAL_ROLES:
+            self.assertNotIn(role, m.ROLE_PERMISSIONS)
+            self.assertNotIn(role, m.ROLE_REPOS)
 
 
 if __name__ == "__main__":

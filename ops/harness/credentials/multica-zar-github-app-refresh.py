@@ -51,11 +51,11 @@ INDEPENDENT_REVIEWER_ROLES = {
     "github-ops-reviewer-harness": (REPOS[0], "harness-zar-i-szlif"),
     "github-ops-reviewer-product": (REPOS[1], "zar-i-szlif"),
 }
-COO_RELEASE_APPROVAL_ROLES = {
+RETIRED_COO_RELEASE_APPROVAL_ROLES = {
     "coo-release-approval-harness": (REPOS[0], REPO_NAMES[0]),
     "coo-release-approval-product": (REPOS[1], REPO_NAMES[1]),
 }
-COO_RELEASE_APPROVAL_PERMISSIONS = {
+RETIRED_COO_RELEASE_APPROVAL_PERMISSIONS = {
     "statuses": "write", "contents": "read", "metadata": "read",
 }
 for _role, (_repo, _name) in INDEPENDENT_REVIEWER_ROLES.items():
@@ -63,10 +63,6 @@ for _role, (_repo, _name) in INDEPENDENT_REVIEWER_ROLES.items():
         "contents": "read", "pull_requests": "write",
         "checks": "read", "metadata": "read",
     }
-    ROLE_REPOS[_role] = (_repo,)
-    ROLE_REPO_NAMES[_role] = (_name,)
-for _role, (_repo, _name) in COO_RELEASE_APPROVAL_ROLES.items():
-    ROLE_PERMISSIONS[_role] = dict(COO_RELEASE_APPROVAL_PERMISSIONS)
     ROLE_REPOS[_role] = (_repo,)
     ROLE_REPO_NAMES[_role] = (_name,)
 # Scoped agent grants are consumed by the broker; runner is a separate privileged role.
@@ -108,7 +104,6 @@ REVIEWER_OPT_IN = "GITHUB_OPS_REVIEWER_MINT_ENABLED"
 REVIEWER_IDENTITY_MODE = "GITHUB_OPS_REVIEWER_IDENTITY_MODE"
 CHECK_PUBLISHER_ROLE = "coo-check-publisher"
 CHECK_PUBLISHER_OPT_IN = "COO_CHECK_PUBLISHER_MINT_ENABLED"
-COO_RELEASE_APPROVAL_OPT_IN = "COO_RELEASE_APPROVAL_MINT_ENABLED"
 IMAGE_READER_APP_UUID = "sf67p2qio3qf31dwvkp5gcfw"
 IMAGE_READER_VOLUME = (
     "sf67p2qio3qf31dwvkp5gcfw-"
@@ -124,27 +119,18 @@ def selected_roles():
         raise RuntimeError("Invalid COO check publisher mint gate")
     reviewer_enabled = _reviewer_rotation_enabled()
     _verify_reviewer_identity_mode()
-    coo_approval_enabled = _coo_release_approval_rotation_enabled()
     if reviewer_enabled:
         _verify_reviewer_workspace_git_identity()
     return [role for role in ROLE_PERMISSIONS
             if (role != WRITER_ROLE or enabled == "true")
             and (role != CHECK_PUBLISHER_ROLE or publisher_enabled == "true")
-            and (role not in INDEPENDENT_REVIEWER_ROLES or reviewer_enabled)
-            and (role not in COO_RELEASE_APPROVAL_ROLES or coo_approval_enabled)]
+            and (role not in INDEPENDENT_REVIEWER_ROLES or reviewer_enabled)]
 
 
 def _reviewer_rotation_enabled():
     enabled = os.environ.get(REVIEWER_OPT_IN, "false")
     if enabled not in ("true", "false"):
         raise RuntimeError("Invalid independent reviewer mint gate")
-    return enabled == "true"
-
-
-def _coo_release_approval_rotation_enabled():
-    enabled = os.environ.get(COO_RELEASE_APPROVAL_OPT_IN, "false")
-    if enabled not in ("true", "false"):
-        raise RuntimeError("Invalid COO release approval mint gate")
     return enabled == "true"
 
 
@@ -241,19 +227,8 @@ def _issuer_for_role(role):
             key_path=REVIEWER_APP_PRIVATE_KEY,
         )
         return REVIEWER_APP_ID, REVIEWER_INSTALLATION_ID
-    if role in COO_RELEASE_APPROVAL_ROLES:
-        # Keep the independent reviewer registry contract unchanged while
-        # binding this separate role family to the same verified App/key.
-        verify_rotator_contract(
-            app_id=REVIEWER_APP_ID,
-            installation_id=REVIEWER_INSTALLATION_ID,
-            owner=REVIEWER_APP_OWNER,
-            roles=INDEPENDENT_REVIEWER_ROLES,
-            permissions=ROLE_PERMISSIONS,
-            repositories=ROLE_REPOS,
-            key_path=REVIEWER_APP_PRIVATE_KEY,
-        )
-        return REVIEWER_APP_ID, REVIEWER_INSTALLATION_ID
+    if role in RETIRED_COO_RELEASE_APPROVAL_ROLES:
+        raise RuntimeError("Retired COO status role cannot be issued")
     return APP_ID, INSTALLATION_ID
 
 
@@ -432,16 +407,13 @@ def mint(role):
             raise RuntimeError("Independent reviewer mint gate is disabled")
         _verify_reviewer_identity_mode()
         _verify_reviewer_workspace_git_identity()
-    if role in COO_RELEASE_APPROVAL_ROLES and not _coo_release_approval_rotation_enabled():
-        raise RuntimeError("COO release approval mint gate is disabled")
-    if role in COO_RELEASE_APPROVAL_ROLES:
-        _verify_reviewer_workspace_git_identity()
+    if role in RETIRED_COO_RELEASE_APPROVAL_ROLES:
+        raise RuntimeError("Retired COO status role cannot be issued")
     app_id, installation_id = _issuer_for_role(role)
-    critical = role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE,
-                        *INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES)
+    critical = role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE, *INDEPENDENT_REVIEWER_ROLES)
     permissions = ROLE_PERMISSIONS[role]
     expected_repos = ROLE_REPOS.get(role, REPOS)
-    if role in (*INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES):
+    if role in INDEPENDENT_REVIEWER_ROLES:
         grant = _mint_reviewer_grant(role)
     else:
         names = ROLE_REPO_NAMES.get(role, REPO_NAMES)
@@ -529,7 +501,7 @@ def mint(role):
         "permissions": permissions,
         "role": role,
         **({"provider_readback": grant["provider_readback"]}
-           if role in (*INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES) else {}),
+           if role in INDEPENDENT_REVIEWER_ROLES else {}),
     }
 
 
@@ -710,7 +682,7 @@ def retire_coo_release_approval_grants():
     import stat
     retired = 0
     now = datetime.datetime.now(datetime.timezone.utc)
-    for role in COO_RELEASE_APPROVAL_ROLES:
+    for role in RETIRED_COO_RELEASE_APPROVAL_ROLES:
         target = DEST / f"{role}.json"
         try:
             fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -726,11 +698,11 @@ def retire_coo_release_approval_grants():
                 grant = json.load(stream)
             except (TypeError, ValueError):
                 raise RuntimeError("COO release approval grant file invalid") from None
-        app_id, installation_id = _issuer_for_role(role)
-        if (grant.get("role") != role or grant.get("app_id") != app_id or
-                grant.get("installation_id") != installation_id or
-                grant.get("repositories") != sorted(ROLE_REPOS[role]) or
-                grant.get("permissions") != ROLE_PERMISSIONS[role]):
+        repo = RETIRED_COO_RELEASE_APPROVAL_ROLES[role][0]
+        if (grant.get("role") != role or grant.get("app_id") != REVIEWER_APP_ID or
+                grant.get("installation_id") != REVIEWER_INSTALLATION_ID or
+                grant.get("repositories") != [repo] or
+                grant.get("permissions") != RETIRED_COO_RELEASE_APPROVAL_PERMISSIONS):
             raise RuntimeError("COO release approval grant scope mismatch during retirement")
         try:
             expiry = datetime.datetime.fromisoformat(
@@ -879,15 +851,13 @@ def _refresh_core(*, reader_only=False):
                     reviewer_cleanup_attempted = True
                     retire_independent_reviewer_grants()
                     raise
-            coo_approval_enabled = _coo_release_approval_rotation_enabled()
-            if not coo_approval_enabled:
-                coo_approval_cleanup_attempted = True
-                retire_coo_release_approval_grants()
+            # Retire legacy status grants even if an obsolete systemd opt-in remains.
+            coo_approval_cleanup_attempted = True
+            retire_coo_release_approval_grants()
             roles = selected_roles()
             summary = {}
             writer_blocked = False
             publisher_blocked = False
-            coo_approval_blocked = False
             if CHECK_PUBLISHER_ROLE not in roles:
                 publisher_cleanup_attempted = True
                 retire_check_publisher_grant()
@@ -902,11 +872,6 @@ def _refresh_core(*, reader_only=False):
                 except Exception as error:
                     if role in INDEPENDENT_REVIEWER_ROLES:
                         reviewer_failure = True
-                        raise
-                    if role in COO_RELEASE_APPROVAL_ROLES:
-                        coo_approval_blocked = True
-                        coo_approval_cleanup_attempted = True
-                        retire_coo_release_approval_grants()
                         raise
                     if role == CHECK_PUBLISHER_ROLE:
                         if isinstance(error, WriterGrantPostIssueError):
@@ -934,8 +899,6 @@ def _refresh_core(*, reader_only=False):
                 except Exception as write_error:
                     if role in INDEPENDENT_REVIEWER_ROLES:
                         reviewer_failure = True
-                    if role in COO_RELEASE_APPROVAL_ROLES:
-                        coo_approval_cleanup_attempted = True
                     if role == CHECK_PUBLISHER_ROLE:
                         try:
                             revoke_new_writer_token(payload["token"])
@@ -944,10 +907,9 @@ def _refresh_core(*, reader_only=False):
                                 "Check publisher persistence failed; token revocation unconfirmed") from revoke_error
                         raise RuntimeError(
                             "Check publisher persistence failed; new token revoked") from write_error
-                    if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE,
-                                *INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES):
+                    if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE, *INDEPENDENT_REVIEWER_ROLES):
                         if role in (*INDEPENDENT_REVIEWER_ROLES,
-                                    *COO_RELEASE_APPROVAL_ROLES) and persisted:
+                                    *RETIRED_COO_RELEASE_APPROVAL_ROLES) and persisted:
                             raise WriterGrantPostIssueError(
                                 "Reviewer grant persisted; cleanup will revoke it") from write_error
                         # The new token may exist only in memory; revoking
@@ -979,10 +941,6 @@ def _refresh_core(*, reader_only=False):
                               "check_publisher_enabled": CHECK_PUBLISHER_ROLE in roles,
                               "check_publisher_ready": CHECK_PUBLISHER_ROLE in summary,
                               "check_publisher_grant_blocked": publisher_blocked,
-                              "coo_release_approval_enabled": coo_approval_enabled,
-                              "coo_release_approval_ready": any(
-                                  role in summary for role in COO_RELEASE_APPROVAL_ROLES),
-                              "coo_release_approval_grant_blocked": coo_approval_blocked,
                               "expiry": min(summary.values())}))
             return 0
         except Exception as refresh_error:
