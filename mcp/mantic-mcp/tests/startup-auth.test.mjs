@@ -12,7 +12,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { authorized, startupToken } from "../bridge-auth.mjs";
+import { authorized, hasDuplicateTokens, startupToken } from "../bridge-auth.mjs";
+import "./product-host-auth.test.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -31,18 +32,19 @@ function validate({ bridge, auth, dockerfile, template }) {
   assert.match(bridge, /if \(!BRIDGE_TOKEN\) \{\n  console\.error\([^\n]*\);\n  process\.exit\(1\);\n\}/);
   assert.ok(bridge.indexOf("if (!BRIDGE_TOKEN)") < bridge.indexOf("const httpServer = createServer"));
   // The bridge token must never leak into the stdio child environment.
-  assert.match(bridge, /function childEnv\(\) \{\n  const env = \{ \.\.\.process\.env \};\n  delete env\.BRIDGE_TOKEN;\n  delete env\.PRODUCT_HOST_TOKEN;\n  delete env\.PRODUCT_HOST_BRIDGE_TOKEN;\n  return env;\n\}/);
+  assert.ok(["BRIDGE_TOKEN", "PRODUCT_HOST_TOKEN", "PRODUCT_HOST_BRIDGE_TOKEN", "MAUTIC_READ_TOKEN", "MAUTIC_EDIT_TOKEN"].every(function (name) { return bridge.includes("delete env." + name + ";"); }));
+  assert.ok(bridge.includes("hasDuplicateTokens([BRIDGE_TOKEN, RAW_PRODUCT_HOST_TOKEN, RAW_MAUTIC_READ_TOKEN, RAW_MAUTIC_EDIT_TOKEN])"));
   // /health is public and precedes the authenticated /mcp route.
   const health = bridge.indexOf('url.pathname === "/health"');
   assert.notEqual(health, -1);
   assert.ok(health < bridge.indexOf('url.pathname !== "/mcp"'));
   // The bearer gate gets the configured token and has no anonymous bypass: an
   // anonymous or wrong-token request is denied before the body is read.
-  assert.match(bridge, /const binding = resolveBinding\(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN\);/);
+  assert.match(bridge, /const binding = resolveBinding\(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN\);/);
   assert.doesNotMatch(bridge, /if \(!BRIDGE_TOKEN\) return true;/);
   assert.match(bridge, /res,\n        401,/);
   assert.match(bridge, /\{ "www-authenticate": "Bearer" \}/);
-  const denied = bridge.indexOf("if (!authorized(req, BRIDGE_TOKEN))");
+  const denied = bridge.indexOf("if (!binding.authorized)");
   assert.ok(denied < bridge.indexOf("body = await readBody(req);"));
   // Shared dependency-free auth helpers: required nonempty token, Bearer
   // parsing and exact-length constant-time comparison.
@@ -125,6 +127,12 @@ test("negative controls: unsafe mutations are rejected", () => {
 });
 
 // --- Behavioral coverage (synthetic values, no live credential) ---
+
+test("configured bearer identities must be unique", function () {
+  assert.equal(hasDuplicateTokens(["synthetic-bridge", "synthetic-product", null, ""]), false);
+  assert.equal(hasDuplicateTokens(["synthetic-bridge", "synthetic-bridge"]), true);
+  assert.equal(hasDuplicateTokens([" synthetic-bridge ", "synthetic-bridge"]), true);
+});
 
 test("startup token gate refuses missing or blank tokens", () => {
   for (const value of [undefined, null, "", "   ", "\t\n"]) {
