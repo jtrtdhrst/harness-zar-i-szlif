@@ -27,6 +27,7 @@ export function resolveService(host, env = process.env) {
     return { error: "credentials_not_provisioned", id: record.id };
   }
   return { id: record.id, config: {
+    UPSTREAM_URL: record.upstream,
     MCP_AUTH_TOKEN: auth || undefined,
     UPSTREAM_TOKEN: upstreamToken || undefined,
   } };
