@@ -32,6 +32,8 @@ on:
       - 'ops/harness/credentials/test_zari263_postissue_revocation.py'
       - 'ops/harness/credentials/test_zari468_checks_publisher_role.py'
       - 'ops/harness/credentials/test_zari481_independent_reviewer_issuer.py'
+      - 'ops/harness/credentials/test_zari482_coo_release_approval.py'
+      - 'ops/harness/credentials/test_zari381_mcp_role_scope.py'
       - 'ops/harness/credentials/github_app_capability_registry.py'
       - 'ops/harness/credentials/github-app-capability-registry.json'
       - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
@@ -70,6 +72,8 @@ on:
       - 'ops/harness/credentials/test_zari263_postissue_revocation.py'
       - 'ops/harness/credentials/test_zari468_checks_publisher_role.py'
       - 'ops/harness/credentials/test_zari481_independent_reviewer_issuer.py'
+      - 'ops/harness/credentials/test_zari482_coo_release_approval.py'
+      - 'ops/harness/credentials/test_zari381_mcp_role_scope.py'
       - 'ops/harness/credentials/github_app_capability_registry.py'
       - 'ops/harness/credentials/github-app-capability-registry.json'
       - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
@@ -136,8 +140,11 @@ jobs:
           python3 ops/harness/credentials/test_zari263_runtime_preflight.py -q
       - name: Verify COO checks publisher role authorization regressions
         run: python3 ops/harness/credentials/test_zari468_checks_publisher_role.py -q
-      - name: Verify distinct issuer and fail-closed reviewer role projection
-        run: python3 ops/harness/credentials/test_zari481_independent_reviewer_issuer.py -q
+      - name: Verify distinct root-owned reviewer and release scopes
+        run: |
+          python3 ops/harness/credentials/test_zari481_independent_reviewer_issuer.py -q
+          python3 ops/harness/credentials/test_zari482_coo_release_approval.py -q
+          python3 ops/harness/credentials/test_zari381_mcp_role_scope.py -q
       # The token-file tests intentionally require root-owned 0640 files.
       # Run inside the unprivileged BuildKit sandbox (root in the build stage),
       # not as host root or by relaxing production credential checks.
