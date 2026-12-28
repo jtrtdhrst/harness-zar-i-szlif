@@ -196,4 +196,10 @@ export function assertProductHostArgs(toolName, args) {
 export const productHostArgsValid = validateProductHostArgs;
 export const validateProductHostArguments = validateProductHostArgs;
 
-export const MAUTIC_EDIT_ALLOWED_TOOLS = Object.freeze([\"create_contact\", \"update_contact\"]);\nexport const MAUTIC_READ_ALLOWED_TOOLS = Object.freeze(["get_contact", "search_contacts"])
+export const MAUTIC_READ_ALLOWED_TOOLS = Object.freeze(["get_contact", "search_contacts"]);
+export const MAUTIC_EDIT_ALLOWED_TOOLS = Object.freeze(["create_contact", "update_contact"]);
+export const MAUTIC_READ_ALLOWED_ARGS = Object.freeze({ get_contact: Object.freeze(["id", "email"]), search_contacts: Object.freeze(["search", "limit", "start", "orderBy", "orderByDir", "publishedOnly", "minimal"]) });
+export const MAUTIC_EDIT_ALLOWED_ARGS = Object.freeze({ create_contact: Object.freeze(["email", "firstName", "lastName", "phone", "company", "position"]), update_contact: Object.freeze(["id", "email", "firstName", "lastName", "phone", "company", "position"]) });
+export function mauticScopedToken(value, otherTokens) { var token = startupToken(value); return token && otherTokens.every(function (other) { return token !== startupToken(other); }) ? token : null; }
+export function validateMauticArgs(allowedByTool, toolName, args) { if (!Object.prototype.hasOwnProperty.call(allowedByTool, toolName)) return { ok: false, unknown: [] }; if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) return { ok: false, unknown: ["invalid"] }; var allowed = new Set(allowedByTool[toolName]); var unknown = Object.keys(args || {}).filter(function (key) { return !allowed.has(key); }); return { ok: unknown.length === 0, unknown: unknown }; }
+
