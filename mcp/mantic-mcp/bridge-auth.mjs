@@ -198,6 +198,7 @@ export const MAUTIC_EDIT_ALLOWED_TOOLS = Object.freeze(["create_contact", "updat
 export const MAUTIC_READ_ALLOWED_ARGS = Object.freeze({ get_contact: Object.freeze(["id", "email"]), search_contacts: Object.freeze(["search", "limit", "start", "orderBy", "orderByDir", "publishedOnly", "minimal"]) });
 export const MAUTIC_EDIT_ALLOWED_ARGS = Object.freeze({ create_contact: Object.freeze(["email", "firstName", "lastName", "phone", "company", "position"]), update_contact: Object.freeze(["id", "email", "firstName", "lastName", "phone", "company", "position"]) });
 export function mauticScopedToken(value, otherTokens) { var token = startupToken(value); return token && otherTokens.every(function (other) { return token !== startupToken(other); }) ? token : null; }
+export function hasDuplicateTokens(values) { var tokens = values.map(startupToken).filter(Boolean); return new Set(tokens).size !== tokens.length; }
 export function validateMauticArgs(allowedByTool, toolName, args) {
   if (!Object.prototype.hasOwnProperty.call(allowedByTool, toolName)) return { ok: false, unknown: [] };
   if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) return { ok: false, unknown: ["invalid"] };
