@@ -56,7 +56,8 @@ class NativeRotationTests(unittest.TestCase):
                          ["github-ops-reader", "github-ops-reader-image"])
         self.assertEqual(write.call_count, 2)
         reader["project"].assert_called_once()
-        image["project"].assert_called_once()
+        self.assertEqual([call.args[0]["role"] for call in image["project"].call_args_list],
+                         ["github-ops-reader", "github-ops-reader-image"])
 
     def test_root_review_and_release_scopes_remain_distinct(self):
         for role, pair in m.INDEPENDENT_REVIEWER_ROLES.items():
