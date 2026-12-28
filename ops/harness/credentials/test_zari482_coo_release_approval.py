@@ -121,12 +121,7 @@ class CooApprovalIssuerTests(unittest.TestCase):
         self.assertNotIn("statuses", m.ROLE_PERMISSIONS[reviewer])
         self.assertNotIn("statuses", m.ROLE_PERMISSIONS["implementer-harness"])
         self.assertNotIn("statuses", m.ROLE_PERMISSIONS["release-harness"])
-        self.assertEqual(m.COO_RELEASE_APPROVAL_BINDINGS,
-                         {m.COO_RELEASE_APPROVAL_AGENT_ID: {
-                             "COO_RELEASE_APPROVAL_TOKEN_HARNESS":
-                                 "coo-release-approval-harness",
-                             "COO_RELEASE_APPROVAL_TOKEN_PRODUCT":
-                                 "coo-release-approval-product"}})
+        self.assertFalse(hasattr(m, "COO_RELEASE_APPROVAL_BINDINGS"))
 
     def test_retirement_revokes_only_exact_coo_grants(self):
         original_fstat = os.fstat
