@@ -17,7 +17,9 @@ test("all credentialed edge services need separate caller and upstream secrets",
   assert.equal(r.config.UPSTREAM_TOKEN, "y");
 });
 test("reject unknown Host and spoofed Host suffixes", () => {
-  assert.equal(resolveService("evil.com").error, "unknown_host");
+  assert.equal(resolveService("supabase-mcp.zariszlif.pl.attacker.example").error, "unknown_host");
+  assert.equal(resolveService("paperclip-mcp.zariszlif.pl").error, "unknown_host");
+  assert.equal(resolveService("paperclip-mcp-canary.zariszlif.pl").error, "unknown_host");
   assert.equal(resolveService("unregistered-fixture-mcp.zariszlif.pl", {MCP_AUTH_TOKEN_UNREGISTERED_FIXTURE:"x",UPSTREAM_TOKEN_UNREGISTERED_FIXTURE:"y"}).error, "unknown_host");
   assert.equal(resolveService("anything.example", {EDGE_SERVICE_ID:"unregistered-fixture",MCP_AUTH_TOKEN_UNREGISTERED_FIXTURE:"x",UPSTREAM_TOKEN_UNREGISTERED_FIXTURE:"y"}).error, "unknown_host");
 });
