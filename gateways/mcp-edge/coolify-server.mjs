@@ -48,7 +48,7 @@ const server = http.createServer(async (req, res) => {
     const headers = new Headers();
     // Never forward arbitrary inbound headers to privileged upstreams.
     for (const key of ["authorization", "content-type", "accept", "mcp-session-id",
-                       "mcp-protocol-version", "x-paperclip-board-api-key", "x-paperclip-run-id"]) {
+                       "mcp-protocol-version"]) {
       if (req.headers[key]) headers.set(key, String(req.headers[key]));
     }
     const request = new Request(url, { method: req.method, headers, body, redirect: "manual" });
