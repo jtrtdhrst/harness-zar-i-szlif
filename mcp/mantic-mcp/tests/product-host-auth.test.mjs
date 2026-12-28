@@ -126,3 +126,11 @@ test("Mautic scoped credentials and arguments fail closed", function () {
   assert.equal(resolveBinding(req("edit"), "bridge", "product", "read", "edit").scope, "mautic-edit");
   assert.equal(resolveBinding(req("unknown"), "bridge", "product", "read", "edit").authorized, false);
 });
+
+test("Mautic bridge applies discovery allowlists and validates before upstream calls", function () {
+  const bridge = read("bridge.mjs");
+  assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS\)/);
+  assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS.concat\(MAUTIC_EDIT_ALLOWED_TOOLS\)\)/);
+  assert.match(bridge, /resolveBinding\(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN\)/);
+  assert.ok(bridge.indexOf("validateMauticArgs(allowedArgs, toolName, request.params.arguments)") < bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments)"));
+});
