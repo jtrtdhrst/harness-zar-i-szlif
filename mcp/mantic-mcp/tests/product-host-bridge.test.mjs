@@ -109,6 +109,8 @@ await server.connect(transport);
       BRIDGE_PORT: String(port),
       BRIDGE_TOKEN: "primary-bridge-token",
       PRODUCT_HOST_TOKEN: "product-host-token",
+      MAUTIC_READ_TOKEN: "mautic-read-token",
+      MAUTIC_EDIT_TOKEN: "mautic-edit-token",
       MANTIC_ENTRYPOINT: fakeServer,
       COUNT_FILE: countFile,
     },
@@ -157,6 +159,25 @@ await server.connect(transport);
     assert.equal(res.body?.result?.isError, true);
     assert.match(JSON.stringify(res.body?.result?.content || []), /Arguments not allowed/i);
   }
+
+  const readTools = await postJson(port, "mautic-read-token", { ...base, method: "tools/list" });
+  assert.deepEqual(readTools.body.result.tools.map(function (tool) { return tool.name; }).sort(), ["get_contact", "search_contacts"]);
+  const editTools = await postJson(port, "mautic-edit-token", { ...base, method: "tools/list" });
+  assert.deepEqual(editTools.body.result.tools.map(function (tool) { return tool.name; }).sort(), ["create_contact", "get_contact", "search_contacts", "update_contact"]);
+  const deniedMautic = [
+    { token: "mautic-read-token", name: "create_contact", arguments: { email: "a@example.invalid" } },
+    { token: "mautic-read-token", name: "get_contact", arguments: { id: "/contacts/1" } },
+    { token: "mautic-read-token", name: "get_contact", arguments: "not-an-object" },
+    { token: "mautic-edit-token", name: "update_contact", arguments: { id: "contacts/1" } },
+    { token: "mautic-edit-token", name: "create_contact", arguments: {} },
+  ];
+  for (const denied of deniedMautic) {
+    const res = await postJson(port, denied.token, { ...base, method: "tools/call", params: { name: denied.name, arguments: denied.arguments } });
+    assert.equal(res.body?.result?.isError, true);
+  }
+  assert.deepEqual(readCount(countFile).calls, [], "denied Mautic requests must not invoke upstream tools");
+  const allowedMautic = await postJson(port, "mautic-read-token", { ...base, method: "tools/call", params: { name: "get_contact", arguments: { id: 1 } } });
+  assert.equal(allowedMautic.body?.result?.isError, undefined);
 
   const after = readCount(countFile);
   assert.deepEqual(after.calls, [], "denied requests must not invoke upstream tools");
