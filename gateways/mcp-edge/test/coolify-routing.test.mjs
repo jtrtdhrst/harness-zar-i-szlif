@@ -21,7 +21,7 @@ test("reject unknown Host and spoofed Host suffixes", () => {
   assert.equal(resolveService("unregistered-fixture-mcp.zariszlif.pl", {MCP_AUTH_TOKEN_UNREGISTERED_FIXTURE:"x",UPSTREAM_TOKEN_UNREGISTERED_FIXTURE:"y"}).error, "unknown_host");
   assert.equal(resolveService("anything.example", {EDGE_SERVICE_ID:"unregisted-fixture",MCP_AUTH_TOKEN_UNREGISTERED_FIXTURE:"x",UPSTREAM_TOKEN_UNREGISTERED_FIXTURE:"y"}).error, "unknown_host");
 });
-test("reject unknown Host and spoofed Host suffixes", () => {
+test("reject spoofed Host suffix with credentials", () => {
   assert.equal(resolveService("evil.com").error, "unknown_host");
   assert.equal(resolveService("unregistered-fixture-mcp.zariszlif.pl", {MCP_AUTH_TOKEN_UNREGISTERED_FIXTURE:"x",UPSTREAM_TOKEN_UNREGISTERED_FIXTURE:"y"}).error, "unknown_host");
 });
