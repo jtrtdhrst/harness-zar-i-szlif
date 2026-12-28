@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mint role-scoped GitHub App tokens and project them through native agents.
+"""Mint role-scoped GitHub App tokens for root-owned consumers.
 
 The writer App key stays in Coolify. The independent reviewer App uses a
 separate root-only key file, never forwarded to an agent. Tokens are written
@@ -109,40 +109,12 @@ REVIEWER_IDENTITY_MODE = "GITHUB_OPS_REVIEWER_IDENTITY_MODE"
 CHECK_PUBLISHER_ROLE = "coo-check-publisher"
 CHECK_PUBLISHER_OPT_IN = "COO_CHECK_PUBLISHER_MINT_ENABLED"
 COO_RELEASE_APPROVAL_OPT_IN = "COO_RELEASE_APPROVAL_MINT_ENABLED"
-COO_RELEASE_APPROVAL_AGENT_ID = "774ab8a9-4e60-42a1-af03-c1c09860c15f"
 IMAGE_READER_APP_UUID = "sf67p2qio3qf31dwvkp5gcfw"
 IMAGE_READER_VOLUME = (
     "sf67p2qio3qf31dwvkp5gcfw-"
     "sf67p2qio3qf31dwvkp5gcfw-github-ops-image-reader"
 )
 IMAGE_READER_ROLE = "github-ops-reader-image"
-REVIEWER_AGENT_BINDINGS = {
-    "19eb944f-ff52-4fbd-ba67-56924764591b": {
-        "GH_TOKEN": "github-ops-reviewer-harness"},
-    "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {
-        "GH_TOKEN": "github-ops-reviewer-product"},
-}
-# Prevent reviewer tasks from consulting inherited Git helpers or SSH.
-# GH_TOKEN is the intended separately checked, role-scoped API credential.
-REVIEWER_GIT_ISOLATION_ENV = {
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_CONFIG_SYSTEM": "/dev/null",
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_CONFIG_COUNT": "3",
-    "GIT_CONFIG_KEY_0": "credential.helper",
-    "GIT_CONFIG_VALUE_0": "",
-    "GIT_CONFIG_KEY_1": "core.askPass",
-    "GIT_CONFIG_VALUE_1": "/usr/bin/false",
-    "GIT_CONFIG_KEY_2": "credential.interactive",
-    "GIT_CONFIG_VALUE_2": "false",
-    "GIT_CONFIG_PARAMETERS": "",
-    "GIT_ASKPASS": "/usr/bin/false",
-    "SSH_ASKPASS": "/usr/bin/false",
-    "GIT_TERMINAL_PROMPT": "0",
-    "GIT_ALLOW_PROTOCOL": "https",
-}
-
-
 def selected_roles():
     enabled = os.environ.get(WRITER_OPT_IN, "false")
     if enabled not in ("true", "false"):
@@ -811,17 +783,8 @@ def refresh_bgh_reader():
         raise RuntimeError("Image-reader grant scope mismatch")
     write_token(image_role, image_grant)
     volume["project"](image_grant, image_directory)
-    # Reader rotation MUST complete before any agent env update: a projection
-    # failure never prevents refreshing the production GitHub Ops readers.
-    agent_count = 0
-    gate = os.environ.get(AGENT_ENV_SYNC_OPT_IN, "false")
-    if gate not in ("true", "false"):
-        raise RuntimeError("Invalid native agent rotation gate")
-    if gate == "true":
-        agent_count = project_scoped_agent_grants(_load_scoped_agent_grants())
     print(json.dumps({"reader_refreshed": True,
                       "roles": [role, image_role],
-                      "agents_projected": agent_count,
                       "expires_at": {role: grant["expires_at"],
                                      image_role: image_grant["expires_at"]}}))
     return 0
@@ -831,35 +794,10 @@ def refresh_bgh_reader():
 # An opt-in phase of the EXISTING 15-minute native role rotator.
 # Implementer/COO grants retain their existing mappings. Reviewer GH_TOKENs
 # are separately gated and require per-task Git/gh configuration isolation.
-AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
 AGENT_WORKSPACE_ID = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
-AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
-AGENT_BINDINGS = {
-    "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
-    "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
-    "25699638-4a0f-4a0d-acdb-01aad0a27ba6": {"GH_TOKEN": "implementer-mcp-product"},
-    "774ab8a9-4e60-42a1-af03-c1c09860c15f": {"GH_TOKEN": "release"},
-}
-COO_RELEASE_APPROVAL_BINDINGS = {
-    COO_RELEASE_APPROVAL_AGENT_ID: {
-        "COO_RELEASE_APPROVAL_TOKEN_HARNESS": "coo-release-approval-harness",
-        "COO_RELEASE_APPROVAL_TOKEN_PRODUCT": "coo-release-approval-product",
-    },
-}
-def _selected_agent_bindings():
-    # No role escalation by environment variable or operator misconfiguration.
-    bindings = dict(AGENT_BINDINGS)
-    _verify_reviewer_identity_mode()
-    if _coo_release_approval_rotation_enabled():
-        _verify_reviewer_workspace_git_identity()
-        for agent_id, targets in COO_RELEASE_APPROVAL_BINDINGS.items():
-            bindings[agent_id] = {**bindings.get(agent_id, {}), **targets}
-    if _reviewer_rotation_enabled():
-        bindings.update(REVIEWER_AGENT_BINDINGS)
-    return bindings
 
 
-def _native_agent_cli(*parts, stdin_json=None):
+def _native_agent_cli(*parts):
     """Use supported Multica CLI as its unprivileged owner; never log secrets."""
     command = ["/usr/local/bin/multica", "--profile", "zar-prod",
                *parts, "--output", "json"]
@@ -867,7 +805,7 @@ def _native_agent_cli(*parts, stdin_json=None):
            "LOGNAME": "multica-zar", "PATH": "/usr/local/bin:/usr/bin:/bin"}
     try:
         result = subprocess.run(
-            command, input=json.dumps(stdin_json) if stdin_json is not None else None,
+            command,
             capture_output=True, text=True, timeout=15, check=False,
             user=997, group=981, cwd="/srv/multica-zar", env=env)
     except Exception:
@@ -878,176 +816,6 @@ def _native_agent_cli(*parts, stdin_json=None):
         return json.loads(result.stdout)
     except (ValueError, TypeError):
         raise RuntimeError("Native agent CLI response invalid") from None
-
-
-def _expected_agent_runtime_id():
-    """Resolve the shared selected-agent runtime from native workspace state."""
-    runtime_ids = set()
-    for agent_id in _selected_agent_bindings():
-        agent = _native_agent_cli("agent", "get", agent_id)
-        if not isinstance(agent, dict):
-            raise RuntimeError("Agent identity/workspace/runtime mismatch")
-        runtime_id = agent.get("runtime_id")
-        if (agent.get("id") != agent_id or
-                agent.get("workspace_id") != AGENT_WORKSPACE_ID or
-                agent.get("owner_id") != AGENT_OWNER_ID or
-                agent.get("runtime_bound") is not True or
-                agent.get("runtime_mode") != "local" or
-                agent.get("runtime_config") != {} or
-                agent.get("permission_mode") != "private" or
-                not isinstance(runtime_id, str) or not runtime_id):
-            raise RuntimeError("Agent identity/workspace/runtime mismatch")
-        runtime_ids.add(runtime_id)
-    if len(runtime_ids) != 1:
-        raise RuntimeError("Selected agents disagree on native runtime identity")
-    expected_runtime_id = next(iter(runtime_ids))
-    answer = _native_agent_cli("runtime", "list")
-    records = answer if isinstance(answer, list) else answer.get("runtimes")
-    if not isinstance(records, list):
-        raise RuntimeError("Native runtime inventory invalid")
-    matches = [runtime for runtime in records
-               if isinstance(runtime, dict) and runtime.get("id") == expected_runtime_id and
-               runtime.get("workspace_id") == AGENT_WORKSPACE_ID and
-               runtime.get("owner_id") == AGENT_OWNER_ID and
-               runtime.get("provider") in ("codex", "opencode") and
-               runtime.get("runtime_mode") == "local" and
-               runtime.get("status") == "online"]
-    if len(matches) != 1:
-        raise RuntimeError("Selected native runtime is absent or untrusted")
-    return expected_runtime_id
-
-
-def _verified_agent_grant(role, grant):
-    app_id, installation_id = _issuer_for_role(role)
-    if (role not in ROLE_REPOS or role not in ROLE_PERMISSIONS or
-            grant.get("role") != role or grant.get("app_id") != app_id or
-            grant.get("installation_id") != installation_id or
-            grant.get("repositories") != sorted(ROLE_REPOS[role]) or
-            grant.get("permissions") != ROLE_PERMISSIONS[role]):
-        raise RuntimeError("Agent GitHub grant scope mismatch")
-    token = grant.get("token")
-    if not isinstance(token, str) or len(token) < 40 or any(c.isspace() for c in token):
-        raise RuntimeError("Agent GitHub grant invalid")
-    try:
-        expiry = datetime.datetime.fromisoformat(grant["expires_at"].replace("Z", "+00:00"))
-    except (KeyError, AttributeError, TypeError, ValueError):
-        raise RuntimeError("Agent GitHub grant expiry invalid") from None
-    if expiry <= datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=20):
-        raise RuntimeError("Agent GitHub grant expires too soon")
-    return token
-
-
-def _checked_agent_environment(agent_id, expected_runtime_id=None):
-    if agent_id not in _selected_agent_bindings():
-        raise RuntimeError("Unbound agent")
-    if expected_runtime_id is None:
-        expected_runtime_id = _expected_agent_runtime_id()
-    agent = _native_agent_cli("agent", "get", agent_id)
-    if (agent.get("id") != agent_id or agent.get("workspace_id") != AGENT_WORKSPACE_ID or
-            agent.get("owner_id") != AGENT_OWNER_ID or
-            agent.get("runtime_id") != expected_runtime_id or
-            agent.get("runtime_bound") is not True or
-            agent.get("runtime_mode") != "local" or
-            agent.get("runtime_config") != {} or
-            agent.get("permission_mode") != "private"):
-        raise RuntimeError("Agent identity/workspace/runtime mismatch")
-    answer = _native_agent_cli("agent", "env", "get", agent_id, "--show-values")
-    values = answer.get("custom_env")
-    if not isinstance(values, dict) or any(
-            not isinstance(k, str) or not isinstance(v, str) or v == "****"
-            for k, v in values.items()):
-        raise RuntimeError("Agent env readback invalid/redacted")
-    # Codex receives custom_env directly. Reject alternate credentials even
-    # when no legacy terminal forwarding list exists. Rotate existing slots only.
-    expected = {
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-        "GIT_TERMINAL_PROMPT": "0",
-    }
-    if agent_id in REVIEWER_AGENT_BINDINGS:
-        _verify_reviewer_identity_mode()
-        expected.update(REVIEWER_GIT_ISOLATION_ENV)
-        expected[REVIEWER_IDENTITY_MODE] = "runtime"
-    if (not values.get("GH_TOKEN") or
-            values.get("GH_CONFIG_DIR") not in (".gh", f"/tmp/multica-gh-{agent_id}") or
-            any(values.get(k) != v for k, v in expected.items()) or
-            any(v and k != "GH_TOKEN" and "TOKEN" in k and
-                ("GITHUB" in k or "GH_" in k) for k, v in values.items())):
-        raise RuntimeError("Agent token precedence/isolation not proven")
-    return values
-
-
-def _write_agent_environment(agent_id, values):
-    _native_agent_cli("agent", "env", "set", agent_id, "--custom-env-stdin",
-                      stdin_json=values)
-
-
-def project_scoped_agent_grants(grants):
-    """Native secret-stdin rotation under existing root lock; rollback on failure."""
-    if os.geteuid() != 0:
-        raise RuntimeError("Agent projection requires root service")
-    if _reviewer_rotation_enabled():
-        _verify_reviewer_workspace_git_identity()
-    expected_runtime_id = _expected_agent_runtime_id()
-    prepared = {}
-    for agent_id, targets in _selected_agent_bindings().items():
-        original = _checked_agent_environment(agent_id, expected_runtime_id)
-        patch = {key: "****" for key in original}
-        for variable, role in targets.items():
-            if role == WRITER_ROLE or role not in grants:
-                raise RuntimeError("Missing or prohibited agent grant")
-            patch[variable] = _verified_agent_grant(role, grants[role])
-        prepared[agent_id] = (original, patch, targets)
-    touched = []
-    try:
-        for agent_id, (original, patch, targets) in prepared.items():
-            touched.append(agent_id)  # Include uncertain/timed-out writes in rollback.
-            _write_agent_environment(agent_id, patch)
-            actual = _checked_agent_environment(agent_id, expected_runtime_id)
-            if any(actual.get(var) != grants[role]["token"]
-                   for var, role in targets.items()):
-                raise RuntimeError("Agent token readback mismatch")
-            if any(actual.get(key) != value
-                   for key, value in original.items() if key not in targets):
-                raise RuntimeError("Unrelated agent env field changed")
-    except Exception:
-        incomplete = False
-        for agent_id in reversed(touched):
-            try:
-                original = prepared[agent_id][0]
-                _write_agent_environment(agent_id, original)
-                if _checked_agent_environment(agent_id, expected_runtime_id) != original:
-                    incomplete = True
-            except Exception:
-                incomplete = True
-        if incomplete:
-            raise RuntimeError("Agent token rollback incomplete; stop admissions") from None
-        raise RuntimeError("Agent token projection failed; original env restored") from None
-    return len(prepared)
-
-
-
-def _load_scoped_agent_grants():
-    """Read root-owned single-repo role grants under the existing refresh lock."""
-    import stat
-    result = {}
-    roles = {role for targets in _selected_agent_bindings().values() for role in targets.values()}
-    for role in sorted(roles):
-        fd = os.open(DEST / (role + ".json"), os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
-        with os.fdopen(fd, "r", encoding="utf-8") as stream:
-            st = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or
-                    st.st_gid != 0 or st.st_nlink != 1 or
-                    stat.S_IMODE(st.st_mode) != 0o600):
-                raise RuntimeError("Untrusted scoped agent grant file")
-            try:
-                grant = json.load(stream)
-            except (TypeError, ValueError):
-                raise RuntimeError("Scoped agent grant file invalid") from None
-        _verified_agent_grant(role, grant)
-        result[role] = grant
-    return result
-
 
 
 def _refresh_core(*, reader_only=False):
