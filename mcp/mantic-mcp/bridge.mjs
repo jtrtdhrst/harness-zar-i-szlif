@@ -13,7 +13,14 @@ import {
   productHostToken,
   resolveBinding,
   PRODUCT_HOST_ALLOWED_TOOLS,
-  validateProductHostArgs,\n  mauticScopedToken,\n  MAUTIC_READ_ALLOWED_TOOLS,\n  MAUTIC_EDIT_ALLOWED_TOOLS,\n  MAUTIC_READ_ALLOWED_ARGS,\n  MAUTIC_EDIT_ALLOWED_ARGS,\n  validateMauticArgs,\n} from "./bridge-auth.mjs";
+  validateProductHostArgs,
+  mauticScopedToken,
+  MAUTIC_READ_ALLOWED_TOOLS,
+  MAUTIC_EDIT_ALLOWED_TOOLS,
+  MAUTIC_READ_ALLOWED_ARGS,
+  MAUTIC_EDIT_ALLOWED_ARGS,
+  validateMauticArgs,
+} from "./bridge-auth.mjs";
 
 // mantic-mcp (stdio) -> MCP Streamable HTTP bridge.
 // Lets Paperclip "Connect with a link" talk to the Mautic MCP server:
@@ -35,7 +42,9 @@ if (BRIDGE_TOKEN && RAW_PRODUCT_HOST_TOKEN && RAW_PRODUCT_HOST_TOKEN === BRIDGE_
   console.error("mantic-bridge refuses to start: PRODUCT_HOST_TOKEN must differ from BRIDGE_TOKEN");
   process.exit(1);
 }
-const PRODUCT_HOST_TOKEN = productHostToken(RAW_PRODUCT_HOST_TOKEN, BRIDGE_TOKEN);\nconst MAUTIC_READ_TOKEN = mauticScopedToken(process.env.MAUTIC_READ_TOKEN, [BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, process.env.MAUTIC_EDIT_TOKEN]);\nconst MAUTIC_EDIT_TOKEN = mauticScopedToken(process.env.MAUTIC_EDIT_TOKEN, [BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, process.env.MAUTIC_READ_TOKEN]);
+const PRODUCT_HOST_TOKEN = productHostToken(RAW_PRODUCT_HOST_TOKEN, BRIDGE_TOKEN);
+const MAUTIC_READ_TOKEN = mauticScopedToken(process.env.MAUTIC_READ_TOKEN, [BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, process.env.MAUTIC_EDIT_TOKEN]);
+const MAUTIC_EDIT_TOKEN = mauticScopedToken(process.env.MAUTIC_EDIT_TOKEN, [BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, process.env.MAUTIC_READ_TOKEN]);
 const CHILD_PATH = process.env.MANTIC_ENTRYPOINT || "/app/build/index.js";
 const TOOL_CACHE_TTL_MS = 60_000;
 
@@ -50,7 +59,9 @@ function childEnv() {
   const env = { ...process.env };
   delete env.BRIDGE_TOKEN;
   delete env.PRODUCT_HOST_TOKEN;
-  delete env.PRODUCT_HOST_BRIDGE_TOKEN;\n  delete env.MAUTIC_READ_TOKEN;\n  delete env.MAUTIC_EDIT_TOKEN;
+  delete env.PRODUCT_HOST_BRIDGE_TOKEN;
+  delete env.MAUTIC_READ_TOKEN;
+  delete env.MAUTIC_EDIT_TOKEN;
   return env;
 }
 
@@ -131,7 +142,9 @@ async function callUpstreamTool(name, args) {
 
 function createFacade(scope = "bridge") {
   const productHost = scope === "product-host";
-  const mauticRead = scope === \"mautic-read\";\n  const mauticEdit = scope === \"mautic-edit\";\n  const allowedTools = productHost ? new Set(PRODUCT_HOST_ALLOWED_TOOLS) : mauticRead ? new Set(MAUTIC_READ_ALLOWED_TOOLS) : mauticEdit ? new Set(MAUTIC_EDIT_ALLOWED_TOOLS) : null;
+  const mauticRead = scope === "mautic-read";
+  const mauticEdit = scope === "mautic-edit";
+  const allowedTools = productHost ? new Set(PRODUCT_HOST_ALLOWED_TOOLS) : mauticRead ? new Set(MAUTIC_READ_ALLOWED_TOOLS) : mauticEdit ? new Set(MAUTIC_EDIT_ALLOWED_TOOLS) : null;
   const facade = new Server(
     { name: "mantic-bridge", version: "1.0.0" },
     { capabilities: { tools: {} } },
@@ -173,7 +186,13 @@ function createFacade(scope = "bridge") {
         };
       }
     }
-    if (mauticRead || mauticEdit) {\n      const allowedArgs = mauticRead ? MAUTIC_READ_ALLOWED_ARGS : MAUTIC_EDIT_ALLOWED_ARGS;\n      const argCheck = validateMauticArgs(allowedArgs, toolName, request.params.arguments);\n      if (!argCheck.ok) return { content: [{ type: \"text\", text: \"Arguments not allowed for Mautic binding: \" + toolName + \" (\" + argCheck.unknown.join(\", \") + \")\" }], isError: true };\n    }\n    try {\n      return await callUpstreamTool(toolName, request.params.arguments);
+    if (mauticRead || mauticEdit) {
+      const allowedArgs = mauticRead ? MAUTIC_READ_ALLOWED_ARGS : MAUTIC_EDIT_ALLOWED_ARGS;
+      const argCheck = validateMauticArgs(allowedArgs, toolName, request.params.arguments);
+      if (!argCheck.ok) return { content: [{ type: "text", text: "Arguments not allowed for Mautic binding: " + toolName + " (" + argCheck.unknown.join(", ") + ")" }], isError: true };
+    }
+    try {
+      return await callUpstreamTool(toolName, request.params.arguments);
     } catch (error) {
       return {
         content: [
