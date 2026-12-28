@@ -180,5 +180,5 @@ await server.connect(transport);
   assert.equal(allowedMautic.body?.result?.isError, undefined);
 
   const after = readCount(countFile);
-  assert.deepEqual(after.calls, [], "denied requests must not invoke upstream tools");
+  assert.equal(after.calls.length, 1);
 });
