@@ -9,6 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   authorized,
+  hasDuplicateTokens,
   startupToken,
   productHostToken,
   resolveBinding,
@@ -40,6 +41,12 @@ const RAW_PRODUCT_HOST_TOKEN =
 // unrestricted bridge binding.
 if (BRIDGE_TOKEN && RAW_PRODUCT_HOST_TOKEN && RAW_PRODUCT_HOST_TOKEN === BRIDGE_TOKEN) {
   console.error("mantic-bridge refuses to start: PRODUCT_HOST_TOKEN must differ from BRIDGE_TOKEN");
+  process.exit(1);
+}
+const RAW_MAUTIC_READ_TOKEN = startupToken(process.env.MAUTIC_READ_TOKEN);
+const RAW_MAUTIC_EDIT_TOKEN = startupToken(process.env.MAUTIC_EDIT_TOKEN);
+if (hasDuplicateTokens([BRIDGE_TOKEN, RAW_PRODUCT_HOST_TOKEN, RAW_MAUTIC_READ_TOKEN, RAW_MAUTIC_EDIT_TOKEN])) {
+  console.error("mantic-bridge refuses to start: configured bearer bindings must be unique");
   process.exit(1);
 }
 const PRODUCT_HOST_TOKEN = productHostToken(RAW_PRODUCT_HOST_TOKEN, BRIDGE_TOKEN);
