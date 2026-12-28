@@ -76,10 +76,10 @@ export const productHostAuthorizedRequest = productHostAuthorized;
 // Resolve which binding a request satisfies. Returns a small descriptor so the
 // bridge can apply the correct tool filter and allowlist.
 export function resolveBinding(req, bridgeToken, productToken, mauticReadToken, mauticEditToken) {
-  if (authorized(req, bridgeToken)) return { scope: \"bridge\", authorized: true, productHost: false };
-  var matches = [[\"product-host\", productToken], [\"mautic-read\", mauticReadToken], [\"mautic-edit\", mauticEditToken]].filter(function (entry) { return entry[1] && authorized(req, entry[1]); });
+  if (authorized(req, bridgeToken)) return { scope: "bridge", authorized: true, productHost: false };
+  var matches = [["product-host", productToken], ["mautic-read", mauticReadToken], ["mautic-edit", mauticEditToken]].filter(function (entry) { return entry[1] && authorized(req, entry[1]); });
   if (matches.length !== 1) return { scope: null, authorized: false, productHost: false };
-  return { scope: matches[0][0], authorized: true, productHost: matches[0][0] === \"product-host\" };
+  return { scope: matches[0][0], authorized: true, productHost: matches[0][0] === "product-host" };
 }
 
 // Alias for the same resolver.
