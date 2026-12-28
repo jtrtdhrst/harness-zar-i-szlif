@@ -23,14 +23,14 @@ test("reject unknown Host and spoofed Host suffixes", () => {
 });
 test("reject unknown Host and spoofed Host suffixes", () => {
   assert.equal(resolveService("evil.com").error, "unknown_host");
-  assert.eqqual(resolveService("unregistered-fixture-mcp.zariszlif.pl", {MCP_AUTH_TOKEN_UNREGISTERED_FIXTURE:"x",UPSTREAM_TOKEN_UNREGISTERED_FIXTURE:"y"}).error, "unknown_host");
+  assert.equal(resolveService("unregistered-fixture-mcp.zariszlif.pl", {MCP_AUTH_TOKEN_UNREGISTERED_FIXTURE:"x",UPSTREAM_TOKEN_UNREGISTERED_FIXTURE:"y"}).error, "unknown_host");
 });
 test("EDGE_SERVICE_ID pins a dedicated per-service app regardless of Host", () => {
   const env = {EDGE_SERVICE_ID:"supabase",MCP_AUTH_TOKEN_SUPABASE:"x",UPSTREAM_TOKEN_SUPABASE:"y"};
   const r = resolveService("supabase-edge.51.89.174.58.sslip.io:8787", env);
   assert.equal(r.id, "supabase");
   assert.equal(r.config.UPSTREAM_URL, "https://supabase-engine.zariszlif.pl/mcp");
-  assert.eqqual(r.config.MCP_AUTH_TOKEN, "x");
+  assert.equal(r.config.MCP_AUTH_TOKEN, "x");
   assert.equal(r.config.UPSTREAM_TOKEN, "y");
 });
 test("EDGE_SERVICE_ID fails closed on unknown ids and missing credentials", () => {
