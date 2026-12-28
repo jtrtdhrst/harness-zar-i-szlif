@@ -11,21 +11,11 @@ on:
       - 'ops/harness/credentials/github-ops-token-project.py'
       - 'ops/harness/credentials/github-ops-image-reader-project.py'
       - 'ops/harness/credentials/test_github_ops_image_reader_project.py'
-      - 'ops/harness/credentials/multica-git-credential-broker.py'
-      - 'ops/harness/credentials/test_zari213_daemon_cache_reader.py'
       - 'ops/harness/credentials/test_zari213_refresh_acl.py'
-      - 'ops/harness/credentials/zari213-codex-role-broker.py'
-      - 'ops/harness/credentials/test_zari213_codex_role_broker.py'
       - 'ops/harness/landlock/zari213-hermes-task-landlock.py'
       - 'ops/harness/landlock/test_zari213_vision_cache.py'
       - 'ops/harness/release/multica_native_release_gate.py'
       - 'ops/harness/release/test_zari213_release_gate.py'
-      - 'ops/harness/credentials/README-zari213-daemon-cache-reader.md'
-      - 'ops/harness/credentials/test_zari263_broker_scope.py'
-      - 'ops/harness/credentials/multica-zar-git-credential'
-      - 'ops/harness/credentials/install-multica-zar-git-credential.sh'
-      - 'ops/harness/credentials/test_zari263_helper_install.py'
-      - 'ops/harness/credentials/test_zari263_broker_provenance.py'
       - 'ops/harness/credentials/test_zari263_projector_scope.py'
       - 'ops/harness/credentials/test_zari263_rotation_separation.py'
       - 'ops/harness/credentials/test_zari330_agent_env_rotation.py'
@@ -51,21 +41,11 @@ on:
       - 'ops/harness/credentials/github-ops-token-project.py'
       - 'ops/harness/credentials/github-ops-image-reader-project.py'
       - 'ops/harness/credentials/test_github_ops_image_reader_project.py'
-      - 'ops/harness/credentials/multica-git-credential-broker.py'
-      - 'ops/harness/credentials/test_zari213_daemon_cache_reader.py'
       - 'ops/harness/credentials/test_zari213_refresh_acl.py'
-      - 'ops/harness/credentials/zari213-codex-role-broker.py'
-      - 'ops/harness/credentials/test_zari213_codex_role_broker.py'
       - 'ops/harness/landlock/zari213-hermes-task-landlock.py'
       - 'ops/harness/landlock/test_zari213_vision_cache.py'
       - 'ops/harness/release/multica_native_release_gate.py'
       - 'ops/harness/release/test_zari213_release_gate.py'
-      - 'ops/harness/credentials/README-zari213-daemon-cache-reader.md'
-      - 'ops/harness/credentials/test_zari263_broker_scope.py'
-      - 'ops/harness/credentials/multica-zar-git-credential'
-      - 'ops/harness/credentials/install-multica-zar-git-credential.sh'
-      - 'ops/harness/credentials/test_zari263_helper_install.py'
-      - 'ops/harness/credentials/test_zari263_broker_provenance.py'
       - 'ops/harness/credentials/test_zari263_projector_scope.py'
       - 'ops/harness/credentials/test_zari263_rotation_separation.py'
       - 'ops/harness/credentials/test_zari330_agent_env_rotation.py'
@@ -107,29 +87,15 @@ jobs:
         run: |
           python3 -m py_compile ops/harness/credentials/multica-zar-github-app-refresh.py ops/harness/credentials/github-ops-token-project.py
           python3 -m py_compile ops/harness/credentials/github_app_capability_registry.py ops/harness/credentials/github-ops-runtime-preflight.py
-          python3 -m py_compile ops/harness/credentials/multica-git-credential-broker.py
           python3 -m py_compile ops/harness/credentials/github-ops-image-reader-project.py
       - name: Role-scoped GitHub workflow permission grant regressions
         run: python3 ops/harness/credentials/test_zari213_refresh_acl.py -q
       - name: One-repo Github Ops reader and volume projection negatives
         run: python3 ops/harness/credentials/test_github_ops_image_reader_project.py -q
-      - name: Role-scoped Codex broker negative and quota regressions
-        run: |
-          python3 -m pip install --disable-pip-version-check aiohttp==3.14.5
-          python3 ops/harness/credentials/test_zari213_codex_role_broker.py -v
-      - name: Git credential broker identity and isolation regressions
-        run: python3 ops/harness/credentials/test_zari213_daemon_cache_reader.py -q
       - name: Verify task-role OAuth isolation and cache ACL regressions
         run: python3 -m unittest discover -s ops/harness/landlock -p 'test_zari213_*.py' -v
       - name: Verify native release gate owner, HOLD and SHA review restrictions
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
-      - name: Scoped repository grants and credential broker negatives
-        run: python3 ops/harness/credentials/test_zari263_broker_scope.py -q
-      - name: Verify root-owned credential provenance and pinned native Git helper
-        run: |
-          python3 ops/harness/credentials/test_zari263_broker_provenance.py -q
-          python3 ops/harness/credentials/test_zari263_helper_install.py -q
-          bash -n ops/harness/credentials/install-multica-zar-git-credential.sh
       - name: Verify MCP root coverage and separate writer grant projection
         run: |
           python3 scripts/check_service_coverage.py
