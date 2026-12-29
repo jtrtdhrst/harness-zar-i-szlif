@@ -45,8 +45,10 @@ function validate({ bridge, auth, dockerfile, template }) {
   assert.doesNotMatch(bridge, /if \(!BRIDGE_TOKEN\) return true;/);
   assert.match(bridge, /res,\n        401,/);
   assert.match(bridge, /\{ "www-authenticate": "Bearer" \}/);
-  const denied = bridge.indexOf("if (!binding.authorized)");
-  assert.ok(denied < bridge.indexOf("body = await readBody(req);"));
+  const denied = bridge.indexOf("if (!binding.authorized || !scopeMatchesPath)");
+  assert.ok(denied >= 0 && denied < bridge.indexOf("body = await readBody(req);"));
+  assert.ok(bridge.includes('url.pathname === "/mcp/mautic-read"'));
+  assert.ok(bridge.includes('url.pathname === "/mcp/mautic-edit"'));
   // Shared dependency-free auth helpers: required nonempty token, Bearer
   // parsing and exact-length constant-time comparison.
   assert.match(auth, /export function startupToken\(value\) \{\n  const token = \(value \|\| ""\)\.trim\(\);\n  return token \|\| null;\n\}/);
