@@ -54,7 +54,7 @@ test('parses required repeated positionals in Cobra form', () => {
 test('official catalog exposes native queue/dependency controls and safe docs lifecycle', () => {
   const catalog = buildCatalog();
   const { operations, multica } = catalog;
-  assert.equal(multica.version, '0.15.1');
+  assert.equal(multica.version, '0.19.0');
   const byPath = new Map(operations.map((operation) => [operation.path, operation]));
   const create = byPath.get('issue.create');
   const update = byPath.get('issue.update');
@@ -140,13 +140,14 @@ test('all exposed mutators carry a confirmation guard while read-only commands d
 
 test('accepts the real full pinned CLI version and rejects foreign commits', () => {
   // Actual release-image output: the full 40-hex commit followed by ", built:".
-  const full = 'multica 0.15.1 (commit: ad2c3d2f2bed6d0e07b7bb53973fab090d00680e, built: unknown)\ngo: go1.27.5, os/arch: linux/amd64';
+  const full = 'multica 0.19.0 (commit: f1decae6d078061f91ef6b96245836139eb16ff7, built: unknown)\ngo: go1.27.5, os/arch: linux/amd64';
   assert.equal(isPinnedMulticaCli(full), true);
+  assert.equal(isPinnedMulticaCli("multica 0.19.0 (commit: f1decae6d, built: unknown)"), true);
   // Local builds print the short commit; it stays an unambiguous pinned prefix.
-  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: ad2c3d2f2, built: 2026-12-14T10:21:57Z)'), true);
+  assert.equal(isPinnedMulticaCli('multica 0.19.0 (commit: f1decae6d0, built: 2026-12-14T10:21:57Z)'), true);
   // A longer hex string that merely shares the leading characters is foreign.
-  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: ad2c3d2f2deadbeefdeadbeefdeadbeefdeadbeef, built: unknown)'), false);
-  assert.equal(isPinnedMulticaCli('multica 0.15.0 (commit: ad2c3d2f2bed6d0e07b7bb53973fab090d00680e, built: unknown)'), false);
-  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: deadbeef, built: unknown)'), false);
-  assert.equal(isPinnedMulticaCli('multica 0.15.1 (commit: ad2c3d2f)'), false);
+  assert.equal(isPinnedMulticaCli('multica 0.19.0 (commit: f1decae6d0deadbeefdeadbeefdeadbeefdeadbeef, built: unknown)'), false);
+  assert.equal(isPinnedMulticaCli('multica 0.15.0 (commit: f1decae6d078061f91ef6b96245836139eb16ff7, built: unknown)'), false);
+  assert.equal(isPinnedMulticaCli('multica 0.19.0 (commit: deadbeef, built: unknown)'), false);
+  assert.equal(isPinnedMulticaCli('multica 0.19.0 (commit: ad2c3d2f)'), false);
 });

@@ -89,7 +89,7 @@ const fixtures = [
 test('catalog is generated from the exact pinned Multica release', () => {
   assert.equal(catalog.multica.version, PINNED_MULTICA_VERSION);
   assert.equal(catalog.multica.commit, PINNED_MULTICA_COMMIT);
-  assert.match(catalog.multica.cliVersion, /0\.15\.1.*ad2c3d2f2/s);
+  assert.match(catalog.multica.cliVersion, /0\.19\.0.*f1decae6d/s);
 });
 
 test('pre-change selector control loads the committed catalog snapshot', () => {
