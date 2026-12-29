@@ -100,11 +100,10 @@ test("bridge source rejects identical scoped bearer and validates args before up
   assert.match(bridge, /RAW_PRODUCT_HOST_TOKEN === BRIDGE_TOKEN/);
   assert.match(bridge, /process\.exit\(1\)/);
   assert.match(bridge, /validateProductHostArgs\(toolName, request\.params\.arguments\)/);
-  assert.ok(
-    bridge.indexOf("validateProductHostArgs(toolName, request.params.arguments)") <
-      bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments)"),
-    "argument validation must precede upstream invocation",
-  );
+  const upstreamCall = bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments, retry)");
+  const productValidation = bridge.indexOf("validateProductHostArgs(toolName, request.params.arguments)");
+  assert.ok(productValidation >= 0 && productValidation < upstreamCall,
+    "argument validation must precede upstream invocation");
   assert.match(bridge, /delete env\.PRODUCT_HOST_TOKEN;/);
   assert.match(bridge, /delete env\.PRODUCT_HOST_BRIDGE_TOKEN;/);
 });
@@ -135,5 +134,7 @@ test("Mautic bridge applies discovery allowlists and validates before upstream c
   assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS\)/);
   assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS.concat\(MAUTIC_EDIT_ALLOWED_TOOLS\)\)/);
   assert.match(bridge, /resolveBinding\(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN\)/);
-  assert.ok(bridge.indexOf("validateMauticArgs(allowedArgs, toolName, request.params.arguments)") < bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments)"));
+  const validation = bridge.indexOf("validateMauticArgs(allowedArgs, toolName, request.params.arguments)");
+  const upstream = bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments, retry)");
+  assert.ok(validation >= 0 && validation < upstream);
 });
