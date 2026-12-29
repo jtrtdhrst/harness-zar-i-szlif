@@ -46,7 +46,10 @@ function mockWab() {
       return json({});
     }
     if (url.pathname === project + "/merge" && method === "POST") {
-      return json({ status: "can be merged", pretend: body?.pretend });
+      return json({
+        status: body?.pretend === true ? "can be merged" : "resolution accepted",
+        pretend: body?.pretend,
+      });
     }
     if (url.pathname === project && method === "GET") {
       return json({
@@ -126,6 +129,30 @@ test("merge preview is WAB pretend=true without a commit", async () => {
     pretend: true, autoCommitOnToBranch: false,
   });
   await assert.rejects(client.previewMerge("project-1", "main", "main"), /INVALID_MERGE_BRANCHES/);
+});
+
+test("live WAB merge atomically pins source and target revisions", async () => {
+  const { client, requests } = mockWab();
+  const result = await client.mergeBranch("project-1", "feature", "main", {
+    expectedSourceRevision: 8, expectedTargetRevision: 12,
+    description: "Reviewed merge", tags: ["reviewed"],
+  });
+  assert.equal(result.status, "resolution accepted");
+  assert.deepEqual(requests.find((r) => r.path.endsWith("/merge"))?.body, {
+    subject: { fromBranchId: "feature", toBranchId: "main" },
+    pretend: false,
+    autoCommitOnToBranch: false,
+    resolution: { expectedFromRevisionNum: 8, expectedToRevisionNum: 12, picks: {} },
+    description: "Reviewed merge",
+    tags: ["reviewed"],
+  });
+  await assert.rejects(
+    client.mergeBranch("project-1", "feature", "main", {
+      expectedSourceRevision: 0, expectedTargetRevision: 12,
+    }),
+    /INVALID_MERGE_REVISIONS/,
+  );
+  assert.equal(requests.filter((r) => r.path.endsWith("/merge")).length, 1);
 });
 
 test("incremental write verifies saved state through a fresh read", async () => {
