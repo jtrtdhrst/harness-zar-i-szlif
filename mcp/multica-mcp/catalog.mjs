@@ -187,7 +187,7 @@ function classification(path, flags) {
 // never a different commit that merely shares its leading characters.
 export function isPinnedMulticaCli(versionText) {
   const version = PINNED_MULTICA_VERSION.replaceAll('.', '\\.');
-  const match = new RegExp(`^multica v?${version} \\(commit: ([0-9a-f]{7,40})(?![0-9a-f])`)
+  const match = new RegExp(`^multica v?${version} \\(commit: ([0-9a-f]{9,40})(?![0-9a-f])`)
     .exec(String(versionText || '').trim());
   return Boolean(match) && PINNED_MULTICA_COMMIT.startsWith(match[1]);
 }
