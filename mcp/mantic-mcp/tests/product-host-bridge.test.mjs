@@ -68,10 +68,14 @@ test("Product Host bridge denies forbidden tool/args with zero upstream tool cal
   const dir = mkdtempSync(join(tmpdir(), "mantic-bridge-"));
   const countFile = join(dir, "count.json");
   const fakeServer = join(dir, "fake-upstream.mjs");
+  // Resolve from this service so the temporary fixture can load the pinned SDK.
+  const sdkServer = import.meta.resolve("@modelcontextprotocol/sdk/server/index.js");
+  const sdkStdio = import.meta.resolve("@modelcontextprotocol/sdk/server/stdio.js");
+  const sdkTypes = import.meta.resolve("@modelcontextprotocol/sdk/types.js");
   writeFileSync(fakeServer, `
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server } from ${JSON.stringify(sdkServer)};
+import { StdioServerTransport } from ${JSON.stringify(sdkStdio)};
+import { ListToolsRequestSchema, CallToolRequestSchema } from ${JSON.stringify(sdkTypes)};
 import { writeFileSync } from "node:fs";
 const countFile = process.env.COUNT_FILE;
 const state = { calls: [], listTools: 0 };
