@@ -39,8 +39,7 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
     def test_mint_requests_only_the_exact_role_repository_and_permissions(self):
         with patch.dict(refresh.os.environ, {
                 refresh.REVIEWER_OPT_IN: "true",
-                refresh.REVIEWER_IDENTITY_MODE: "runtime",
-                refresh.COO_RELEASE_APPROVAL_OPT_IN: "true"}):
+                refresh.REVIEWER_IDENTITY_MODE: "runtime"}):
             self._assert_mint_payloads_are_exact()
 
     def _assert_mint_payloads_are_exact(self):
@@ -65,8 +64,7 @@ class ScopedWorkflowPermissionTests(unittest.TestCase):
                     return types.SimpleNamespace(
                         returncode=0, stdout=json.dumps(payload), stderr="")
 
-                if role in (*refresh.INDEPENDENT_REVIEWER_ROLES,
-                            *refresh.COO_RELEASE_APPROVAL_ROLES):
+                if role in refresh.INDEPENDENT_REVIEWER_ROLES:
                     requests = []
                     response = {
                         "token": payload["token"],
@@ -123,8 +121,7 @@ class SafeRefreshPathTests(unittest.TestCase):
         self.target = self.parent / "roles"
         self.original_fstat = os.fstat
 
-    def run_refresh(self, *, uid=0, gid=0, lock_uid=0, writer_enabled='false', writer_denied=False,
-                    publisher_enabled='false', publisher_denied=False):
+    def run_refresh(self, *, uid=0, gid=0, lock_uid=0, writer_enabled='false', writer_denied=False):
         def root_fstat(fd):
             info = self.original_fstat(fd)
             owner = lock_uid if stat.S_ISREG(info.st_mode) else uid
@@ -133,12 +130,9 @@ class SafeRefreshPathTests(unittest.TestCase):
         def mint_role(role):
             if writer_denied and role == refresh.WRITER_ROLE:
                 raise RuntimeError("GitHub App writer permission not granted")
-            if publisher_denied and role == refresh.CHECK_PUBLISHER_ROLE:
-                raise RuntimeError("GitHub App checks permission not granted")
             return {"expires_at": "2099-01-01T00:00:00Z"}
         with patch.dict(refresh.os.environ, {
-                refresh.WRITER_OPT_IN: writer_enabled,
-                refresh.CHECK_PUBLISHER_OPT_IN: publisher_enabled}), \
+                refresh.WRITER_OPT_IN: writer_enabled}), \
              patch.object(refresh, "DEST", self.target), \
              patch.object(refresh.os, "geteuid", return_value=0), \
              patch.object(refresh.os, "fstat", side_effect=root_fstat), \
@@ -154,9 +148,8 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_good_0700_real_directory_and_0600_lock(self):
         self.run_refresh()
-        expected = (len(refresh.ROLE_PERMISSIONS) - 2 -
-                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
-                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
+        expected = (len(refresh.ROLE_PERMISSIONS) - 1 -
+                    len(refresh.INDEPENDENT_REVIEWER_ROLES))
         self.assertEqual(self.minted_count, expected)
         self.assertEqual(self.wrote_count, expected)
         lock = self.target / ".refresh.lock"
@@ -165,9 +158,8 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_writer_mint_requires_explicit_root_service_opt_in(self):
         self.run_refresh(writer_enabled='true')
-        expected = (len(refresh.ROLE_PERMISSIONS) - 1 -
-                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
-                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
+        expected = (len(refresh.ROLE_PERMISSIONS) -
+                    len(refresh.INDEPENDENT_REVIEWER_ROLES))
         self.assertEqual(self.minted_count, expected)
         self.assertEqual(self.wrote_count, expected)
 
@@ -179,21 +171,10 @@ class SafeRefreshPathTests(unittest.TestCase):
 
     def test_refused_optional_writer_grant_does_not_break_reader_rotation(self):
         self.run_refresh(writer_enabled='true', writer_denied=True)
-        expected = (len(refresh.ROLE_PERMISSIONS) - 1 -
-                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
-                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
-        self.assertEqual(self.minted_count, expected)
-        self.assertEqual(self.wrote_count, expected - 1)
-
-    def test_refused_optional_publisher_grant_does_not_break_other_role_rotation(self):
-        self.run_refresh(writer_enabled='true', publisher_enabled='true', publisher_denied=True)
         expected = (len(refresh.ROLE_PERMISSIONS) -
-                    len(refresh.INDEPENDENT_REVIEWER_ROLES) -
-                    len(refresh.COO_RELEASE_APPROVAL_ROLES))
+                    len(refresh.INDEPENDENT_REVIEWER_ROLES))
         self.assertEqual(self.minted_count, expected)
         self.assertEqual(self.wrote_count, expected - 1)
-        self.assertEqual(self.cleanup_count, 0,
-                         "publisher refusal must not trigger writer cleanup")
 
     def test_disabled_writer_revokes_stale_role_file(self):
         self.target.mkdir(mode=0o700)
@@ -203,9 +184,8 @@ class SafeRefreshPathTests(unittest.TestCase):
         self.run_refresh(writer_enabled='false')
         self.assertFalse(stale.exists(), "opt-out must revoke the stale role file")
         self.assertEqual(self.minted_count,
-                         len(refresh.ROLE_PERMISSIONS) - 2 -
-                         len(refresh.INDEPENDENT_REVIEWER_ROLES) -
-                         len(refresh.COO_RELEASE_APPROVAL_ROLES))
+                         len(refresh.ROLE_PERMISSIONS) - 1 -
+                         len(refresh.INDEPENDENT_REVIEWER_ROLES))
 
     def test_disabled_writer_refuses_symlink_without_touching_target(self):
         self.target.mkdir(mode=0o700)
@@ -390,38 +370,31 @@ class BghReaderOnlyTests(unittest.TestCase):
             retire.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 
 class FailClosedRefreshIntegration(unittest.TestCase):
-    def test_later_refresh_failure_revokes_publisher_but_preserves_unrelated_roles(self):
+    def test_refresh_retires_legacy_publisher_without_touching_unrelated_roles(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = pathlib.Path(temporary) / "roles"
             target.mkdir(mode=0o700)
             unrelated = target / "release.json"
             unrelated.write_text('{"role":"release","marker":"preserve"}\n')
             unrelated.chmod(0o600)
-            publisher_role = refresh.CHECK_PUBLISHER_ROLE
+            publisher_role = refresh.RETIRED_CHECK_PUBLISHER_ROLE
             publisher = {
                 "token": "ghs_" + "p" * 50,
                 "expires_at": "2099-01-01T00:00:00Z",
                 "app_id": refresh.APP_ID,
                 "installation_id": refresh.INSTALLATION_ID,
                 "repositories": sorted(refresh.REPOS),
-                "permissions": refresh.ROLE_PERMISSIONS[publisher_role],
+                "permissions": refresh.RETIRED_CHECK_PUBLISHER_PERMISSIONS,
                 "role": publisher_role,
             }
-            writer = {
-                "token": "ghs_" + "w" * 50,
-                "expires_at": "2099-01-01T00:00:00Z",
-                "app_id": refresh.APP_ID,
-                "installation_id": refresh.INSTALLATION_ID,
-                "repositories": sorted(refresh.REPOS),
-                "permissions": refresh.ROLE_PERMISSIONS[refresh.WRITER_ROLE],
-                "role": refresh.WRITER_ROLE,
-            }
+            legacy = target / f"{publisher_role}.json"
+            legacy.write_text(json.dumps(publisher))
+            legacy.chmod(0o600)
+            writer = {"expires_at": "2099-01-01T00:00:00Z", "token": "ghs_" + "w" * 50}
             original_fstat = os.fstat
 
             def root_owned_fstat(fd):
@@ -433,10 +406,8 @@ class FailClosedRefreshIntegration(unittest.TestCase):
                  patch.object(refresh.os, "geteuid", return_value=0), \
                  patch.object(refresh.os, "fstat", side_effect=root_owned_fstat), \
                  patch.object(refresh.os, "fchown"), \
-                 patch.object(refresh, "selected_roles",
-                              return_value=[refresh.WRITER_ROLE, publisher_role]), \
-                 patch.object(refresh, "mint",
-                              side_effect=[writer, publisher]), \
+                 patch.object(refresh, "selected_roles", return_value=[refresh.WRITER_ROLE]), \
+                 patch.object(refresh, "mint", return_value=writer), \
                  patch.object(refresh, "cleanup_failed_writer") as writer_cleanup, \
                  patch.object(refresh, "revoke_new_writer_token", return_value=True) as revoke, \
                  patch.dict(os.environ, {
@@ -447,7 +418,7 @@ class FailClosedRefreshIntegration(unittest.TestCase):
                                             "Incomplete image-reader rotation configuration"):
                     refresh._refresh_core()
 
-            self.assertFalse((target / f"{publisher_role}.json").exists())
+            self.assertFalse(legacy.exists())
             self.assertEqual(unrelated.read_text(),
                              '{"role":"release","marker":"preserve"}\n')
             writer_cleanup.assert_called_once_with()
@@ -523,3 +494,7 @@ class FailClosedRefreshIntegration(unittest.TestCase):
                 self.assertEqual(request.get_method(), "DELETE")
                 self.assertEqual(request.full_url, "https://api.github.com/installation/token")
             self.assertTrue(path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

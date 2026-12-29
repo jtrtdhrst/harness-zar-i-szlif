@@ -20,28 +20,6 @@ spec.loader.exec_module(m)
 import github_app_capability_registry as capability_registry
 VERIFY_REVIEWER_WORKSPACE_IDENTITY = m._verify_reviewer_workspace_git_identity
 
-CHO = "19eb944f-ff52-4fbd-ba67-56924764591b"
-CTO = "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4"
-NATIVE_RUNTIME_ID = "runtime-current-fixture"
-REVIEWER_GIT_ISOLATION = {
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_CONFIG_SYSTEM": "/dev/null",
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_CONFIG_COUNT": "3",
-    "GIT_CONFIG_KEY_0": "credential.helper",
-    "GIT_CONFIG_VALUE_0": "",
-    "GIT_CONFIG_KEY_1": "core.askPass",
-    "GIT_CONFIG_VALUE_1": "/usr/bin/false",
-    "GIT_CONFIG_KEY_2": "credential.interactive",
-    "GIT_CONFIG_VALUE_2": "false",
-    "GIT_CONFIG_PARAMETERS": "",
-    "GIT_ASKPASS": "/usr/bin/false",
-    "SSH_ASKPASS": "/usr/bin/false",
-    "GIT_TERMINAL_PROMPT": "0",
-    "GIT_ALLOW_PROTOCOL": "https",
-}
-
-
 def grant_for(role, **overrides):
     app_id, installation_id = m._issuer_for_role(role)
     grant = {
@@ -86,74 +64,6 @@ def root_owned_lstat(path, *args, **kwargs):
     values[4] = 0
     values[5] = 0
     return os.stat_result(values)
-
-
-class NativeAgentFixture:
-    def __init__(self):
-        ids = [*m.AGENT_BINDINGS, *m.REVIEWER_AGENT_BINDINGS]
-        self.state = {}
-        for agent_id in ids:
-            env = {
-                "OTHER_SECRET": "fixture-private-" + agent_id[:8],
-                "GH_TOKEN": "old-custom-token-" + agent_id[:8],
-                "GITHUB_TOKEN": "",
-                "GH_ENTERPRISE_TOKEN": "",
-                "GITHUB_ENTERPRISE_TOKEN": "",
-                "GH_CONFIG_DIR": ".gh",
-                "GIT_CONFIG_GLOBAL": "/dev/null",
-                "GIT_CONFIG_SYSTEM": "/dev/null",
-                "GIT_TERMINAL_PROMPT": "0",
-            }
-            if agent_id in m.REVIEWER_AGENT_BINDINGS:
-                env.update({
-                    m.REVIEWER_IDENTITY_MODE: "runtime",
-                    "GH_CONFIG_DIR": f"/tmp/multica-gh-{agent_id}",
-                    **REVIEWER_GIT_ISOLATION,
-                })
-            self.state[agent_id] = env
-        self.initial = {agent: dict(env) for agent, env in self.state.items()}
-        self.calls = []
-        self.fail_after_set_once = None
-
-    def __call__(self, *parts, stdin_json=None):
-        if parts[:2] == ("runtime", "list"):
-            return [{"id": NATIVE_RUNTIME_ID,
-                     "workspace_id": m.AGENT_WORKSPACE_ID,
-                     "owner_id": m.AGENT_OWNER_ID,
-                     "provider": "codex", "runtime_mode": "local",
-                     "status": "online", "created_at": "2026-12-15T16:57:05Z"}]
-        if parts[:2] == ("workspace", "get"):
-            return {
-                "id": m.AGENT_WORKSPACE_ID,
-                "settings": {"agent_git_identity_mode": "bot"},
-            }
-        if parts[1] == "get":
-            agent_id = parts[2]
-            return {
-                "id": agent_id,
-                "workspace_id": m.AGENT_WORKSPACE_ID,
-                "owner_id": m.AGENT_OWNER_ID,
-                "runtime_id": NATIVE_RUNTIME_ID,
-                "runtime_bound": True,
-                "runtime_mode": "local",
-                "runtime_config": {},
-                "permission_mode": "private",
-            }
-        if parts[1:3] == ("env", "get"):
-            return {"custom_env": dict(self.state[parts[3]])}
-        if parts[1:3] == ("env", "set"):
-            agent_id = parts[3]
-            assert parts[4:] == ("--custom-env-stdin",)
-            self.calls.append((agent_id, dict(stdin_json)))
-            self.state[agent_id] = {
-                key: self.state[agent_id][key] if value == "****" else value
-                for key, value in stdin_json.items()
-            }
-            if agent_id == self.fail_after_set_once:
-                self.fail_after_set_once = None
-                raise RuntimeError("fixture timeout after remote write")
-            return {"id": agent_id, "success": True}
-        raise AssertionError("Unexpected native CLI fixture invocation")
 
 
 class IndependentReviewerIssuerTests(unittest.TestCase):
@@ -274,7 +184,7 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             self.assertFalse(m._reviewer_rotation_enabled())
             self.assertNotIn("github-ops-reviewer-harness", m.selected_roles())
             self.assertNotIn("github-ops-reviewer-product", m.selected_roles())
-            self.assertFalse(set(m.REVIEWER_AGENT_BINDINGS) & set(m._selected_agent_bindings()))
+            self.assertFalse(hasattr(m, "REVIEWER_AGENT_BINDINGS"))
 
     def test_gate_requires_distinct_issuer_and_runtime_identity(self):
         with patch.dict(os.environ, {m.REVIEWER_OPT_IN: "yes"}, clear=True):
@@ -320,46 +230,6 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
         self.assertTrue(set(m.INDEPENDENT_REVIEWER_ROLES).issubset(roles))
         native.assert_called_once_with("workspace", "get", m.AGENT_WORKSPACE_ID)
 
-    def test_reviewer_agent_readback_rejects_managed_git_helper_override(self):
-        native = NativeAgentFixture()
-        native.state[CHO]["GIT_CONFIG_VALUE_0"] = "!printf broad-token"
-        with patch.object(m, "_native_agent_cli", side_effect=native):
-            with self.assertRaisesRegex(RuntimeError, "precedence/isolation"):
-                m._checked_agent_environment(CHO)
-
-    def test_reviewer_git_isolation_disables_local_managed_credential_helper(self):
-        self.assertEqual(m.REVIEWER_GIT_ISOLATION_ENV, REVIEWER_GIT_ISOLATION)
-        with tempfile.TemporaryDirectory() as temp:
-            repo = Path(temp) / "repo"
-            subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
-            subprocess.run([
-                "git", "-C", str(repo), "config", "credential.helper",
-                "!printf 'username=managed-bot\\npassword=synthetic-broad-token\\n'",
-            ], check=True)
-            env = {
-                "PATH": os.defpath,
-                "HOME": temp,
-                "GH_TOKEN": "synthetic-reviewer-token",
-                "GH_CONFIG_DIR": str(Path(temp) / "gh-config"),
-                **REVIEWER_GIT_ISOLATION,
-            }
-            result = subprocess.run(
-                ["git", "-C", str(repo), "credential", "fill"],
-                input="protocol=https\nhost=github.com\n\n",
-                capture_output=True, text=True, check=False, env=env,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("synthetic-broad-token", result.stdout + result.stderr)
-
-    def test_workspace_guard_prevents_projection_before_any_native_read_or_write(self):
-        with patch.object(m, "_verify_reviewer_workspace_git_identity",
-                          side_effect=RuntimeError("Reviewer workspace Git identity is not isolated")), \
-                patch.object(m.os, "geteuid", return_value=0), \
-                patch.object(m, "_native_agent_cli") as native:
-            with self.assertRaisesRegex(RuntimeError, "workspace Git identity"):
-                m.project_scoped_agent_grants({})
-        native.assert_not_called()
-
     def test_roles_are_distinct_actor_exact_repo_and_read_only_except_review(self):
         expected = {"contents": "read", "pull_requests": "write",
                     "checks": "read", "metadata": "read"}
@@ -372,20 +242,14 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             for forbidden in ("actions", "administration", "checks:write", "contents:write",
                               "workflows", "statuses"):
                 self.assertNotIn(forbidden, m.ROLE_PERMISSIONS[role])
-        self.assertEqual(set(m.REVIEWER_AGENT_BINDINGS), {CHO, CTO})
-        self.assertEqual(m.REVIEWER_AGENT_BINDINGS[CHO], {
-            "GH_TOKEN": "github-ops-reviewer-harness"})
-        self.assertEqual(m.REVIEWER_AGENT_BINDINGS[CTO], {
-            "GH_TOKEN": "github-ops-reviewer-product"})
+        self.assertFalse(hasattr(m, "REVIEWER_AGENT_BINDINGS"))
 
     def test_selected_roles_include_reviewer_grants_only_when_enabled(self):
         roles = m.selected_roles()
         self.assertTrue(set(m.INDEPENDENT_REVIEWER_ROLES).issubset(roles))
-        self.assertEqual(set(m._selected_agent_bindings()) & set(m.REVIEWER_AGENT_BINDINGS),
-                         {CHO, CTO})
         with patch.dict(os.environ, {m.REVIEWER_OPT_IN: "false"}):
             self.assertFalse(set(m.INDEPENDENT_REVIEWER_ROLES) & set(m.selected_roles()))
-            self.assertFalse(set(m.REVIEWER_AGENT_BINDINGS) & set(m._selected_agent_bindings()))
+            self.assertFalse(hasattr(m, "REVIEWER_AGENT_BINDINGS"))
 
     def test_minter_uses_independent_app_installation_and_exact_role_payload(self):
         for role in m.INDEPENDENT_REVIEWER_ROLES:
@@ -633,17 +497,9 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
         self.assertEqual(opener.request.get_header("Authorization"), "Bearer " + fixture_token)
         self.assertEqual(opener.timeout, 10)
 
-    def test_role_verifier_rejects_revoked_or_foreign_grant_before_projection(self):
-        role = "github-ops-reviewer-product"
-        for grant in (grant_for(role, app_id=m.APP_ID),
-                      grant_for(role, installation_id=m.INSTALLATION_ID),
-                      grant_for(role, repositories=[m.REPOS[0]]),
-                      grant_for(role, permissions={**m.ROLE_PERMISSIONS[role],
-                                                   "contents": "write"}),
-                      grant_for(role, expires_at=(datetime.datetime.now(datetime.timezone.utc) +
-                                                  datetime.timedelta(minutes=2)).isoformat())):
-            with self.assertRaises(RuntimeError):
-                m._verified_agent_grant(role, grant)
+    def test_agent_projection_is_absent(self):
+        self.assertFalse(hasattr(m, "project_scoped_agent_grants"))
+        self.assertNotIn("MULTICA_AGENT_GH_ROTATION_ENABLED", SOURCE.read_text())
 
     def test_disabled_path_revokes_and_removes_only_valid_unexpired_reviewer_tokens(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -724,11 +580,9 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             with patch.object(m, "DEST", roles), \
                     patch.object(m.os, "geteuid", return_value=0), \
                     patch.object(m.os, "fstat", side_effect=root_owned_fstat), \
-                    patch.object(m, "selected_roles", return_value=[
-                        m.WRITER_ROLE, m.CHECK_PUBLISHER_ROLE, role]), \
+                    patch.object(m, "selected_roles", return_value=[m.WRITER_ROLE, role]), \
                     patch.object(m, "mint", side_effect=[
                         {"expires_at": "2099-01-01T00:00:00Z", "token": "writer-fixture"},
-                        {"expires_at": "2099-01-01T00:00:00Z", "token": "publisher-fixture"},
                         RuntimeError("fixture reviewer mint failure"),
                     ]), \
                     patch.object(m, "write_token"), \
@@ -740,90 +594,7 @@ class IndependentReviewerIssuerTests(unittest.TestCase):
             revoke.assert_called_once_with(grant["token"])
             self.assertFalse(path.exists())
             writer_cleanup.assert_not_called()
-            publisher_cleanup.assert_not_called()
-
-    def test_fresh_roles_project_to_exact_reviewers_without_secret_output(self):
-        native = NativeAgentFixture()
-        grants = {role: grant_for(role) for role in
-                  {role for binding in m._selected_agent_bindings().values()
-                   for role in binding.values()}}
-        with patch.object(m, "_native_agent_cli", side_effect=native), \
-                patch.object(m.os, "geteuid", return_value=0), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            count = m.project_scoped_agent_grants(grants)
-        self.assertEqual(count, 6)
-        self.assertEqual(native.state[CHO]["GH_TOKEN"], grants[
-            "github-ops-reviewer-harness"]["token"])
-        self.assertEqual(native.state[CTO]["GH_TOKEN"], grants[
-            "github-ops-reviewer-product"]["token"])
-        self.assertEqual(native.state[CHO]["GIT_CONFIG_GLOBAL"], "/dev/null")
-        self.assertEqual(native.state[CTO]["GIT_CONFIG_GLOBAL"], "/dev/null")
-        self.assertNotIn("token", output.getvalue().lower())
-        self.assertFalse(any(g["token"] in output.getvalue() for g in grants.values()))
-        self.assertEqual(native.state[CHO]["OTHER_SECRET"], native.initial[CHO]["OTHER_SECRET"])
-        self.assertEqual(native.state[CTO]["OTHER_SECRET"], native.initial[CTO]["OTHER_SECRET"])
-
-    def test_no_broad_fallback_or_incomplete_isolation_before_any_write(self):
-        invalid_states = [
-            {"GIT_CONFIG_GLOBAL": ""},
-            {"GIT_CONFIG_COUNT": "0"},
-            {"GIT_CONFIG_KEY_0": "http.extraHeader"},
-            {"GIT_CONFIG_VALUE_0": "!printf broad-token"},
-            {"GIT_CONFIG_PARAMETERS": "credential.helper=!printf broad-token"},
-            {"GIT_ALLOW_PROTOCOL": "https ssh"},
-            {"GH_CONFIG_DIR": "/tmp/shared-gh"},
-            {"GITHUB_TOKEN": "broad-fallback-token"},
-            {"GH_ENTERPRISE_TOKEN": "broad-fallback-token"},
-            {"GITHUB_ENTERPRISE_TOKEN": "broad-fallback-token"},
-            {"GIT_TERMINAL_PROMPT": "1"},
-            {"GIT_ASKPASS": "/tmp/untrusted-askpass"},
-            {m.REVIEWER_IDENTITY_MODE: "bot"},
-        ]
-        for invalid in invalid_states:
-            native = NativeAgentFixture()
-            native.state[CTO].update(invalid)
-            native.initial[CTO] = dict(native.state[CTO])
-            with self.subTest(invalid=list(invalid)), \
-                    patch.object(m, "_native_agent_cli", side_effect=native), \
-                    patch.object(m.os, "geteuid", return_value=0):
-                grants = {role: grant_for(role) for role in
-                          {role for binding in m._selected_agent_bindings().values()
-                           for role in binding.values()}}
-                with self.assertRaisesRegex(RuntimeError, "precedence/isolation"):
-                    m.project_scoped_agent_grants(grants)
-                self.assertEqual(native.calls, [])
-                self.assertEqual(native.state, native.initial)
-
-    def test_reviewer_native_environment_rejects_broad_or_cross_role_tokens(self):
-        for forbidden in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
-                          "GITHUB_ENTERPRISE_TOKEN", "GH_TOKEN_HARNESS", "GH_TOKEN_PRODUCT",
-                          "GH_TOKEN_WRITER", "GH_TOKEN_RELEASE", "COO_GITHUB_TOKEN"):
-            native = NativeAgentFixture()
-            native.state[CHO][forbidden] = "foreign"
-            native.initial[CHO] = dict(native.state[CHO])
-            grants = {role: grant_for(role) for role in
-                      {role for binding in m._selected_agent_bindings().values()
-                       for role in binding.values()}}
-            with self.subTest(forbidden=forbidden), \
-                    patch.object(m, "_native_agent_cli", side_effect=native), \
-                    patch.object(m.os, "geteuid", return_value=0):
-                with self.assertRaisesRegex(RuntimeError, "precedence/isolation"):
-                    m.project_scoped_agent_grants(grants)
-                self.assertEqual(native.calls, [])
-                self.assertEqual(native.state, native.initial)
-
-    def test_partial_reviewer_projection_rolls_back_all_agent_environment(self):
-        native = NativeAgentFixture()
-        native.fail_after_set_once = CTO
-        grants = {role: grant_for(role) for role in
-                  {role for binding in m._selected_agent_bindings().values()
-                   for role in binding.values()}}
-        with patch.object(m, "_native_agent_cli", side_effect=native), \
-                patch.object(m.os, "geteuid", return_value=0):
-            with self.assertRaisesRegex(RuntimeError, "original env restored"):
-                m.project_scoped_agent_grants(grants)
-        self.assertEqual(native.state, native.initial)
-
+            publisher_cleanup.assert_called_once_with()
 
 if __name__ == "__main__":
     unittest.main()

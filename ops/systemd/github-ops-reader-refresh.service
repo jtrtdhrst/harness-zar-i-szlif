@@ -1,5 +1,5 @@
 [Unit]
-Description=Rotate scoped GitHub App agent grants and GitHub Ops read grants
+Description=Rotate scoped GitHub App grants and GitHub Ops read grants
 After=docker.service
 Requires=docker.service
 
@@ -17,13 +17,10 @@ Environment=GITHUB_OPS_WRITER_MINT_ENABLED=false
 # Writer/check-publisher gates stay disabled; full rotation remains on this existing timer.
 Environment=GITHUB_OPS_REVIEWER_MINT_ENABLED=true
 Environment=GITHUB_OPS_REVIEWER_IDENTITY_MODE=runtime
-# Only the EXISTING full native refresh phase projects per-role installation grants
-# into owned Multica agent environments through secret-free CLI argv and stdin.
 # Deployment remains gated by ZARI-213 security HOLD and source SHA verification.
-Environment=MULTICA_AGENT_GH_ROTATION_ENABLED=true
 Environment=GITHUB_OPS_IMAGE_APP_UUID=sf67p2qio3qf31dwvkp5gcfw
 Environment=GITHUB_OPS_IMAGE_READER_VOLUME=sf67p2qio3qf31dwvkp5gcfw-sf67p2qio3qf31dwvkp5gcfw-github-ops-image-reader
-# Full mode refreshes existing per-repository implementer/reviewer/release roles.
+# Full mode refreshes existing root-owned role grants.
 # The GitHub Ops writer role stays excluded by the explicit false gate above.
 ExecStart=/usr/bin/python3 /usr/local/libexec/multica-zar-github-app-refresh.py
 # Full role mint alone does not publish the BGH reader to its Coolify token volume.
