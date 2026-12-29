@@ -52,6 +52,25 @@ user-bound OAuth token from the `authorization_code` grant for a Mautic user wit
 project permissions: set `MAUTIC_REFRESH_TOKEN` from that flow. Without it the v2
 tools fail closed with that prerequisite instead of returning fabricated projects.
 
+## Scoped HTTP endpoints
+
+The HTTP bridge exposes `/mcp/mautic-read` for contact reads and
+`/mcp/mautic-edit` for contact reads, creation and updates. Each endpoint
+requires its own bearer binding. A binding cannot be used on another endpoint
+or on the general `/mcp` route. Tool and argument allowlists are enforced
+before an upstream call. The existing Product Host binding remains on `/mcp`.
+
+The service owner supplies distinct `MAUTIC_READ_TOKEN` and
+`MAUTIC_EDIT_TOKEN` values through the service's secret configuration. Missing
+bindings deny access and duplicate bindings prevent startup. Configure only
+the matching endpoint in each Multica MCP binding. Keep the general
+`BRIDGE_TOKEN` restricted to trusted operators. Verify allowed reads and
+denied writes before enabling an agent binding, and verify an authorized write
+in a controlled test environment before release.
+
+The bridge integration suite needs the pinned service dependencies installed
+with `npm ci --ignore-scripts --no-audit --no-fund` in this directory.
+
 ## Provenance
 
 Source of the running container (`mantic-mcp:latest` / `mantic-mcp-http:latest` on the
