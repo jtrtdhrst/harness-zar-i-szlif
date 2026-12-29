@@ -12,7 +12,7 @@ CI checks belong to GitHub MCP.
 
 | Server | Command | Port | Function |
 | --- | --- | --- | --- |
-| Plasmic MCP | `node services/plasmic-mcp/server.ts` | 8091 | 46 agent-visible tools (projects, branches, catalog, composition, data queries, design reading/editing, validation, anchored Studio comments) |
+| Plasmic MCP | `node services/plasmic-mcp/server.ts` | 8091 | 50 agent-visible tools (projects, branch/version lifecycle, catalog, composition, data queries, design reading/editing, validation, anchored Studio comments) |
 | OpenDesign bridge MCP | `node services/opendesign-bridge-mcp/server.ts` | 8092 | OpenDesign brand/design sync |
 
 The Plasmic tool catalog is asserted against a real **local stdio MCP server**
@@ -20,8 +20,37 @@ in `tests/plasmic-mcp-catalog.test.ts`, not a hardcoded production claim.
 
 Branch creation **never** accepts WAB `base: "new"`, which could implicitly
 publish a project. It uses `base: "latest"` and serializes/idempotently
-deduplicates calls by project. Merge preview uses WAB `pretend: true` only;
-the MCP tool **does not** commit a design merge.
+deduplicates calls by project. Merge preview uses WAB `pretend: true`; the
+separate lifecycle tool below can commit a reviewed design merge. GitHub PR
+merge remains a separate operation.
+
+## Plasmic branch and package-version lifecycle
+
+The following tools operate on WAB design branches and package versions, not
+GitHub branches, releases or PRs:
+
+- `plasmic_list_versions(projectId, branchId?, offset?, limit?)` returns bounded
+  package-version metadata for main or one design branch.
+- `plasmic_delete_branch(projectId, branchId, confirm?, dryRun?,
+  idempotencyKey?)` is dry-run-first and refuses main; a live deletion requires
+  explicit confirmation and is verified by listing branches again.
+- `plasmic_merge_branch(projectId, fromBranchId, toBranchId,
+  expectedSourceRevision, expectedTargetRevision, confirm?, dryRun?,
+  idempotencyKey?, description?, tags?)` defaults to WAB `pretend: true`. A live
+  merge requires confirmation, an idempotency key and independent review. The
+  exact source/target revisions are also passed as WAB's native merge resolution
+  preconditions, so a changed branch is refused inside the WAB transaction. WAB
+  records a package version for the merge; merging to main publishes as part of
+  that transaction.
+- `plasmic_restore_version(projectId, version, branchId?,
+  expectedCurrentRevision?, confirm?, dryRun?, idempotencyKey?)` restores one exact
+  package version into a new draft revision and verifies its bundle. It does not
+  publish; publish separately through the guarded publish tool.
+
+All live lifecycle writes are dry-run-first, audited, project-locked and
+idempotency-keyed. The lock is local to this MCP process; WAB remains the
+authority for project permissions and the atomic revision preconditions on
+merge.
 
 ## Explicit named-variant RawText editing
 
@@ -346,8 +375,9 @@ tool then reads the new `PkgVersion` back and requires its `revisionId` to equal
 the pinned revision, so a mismatched readback is an error, not a success. A
 retry after success returns `already-published` without a second publish. The
 previous published version, revision and `pkgVersionId` are returned for
-rollback (WAB keeps version history; the editor's `revert-to-version` route is
-the owner action, not automated here).
+rollback. `plasmic_restore_version` restores an exact package version into a
+new draft revision; it does **not** publish that revision. A later publish must
+pass the separate full-diff guard in `plasmic_publish_project`.
 
 Negative behavior covered by `tests/plasmic-publish.test.ts`: missing
 confirmation, unrelated component diff, site-level diff (with and without a
