@@ -108,7 +108,7 @@ file is absent or invalid. No preview issues a provider write.
 
 - `initialize` then `tools/list` (authenticated): 39 tools, unique names, each with its own input schema and `additionalProperties:false`.
 - `github_get_deployments` for an exact SHA with no deployments returns HTTP 200 with an object envelope, count, page, truncation and deployment list — an empty list must not break the client schema.
-- `tools/call` with repo outside ceiling: `REPO_DENIED` without provider traffic.
+- `tools/call` with repo outside the advertised allowlist: `ARGUMENT_INVALID` (schema rejection) without provider traffic.
 - Without a configured valid `GITHUB_OPS_TOKEN_FILE` (or legacy `GITHUB_TOKEN` when no file is selected): `AUTH_NOT_CONFIGURED` or file/scope errors without provider traffic.
 - Without caller token or invalid token: 401.
 - With a scoped production credential: verify GitHub `repo_info`, `get_deployments` for a known exact SHA, and provider error handling before enabling any write. Independent QA must read back effect and correlate immutable image digest + authenticated live service QA via Coolify.
