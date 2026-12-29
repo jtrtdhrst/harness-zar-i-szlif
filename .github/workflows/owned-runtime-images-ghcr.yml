@@ -104,20 +104,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Install the checksum-pinned Multica v0.15.1 CLI
+      - name: Install the checksum-pinned Multica v0.19.0 CLI
         if: steps.impacted.outputs.multica == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/multica-v0.15.1"
-          archive="$RUNNER_TEMP/multica-v0.15.1/multica-cli-linux-amd64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/multica-v0.19.0"
+          archive="$RUNNER_TEMP/multica-v0.19.0/multica-cli-linux-amd64.tar.gz"
           curl --fail --location --silent --show-error \
-            https://github.com/multica-ai/multica/releases/download/v0.15.1/multica-cli-0.15.1-linux-amd64.tar.gz \
+            https://github.com/multica-ai/multica/releases/download/v0.19.0/multica-cli-0.19.0-linux-amd64.tar.gz \
             --output "$archive"
-          echo '5382dd62b7ac39fd614d867bab963f8c2ddb9042ef889fd6c8e479be2fbb1b6e  '"$archive" | sha256sum --check --status
-          tar -xzf "$archive" -C "$RUNNER_TEMP/multica-v0.15.1"
-          cli="$RUNNER_TEMP/multica-v0.15.1/multica"
-          "$cli" --version 2>&1 | grep -E 'multica v?0\.15\.1 \(commit: ad2c3d2f2'
+          echo 'a15ba9d46ad681005b64e89d897d2938aaed67f02064ec327392e3cbb279b88f  '"$archive" | sha256sum --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP/multica-v0.19.0"
+          cli="$RUNNER_TEMP/multica-v0.19.0/multica"
+          "$cli" --version 2>&1 | grep -E 'multica v?0\.19\.0 \(commit: f1decae6d0'
           echo "MULTICA_CLI=$cli" >> "$GITHUB_ENV"
       - name: Run Multica MCP protocol and auth tests
         if: steps.impacted.outputs.multica == 'true'
