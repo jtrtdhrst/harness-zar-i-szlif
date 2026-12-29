@@ -192,6 +192,8 @@ test('thirty-nine live MCP tools have unique per-tool schemas and no legacy work
     assert.deepEqual(create.inputSchema.required,['repo','head','expected_sha','title']);
     const batch=tools.find(t=>t.name==='github_commit_files');
     assert.equal(batch.inputSchema.properties.files.items.properties.action.enum.includes('delete'),true);
+    const merge=tools.find(t=>t.name==='github_merge_pull_request');
+    assert.deepEqual(merge.inputSchema.properties.merge_method.enum,['squash','merge','rebase']);
     const bad=await h.call('github_repo_info',{unexpected:'ignored'});
     assert.match(bad.content[0].text,/ARGUMENT_UNKNOWN/);
     assert.equal(h.requests.length,0,'schema rejection causes no provider traffic');
@@ -231,6 +233,9 @@ test('new read tools expose deployment, compare, tree, commit, search and job ev
       ['github_get_workflow_jobs',{run_id:73,expected_sha:SHA},x=>assert.equal(x.jobs[0].id,74)],
       ['github_get_job_logs',{job_id:74,expected_sha:SHA,max_bytes:10},x=>{
         assert.equal(x.truncated,true);assert.equal(x.bytes,10);assert.equal(x.log,'failed ste');
+      }],
+      ['github_get_job_logs',{job_id:74,expected_sha:SHA,max_bytes:16},x=>{
+        assert.equal(x.truncated,false);assert.equal(x.bytes,16);assert.equal(x.log,'failed step log\n');
       }],
       ['github_list_commits',{sha:SHA,path:'src/example.txt'},x=>assert.equal(x.commits[0].sha,SHA)],
       ['github_compare_refs',{base:'main',head:SHA},x=>{
@@ -359,7 +364,7 @@ test('operator exact SHA, safe refs and grant checks reject writes before provid
       ['github_create_branch',{branch:'feat/safe',expected_sha:MERGE_SHA},/STALE_SHA/],
       ['github_commit_file',{branch:'main',path:'src/example.txt',content:'ok',commit_message:'Update',expected_sha:SHA},/BRANCH_DENIED/],
       ['github_create_pull_request',{head:'feat/safe',base:'prod',expected_sha:SHA,title:'PR'},/BASE_DENIED/],
-      ['github_merge_pull_request',{pr_number:42,expected_sha:SHA,merge_method:'octopus'},/MERGE_METHOD_INVALID/]
+      ['github_merge_pull_request',{pr_number:42,expected_sha:SHA,merge_method:'octopus'},/ARGUMENT_INVALID/]
     ];
     for(const [name,args,code] of cases)assert.match((await h.call(name,args)).content[0].text,code,name);
     assert.equal(h.requests.every(r=>r.method==='GET'),true);
@@ -476,7 +481,7 @@ test('merge validates method and remains behind write gate',async()=>{
   const h=await harness({writesEnabled:true,mergeAllowlist:[]});
   try{
     const bad=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA,merge_method:'octopus'});
-    assert.match(bad.content[0].text,/MERGE_METHOD_INVALID/);
+    assert.match(bad.content[0].text,/ARGUMENT_INVALID/);
     assert.equal(h.requests.length,0);
   }finally{await h.close()}
 });
