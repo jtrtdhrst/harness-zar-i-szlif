@@ -39,7 +39,8 @@ GitHub branches, releases or PRs:
   idempotencyKey?, description?, tags?)` defaults to WAB `pretend: true`. A live
   merge requires confirmation, an idempotency key and independent review. The
   exact source/target revisions are also passed as WAB's native merge resolution
-  preconditions, so a changed branch is refused inside the WAB transaction. WAB
+  preconditions, so WAB refuses intervening bundle changes inside the merge
+transaction (a revision increment with identical bundle content remains safe). WAB
   records a package version for the merge; merging to main publishes as part of
   that transaction.
 - `plasmic_restore_version(projectId, version, branchId?,
