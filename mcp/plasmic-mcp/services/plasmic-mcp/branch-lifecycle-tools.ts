@@ -213,13 +213,15 @@ export function plasmicBranchLifecycleTools(ctx: PlasmicCtx): ToolDef[] {
               throw new Error("MERGE_PREVIEW_REFUSED: " +
                 (isRecord(latestPreview) ? String(latestPreview.status) : "invalid WAB response"));
             }
-            const merged = await c.mergeBranch(projectId, fromBranchId, toBranchId, { description, tags });
-            if (!isRecord(merged) || merged.status !== "can be merged") {
+            const merged = await c.mergeBranch(projectId, fromBranchId, toBranchId, {
+              expectedSourceRevision, expectedTargetRevision, description, tags,
+            });
+            if (!isRecord(merged) || merged.status !== "resolution accepted") {
               throw new Error("MERGE_NOT_COMMITTED: " +
                 (isRecord(merged) ? String(merged.status) : "invalid WAB response") + "; inspect WAB before retrying");
             }
             const after = await c.getProjectRev(projectId, branchForWab(toBranchId));
-            if (after.revision <= targetNow.revision) {
+            if (after.revision !== targetNow.revision + 1) {
               throw new Error("MERGE_READBACK_UNVERIFIED: target revision did not advance; inspect WAB before retrying");
             }
             const published = await c.getLatestPublishedVersion(projectId, branchForWab(toBranchId));
