@@ -629,13 +629,22 @@ export class PlasmicClient {
     projectId: string,
     fromBranchId: string,
     toBranchId: string,
-    opts: { description?: string; tags?: string[] } = {},
+    opts: {
+      expectedSourceRevision: number;
+      expectedTargetRevision: number;
+      description?: string;
+      tags?: string[];
+    },
   ): Promise<Record<string, unknown>> {
     if (!projectId.trim() || projectId !== projectId.trim() ||
         !fromBranchId.trim() || fromBranchId !== fromBranchId.trim() ||
         !toBranchId.trim() || toBranchId !== toBranchId.trim() ||
         fromBranchId === toBranchId || (fromBranchId === "main" && toBranchId === "main")) {
       throw new Error("INVALID_MERGE_BRANCHES");
+    }
+    if (!Number.isInteger(opts.expectedSourceRevision) || opts.expectedSourceRevision < 1 ||
+        !Number.isInteger(opts.expectedTargetRevision) || opts.expectedTargetRevision < 1) {
+      throw new Error("INVALID_MERGE_REVISIONS");
     }
     await this.ensureAuth();
     return this.req<Record<string, unknown>>(
@@ -646,6 +655,11 @@ export class PlasmicClient {
           subject: { fromBranchId, toBranchId },
           pretend: false,
           autoCommitOnToBranch: false,
+          resolution: {
+            expectedFromRevisionNum: opts.expectedSourceRevision,
+            expectedToRevisionNum: opts.expectedTargetRevision,
+            picks: {},
+          },
           ...(opts.description ? { description: opts.description } : {}),
           tags: opts.tags ?? [],
         }),
