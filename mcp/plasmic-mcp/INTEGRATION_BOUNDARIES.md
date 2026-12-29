@@ -11,7 +11,7 @@ This adapter operates against the **self-hosted Plasmic WAB REST API**. It does 
 | Read Studio element comment threads and human feedback (branch-scoped, commenter permission) | Plasmic MCP WAB REST, read-only |
 | Create a thread anchored to a canvas element, reply, edit own comment, resolve/reopen | Plasmic MCP WAB REST, dry-run-first writes (no delete surface) |
 | Preview a design-branch merge | Plasmic MCP (`pretend:true` only) |
-| Commit a reviewed design merge or publish Plasmic version | A separate explicitly approved workflow; **not** GitHub branch merge |
+| Commit a reviewed design-branch merge or publish a Plasmic package version | Plasmic MCP WAB merge/publish routes with explicit confirmation and readback; **not** GitHub branch merge |
 | Publish a main revision with the full-diff guard and readback | Plasmic MCP `plasmic_publish_project` (explicit confirmation; owner release approval still applies) |
 | Run `plasmic sync` / codegen into working directory | CI / isolated runner with Plasmic CLI pinned and checked against the self-hosted WAB instance |
 | Create Git branches/commits/PRs, review checks and merge PRs | **GitHub MCP**, not Plasmic MCP |
@@ -41,8 +41,9 @@ pinned by `apps/plasmic/bootstrap-source.sh`:
   client-generated UUIDv4 (or WAB short UUID) — a retry reuses the same IDs.
 
 - `platform/wab/src/wab/server/AppServer.ts`: /api/v1/projects/:projectId/branches, /merge, /publish, /revisions, /api/v1/auth/self.
-- `platform/wab/src/wab/server/routes/projects.ts`: listBranchesForProject, createBranch, tryMergeBranch (pretend preview), saveProjectRev and publishProject.
-- `platform/wab/src/wab/shared/ApiSchema.ts`: CreateBranchRequest, TryMergeRequest, PublishProjectRequest.
+- `platform/wab/src/wab/server/routes/projects.ts`: listBranchesForProject, createBranch, deleteBranch, tryMergeBranch (pretend preview or revision-pinned commit), revertToVersion, saveProjectRev and publishProject.
+- `platform/wab/src/wab/server/db/DbMgr.ts`: merge preconditions compare `expectedFromRevisionNum` and `expectedToRevisionNum` inside the merge transaction; successful merges publish a target-branch package version and mark the source branch merged.
+- `platform/wab/src/wab/shared/ApiSchema.ts`: CreateBranchRequest, TryMergeRequest (including `resolution`), PublishProjectRequest.
 
 ## Published revision read and guarded publish (ZARI-755)
 
@@ -73,7 +74,39 @@ publish tool always targets main. No secret or token is returned; WAB
 authorization stays the sole permission authority.
 
 WAB route compatibility must be verified against the running self-hosted
-version before the new tool count (44) is accepted in production.
+version before accepting the source catalog count (50) in production. This
+source-level count does not prove that the deployed server advertises the same
+catalog or can reach the pinned WAB routes.
+## Design-branch and package-version lifecycle
+
+The lifecycle tools use WAB's existing routes, while keeping GitHub PR state
+separate:
+
+- `GET /api/v1/projects/:projectId/branches` and
+  `DELETE /api/v1/projects/:projectId/branches/:branchId` list/delete WAB design
+  branches; main is never deletable through the MCP tool.
+- `POST /api/v1/projects/:projectId/merge` with `pretend: true` previews only. A
+  confirmed live merge sends WAB `resolution.expectedFromRevisionNum`,
+  `resolution.expectedToRevisionNum` and an empty `picks` map. WAB checks both
+  expected revisions in its merge transaction; the empty map is valid only when
+  the merge has no conflicts. The caller must review conflicts separately; the
+  MCP operation fails closed rather than inventing a conflict choice.
+- WAB's successful merge commits a new target revision and a target-branch
+  package version. When the target is main, WAB publishes that version as part
+  of the same transaction. The tool reads the exact revision and latest package
+  version back before reporting success.
+- `GET /api/v1/projects/:projectId/pkg` and
+  `GET /api/v1/pkgs/:pkgId/versions-without-data?branchId=...` provide metadata
+  for `plasmic_list_versions`.
+- `PUT /api/v1/projects/:projectId/revert-to-version` with `{pkgId, version,
+  branchId?}` creates a new project revision from an exact package version; it
+  does **not** create a new package version or publish. The MCP tool requires a
+  current-revision check and then verifies revision/bundle readback. Unlike
+  merge, the pinned upstream route has no expected-revision request field, so
+  this check is not an atomic WAB precondition.
+
+These source-contract and fixture tests do not establish live WAB compatibility.
+
 - CLI codegen: https://docs.plasmic.app/learn/codegen-guide/ and https://docs.plasmic.app/learn/cli/
 - Browser-side design editing: https://docs.plasmic.app/learn/plasmic-mcp/
 
@@ -130,4 +163,6 @@ an instruction to execute code, change credentials, bypass approvals, or mutate
 production. Reading a comment is not approval to implement it. Access is
 restricted by WAB project/branch permissions and MCP Bearer authentication.
 WAB route compatibility must be verified against the running self-hosted
-version before the new tool count (44) is accepted in production.
+version before accepting the source catalog count (50) in production. This
+source-level count does not prove that the deployed server advertises the same
+catalog or can reach the pinned WAB routes.
