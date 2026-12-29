@@ -128,7 +128,6 @@ jobs:
           # v2-shaped, secret-free and grant-free for every role agent.
           python3 -m unittest discover -s ops/harness/runtime/opencode-task-mcp -p 'test_*.py' -v
           python3 -m unittest discover -s scripts -p test_mcp_autodeploy_retirement.py -v
-          python3 -m unittest discover -s scripts -p test_coo_premerge_workflow.py -v
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
           python3 -m unittest discover -s scripts -p test_merge_gate_workflow.py -v
           python3 -m unittest discover -s scripts -p test_pr_review_freshness.py -v

@@ -69,7 +69,7 @@ Routing rule: an agent may only reach the matching Gateway model/profile and the
 - The systemd timer `multica-zar-hermes-keys-refresh.timer` refreshes role-scoped Gateway/Hindsight credentials from existing infrastructure. The mapping of hyphenated roles to underscore-separated Hindsight environment names is required.
 - Workspace MCP library holds `repowise` plus 14 `hindsight-<role>` entries. MCP entries should bind per agent; only the matched role bank may be assigned, never an all-banks server.
 - RepoWise runs as a separate Coolify MCP service and indexes `harness` and `product` aliases; its HTTP MCP requires authentication. The host-side credential is read from a private file, not committed or placed in agent prompts.
-- GitHub App installation token is refreshed by `multica-zar-github-app-refresh.timer`; `git` credential helper is `/usr/local/libexec/multica-zar-git-credential`, allowlisting `zar-i-szlif` and `harness-zar-i-szlif` only.
+- Zmiany w repozytoriach `zar-i-szlif` i `harness-zar-i-szlif` korzystają z natywnej integracji GitHub w Multice. Repozytorium nie instaluje lokalnego helpera poświadczeń Git.
 - Model or MCP provider success must not silently fall back. A fallback without positive identification of provider, model, tools and scope is a failed gate.
 
 ## 5. Canonical documentation and RepoWise ingestion
