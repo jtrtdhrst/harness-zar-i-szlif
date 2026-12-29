@@ -137,12 +137,12 @@ async function forward(name, args) {
   return out;
 }
 
-async function callUpstreamTool(name, args) {
+async function callUpstreamTool(name, args, retry = true) {
   try {
     return await forward(name, args);
   } catch (error) {
-    // Child may have died: reconnect once and retry.
     dropUpstream();
+    if (!retry) throw new Error("Mautic write outcome is unknown. Verify the contact before retrying.");
     return await forward(name, args);
   }
 }
@@ -199,7 +199,8 @@ function createFacade(scope = "bridge") {
       if (!argCheck.ok) return { content: [{ type: "text", text: "Arguments not allowed for Mautic binding: " + toolName + " (" + argCheck.unknown.join(", ") + ")" }], isError: true };
     }
     try {
-      return await callUpstreamTool(toolName, request.params.arguments);
+      const retry = !(mauticEdit && MAUTIC_EDIT_ALLOWED_TOOLS.includes(toolName));
+      return await callUpstreamTool(toolName, request.params.arguments, retry);
     } catch (error) {
       return {
         content: [
