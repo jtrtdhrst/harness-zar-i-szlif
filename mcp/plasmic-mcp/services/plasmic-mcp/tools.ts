@@ -20,6 +20,7 @@ import { cloneInstanceAsPrivate, plasmicCompositionTools } from "./composition-t
 import { plasmicDataQueryTools } from "./data-query-tools.ts";
 import { assertPageAncestry } from "./page-ancestry.ts";
 import { plasmicPublishTools } from "./publish-tools.ts";
+import { plasmicBranchLifecycleTools } from "./branch-lifecycle-tools.ts";
 
 export interface PlasmicCtx {
   client: PlasmicClient;
@@ -258,6 +259,7 @@ export function plasmicTools(ctx: PlasmicCtx): ToolDef[] {
     ...plasmicCompositionTools(ctx),
     ...plasmicDataQueryTools(ctx),
     ...plasmicPublishTools(ctx),
+    ...plasmicBranchLifecycleTools(ctx),
 
     {
       name: "plasmic_list_projects",
