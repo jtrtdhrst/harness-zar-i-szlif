@@ -173,7 +173,7 @@ function createFacade(scope = "bridge") {
         content: [
           {
             type: "text",
-            text: `Tool not allowed for Product Host binding: ${toolName}`,
+            text: `Tool not allowed for ${scope} binding: ${toolName}`,
           },
         ],
         isError: true,
@@ -251,7 +251,9 @@ const httpServer = createServer((req, res) => {
       });
       return;
     }
-    if (url.pathname !== "/mcp") {
+    const scopedPath = url.pathname === "/mcp/mautic-read" ? "mautic-read"
+      : url.pathname === "/mcp/mautic-edit" ? "mautic-edit" : null;
+    if (url.pathname !== "/mcp" && !scopedPath) {
       sendJson(res, 404, { error: "Not found" });
       return;
     }
@@ -260,7 +262,9 @@ const httpServer = createServer((req, res) => {
       return;
     }
     const binding = resolveBinding(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN);
-    if (!binding.authorized) {
+    const scopeMatchesPath = scopedPath ? binding.scope === scopedPath
+      : binding.scope !== "mautic-read" && binding.scope !== "mautic-edit";
+    if (!binding.authorized || !scopeMatchesPath) {
       sendJson(
         res,
         401,
