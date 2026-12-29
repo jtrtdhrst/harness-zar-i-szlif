@@ -384,7 +384,7 @@ export function makeServer(config={}) {
   const openHasRef=(items,branch,repo)=>items.some(pr=>pr.base?.ref===branch||(pr.head?.ref===branch&&pr.head?.repo?.full_name===repo));
   // Shared by preview and delete: exact SHA, unprotected, no open PR, and a
   // merged PR whose head SHA is exactly this branch head.
-  async function branchDeleteEvidence(repo,root,branch,sha){
+  async function branchDeleteEvidence(repo,root,branch,sha,{allowNoMerge=false}={}){
     const current=await api('GET',`${root}/branches/${branchQ(branch)}`);
     if(current.commit?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','Branch moved');
     if(current.protected)throw error('PROTECTED','GitHub reports branch protection');
@@ -433,7 +433,10 @@ export function makeServer(config={}) {
       merged={...verified,merge_commit_sha:mergeSha};
       break;
     }
-        if(!merged)throw error('MERGE_NOT_VERIFIED','No individually verified merged PR for this exact branch SHA');
+        if(!merged){
+      if(allowNoMerge&&candidates.length===0)return {current,merged:null};
+      throw error('MERGE_NOT_VERIFIED','No individually verified merged PR for this exact branch SHA');
+    }
     const cmp=await api('GET',`${root}/compare/${merged.merge_commit_sha}...main`);
     if(cmp.behind_by!==0)throw error('MERGE_NOT_REACHABLE','Merged PR commit not on current main');
     return {current,merged};
@@ -724,10 +727,9 @@ export function makeServer(config={}) {
           pr.head?.repo?.full_name===repo&&pr.base?.ref==='main');
       }catch{history='history_unavailable';}
       const associated=candidates.sort((a,b)=>Number(Boolean(b.merged_at))-Number(Boolean(a.merged_at)))[0];
-      if(associated?.merged_at){
-        const evidence=await branchDeleteEvidence(repo,root,branch,sha);
-        closedPr=evidence.merged.number;history='merged';
-      }else if(associated){closedPr=associated.number;history='closed_unmerged';}
+      const evidence=await branchDeleteEvidence(repo,root,branch,sha,{allowNoMerge:true});
+      if(evidence.merged){closedPr=evidence.merged.number;history='merged';}
+      else if(associated){closedPr=associated.number;history='closed_unmerged';}
       // A configured but absent/expired writer file is not an available
       // deletion capability. A preview is read-only and must not disclose it.
       let writerReady=false;
