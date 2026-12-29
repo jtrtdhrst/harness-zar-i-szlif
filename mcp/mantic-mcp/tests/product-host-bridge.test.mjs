@@ -43,8 +43,8 @@ function waitForLine(proc, needle, timeoutMs = 10000) {
   });
 }
 
-async function postJson(port, token, body) {
-  const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+async function postJson(port, token, body, path = "/mcp") {
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -164,9 +164,19 @@ await server.connect(transport);
     assert.match(JSON.stringify(res.body?.result?.content || []), /Arguments not allowed/i);
   }
 
-  const readTools = await postJson(port, "mautic-read-token", { ...base, method: "tools/list" });
+  // Each Mautic bearer is valid only on its own endpoint.
+  for (const [token, path] of [
+    ["mautic-read-token", "/mcp"], ["mautic-read-token", "/mcp/mautic-edit"],
+    ["mautic-edit-token", "/mcp"], ["mautic-edit-token", "/mcp/mautic-read"],
+    ["primary-bridge-token", "/mcp/mautic-read"], ["product-host-token", "/mcp/mautic-edit"],
+  ]) {
+    const res = await postJson(port, token, { ...base, method: "tools/list" }, path);
+    assert.equal(res.status, 401);
+  }
+
+  const readTools = await postJson(port, "mautic-read-token", { ...base, method: "tools/list" }, "/mcp/mautic-read");
   assert.deepEqual(readTools.body.result.tools.map(function (tool) { return tool.name; }).sort(), ["get_contact", "search_contacts"]);
-  const editTools = await postJson(port, "mautic-edit-token", { ...base, method: "tools/list" });
+  const editTools = await postJson(port, "mautic-edit-token", { ...base, method: "tools/list" }, "/mcp/mautic-edit");
   assert.deepEqual(editTools.body.result.tools.map(function (tool) { return tool.name; }).sort(), ["create_contact", "get_contact", "search_contacts", "update_contact"]);
   const deniedMautic = [
     { token: "mautic-read-token", name: "create_contact", arguments: { email: "a@example.invalid" } },
@@ -176,11 +186,12 @@ await server.connect(transport);
     { token: "mautic-edit-token", name: "create_contact", arguments: {} },
   ];
   for (const denied of deniedMautic) {
-    const res = await postJson(port, denied.token, { ...base, method: "tools/call", params: { name: denied.name, arguments: denied.arguments } });
+    const path = denied.token === "mautic-read-token" ? "/mcp/mautic-read" : "/mcp/mautic-edit";
+    const res = await postJson(port, denied.token, { ...base, method: "tools/call", params: { name: denied.name, arguments: denied.arguments } }, path);
     assert.equal(res.body?.result?.isError, true);
   }
   assert.deepEqual(readCount(countFile).calls, [], "denied Mautic requests must not invoke upstream tools");
-  const allowedMautic = await postJson(port, "mautic-read-token", { ...base, method: "tools/call", params: { name: "get_contact", arguments: { id: 1 } } });
+  const allowedMautic = await postJson(port, "mautic-read-token", { ...base, method: "tools/call", params: { name: "get_contact", arguments: { id: 1 } } }, "/mcp/mautic-read");
   assert.equal(allowedMautic.body?.result?.isError, undefined);
 
   const after = readCount(countFile);
