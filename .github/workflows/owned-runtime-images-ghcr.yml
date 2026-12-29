@@ -117,7 +117,7 @@ jobs:
           echo 'a15ba9d46ad681005b64e89d897d2938aaed67f02064ec327392e3cbb279b88f  '"$archive" | sha256sum --check --status
           tar -xzf "$archive" -C "$RUNNER_TEMP/multica-v0.19.0"
           cli="$RUNNER_TEMP/multica-v0.19.0/multica"
-          "$cli" --version 2>&1 | grep -E 'multica v?0\.19\.0 \(commit: f1decae'
+          "$cli" --version 2>&1 | grep -E 'multica v?0\.19\.0 \(commit: f1decae6d'
           echo "MULTICA_CLI=$cli" >> "$GITHUB_ENV"
       - name: Run Multica MCP protocol and auth tests
         if: steps.impacted.outputs.multica == 'true'
