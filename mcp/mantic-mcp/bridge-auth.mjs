@@ -208,13 +208,15 @@ export function validateMauticArgs(allowedByTool, toolName, args) {
     const value = values[key];
     if (!allowed.has(key) || (value !== null && typeof value === "object")) return true;
     if (key === "id") return !Number.isSafeInteger(value) || value <= 0;
-    if (key === "limit") return !Number.isSafeInteger(value) || value <= 0;
+    if (key === "limit") return !Number.isSafeInteger(value) || value <= 0 || value > 200;
     if (key === "start") return !Number.isSafeInteger(value) || value < 0;
     if (key === "publishedOnly" || key === "minimal") return typeof value !== "boolean";
+    if (key === "orderByDir") return value !== "ASC" && value !== "DESC";
     return typeof value !== "string" || value.trim().length === 0;
   });
   if (toolName === "get_contact" && values.id === undefined && !values.email) unknown.push("id-or-email");
   if (toolName === "update_contact" && values.id === undefined) unknown.push("id");
+  if (toolName === "update_contact" && !Object.keys(values).some(function (key) { return key !== "id"; })) unknown.push("field");
   if (toolName === "create_contact" && !values.email) unknown.push("email");
   return { ok: unknown.length === 0, unknown: unknown };
 }
