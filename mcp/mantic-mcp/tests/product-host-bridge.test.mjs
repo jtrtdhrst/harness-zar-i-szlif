@@ -67,6 +67,7 @@ function readCount(file) {
 test("Product Host bridge denies forbidden tool/args with zero upstream tool calls", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "mantic-bridge-"));
   const countFile = join(dir, "count.json");
+  const writeAttemptsFile = join(dir, "write-attempts.txt");
   const fakeServer = join(dir, "fake-upstream.mjs");
   // Resolve from this service so the temporary fixture can load the pinned SDK.
   const sdkServer = import.meta.resolve("@modelcontextprotocol/sdk/server/index.js");
@@ -76,7 +77,7 @@ test("Product Host bridge denies forbidden tool/args with zero upstream tool cal
 import { Server } from ${JSON.stringify(sdkServer)};
 import { StdioServerTransport } from ${JSON.stringify(sdkStdio)};
 import { ListToolsRequestSchema, CallToolRequestSchema } from ${JSON.stringify(sdkTypes)};
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 const countFile = process.env.COUNT_FILE;
 const state = { calls: [], listTools: 0 };
 const save = () => writeFileSync(countFile, JSON.stringify(state));
@@ -99,6 +100,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   state.calls.push({ name: req.params.name, args: req.params.arguments || {} });
   save();
+  if (req.params.name === "create_contact") {
+    appendFileSync(process.env.WRITE_ATTEMPTS_FILE, "attempt\\n");
+    process.exit(1); // Simulate a lost response after a write.
+  }
   return { content: [{ type: "text", text: "ok" }] };
 });
 const transport = new StdioServerTransport();
@@ -117,6 +122,7 @@ await server.connect(transport);
       MAUTIC_EDIT_TOKEN: "mautic-edit-token",
       MANTIC_ENTRYPOINT: fakeServer,
       COUNT_FILE: countFile,
+      WRITE_ATTEMPTS_FILE: writeAttemptsFile,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -196,4 +202,12 @@ await server.connect(transport);
 
   const after = readCount(countFile);
   assert.equal(after.calls.length, 1);
+
+  const lostWrite = await postJson(port, "mautic-edit-token", {
+    ...base, method: "tools/call",
+    params: { name: "create_contact", arguments: { email: "a@example.invalid" } },
+  }, "/mcp/mautic-edit");
+  assert.equal(lostWrite.body?.result?.isError, true);
+  assert.match(JSON.stringify(lostWrite.body?.result?.content), /outcome is unknown/);
+  assert.equal(readFileSync(writeAttemptsFile, "utf8").trim(), "attempt");
 });
