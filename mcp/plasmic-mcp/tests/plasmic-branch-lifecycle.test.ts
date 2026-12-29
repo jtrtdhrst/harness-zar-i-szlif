@@ -100,7 +100,7 @@ function mockWab() {
         branchId: targetKey === "main" ? null : targetKey, revisionId: state.revId,
         createdAt: "2026-12-29T00:00:00.000Z" };
       versions[targetKey]!.push(next);
-      return json({ status: "can be merged", pkgVersion: next });
+      return json({ status: "resolution accepted", pkgVersion: next });
     }
     if (path === project + "/revert-to-version" && method === "PUT") {
       restoreCalls += 1;
@@ -183,6 +183,11 @@ test("merge is dry-run first, revision-pinned, confirmed, and read back as publi
     assert.equal(result.revision, 6);
     assert.equal(result.version, "1.2.1");
     assert.equal(mock.mergeCalls, 1);
+    const liveRequest = mock.requests.find((request) =>
+      request.path.endsWith("/merge") && request.body?.pretend === false);
+    assert.deepEqual(liveRequest?.body?.resolution, {
+      expectedFromRevisionNum: 4, expectedToRevisionNum: 5, picks: {},
+    });
     const replay = await merge.handler(input) as Record<string, unknown>;
     assert.equal(replay.deduped, true);
     assert.equal(mock.mergeCalls, 1);
