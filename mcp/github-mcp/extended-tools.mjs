@@ -66,7 +66,7 @@ export function createToolCatalog(REPOS,SHA){
     tool('github_convert_pr_to_draft','Convert an exact-head open PR to draft; native HOLD (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
     tool('github_mark_pr_ready_for_review','Owner-only explicit release of a draft PR at the expected head; GitHub still enforces review and checks (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
     tool('github_submit_pr_review','Submit a formal review using the separately scoped reviewer App identity; approval cannot be self-authored',{...prNumber,...exactHead,event:field('string',{enum:['APPROVE','REQUEST_CHANGES','COMMENT']}),body:field('string',{maxLength:30000})},['pr_number','expected_sha','event']),
-    tool('github_merge_pull_request','Merge an exact-head PR via native GitHub API; GitHub enforces review, CI, rules and branch protection (write gate)',{...prNumber,...exactHead,merge_method:field('string',{maxLength:16})},['pr_number','expected_sha'])
+    tool('github_merge_pull_request','Merge an exact-head PR via native GitHub API; GitHub enforces review, CI, rules and branch protection (write gate)',{...prNumber,...exactHead,merge_method:field('string',{enum:['squash','merge','rebase']})},['pr_number','expected_sha'])
   ];
 
 
@@ -176,7 +176,15 @@ export async function executeExtension(name,p,d){
       const remaining=maxBytes-bytes;
       if(value.byteLength>remaining){chunks.push(value.subarray(0,Math.max(0,remaining)));bytes=maxBytes;truncated=true;await reader.cancel();break;}
       chunks.push(value);bytes+=value.byteLength;
-      if(bytes>=maxBytes){truncated=true;await reader.cancel();break;}
+      if(bytes===maxBytes){
+        // Reaching the cap exactly is complete only if the stream has also ended.
+        while(true){
+          const next=await reader.read();
+          if(next.done)break;
+          if(next.value.byteLength>0){truncated=true;await reader.cancel();break;}
+        }
+        break;
+      }
     }
     return {job,run,log:Buffer.concat(chunks.map(x=>Buffer.from(x))).toString('utf8'),bytes,truncated};
   }
