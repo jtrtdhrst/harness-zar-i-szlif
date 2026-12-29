@@ -120,7 +120,10 @@ test("Mautic scoped credentials and arguments fail closed", function () {
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, email: { consent: true } }).ok, false);
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, consent: true }).ok, false);
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, tags: ["x"] }).ok, false);
-  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1 }).ok, true);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1 }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, firstName: "Ada" }).ok, true);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "search_contacts", { limit: 201 }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "search_contacts", { orderByDir: "invalid" }).ok, false);
   var req = function (token) { return { headers: { authorization: "Bearer " + token } }; };
   assert.equal(resolveBinding(req("read"), "bridge", "product", "read", "edit").scope, "mautic-read");
   assert.equal(resolveBinding(req("edit"), "bridge", "product", "read", "edit").scope, "mautic-edit");
