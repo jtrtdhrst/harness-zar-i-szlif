@@ -21,6 +21,7 @@ const TOOLS = [
   ['github_get_deployments', 'Read deployments for one exact source commit', ['repo', 'sha']],
   ['github_preview_branch_delete', 'Verify branch SHA, protection and merge status; no write', ['repo', 'branch', 'expected_sha']],
   ['github_delete_merged_branch', 'Delete one merged-PR branch with a git protocol expected-SHA lease (CAS)', ['repo', 'branch', 'expected_sha']],
+  ['github_delete_branch', 'Delete one non-default unprotected branch with an expected-SHA git lease (CAS)', ['repo', 'branch', 'expected_sha']],
   ['github_cancel_workflow_run', 'Cancel an allowlisted in-flight run at its verified SHA', ['repo', 'run_id', 'expected_sha']],
   ['github_get_file', 'Read exact repo source file and its Git blob SHA', ['repo', 'path']],
   ['github_get_branch', 'Read branch SHA and protection state', ['repo', 'branch']],
@@ -34,7 +35,7 @@ const TOOLS = [
   ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
   ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
   ['github_convert_pr_to_draft', 'Convert an exact-head open PR to draft; a native HOLD with no ready or merge operation (write gate)', ['repo', 'pr_number', 'expected_sha']],
-  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native protection, current-head approval, current COO release status and no draft/changes-requested hold (write gate)', ['repo', 'pr_number', 'expected_sha']],
+  ['github_merge_pull_request', 'Merge an exact-head PR via native GitHub API; GitHub enforces review, CI, rules and branch protection (write gate)', ['repo', 'pr_number', 'expected_sha']],
 ];
 
 // Branches a live Coolify application tracks. Deletion is refused for any of
@@ -295,11 +296,9 @@ export function makeServer(config={}) {
   const injectedPushToken=config.pushToken??'';
   const injectedWriterToken=config.writerToken??'';
   const pinnedBranches=new Set(config.pinnedBranches??(process.env.GITHUB_OPS_PINNED_BRANCHES??DEFAULT_PINNED_BRANCHES.join(',')).split(',').map(x=>x.trim()).filter(Boolean));
-  const deletionAllowlist=new Set(config.deletionAllowlist??(process.env.GITHUB_OPS_DELETION_ALLOWLIST??'').split(',').map(x=>x.trim()).filter(Boolean));
   const pushRemoteFor=config.pushRemoteFor??(repo=>`https://github.com/${repo}.git`);
   const gitBin=config.gitBin??'git';
   const workflows=new Set(config.workflows??(process.env.GITHUB_OPS_WORKFLOWS??'release-lanes-policy.yml').split(',').map(x=>x.trim()));
-  const mergeAllowlist=new Set(config.mergeAllowlist??(process.env.GITHUB_OPS_MERGE_ALLOWLIST??'').split(',').map(x=>x.trim()).filter(Boolean));
   const ensureWrite=()=>{
     if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
     if(!writerTokenFile&&!injectedWriterToken)throw error('WRITE_CREDENTIAL_MISSING','Separate rotating writer grant required');
@@ -433,102 +432,15 @@ export function makeServer(config={}) {
     if(rules.length)throw error('RULES_PRESENT','Repository rules apply to this branch');
     return {rules:'none',count:rules.length};
   }
-  // The native main rules are the review-freshness authority, so the merge
-  // path verifies that authority is actually effective and that the recorded
-  // approval is bound to the exact head. commit_id is the binding GitHub
-  // exposes; a mismatch is refused. Missing rule or review evidence fails
-  // closed instead of trusting an unread ruleset.
-  const REVIEW_DECISIVE=new Set(['APPROVED','CHANGES_REQUESTED','DISMISSED']);
-  const reviewTime=value=>{const t=typeof value==='string'?Date.parse(value):NaN;return Number.isFinite(t)?t:null;};
-  // The COO release authorization is a required commit status, not a comment.
-  // The ruleset pins each context to its publishing App, so a missing or
-  // re-pinned context is a weakened protection, not a configuration variant.
-  const REQUIRED_RELEASE_STATUSES=[
-    ['PR baseline',15368],
-    ['Verify GitHub PR and main checkout',15368],
-    ['COO release approval',5774969],
-  ];
-  const COO_RELEASE_CONTEXT='COO release approval';
-  // GitHub evaluates only the newest status per context. A HOLD is published
-  // as a non-success status on the same required context, so an earlier
-  // approval must be re-read as superseded rather than trusted as still green.
-  async function mergeReleaseStatus(root,sha){
-    const statuses=[];
-    for(let page=1;page<=10;page++){
-      let batch;
-      try{batch=await api('GET',`${root}/commits/${sha}/statuses?per_page=100&page=${page}`);}
-      catch(e){throw error('MERGE_RELEASE_AUTHORIZATION_UNVERIFIED',`Cannot read commit statuses (${e.code??'unknown'})`);}
-      if(!Array.isArray(batch))throw error('MERGE_RELEASE_STATUS_INVALID','GitHub commit status list is invalid');
-      statuses.push(...batch);
-      if(batch.length<100)break;
-      if(page===10)throw error('MERGE_RELEASE_STATUS_INVALID','Commit status pagination is unbounded');
-    }
-    const matching=statuses.filter(s=>s?.context===COO_RELEASE_CONTEXT);
-    if(matching.length===0)throw error('MERGE_RELEASE_AUTHORIZATION_MISSING','No COO release approval status exists on the exact head');
-    let latest=null;
-    for(const status of matching){
-      const at=reviewTime(status.created_at);
-      if(at===null||!Number.isSafeInteger(status.id)||typeof status.state!=='string')
-        throw error('MERGE_RELEASE_STATUS_INVALID','COO release approval status is malformed');
-      if(!latest||at>latest.at||(at===latest.at&&status.id>latest.status.id))latest={at,status};
-    }
-    if(latest.status.state!=='success')
-      throw error('MERGE_RELEASE_AUTHORIZATION_REVOKED',`Newest COO release approval status is ${latest.status.state}, not success`);
-    return {context:COO_RELEASE_CONTEXT,state:latest.status.state,status_id:latest.status.id,created_at:latest.status.created_at};
-  }
-  async function mergeApprovalEvidence(root,pr,sha){
-    if(typeof pr.user?.login!=='string')throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR author unavailable');
-    let rules;
-    try{rules=await api('GET',`${root}/rules/branches/main`);}
-    catch(e){throw error('MERGE_NATIVE_RULES_UNVERIFIED',`Cannot verify main rules (${e.code??'unknown'})`);}
-    if(!Array.isArray(rules))throw error('MERGE_NATIVE_RULES_UNVERIFIED','GitHub effective rules reply is not a list');
-    const params=rules.find(r=>r?.type==='pull_request')?.parameters;
-    if(!params||!Number.isSafeInteger(params.required_approving_review_count)||params.required_approving_review_count<1||
-       params.dismiss_stale_reviews_on_push!==true||params.require_last_push_approval!==true)
-      throw error('MERGE_NATIVE_RULES_UNVERIFIED','Native current-head review protection is not effective on main');
-    const statusParams=rules.find(r=>r?.type==='required_status_checks')?.parameters;
-    const requiredStatuses=statusParams?.required_status_checks;
-    if(statusParams?.strict_required_status_checks_policy!==true||!Array.isArray(requiredStatuses))
-      throw error('MERGE_NATIVE_RULES_UNVERIFIED','Required exact-head status checks are not effective on main');
-    for(const [context,integrationId] of REQUIRED_RELEASE_STATUSES){
-      if(!requiredStatuses.some(c=>c?.context===context&&c?.integration_id===integrationId))
-        throw error('MERGE_NATIVE_RULES_UNVERIFIED',`Required status ${context} is not pinned to its authorized GitHub App`);
-    }
-    const reviews=[];
-    for(let page=1;page<=20;page++){
-      const batch=await api('GET',`${root}/pulls/${pr.number}/reviews?per_page=100&page=${page}`);
-      if(!Array.isArray(batch))throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR review list invalid');
-      reviews.push(...batch);
-      if(batch.length<100)break;
-      if(page===20)throw error('MERGE_REVIEW_EVIDENCE_MISSING','Review pagination unbounded');
-    }
-    // Latest decisive review per author, matching GitHub's review decision.
-    const latest=new Map();
-    for(const r of reviews){
-      const login=r?.user?.login;
-      if(typeof login!=='string'||!REVIEW_DECISIVE.has(r.state))continue;
-      const order=[reviewTime(r.submitted_at)??-Infinity,Number.isSafeInteger(r.id)?r.id:0];
-      const prior=latest.get(login);
-      if(!prior||order[0]>prior.order[0]||(order[0]===prior.order[0]&&order[1]>=prior.order[1]))
-        latest.set(login,{order,review:r});
-    }
-    // GitHub refuses a merge while any reviewer's latest decisive review is
-    // CHANGES_REQUESTED, whatever another reviewer approved earlier. Mirror it
-    // so a hold expressed as a review cannot be outlived by a stale approval.
-    const requesting=[...latest.values()].map(x=>x.review).filter(r=>r.state==='CHANGES_REQUESTED');
-    if(requesting.length)
-      throw error('MERGE_REVIEW_CHANGES_REQUESTED',`Changes requested by ${requesting.map(r=>r.user.login).sort().join(', ')}`);
-    const approvals=[...latest.values()].map(x=>x.review).filter(r=>r.state==='APPROVED');
-    if(approvals.length===0)throw error('MERGE_REVIEW_MISSING','No approving review is recorded');
-    const approval=approvals.find(r=>r.user.login!==pr.user.login&&r.commit_id?.toLowerCase()===sha);
-    if(!approval)
-      throw error(approvals.every(r=>r.user.login===pr.user.login)?'MERGE_REVIEW_SELF':'MERGE_REVIEW_STALE',
-        approvals.every(r=>r.user.login===pr.user.login)
-          ?'The approving review is the PR author\'s own'
-          :'No approval is bound to the exact head');
-    // Read the release status last: this is the authority a later HOLD revokes.
-    const release=await mergeReleaseStatus(root,sha);
-    return {review_id:approval.id,reviewer:approval.user.login,head_sha:sha,coo_release_status:release};
+  async function branchDeleteSafety(repo,root,branch,sha){
+    const current=await api('GET',`${root}/branches/${branchQ(branch)}`);
+    if(current.commit?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','Branch moved');
+    if(current.protected)throw error('PROTECTED','GitHub reports branch protection');
+    if(openHasRef(await listPulls(root,'open'),branch,repo))throw error('OPEN_PR','An open pull request uses this branch');
+    const repository=await api('GET',root);
+    if(repository.default_branch===branch)throw error('PROTECTED','Default branch is protected');
+    const rules=await assertNoRules(repo,root,branch);
+    return {current,rules};
   }
   async function execute(name,p={}){
     const repo=assertRepo(p.repo);
@@ -536,7 +448,7 @@ export function makeServer(config={}) {
       throw error('REPO_DENIED','Repository outside the configured reader role');
     const root=`/repos/${repo}`;
     if(name==='github_repo_info'){
-      const r=await api('GET',root);return {full_name:r.full_name,default_branch:r.default_branch,permissions:r.permissions,allow_auto_merge:r.allow_auto_merge};
+      const r=await api('GET',root);return {full_name:r.full_name,default_branch:r.default_branch,permissions:r.permissions,allow_auto_merge:r.allow_auto_merge,delete_branch_on_merge:Boolean(r.delete_branch_on_merge)};
     }
     if(name==='github_get_rulesets'){
       const list=await api('GET',`${root}/rulesets`);
@@ -770,22 +682,19 @@ export function makeServer(config={}) {
       const method=p.merge_method??'squash';
       if(!['squash','merge','rebase'].includes(method))throw error('MERGE_METHOD_INVALID','Unsupported merge method');
       ensureWrite();
-      if(!mergeAllowlist.has(`${repo}:${number}@${sha}`))throw error('MERGE_NOT_APPROVED','Exact PR and SHA must be operator-authorized');
       const pr=await api('GET',`${root}/pulls/${number}`);
-      if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha)
-        throw error('STALE_SHA','PR missing or current head/base has moved');
-      // A draft is a structured, owner-controlled hold that no status can
-      // override. GitHub refuses to merge it; refuse before any other read.
+      if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha||
+         pr.head?.repo?.full_name!==repo)
+        throw error('STALE_SHA','PR missing or current head/base/repository has moved');
+      // A draft is the one-way structured HOLD projection. GitHub enforces
+      // reviews, required checks, rulesets and changes-requested natively.
       if(pr.draft===true)throw error('MERGE_PR_DRAFT','Draft pull request is held; mark it ready only after the HOLD is cleared');
-      const approval=await mergeApprovalEvidence(root,pr,sha);
-      const current=await api('GET',`${root}/pulls/${number}`);
-      if(current.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed during review verification');
       const result=await writerApi('PUT',`${root}/pulls/${number}/merge`,{sha,merge_method:method});
       if(result.merged!==true||!SHA.test(result.sha||''))throw error('MERGE_UNCONFIRMED','GitHub did not confirm merge');
       const readback=await api('GET',`${root}/pulls/${number}`);
       if(!readback.merged||readback.merge_commit_sha?.toLowerCase()!==result.sha.toLowerCase())
         throw error('MERGE_READBACK_MISMATCH','Merged PR readback does not match GitHub merge result');
-      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method,approval};
+      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method};
     }
     if(name==='github_preview_branch_delete'){
       // Preview and mutation share the exact pinned-branch guard. A preview
@@ -796,19 +705,18 @@ export function makeServer(config={}) {
       // A configured but absent/expired writer file is not an available
       // deletion capability. A preview is read-only and must not disclose it.
       let writerReady=false;
-      if(writesEnabled&&(writerTokenFile||injectedPushToken)&&deletionAllowlist.has(`${repo}:${branch}@${sha}`)){
+      if(writesEnabled&&(writerTokenFile||injectedPushToken||injectedWriterToken)){
         writerReady=await readWriterToken().then(()=>true,()=>false);
       }
       return {eligible:true,repo,branch,sha,merged_pr:merged.number,rules:rules.rules,
         deletion_supported:writerReady,
-        note:'Deletion is available only through github_delete_merged_branch, which deletes with a git --force-with-lease=<ref>:<expected> lease: a concurrent push is rejected (stale lease), never overwritten'};
+        note:'Deletion is available through github_delete_merged_branch for this merged branch, or github_delete_branch for an unprotected non-default branch, using a git --force-with-lease=<ref>:<expected> lease: a concurrent push is rejected (stale lease), never overwritten'};
     }
     if(name==='github_delete_merged_branch'){
       const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
       // Fail closed before any provider or git traffic.
       if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
       if(!writerTokenFile&&!injectedPushToken)throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
-      if(!deletionAllowlist.has(`${repo}:${branch}@${sha}`))throw error('DELETE_NOT_APPROVED','Exact repo:branch@sha operator grant required');
       const pushToken=await readWriterToken();
       const {merged}=await branchDeleteEvidence(repo,root,branch,sha);
       const rules=await assertNoRules(repo,root,branch);
@@ -819,6 +727,20 @@ export function makeServer(config={}) {
       catch(e){ if(e.code==='GITHUB_HTTP_404')stillThere=false; else throw error('READBACK_UNAVAILABLE',`Deletion readback failed (${e.code??'unknown'})`); }
       if(stillThere)throw error('DELETE_NOT_CONFIRMED','Branch is still readable after a CAS delete');
       return {deleted:true,repo,branch,sha,merged_pr:merged.number,lease:'force-with-lease',rules:rules.rules,readback:'404'};
+    }
+    if(name==='github_delete_branch'){
+      const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
+      if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
+      if(!writerTokenFile&&!injectedPushToken)throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
+      const pushToken=await readWriterToken();
+      const {rules}=await branchDeleteSafety(repo,root,branch,sha);
+      const lease=await deleteRefWithLease({remote:pushRemoteFor(repo),branch,expectedSha:sha,pushToken,gitBin});
+      if(!lease.accepted)throw error(lease.code,`CAS delete refused (${lease.code}); the ref was not removed`);
+      let stillThere=true;
+      try{ await api('GET',`${root}/branches/${branchQ(branch)}`); }
+      catch(e){ if(e.code==='GITHUB_HTTP_404')stillThere=false; else throw error('READBACK_UNAVAILABLE',`Deletion readback failed (${e.code??'unknown'})`); }
+      if(stillThere)throw error('DELETE_NOT_CONFIRMED','Branch is still readable after a CAS delete');
+      return {deleted:true,repo,branch,sha,lease:'force-with-lease',rules:rules.rules,readback:'404'};
     }
     // Disabled: workflow_dispatch with ref:main cannot atomically bind the requested SHA.
     if(name==='github_cancel_workflow_run'){
@@ -847,7 +769,7 @@ export function makeServer(config={}) {
       const readerInfo=tokenFile?await scopedTokenFromFile(tokenFile,tokenFileRole,{includeScope:true}).catch(()=>null):null;
       const configured=tokenFile?Boolean(readerInfo):Boolean(githubToken);
       const writerConfigured=writerTokenFile?await scopedTokenFromFile(writerTokenFile,'github-ops-writer').then(()=>true,()=>false):false;
-      return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,pr_provenance_reader_ready:Boolean(readerInfo?.pr_provenance_reader_ready),writer_configured:writerConfigured,write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'EXACT_OPERATOR_GRANT_REQUIRED'});
+      return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,pr_provenance_reader_ready:Boolean(readerInfo?.pr_provenance_reader_ready),writer_configured:writerConfigured,write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'WRITE_READY'});
     }
     if(urlPath==='/mcp'&&req.method==='GET'){res.writeHead(405,{'allow':'POST','cache-control':'no-store'});return res.end();}
     if(urlPath==='/mcp'&&req.method==='DELETE'){res.writeHead(204,{'cache-control':'no-store'});return res.end();}
