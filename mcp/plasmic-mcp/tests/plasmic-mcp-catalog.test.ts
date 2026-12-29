@@ -67,6 +67,10 @@ const EXPECTED_TOOLS = [
   // ZARI-755: published-revision read + guarded publish.
   "plasmic_get_published_revision",
   "plasmic_publish_project",
+  "plasmic_list_versions",
+  "plasmic_delete_branch",
+  "plasmic_merge_branch",
+  "plasmic_restore_version",
 ];
 
 /** Narzędzia tylko do odczytu — nie zmieniają projektu Plasmic. */
@@ -94,6 +98,7 @@ const READ_ONLY_TOOLS = [
   "plasmic_list_data_queries",
   "plasmic_get_data_query",
   "plasmic_get_published_revision",
+  "plasmic_list_versions",
 ];
 
 /** Narzędzia zapisujące — platforma musi je widzieć jako zmiany. */
@@ -121,6 +126,9 @@ const WRITE_TOOLS = [
   "plasmic_delete_data_query",
   "plasmic_bind_data_query",
   "plasmic_publish_project",
+  "plasmic_delete_branch",
+  "plasmic_merge_branch",
+  "plasmic_restore_version",
 ];
 
 type ToolAnnotations = {
@@ -222,7 +230,7 @@ async function withServer<T>(
 }
 
 describe("Plasmic MCP: katalog MCP == tools/list żywego serwera", () => {
-  it("tools/list zwraca dokładnie 46 narzędzi zgodne z kontraktem", async () => {
+  it("tools/list zwraca dokładnie 50 narzędzi zgodne z kontraktem", async () => {
     const tools = await withServer(async (client) => {
       const res = await client.request("tools/list", {});
       assert.ok(res.result, `tools/list nie powiodło się: ${JSON.stringify(res.error)}`);
@@ -315,6 +323,12 @@ describe("Plasmic MCP: katalog MCP == tools/list żywego serwera", () => {
       assert.equal(byName.get(name)?.destructiveHint, false, `${name} must not be destructive`);
     }
     assert.equal(byName.get("plasmic_get_comment_thread")?.readOnlyHint, true);
+    assert.equal(byName.get("plasmic_list_versions")?.readOnlyHint, true);
+    for (const name of ["plasmic_delete_branch", "plasmic_merge_branch", "plasmic_restore_version"]) {
+      assert.equal(byName.get(name)?.readOnlyHint, false, `${name} must not be read-only`);
+      assert.equal(byName.get(name)?.destructiveHint, true, `${name} changes branch or version state`);
+      assert.equal(byName.get(name)?.idempotentHint, true, `${name} requires idempotent retries`);
+    }
   });
 
   it("ZARI-261: the comment write tools publish full input schemas over MCP", async () => {
