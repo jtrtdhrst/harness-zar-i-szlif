@@ -23,10 +23,10 @@ const CONFIRMATION_REQUIRED = new Set([
 ]);
 const DESTRUCTIVE_OPERATION = /\.(?:delete|remove|stop|restart|restore|archive|kill|reset|revoke|unset-path|cancel-task|rerun-task|trigger)$/;
 const MUTATING_OPERATION = /(?:^|\.)(?:create|update|edit(?:-[a-z0-9]+)*|delete|remove|add|link|unlink|disable|enable|archive|unarchive|restore|move|assign|status|resolve|unresolve|cancel|trigger(?:-(?:add|delete|rotate-url|update))?|set(?:-role)?|unset|invite|copy|duplicate|pin|unpin|reorder|rename|finish|checkin|checkout|import|refresh|upsert|concurrency)$/;
-export const PINNED_MULTICA_VERSION = '0.15.1';
-export const PINNED_MULTICA_COMMIT = 'ad2c3d2f2bed6d0e07b7bb53973fab090d00680e';
+export const PINNED_MULTICA_VERSION = '0.19.0';
+export const PINNED_MULTICA_COMMIT = 'f1decae6d078061f91ef6b96245836139eb16ff7';
 
-// Capabilities requested for Workspace Docs that the official v0.15.1 CLI
+// Capabilities requested for Workspace Docs that the official v0.19.0 CLI
 // deliberately does not expose. They are recorded here (and in the README)
 // instead of being advertised as tools or emulated through privileged APIs:
 // upstream reserves them for people, and the adapter must preserve that.
@@ -42,7 +42,7 @@ export const HUMAN_ONLY_CAPABILITIES = [
   action,
   status: 'HUMAN_ONLY',
   title,
-  reason: 'No supported authorized CLI path exists in the pinned Multica v0.15.1; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.',
+  reason: 'No supported authorized CLI path exists in the pinned Multica v0.19.0; upstream reserves this operation for people and the adapter does not bypass native checks, impersonate a person, or reuse a person’s token.',
   requiredAction,
 }));
 
