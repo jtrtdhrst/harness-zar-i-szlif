@@ -7,7 +7,7 @@ const SHA='a'.repeat(40),MERGE_SHA='b'.repeat(40),BLOB='c'.repeat(40);
 const TREE='d'.repeat(40),NEW_BLOB='e'.repeat(40),NEW_TREE='f'.repeat(40),RACED='1'.repeat(40),ANCESTOR='9'.repeat(40);
 async function harness(config={}){
   const requests=[];
-  let branchHead=SHA,prHead=SHA,prState='open',prMerged=false,prDraft=Boolean(config.prDraft);
+  let branchHead=SHA,prHead=config.prHead??SHA,prState=config.prState??'open',prMerged=false,prDraft=Boolean(config.prDraft);
   const prAuthor=config.prAuthor??'author';
   const rules=config.rules??[{type:'pull_request',parameters:{
     required_approving_review_count:1,dismiss_stale_reviews_on_push:true,require_last_push_approval:true}},
@@ -47,7 +47,7 @@ async function harness(config={}){
     }
     else if(method==='GET'&&route.endsWith('/pulls/42'))
       v={number:42,title:'safe PR',state:prState,draft:prDraft,node_id:'PR_kwDO12345678',user:{login:prAuthor},head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
-        base:{ref:'main',sha:SHA},merged:prMerged,merge_commit_sha:prMerged?MERGE_SHA:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
+        base:{ref:'main',sha:SHA},merged:prMerged,merge_commit_sha:prMerged?(config.mergeReadbackMismatch?'f'.repeat(40):MERGE_SHA):null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     else if(method==='GET'&&route.endsWith('/pulls/42/files'))
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
     else if(method==='GET'&&route.endsWith('/check-runs'))
@@ -88,7 +88,11 @@ async function harness(config={}){
       v={number:42,head:{sha:prHead,ref:'feat/safe'},base:{ref:'main'},html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     }
     else if(method==='PATCH'&&route.endsWith('/pulls/42')){prState='closed';v={number:42,state:prState};}
-    else if(method==='PUT'&&route.endsWith('/pulls/42/merge')){status=200;prMerged=true;v={merged:true,sha:MERGE_SHA};}
+    else if(method==='PUT'&&route.endsWith('/pulls/42/merge')){
+      if(config.mergeStatus&&config.mergeStatus!==200){status=config.mergeStatus;v={message:'Pull request is not mergeable'};}
+      else if(config.mergeUnconfirmed){status=200;v={merged:false};}
+      else{status=200;prMerged=true;v={merged:true,sha:MERGE_SHA};}
+    }
     else throw Error('Unexpected provider route '+method+' '+route+u.search);
     return new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
   };
@@ -106,19 +110,21 @@ async function harness(config={}){
   const close=()=>new Promise(r=>server.close(r));
   return {call,requests,close,uri};
 }
-test('twenty-four live MCP tools have expected schemas, no ready operation and no legacy workflow dispatch',async()=>{
+test('twenty-five live MCP tools have expected schemas, no ready operation and no legacy workflow dispatch',async()=>{
   const h=await harness();
   try{
     const r=await fetch(h.uri,{method:'POST',headers:{authorization:'Bearer test-auth','content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
     const tools=(await r.json()).result.tools;
-    assert.equal(tools.length,24);
-    for(const name of ['github_get_effective_main_rules','github_list_environments','github_get_pr_reviews','github_convert_pr_to_draft'])assert.ok(tools.some(t=>t.name===name),name);
+    assert.equal(tools.length,25);
+    for(const name of ['github_get_effective_main_rules','github_list_environments','github_get_pr_reviews','github_convert_pr_to_draft','github_delete_branch'])assert.ok(tools.some(t=>t.name===name),name);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false);
     // A HOLD projection is one-way: the same server cannot mark ready or auto-merge.
     assert.equal(tools.some(t=>/ready|auto_merge|enable_auto/i.test(t.name)),false);
     const f=tools.find(t=>t.name==='github_commit_file');
     assert.deepEqual(f.inputSchema.required,['repo','branch','path','content','commit_message','expected_sha']);
     assert.equal(f.inputSchema.properties.blob_sha.pattern,'^[a-f0-9]{40}$');
+    const del=tools.find(t=>t.name==='github_delete_branch');
+    assert.deepEqual(del.inputSchema.required,['repo','branch','expected_sha']);
   }finally{await h.close()}
 });
 test('eight new read-only actions return structured source, branch, PR and CI evidence',async()=>{
@@ -168,7 +174,7 @@ test('operator exact SHA, safe refs and grant checks reject writes before provid
       ['github_create_branch',{branch:'feat/safe',expected_sha:MERGE_SHA},/STALE_SHA/],
       ['github_commit_file',{branch:'main',path:'src/example.txt',content:'ok',commit_message:'Update',expected_sha:SHA},/BRANCH_DENIED/],
       ['github_create_pull_request',{head:'feat/safe',base:'prod',expected_sha:SHA,title:'PR'},/BASE_DENIED/],
-      ['github_merge_pull_request',{pr_number:42,expected_sha:SHA},/MERGE_NOT_APPROVED/]
+      ['github_merge_pull_request',{pr_number:42,expected_sha:SHA,merge_method:'octopus'},/MERGE_METHOD_INVALID/]
     ];
     for(const [name,args,code] of cases)assert.match((await h.call(name,args)).content[0].text,code,name);
     assert.equal(h.requests.every(r=>r.method==='GET'),true);
@@ -234,163 +240,62 @@ test('concurrent PR head movement is compensated by immediately closing the crea
     assert.deepEqual(writes[1].body,{state:'closed'});
   }finally{await h.close()}
 });
-test('merge succeeds with a current-head approval and verified native review protection',async()=>{
-  const h=await harness({writesEnabled:true});
+test('merge calls native GitHub API with exact SHA and accepts no extra MCP gates',async()=>{
+  const h=await harness({writesEnabled:true,mergeAllowlist:[],statuses:[],reviews:[],rules:[]});
   try{
     const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
     assert.equal(out.isError,undefined,JSON.stringify(out));
     assert.equal(out.structuredContent.merged,true);
-    assert.equal(out.structuredContent.approval.review_id,6482387160);
-    assert.equal(out.structuredContent.approval.reviewer,'reviewer');
-    assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+    assert.equal(out.structuredContent.head_sha,SHA);
+    assert.equal(out.structuredContent.method,'squash');
+    const puts=h.requests.filter(r=>r.method==='PUT');
+    assert.equal(puts.length,1);
+    assert.equal(puts[0].auth,'Bearer separate-writer-grant');
+    assert.deepEqual(puts[0].body,{sha:SHA,merge_method:'squash'});
+    assert.equal(h.requests.some(r=>r.route.endsWith('/rules/branches/main')||r.route.includes('/reviews')||r.route.includes('/statuses')),false,'no redundant approval/COO gate reads');
   }finally{await h.close()}
 });
-test('merge accepts a formal approval whose body mentions an older commit SHA',async()=>{
-  const OLD='2'.repeat(40);
-  const h=await harness({writesEnabled:true,reviews:[{id:12,user:{login:'reviewer'},state:'APPROVED',
-    commit_id:SHA,submitted_at:'2026-12-23T16:05:00Z',body:`APPROVED for the current head; previously reviewed ${OLD}`}]});
-  try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.equal(out.isError,undefined,JSON.stringify(out));
-    assert.equal(out.structuredContent.merged,true);
-    assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
-  }finally{await h.close()}
-});
-test('merge rejects a review whose commit_id is not the exact head',async()=>{
-  const h=await harness({writesEnabled:true,reviews:[{id:7,user:{login:'reviewer'},state:'APPROVED',
-    commit_id:'3'.repeat(40),submitted_at:'2026-12-23T16:05:00Z',body:'APPROVED'}]});
-  try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.match(out.content[0].text,/MERGE_REVIEW_STALE/);
-    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
-  }finally{await h.close()}
-});
-test('merge rejects a self-approval by the pull request author',async()=>{
-  const h=await harness({writesEnabled:true,prAuthor:'writer',reviews:[{id:8,user:{login:'writer'},state:'APPROVED',
-    commit_id:SHA,submitted_at:'2026-12-23T16:05:00Z',body:'APPROVED'}]});
-  try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.match(out.content[0].text,/MERGE_REVIEW_SELF/);
-    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
-  }finally{await h.close()}
-});
-test('merge fails closed on missing approval evidence',async()=>{
-  for(const reviews of [[],[{id:9,user:{login:'reviewer'},state:'COMMENTED',commit_id:SHA,body:'nit'}]]){
-    const h=await harness({writesEnabled:true,reviews});
+test('merge still respects the draft HOLD and stale exact-head checks',async()=>{
+  for(const [opt,code] of [[{prDraft:true},/MERGE_PR_DRAFT/],[{prHead:'b'.repeat(40)},/STALE_SHA/],[{prState:'closed'},/STALE_SHA/]]){
+    const h=await harness({writesEnabled:true,mergeAllowlist:[],...opt});
     try{
       const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-      assert.match(out.content[0].text,/MERGE_REVIEW_MISSING/);
+      assert.match(out.content[0].text,code);
       assert.equal(h.requests.some(r=>r.method==='PUT'),false);
     }finally{await h.close()}
   }
 });
-test('merge fails closed when native main review protection is absent or unreadable',async()=>{
-  for(const [config,code] of [
-    [{rules:[]},/MERGE_NATIVE_RULES_UNVERIFIED/],
-    [{rules:[{type:'pull_request',parameters:{required_approving_review_count:1,dismiss_stale_reviews_on_push:false,require_last_push_approval:true}}]},/MERGE_NATIVE_RULES_UNVERIFIED/],
-    [{rules:[{type:'pull_request',parameters:{required_approving_review_count:1,dismiss_stale_reviews_on_push:true,require_last_push_approval:false}}]},/MERGE_NATIVE_RULES_UNVERIFIED/],
-    [{rules:[{type:'pull_request',parameters:{required_approving_review_count:0,dismiss_stale_reviews_on_push:true,require_last_push_approval:true}}]},/MERGE_NATIVE_RULES_UNVERIFIED/],
-    [{rulesStatus:403},/MERGE_NATIVE_RULES_UNVERIFIED/]
-  ]){
-    const h=await harness({writesEnabled:true,...config});
+test('merge verifies GitHub confirmation and exact merge readback',async()=>{
+  for(const [opt,code] of [[{mergeUnconfirmed:true},/MERGE_UNCONFIRMED/],[{mergeReadbackMismatch:true},/MERGE_READBACK_MISMATCH/]]){
+    const h=await harness({writesEnabled:true,mergeAllowlist:[],...opt});
     try{
       const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-      assert.match(out.content[0].text,code,JSON.stringify(config));
-      assert.equal(h.requests.some(r=>r.method==='PUT'),false,JSON.stringify(config));
+      assert.equal(out.isError,true,JSON.stringify(opt));
+      assert.match(out.content[0].text,code);
+      assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+      assert.equal(h.requests.some(r=>r.route.endsWith('/rules/branches/main')||r.route.includes('/reviews')||r.route.includes('/statuses')),false);
     }finally{await h.close()}
   }
 });
-test('merge rejects a head that moves while review evidence is being verified',async()=>{
-  const h=await harness({writesEnabled:true,mergeHeadRace:true});
+test('merge propagates native GitHub protection refusal without a local bypass',async()=>{
+  const h=await harness({writesEnabled:true,mergeAllowlist:[],mergeStatus:405});
   try{
     const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.match(out.content[0].text,/STALE_SHA/);
-    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
-  }finally{await h.close()}
-});
-test('merge is refused after an owner release HOLD supersedes the COO release approval',async()=>{
-  const h=await harness({writesEnabled:true,statuses:[
-    {id:62415340248,context:'COO release approval',state:'success',created_at:'2026-12-23T18:06:00Z'},
-    {id:62415340999,context:'COO release approval',state:'failure',created_at:'2026-12-23T18:35:08Z',description:'owner release hold'}]});
-  try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.match(out.content[0].text,/MERGE_RELEASE_AUTHORIZATION_REVOKED/);
-    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
-  }finally{await h.close()}
-});
-test('merge is refused when the COO release authorization cannot be read or is absent',async()=>{
-  for(const [config,code] of [
-    [{statusesStatus:403},/MERGE_RELEASE_AUTHORIZATION_UNVERIFIED/],
-    [{statuses:[{id:1,context:'PR baseline',state:'success',created_at:'2026-12-23T18:06:00Z'}]},/MERGE_RELEASE_AUTHORIZATION_MISSING/],
-    [{statuses:[{id:2,context:'COO release approval',state:'pending',created_at:'2026-12-23T18:06:00Z'}]},/MERGE_RELEASE_AUTHORIZATION_REVOKED/],
-    [{statuses:[{id:3,context:'COO release approval',state:'success'}]},/MERGE_RELEASE_STATUS_INVALID/]
-  ]){
-    const h=await harness({writesEnabled:true,...config});
-    try{
-      const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-      assert.match(out.content[0].text,code,JSON.stringify(config));
-      assert.equal(h.requests.some(r=>r.method==='PUT'),false,JSON.stringify(config));
-    }finally{await h.close()}
-  }
-});
-test('merge is refused when main protection does not pin the COO release context to its App',async()=>{
-  for(const required of [
-    [{context:'PR baseline',integration_id:15368},{context:'Verify GitHub PR and main checkout',integration_id:15368}],
-    [{context:'PR baseline',integration_id:15368},{context:'Verify GitHub PR and main checkout',integration_id:15368},
-     {context:'COO release approval',integration_id:15368}]
-  ]){
-    const h=await harness({writesEnabled:true,rules:[
-      {type:'pull_request',parameters:{required_approving_review_count:1,dismiss_stale_reviews_on_push:true,require_last_push_approval:true}},
-      {type:'required_status_checks',parameters:{strict_required_status_checks_policy:true,required_status_checks:required}}]});
-    try{
-      const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-      assert.match(out.content[0].text,/MERGE_NATIVE_RULES_UNVERIFIED/);
-      assert.equal(h.requests.some(r=>r.method==='PUT'),false);
-    }finally{await h.close()}
-  }
-});
-test('merge is refused when an owner changes-requested hold predates a stale green COO status',async()=>{
-  const h=await harness({writesEnabled:true,
-    reviews:[
-      {id:21,user:{login:'reviewer'},state:'APPROVED',commit_id:SHA,submitted_at:'2026-12-23T18:31:00Z'},
-      {id:22,user:{login:'owner'},state:'CHANGES_REQUESTED',commit_id:SHA,submitted_at:'2026-12-23T18:35:08Z',body:'release hold'}],
-    statuses:[{id:62415340248,context:'COO release approval',state:'success',created_at:'2026-12-23T18:36:09Z'}]});
-  try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.match(out.content[0].text,/MERGE_REVIEW_CHANGES_REQUESTED/);
-    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
-  }finally{await h.close()}
-});
-test('merge is refused for a draft candidate even with a green COO status',async()=>{
-  const h=await harness({writesEnabled:true,prDraft:true});
-  try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.match(out.content[0].text,/MERGE_PR_DRAFT/);
-    assert.equal(h.requests.some(r=>r.method==='PUT'),false);
-  }finally{await h.close()}
-});
-test('merge accepts a reviewer whose later approval supersedes their own changes request',async()=>{
-  const h=await harness({writesEnabled:true,reviews:[
-    {id:31,user:{login:'owner'},state:'CHANGES_REQUESTED',commit_id:SHA,submitted_at:'2026-12-23T18:20:00Z'},
-    {id:32,user:{login:'owner'},state:'APPROVED',commit_id:SHA,submitted_at:'2026-12-23T18:40:00Z'}]});
-  try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.equal(out.isError,undefined,JSON.stringify(out));
-    assert.equal(out.structuredContent.approval.review_id,32);
+    assert.equal(out.isError,true);
+    assert.match(out.content[0].text,/GITHUB_HTTP_405/);
     assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+    assert.equal(h.requests.some(r=>r.route.endsWith('/rules/branches/main')),false);
   }finally{await h.close()}
 });
-test('merge records the current COO release status on the valid independent approved path',async()=>{
-  const h=await harness({writesEnabled:true});
+test('merge validates method and remains behind write gate',async()=>{
+  const h=await harness({writesEnabled:true,mergeAllowlist:[]});
   try{
-    const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.equal(out.isError,undefined,JSON.stringify(out));
-    assert.equal(out.structuredContent.approval.coo_release_status.status_id,62415340248);
-    assert.equal(out.structuredContent.approval.coo_release_status.state,'success');
-    assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+    const bad=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA,merge_method:'octopus'});
+    assert.match(bad.content[0].text,/MERGE_METHOD_INVALID/);
+    assert.equal(h.requests.length,0);
   }finally{await h.close()}
 });
-test('draft hold projection converts an exact-head PR once and blocks a later merge despite a green status',async()=>{
+test('draft hold projection converts an exact-head PR once and blocks a later merge',async()=>{
   const h=await harness({writesEnabled:true});
   try{
     const out=await h.call('github_convert_pr_to_draft',{pr_number:42,expected_sha:SHA});
@@ -400,7 +305,7 @@ test('draft hold projection converts an exact-head PR once and blocks a later me
     assert.equal(mutation.length,1);
     assert.equal(mutation[0].auth,'Bearer separate-writer-grant');
     assert.equal(mutation[0].body.variables.input.pullRequestId,'PR_kwDO12345678');
-    // The old COO status is still success in this fixture; the draft alone blocks.
+    // The draft is the structured HOLD and alone blocks merge.
     const merge=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
     assert.match(merge.content[0].text,/MERGE_PR_DRAFT/);
     assert.equal(h.requests.some(r=>r.method==='PUT'&&r.route.endsWith('/pulls/42/merge')),false);
