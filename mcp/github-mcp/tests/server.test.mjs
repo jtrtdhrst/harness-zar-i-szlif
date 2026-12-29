@@ -159,13 +159,13 @@ test('missing or inconsistent merge event fails closed',async()=>{
    }finally{await f.close()}
  }
 });
-test('preview remains safely eligible when closed PR history is omitted',async()=>{
+test('preview uses immutable commit associations when closed PR history is omitted',async()=>{
   const f=await fixture({closedFeedMissing:true});
   try{
     const out=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
     assert.equal(out.body.result.structuredContent.eligible,true);
-    assert.equal(out.body.result.structuredContent.history,'abandoned');
-    assert.equal(out.body.result.structuredContent.merged_pr,null);
+    assert.equal(out.body.result.structuredContent.history,'merged');
+    assert.equal(out.body.result.structuredContent.merged_pr,987);
     assert.equal(f.calls.some(([method])=>method!=='GET'),false);
   }finally{await f.close()}
 });
