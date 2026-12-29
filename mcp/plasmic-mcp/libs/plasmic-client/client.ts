@@ -624,6 +624,35 @@ export class PlasmicClient {
     });
   }
 
+  /** Execute the native WAB branch merge. Unlike previewMerge, this can publish package versions. */
+  async mergeBranch(
+    projectId: string,
+    fromBranchId: string,
+    toBranchId: string,
+    opts: { description?: string; tags?: string[] } = {},
+  ): Promise<Record<string, unknown>> {
+    if (!projectId.trim() || projectId !== projectId.trim() ||
+        !fromBranchId.trim() || fromBranchId !== fromBranchId.trim() ||
+        !toBranchId.trim() || toBranchId !== toBranchId.trim() ||
+        fromBranchId === toBranchId || (fromBranchId === "main" && toBranchId === "main")) {
+      throw new Error("INVALID_MERGE_BRANCHES");
+    }
+    await this.ensureAuth();
+    return this.req<Record<string, unknown>>(
+      "/api/v1/projects/" + encodeURIComponent(projectId) + "/merge",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          subject: { fromBranchId, toBranchId },
+          pretend: false,
+          autoCommitOnToBranch: false,
+          ...(opts.description ? { description: opts.description } : {}),
+          tags: opts.tags ?? [],
+        }),
+      },
+    );
+  }
+
   /** WAB REST: GET /api/v1/projects/:projectId/pkg (null before the first publish). */
   async getProjectPkg(projectId: string): Promise<{ id: string; name?: string } | null> {
     assertApiId(projectId, "PROJECT_ID");
@@ -650,6 +679,27 @@ export class PlasmicClient {
       `/api/v1/pkgs/${encodeURIComponent(pkgId)}/versions-without-data${query}`,
     );
     return res.pkgVersions ?? [];
+  }
+
+  /** Restore one exact published package version into a new WAB project revision. */
+  async restoreVersion(
+    projectId: string,
+    pkgId: string,
+    version: string,
+    branchId?: string,
+  ): Promise<{ rev: { id: string; revision: number } }> {
+    assertApiId(projectId, "PROJECT_ID");
+    assertApiId(pkgId, "PKG_ID");
+    if (branchId !== undefined) assertApiId(branchId, "BRANCH_ID");
+    if (!version || version.trim() !== version) throw new Error("INVALID_VERSION");
+    await this.ensureAuth();
+    return this.req<{ rev: { id: string; revision: number } }>(
+      "/api/v1/projects/" + encodeURIComponent(projectId) + "/revert-to-version",
+      {
+        method: "PUT",
+        body: JSON.stringify({ pkgId, version, ...(branchId ? { branchId } : {}) }),
+      },
+    );
   }
 
   /** Latest published version on a branch, or null when the project was never published. */
