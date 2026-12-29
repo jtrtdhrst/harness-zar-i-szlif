@@ -1,1 +1,1 @@
-GitHub Ops MCP owner-only write E2E probe 2026-12-29T17:34Z
+GitHub Ops MCP owner-only write E2E probe 2026-12-29T17:34Z — update for cancel test
