@@ -47,7 +47,7 @@ async function harness(config={}){
     }
     else if(method==='GET'&&route.endsWith('/pulls/42'))
       v={number:42,title:'safe PR',state:prState,draft:prDraft,node_id:'PR_kwDO12345678',user:{login:prAuthor},head:{ref:'feat/safe',sha:prHead,repo:{full_name:REPO}},
-        base:{ref:'main',sha:SHA},merged:prMerged,merge_commit_sha:prMerged?MERGE_SHA:null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
+        base:{ref:'main',sha:SHA},merged:prMerged,merge_commit_sha:prMerged?(config.mergeReadbackMismatch?'f'.repeat(40):MERGE_SHA):null,html_url:'https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/42'};
     else if(method==='GET'&&route.endsWith('/pulls/42/files'))
       v=[{filename:'src/example.txt',patch:'@@ -1 +1 @@',status:'modified',additions:1,deletions:1}];
     else if(method==='GET'&&route.endsWith('/check-runs'))
@@ -90,6 +90,7 @@ async function harness(config={}){
     else if(method==='PATCH'&&route.endsWith('/pulls/42')){prState='closed';v={number:42,state:prState};}
     else if(method==='PUT'&&route.endsWith('/pulls/42/merge')){
       if(config.mergeStatus&&config.mergeStatus!==200){status=config.mergeStatus;v={message:'Pull request is not mergeable'};}
+      else if(config.mergeUnconfirmed){status=200;v={merged:false};}
       else{status=200;prMerged=true;v={merged:true,sha:MERGE_SHA};}
     }
     else throw Error('Unexpected provider route '+method+' '+route+u.search);
@@ -261,6 +262,18 @@ test('merge still respects the draft HOLD and stale exact-head checks',async()=>
       const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
       assert.match(out.content[0].text,code);
       assert.equal(h.requests.some(r=>r.method==='PUT'),false);
+    }finally{await h.close()}
+  }
+});
+test('merge verifies GitHub confirmation and exact merge readback',async()=>{
+  for(const [opt,code] of [[{mergeUnconfirmed:true},/MERGE_UNCONFIRMED/],[{mergeReadbackMismatch:true},/MERGE_READBACK_MISMATCH/]]){
+    const h=await harness({writesEnabled:true,mergeAllowlist:[],...opt});
+    try{
+      const out=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
+      assert.equal(out.isError,true,JSON.stringify(opt));
+      assert.match(out.content[0].text,code);
+      assert.equal(h.requests.filter(r=>r.method==='PUT').length,1);
+      assert.equal(h.requests.some(r=>r.route.endsWith('/rules/branches/main')||r.route.includes('/reviews')||r.route.includes('/statuses')),false);
     }finally{await h.close()}
   }
 });

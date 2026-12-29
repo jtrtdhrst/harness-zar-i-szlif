@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makeServer, deleteRefWithLease, casDeleteArgs } from '../server.mjs';
 const REPO='jtrtdhrst/harness-zar-i-szlif', SHA='a'.repeat(40);
 async function fixture({writesEnabled=false,allowDeletion=false, githubToken='x',writerToken='',callerToken='my-private-token',
-  branchSHA=SHA,ahead=0,protectedBranch=false,approved=true,merged=true,openPR=false,mergeReachable=true,dispatchRunSHA=SHA,dispatchRunId=true,run404Count=0,
+  branchSHA=SHA,ahead=0,protectedBranch=false,approved=true,merged=true,openPR=false,mergeReachable=true,defaultBranch='main',dispatchRunSHA=SHA,dispatchRunId=true,run404Count=0,
   deployments=[],rulesets=[],deploymentsInvalid=false,rulesetsInvalid=false,classicProtectionMissing=false,
   rulesStatus=200,rulesList=[],rulesMessage='Forbidden',pushToken='',writerTokenFile,pinnedBranches,pushRemoteFor,gitBin,liveRef=null,liveBranch='fix/old',commitFeedMissing=false,closedFeedMissing=false,individualMerged=true,individualRepoChanged=false,individualMergeShaNull=false,associatedMergeShaNull=false,mergeEventMissing=false,mergeEventMismatch=false}={}){
   const calls=[];
@@ -65,7 +65,7 @@ async function fixture({writesEnabled=false,allowDeletion=false, githubToken='x'
       v={id:321,head_sha:dispatchRunSHA,event:'workflow_dispatch',path:'.github/workflows/release-lanes-policy.yml',html_url:'https://github.com/example/actions/runs/321'};
     }
     else if(u.pathname.endsWith('/actions/runs/123'))v={head_sha:SHA,status:'in_progress',path:'.github/workflows/release-lanes-policy.yml'};
-    else if(u.pathname.endsWith(`/repos/${REPO}`))v={full_name:REPO,default_branch:'main',permissions:{push:true}};
+    else if(u.pathname.endsWith(`/repos/${REPO}`))v={full_name:REPO,default_branch:defaultBranch,permissions:{push:true}};
     if(opts.method==='POST'&&u.pathname.endsWith('/dispatches'))
       return new Response(dispatchRunId?JSON.stringify({workflow_run_id:321}):null,
         {status:dispatchRunId?200:204,headers:{'content-type':'application/json'}});
@@ -956,6 +956,26 @@ test('abandoned branch delete enforces stale SHA, protection, rules, open PR and
     assert.match(out.body.result.content[0].text,/BRANCH_DENIED/);
     assert.equal(f.calls.length,0,'default/protected name rejected before provider traffic');
   }finally{await f.close()}
+});
+test('abandoned branch delete blocks a non-main repository default branch',async()=>{
+  const f=await fixture({writesEnabled:true,pushToken:'test-push-token',defaultBranch:'trunk'});
+  try{
+    const out=await f.request('github_delete_branch',{repo:REPO,branch:'trunk',expected_sha:SHA});
+    assert.equal(out.body.result.isError,true);
+    assert.match(out.body.result.content[0].text,/PROTECTED/);
+    assert.equal(f.calls.some(([method])=>method!=='GET'),false,'no mutation on default-branch refusal');
+  }finally{await f.close()}
+});
+test('abandoned branch delete requires writes flag and a writer credential before provider traffic',async()=>{
+  for(const [opt,code] of [[{writesEnabled:false,pushToken:'test-push-token'},'WRITE_DISABLED'],[{writesEnabled:true},'PUSH_CREDENTIAL_MISSING']]){
+    const f=await fixture(opt);
+    try{
+      const out=await f.request('github_delete_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
+      assert.equal(out.body.result.isError,true,JSON.stringify(opt));
+      assert.match(out.body.result.content[0].text,new RegExp(code));
+      assert.equal(f.calls.length,0,'credential/write gate fails before provider traffic');
+    }finally{await f.close()}
+  }
 });
 test('preview checks GitHub branch rules and reports writer capability without an operator allowlist',async()=>{
   for(const opt of [

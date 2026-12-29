@@ -303,6 +303,7 @@ export function makeServer(config={}) {
     if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
     if(!writerTokenFile&&!injectedWriterToken)throw error('WRITE_CREDENTIAL_MISSING','Separate rotating writer grant required');
   };
+  const hasWriterCredential=()=>Boolean(writerTokenFile||injectedPushToken||injectedWriterToken);
   const ensureBranchWritable=branch=>{
     const b=assertBranch(branch);
     if(pinnedBranches.has(b))throw error('BRANCH_PINNED','Deployed branch is read-only');
@@ -705,7 +706,7 @@ export function makeServer(config={}) {
       // A configured but absent/expired writer file is not an available
       // deletion capability. A preview is read-only and must not disclose it.
       let writerReady=false;
-      if(writesEnabled&&(writerTokenFile||injectedPushToken||injectedWriterToken)){
+      if(writesEnabled&&hasWriterCredential()){
         writerReady=await readWriterToken().then(()=>true,()=>false);
       }
       return {eligible:true,repo,branch,sha,merged_pr:merged.number,rules:rules.rules,
@@ -716,7 +717,7 @@ export function makeServer(config={}) {
       const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
       // Fail closed before any provider or git traffic.
       if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
-      if(!writerTokenFile&&!injectedPushToken)throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
+      if(!hasWriterCredential())throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
       const pushToken=await readWriterToken();
       const {merged}=await branchDeleteEvidence(repo,root,branch,sha);
       const rules=await assertNoRules(repo,root,branch);
@@ -731,7 +732,7 @@ export function makeServer(config={}) {
     if(name==='github_delete_branch'){
       const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
       if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
-      if(!writerTokenFile&&!injectedPushToken)throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
+      if(!hasWriterCredential())throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
       const pushToken=await readWriterToken();
       const {rules}=await branchDeleteSafety(repo,root,branch,sha);
       const lease=await deleteRefWithLease({remote:pushRemoteFor(repo),branch,expectedSha:sha,pushToken,gitBin});
