@@ -29,6 +29,15 @@ class PrBuildRootSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(select_pr_build_roots([path]), [])
 
+    def test_retired_root_deletions_select_no_build_and_reintroduction_fails(self):
+        self.assertEqual(select_pr_build_roots(["mcp/github-mcp/server.mjs"]), [])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "mcp" / "github-mcp").mkdir(parents=True)
+            with mock.patch.object(pr_roots, "ROOT", root):
+                with self.assertRaisesRegex(ValueError, "retired_mcp_source_present"):
+                    select_pr_build_roots(["mcp/github-mcp/server.mjs"])
+
     def test_unregistered_root_fails_closed_even_with_canonical_dockerfile(self):
         # A hosted PR-only build with no main trigger, selector entry or native
         # Coolify target would silently deliver nothing. Registration is
@@ -63,7 +72,7 @@ class PrBuildRootSelectionTests(unittest.TestCase):
 
     def test_mcp_root_classifications_are_explicit(self):
         self.assertEqual(classify_mcp_root("mcp/hindsight-mcp"), "shared-oci-publisher")
-        self.assertEqual(classify_mcp_root("mcp/github-mcp"), "unregistered")
+        self.assertEqual(classify_mcp_root("mcp/github-mcp"), "retired")
         self.assertEqual(classify_mcp_root("mcp/comfy-mcp"), "native-git-application")
         self.assertEqual(classify_mcp_root("mcp/coolify-mcp"), "native-git-application")
         self.assertEqual(classify_mcp_root("mcp/qdrant-mcp"), "retired")

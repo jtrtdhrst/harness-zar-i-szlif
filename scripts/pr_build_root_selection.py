@@ -79,7 +79,7 @@ def classify_mcp_root(root):
             or root.count("/") != 1):
         raise ValueError("invalid_mcp_source_root")
     service = root.split("/", 1)[1]
-    if root == "mcp/qdrant-mcp":
+    if root in {"mcp/qdrant-mcp", "mcp/github-mcp"}:
         return "retired"
     if root in HOST_INSTALLED_MCP_ROOTS:
         return "host-installed-operator"
@@ -149,6 +149,10 @@ def select_pr_build_roots(changed_paths, *, shared_mcp_recipe_changed=False,
             # No source registration and no production route: a hosted PR
             # build alone would silently never reach main. Fail closed.
             raise ValueError("unregistered_mcp_source_root:" + root)
+        if disposition == "retired":
+            if (ROOT / root).exists():
+                raise ValueError("retired_mcp_source_present:" + root)
+            continue
         if disposition == "host-installed-operator":
             # Nothing is built or deployed from this root; its own workflow
             # runs the operator tests on every PR update.
