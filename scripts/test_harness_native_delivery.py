@@ -935,12 +935,12 @@ class MainWiringTests(unittest.TestCase):
             "id": "coolify-mcp", "mode": "manual_pinned",
             "auto_deploy_expected": False, "review_required": True})
         code, out = self.run_main("plan", host,
-            changed=("coolify-mcp/Dockerfile",),
+            changed=("mcp/coolify-mcp/Dockerfile",),
             manifest_override=data)
         payload = json.loads(out)
         self.assertEqual(code, 1, payload)
         self.assertEqual(payload["retired_source_pending"], ["coolify-mcp"])
-        self.assertEqual(payload["pending_paths"], ["coolify-mcp/Dockerfile"])
+        self.assertEqual(payload["pending_paths"], ["mcp/coolify-mcp/Dockerfile"])
         self.assertEqual(payload["result"], "held_manual_pending")
         self.assertFalse(payload["release_complete"])
         self.assertEqual(payload["admitted"], [])
@@ -953,7 +953,7 @@ class MainWiringTests(unittest.TestCase):
             "id": "coolify-mcp", "auto_deploy_expected": True,
             "review_required": True})
         code, out = self.run_main("plan", host,
-            changed=("coolify-mcp/Dockerfile",),
+            changed=("mcp/coolify-mcp/Dockerfile",),
             manifest_override=data)
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
