@@ -1,0 +1,33 @@
+name: Plasmic MCP Tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mcp/plasmic-mcp/**"
+      - ".github/workflows/plasmic-mcp-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plasmic-mcp-tests:
+    name: Plasmic MCP tests (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked dependencies
+        working-directory: mcp/plasmic-mcp
+        run: npm ci
+      - name: Run Plasmic MCP tests
+        working-directory: mcp/plasmic-mcp
+        run: npm test
