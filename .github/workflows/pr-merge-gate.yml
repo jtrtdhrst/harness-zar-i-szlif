@@ -147,6 +147,16 @@ jobs:
           # Required PR baseline: the image-only Coolify templates are the
           # source of truth for the scoped COO promotion path.
           python3 -m unittest discover -s scripts -p test_coolify_image_templates.py -v
+      - name: Set up Node for Plasmic tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Plasmic MCP lifecycle suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund --prefix mcp/plasmic-mcp
+          npm test --prefix mcp/plasmic-mcp
       - name: Run MCP service-local startup/auth regression suites
         shell: bash
         run: |
