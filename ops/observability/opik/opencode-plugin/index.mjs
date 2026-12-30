@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin";
-import { measuredUsage, ownsTrace, readIdentity, requestWithRetry, sameLocation, spanPayload } from "./telemetry.mjs";
+import { V2_EVENT_TYPES, normalizeV2Event, ownsTrace, readIdentity, requestWithRetry, sameLocation, spanPayload } from "./telemetry.mjs";
 
 const endpoint = "http://127.0.0.1:5173/api/v1/private";
 const projectName = "multica-zar-i-szlif";
@@ -70,9 +70,9 @@ export default Plugin.define({
       if (!response.ok && response.status !== 409) return;
     };
 
-    const enqueue = async (sessionID, eventID, kind, at, usage) => {
+    const enqueue = async (normalized) => {
       if (controller.signal.aborted || pending >= maxPending) return;
-      const span = spanPayload(identity, sessionID, eventID, kind, at, usage);
+      const span = spanPayload(identity, normalized.sessionID, normalized.eventID, normalized.kind, normalized.at, normalized.usage);
       if (!span || seen.has(span.id)) return;
       seen.add(span.id);
       if (seen.size > maxSeen) seen.delete(seen.values().next().value);
@@ -90,23 +90,17 @@ export default Plugin.define({
     };
 
     const acceptEvent = async (event) => {
-      const properties = event?.properties;
-      const sessionID = properties?.sessionID;
-      const eventID = event?.id;
-      if (typeof sessionID !== "string" || typeof eventID !== "string") return;
-      const session = await ctx.session.get({ sessionID });
+      const normalized = normalizeV2Event(event);
+      if (!normalized) return;
+      const session = await ctx.session.get({ sessionID: normalized.sessionID });
       if (!sameLocation(session, identity)) return;
-      if (event.type === "message.updated") {
-        await enqueue(sessionID, eventID, event.type, properties.info?.time?.updated ?? new Date().toISOString(), measuredUsage(properties.info));
-      } else if (event.type === "message.part.updated" || event.type === "session.idle") {
-        await enqueue(sessionID, eventID, event.type, new Date().toISOString());
-      }
+      await enqueue(normalized);
     };
 
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({
-          types: ["message.updated", "message.part.updated", "session.idle"],
+          types: V2_EVENT_TYPES,
           signal: controller.signal,
         })) {
           await acceptEvent(event);
@@ -116,18 +110,8 @@ export default Plugin.define({
       }
     })();
 
-    const hook = await ctx.tool.hook("execute.after", async (event) => {
-      const sessionID = event?.sessionID;
-      const eventID = event?.callID ?? event?.id;
-      if (typeof sessionID !== "string" || typeof eventID !== "string") return;
-      const session = await ctx.session.get({ sessionID });
-      if (!sameLocation(session, identity)) return;
-      await enqueue(sessionID, eventID, "tool.execute.after", new Date().toISOString());
-    });
-
     return async () => {
       controller.abort();
-      await hook.dispose();
       await queue;
     };
   },
