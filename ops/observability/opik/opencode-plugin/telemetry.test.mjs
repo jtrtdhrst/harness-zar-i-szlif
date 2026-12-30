@@ -78,14 +78,20 @@ test("rejects legacy properties envelopes and malformed v2 envelopes", () => {
   assert.equal(normalizeV2Event({ type: "session.usage.updated", created: Date.now(), data: { sessionID: "ses_a" } }), null);
 });
 
-test("rejects events whose fetched session directory differs from this run", () => {
-  assert.equal(sameLocation({ directory: identity.location }, identity), true);
-  assert.equal(sameLocation({ directory: "/srv/work/other" }, identity), false);
+test("rejects events whose fetched session location differs from this run, including missing or flat locations", () => {
+  assert.equal(sameLocation({ location: { directory: identity.location } }, identity), true);
+  assert.equal(sameLocation({ location: { directory: "/srv/work/other" } }, identity), false);
+  assert.equal(sameLocation({}, identity), false);
+  assert.equal(sameLocation({ location: {} }, identity), false);
+  assert.equal(sameLocation({ location: undefined }, identity), false);
+  assert.equal(sameLocation({ directory: identity.location }, identity), false);
+  assert.equal(sameLocation(null, identity), false);
+  assert.equal(sameLocation(undefined, identity), false);
   assert.equal(locationFingerprint(identity.location).length, 24);
   const normalized = normalizeV2Event({
     type: "session.message.content.updated", id: "event-1", created: Date.now(), data: { sessionID: "ses_wrong" },
   });
-  assert.equal(sameLocation({ directory: "/srv/work/other" }, identity), false);
+  assert.equal(sameLocation({ location: { directory: "/srv/work/other" } }, identity), false);
   assert.ok(normalized);
 });
 
@@ -156,7 +162,7 @@ test("transport retries transient failures with a bounded attempt count", async 
 
 test("reused sessions in another run cannot cross the location and scope boundary", () => {
   const other = readIdentity({ ...env, MULTICA_RUN_SCOPE: "run:other" }, "/srv/work/other");
-  assert.equal(sameLocation({ directory: "/srv/work/other" }, other), true);
+  assert.equal(sameLocation({ location: { directory: "/srv/work/other" } }, other), true);
   assert.notEqual(
     spanPayload(identity, "ses_reused", "event-1", "session.message.content.updated", Date.now()).id,
     spanPayload(other, "ses_reused", "event-1", "session.message.content.updated", Date.now()).id,
