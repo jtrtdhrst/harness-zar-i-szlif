@@ -11,7 +11,7 @@ const env = {
 };
 const projectID = "d4444444-4444-4444-8444-444444444444";
 
-test("V2 subscriptions dispatch spans and reject sessions outside this location", async () => {
+test("V2 subscriptions dispatch spans, reject sessions outside this location, and survive a failed session lookup", async () => {
   const subscriptions = [];
   const sessionLookups = [];
   const submittedSpans = [];
@@ -71,14 +71,36 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
       created: "2026-12-30T12:00:04Z",
       data: { sessionID: "ses-other-location", tool: "private-tool" },
     },
+    {
+      type: "session.tool.success",
+      id: "evt-missing-location",
+      created: "2026-12-30T12:00:06Z",
+      data: { sessionID: "ses-missing-location", tool: "private-tool" },
+    },
+    {
+      type: "session.tool.success",
+      id: "evt-lookup-failed",
+      created: "2026-12-30T12:00:07Z",
+      data: { sessionID: "ses-failing-lookup", tool: "private-tool" },
+    },
+    {
+      type: "session.tool.success",
+      id: "evt-after-failure",
+      created: "2026-12-30T12:00:08Z",
+      data: { sessionID: "ses-native", tool: "private-tool", result: "private result" },
+    },
   ];
   const ctx = {
     location: { directory: "/srv/work/task-a" },
     session: {
       async get({ sessionID }) {
         sessionLookups.push(sessionID);
+        if (sessionID === "ses-failing-lookup") throw new Error("temporary lookup failure");
+        if (sessionID === "ses-missing-location") return {};
         return {
-          directory: sessionID === "ses-other-location" ? "/srv/work/other" : "/srv/work/task-a",
+          location: {
+            directory: sessionID === "ses-other-location" ? "/srv/work/other" : "/srv/work/task-a",
+          },
         };
       },
     },
@@ -132,6 +154,9 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
     "ses-native",
     "ses-native",
     "ses-other-location",
+    "ses-missing-location",
+    "ses-failing-lookup",
+    "ses-native",
   ]);
   assert.deepEqual(submittedSpans.map((span) => span.name), [
     "session.usage.updated",
@@ -139,6 +164,7 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
     "session.tool.success",
     "session.tool.failed",
     "session.usage.updated",
+    "session.tool.success",
   ]);
   assert.deepEqual(submittedSpans[0].metadata.usage, {
     input_tokens: 10, output_tokens: 7, cache_read_tokens: 6, cache_write_tokens: 3,
@@ -147,7 +173,10 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
     input_tokens: 6, output_tokens: 2, cache_read_tokens: 2, cache_write_tokens: 1,
   });
   assert.equal(submittedSpans[2].metadata.source_event_id, "evt-tool-ok");
+  assert.equal(submittedSpans[5].metadata.source_event_id, "evt-after-failure");
   assert.equal(submittedSpans.some((span) => span.metadata.source_event_id === "evt-outside"), false);
+  assert.equal(submittedSpans.some((span) => span.metadata.source_event_id === "evt-missing-location"), false);
+  assert.equal(submittedSpans.some((span) => span.metadata.source_event_id === "evt-lookup-failed"), false);
   assert.equal(JSON.stringify(submittedSpans).includes("private prompt"), false);
   assert.equal(JSON.stringify(submittedSpans).includes("private args"), false);
   assert.equal(JSON.stringify(submittedSpans).includes("private result"), false);
