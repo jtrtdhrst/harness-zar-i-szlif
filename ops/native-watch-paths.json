@@ -185,7 +185,6 @@
         ".env.example",
         "compare-docker-image-layers.py",
         "docker-compose.yml",
-        "ensure-bridge.sh",
         "test-reproducible-build.sh",
         "test_compare_docker_image_layers.py",
         "volumes/**"
