@@ -9,7 +9,7 @@ This directory contains the runtime plugin for allowlisted OpenCode session, mes
 3. Restart one canary OpenCode server and verify its setup environment contains the current `MULTICA_TASK_ID`, `MULTICA_AGENT_ID`, `MULTICA_WORKSPACE_ID`, `MULTICA_TASK_CONFIG_ROOT`, and `MULTICA_RUN_SCOPE`. Confirm an event's fetched session directory equals the plugin's `ctx.location.directory`. Do not enable writes until both checks match the active native run.
 4. Run a native task and read back its trace in the existing Opik project. Confirm trace ownership, deterministic span IDs, and that only the intended run/location appears.
 
-The plugin fails closed when identity is missing, an event session cannot be read, its directory differs, the project is unavailable, or trace ownership does not match. It exports IDs, event names, a hashed location fingerprint, and complete measured token counts only. It never exports prompts, responses, tool arguments/results, errors, or filesystem paths.
+The plugin fails closed when identity is missing, an event session cannot be read, its directory differs, the project is unavailable, or trace ownership does not match. It exports IDs, event names, a hashed location fingerprint, and complete measured token counts only. `session.usage.updated` carries cumulative per-session totals, so the plugin exports only the increment since the last observed cumulative total for that session (zero baseline for the first observed update; a non-monotonic total exports no usage and re-baselines). It never exports prompts, responses, tool arguments/results, errors, or filesystem paths.
 
 ## Rollback
 
