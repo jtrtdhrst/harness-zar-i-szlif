@@ -194,7 +194,13 @@ await server.connect(transport);
   for (const denied of deniedMautic) {
     const path = denied.token === "mautic-read-token" ? "/mcp/mautic-read" : "/mcp/mautic-edit";
     const res = await postJson(port, denied.token, { ...base, method: "tools/call", params: { name: denied.name, arguments: denied.arguments } }, path);
-    assert.equal(res.body?.result?.isError, true);
+    if (denied.arguments === "not-an-object") {
+      // The MCP SDK rejects a non-object arguments envelope at JSON-RPC validation
+      // before the tool handler can return an isError tool result.
+      assert.equal(res.body?.error?.code, -32602, JSON.stringify(res.body));
+    } else {
+      assert.equal(res.body?.result?.isError, true, JSON.stringify(res.body));
+    }
   }
   assert.deepEqual(readCount(countFile).calls, [], "denied Mautic requests must not invoke upstream tools");
   const allowedMautic = await postJson(port, "mautic-read-token", { ...base, method: "tools/call", params: { name: "get_contact", arguments: { id: 1 } } }, "/mcp/mautic-read");
