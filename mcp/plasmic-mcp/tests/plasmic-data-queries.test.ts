@@ -862,7 +862,8 @@ test("live stdio server exposes the data-query tools and reports UNVERIFIED with
     // ZARI-755 added published-revision read + guarded publish: 42 -> 44.
     // ZARI-823 added a typed native link Destination setter: 44 -> 45.
     // ZARI-827 added a named-variant RawText setter: 45 -> 46.
-    assert.equal(names.length, 46);
+    // ZARI-946 adds version listing, branch delete/merge and version restore: 46 -> 50.
+    assert.equal(names.length, 50);
     const caps = await rpc("tools/call", { name: "plasmic_get_capabilities", arguments: {} }) as {
       result?: { isError?: boolean; content?: Array<{ text?: string }> };
     };
