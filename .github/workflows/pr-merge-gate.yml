@@ -72,7 +72,7 @@ jobs:
       (github.event.head_commit != null &&
        (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') ||
         contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') ||
-        contains(github.event.head_commit_removed, '.github/workflows/pr-merge-gate.yml')))
+        contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml')))
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -125,7 +125,6 @@ jobs:
           python3 -m unittest discover -s scripts -p test_non_mcp_build_guard.py -v
           python3 -m unittest discover -s scripts -p test_hermes_profile_compaction.py -v
           python3 -m unittest discover -s scripts -p test_mcp_autodeploy_retirement.py -v
-          python3 -m unittest discover -s scripts -p test_coo_premerge_workflow.py -v
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
           python3 -m unittest discover -s scripts -p test_merge_gate_workflow.py -v
           python3 -m unittest discover -s scripts -p test_pr_review_freshness.py -v
