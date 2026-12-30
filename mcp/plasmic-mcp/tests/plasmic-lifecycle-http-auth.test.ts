@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const productProjectId = "uSQPKY9PsZvrZSxJGSdBbi";
-const extraProjectId = "approved-extra-project";
+const extraProjectId = "3Y96T8FkNRiKW5TQmbSpnK";
 
 async function availablePort(): Promise<number> {
   const server = createNetServer();
@@ -139,12 +139,14 @@ test("HTTP lifecycle profile exposes guarded tools, honors exact allowlist, and 
     assert.ok(upstreamPaths.includes(`/api/v1/projects/${extraProjectId}/branches`));
 
     const beforeDenied = upstreamPaths.length;
-    const crossProject = await mcpRequest(port, lifecycleToken, "tools/call", {
-      name: "plasmic_delete_branch",
-      arguments: { projectId: "unlisted-project", branchId: "design-branch", dryRun: true },
-    });
-    assert.equal(crossProject.message.result?.isError, true);
-    assert.equal(upstreamPaths.length, beforeDenied);
+    for (const malformedProjectId of ["*", "project/one", "too-short", "3Y96T8FkNRiKW5TQmbSpnK?"]) {
+      const malformed = await mcpRequest(port, lifecycleToken, "tools/call", {
+        name: "plasmic_delete_branch",
+        arguments: { projectId: malformedProjectId, branchId: "design-branch", dryRun: true },
+      });
+      assert.equal(malformed.message.result?.isError, true, malformedProjectId);
+      assert.equal(upstreamPaths.length, beforeDenied, malformedProjectId);
+    }
 
     const draftWrite = await mcpRequest(port, writerToken, "tools/call", {
       name: "plasmic_delete_branch",
