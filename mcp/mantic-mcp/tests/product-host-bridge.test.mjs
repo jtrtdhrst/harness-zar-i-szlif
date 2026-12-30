@@ -197,7 +197,10 @@ await server.connect(transport);
     if (denied.arguments === "not-an-object") {
       // The MCP SDK rejects a non-object arguments envelope at JSON-RPC validation
       // before the tool handler can return an isError tool result.
-      assert.equal(res.body?.error?.code, -32602, JSON.stringify(res.body));
+      assert.equal(res.body?.error?.code, -32603, JSON.stringify(res.body));
+      const errorText = JSON.stringify(res.body?.error || {});
+      assert.match(errorText, /invalid_type/i);
+      assert.match(errorText, /expected record/i);
     } else {
       assert.equal(res.body?.result?.isError, true, JSON.stringify(res.body));
     }
