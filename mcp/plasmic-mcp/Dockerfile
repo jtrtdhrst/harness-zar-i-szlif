@@ -24,6 +24,6 @@ USER mcp
 EXPOSE 8091 8092
 
 # Git-backed Coolify applications run this image without the Compose command override.
-# Missing MCP_AUTH_TOKEN fails closed: /mcp responds 401 until scoped auth is configured.
+# Missing MCP_AUTH_POLICIES fails closed: /mcp responds 401 and /ready fails.
 ENV MCP_HTTP_PORT=8091
 CMD ["node", "services/plasmic-mcp/server.ts"]
