@@ -12,7 +12,6 @@ MCP_SERVICES = frozenset({
     "playwright-mcp","supabase-mcp","ubuntu-mcp"
 })
 OTHER_ROOTS = {
-    "github-ops-mcp": "mcp/github-mcp",
     "mcp-edge": "gateways/mcp-edge",
     "plasmic": "apps/plasmic",
     "opik-run-enricher": "workers/opik-run-enricher",

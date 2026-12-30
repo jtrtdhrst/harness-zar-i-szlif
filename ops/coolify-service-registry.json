@@ -8,31 +8,22 @@
       "name": "github-ops-mcp",
       "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
       "type": "application",
-      "source": "owned-code",
-      "root": "mcp/github-mcp",
-      "dockerfile": "mcp/github-mcp/Dockerfile"
+      "source": "retired-runtime",
+      "note": "Retirement requires verified native GitHub access and runtime shutdown."
     },
     {
       "name": "github-ops-mcp-digest-canary-a4a2f9b",
       "uuid": "o968ndolpcfecgswerjjeg6j",
       "type": "application",
-      "source": "owned-image",
-      "origin_service": "github-ops-mcp",
-      "origin_root": "mcp/github-mcp",
-      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
-      "build_pack": "dockerimage",
-      "note": "Image-only GHCR canary with no traffic; Coolify exited:unhealthy at 2026-11-23 audit. It must consume reviewed images produced from mcp/github-mcp; image digest and live SHA require independent attestation."
+      "source": "retired-runtime",
+      "note": "Retirement requires verified native GitHub access and runtime shutdown."
     },
     {
       "name": "github-ops-mcp-immutable-prod-d17e135",
       "uuid": "sf67p2qio3qf31dwvkp5gcfw",
       "type": "application",
-      "source": "owned-image",
-      "origin_service": "github-ops-mcp",
-      "origin_root": "mcp/github-mcp",
-      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
-      "build_pack": "dockerimage",
-      "note": "Image-only immutable GHCR candidate running healthy without production traffic at 2026-11-23 audit. It must consume reviewed images produced from mcp/github-mcp; running image alone is not a source attestation."
+      "source": "retired-runtime",
+      "note": "Retirement requires verified native GitHub access and runtime shutdown."
     },
     {
       "name": "hermes-gateway",
@@ -275,7 +266,13 @@
     {"name":"comfy-mcp-git-main-candidate","uuid":"5mumw6f62yi5dc9sfap52bvc","type":"application","source":"production-git-app","canonical_source_uuid":"kkhfw0napmeaqewgdirwhc1h","release_lane":"comfy-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/comfy-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/comfy-mcp/**","auto_deploy":false},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
     {"name":"coolify-mcp-coolify-git-candidate","uuid":"gmhjl0et6iq9jqcwyatpmbbb","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/coolify-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/coolify-mcp/**","auto_deploy":true}},
     {"name":"emailens-mcp-coolify-git-candidate","uuid":"b9kopl6rohgzvt4xe2n1nb2g","type":"application","source":"production-git-app","canonical_source_uuid":"16qnapdkj0qqqmeokepdechk","release_lane":"emailens-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/emailens-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/emailens-mcp/**","auto_deploy":true},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"github-ops-mcp-coolify-git-candidate","uuid":"dnyp0dbldofwwrqpmabkkm2i","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/github-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/github-mcp/**","auto_deploy":false}},
+    {
+      "name": "github-ops-mcp-coolify-git-candidate",
+      "uuid": "dnyp0dbldofwwrqpmabkkm2i",
+      "type": "application",
+      "source": "retired-runtime",
+      "note": "Retirement requires verified native GitHub access and runtime shutdown."
+    },
     {"name":"mantic-mcp-native","uuid":"oolcak2xzdboybjcm6fv2egk","type":"application","source":"production-git-app","canonical_source_uuid":"bioufw4uxwuhmr51ueyahf0u","release_lane":"mantic-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/mantic-mcp","dockerfile":"/Dockerfile.http","watch_paths":"mcp/mantic-mcp/**","auto_deploy":true},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
     {"name":"multica-mcp-coolify-git-candidate","uuid":"3kevwusafarwlt1iezkrqrej","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/multica-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/multica-mcp/**","auto_deploy":false}},
     {"name":"opik-mcp-git-main-candidate","uuid":"hpezz8jvsjqfwm6u4s3swohu","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/opik-mcp","dockerfile":"/backend/Dockerfile","watch_paths":"mcp/opik-mcp/backend/**","auto_deploy":false}},

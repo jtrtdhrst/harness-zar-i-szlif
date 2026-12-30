@@ -5,7 +5,7 @@ not change any live Coolify setting, clear a HOLD or authorize a release.
 
 ## Scope
 
-The 12 owned Harness Git-backed Coolify applications: `github-ops-mcp`,
+The 11 owned Harness Git-backed Coolify applications:
 `hermes-gateway`, `multica-mcp`, `emailens-mcp`, `plasmic-mcp`,
 `supabase-mcp`, `ubuntu-mcp`, `mantic-mcp`, `playwright-mcp`, `coolify-mcp`,
 `comfy-mcp` and `opik-mcp`. Held, rollback-only, retired and external Coolify
@@ -66,7 +66,6 @@ startup/auth suites), or anything a build script reads.
 
 | Application | Root | Audited inputs include | Excluded (proven non-inputs) |
 | --- | --- | --- | --- |
-| github-ops-mcp | `mcp/github-mcp` | Dockerfile, `server.mjs`, executed tests | docs, `e2e/`, unused `package.json` |
 | hermes-gateway | `integrations/hermes-paperclip/gateway` | Dockerfile, `run_mcp.py`, `install_run_mcp.py`, `plugin-compat/` | docs, `adapter-runmcp.patch`, `tests/` |
 | multica-mcp | `mcp/multica-mcp` | Dockerfile, `.dockerignore`, `package.json`, `catalog.mjs`, `server.mjs`, `docs/paperclip-tool-baseline.json` | docs catalogs, parity matrix, `scripts/`, `tests/`, Compose |
 | emailens-mcp | `mcp/emailens-mcp` | Dockerfile, manifests, `bridge.mjs`, startup-auth suite | tooling scripts, Compose, `volumes/` |

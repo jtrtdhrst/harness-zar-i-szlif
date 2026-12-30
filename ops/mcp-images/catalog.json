@@ -7,31 +7,6 @@
   "interpretation": "Docker image IDs and local RepoDigests are not trusted OCI release digests. Never deploy or delete images solely from this snapshot.",
   "items": [
     {
-      "service": "github-ops-mcp",
-      "coolify_uuid": "t09dqe2eppn2eiqmhzlf8xzp",
-      "coolify_type": "application",
-      "source_kind": "owned-code",
-      "source_root": "mcp/github-mcp",
-      "dockerfile": "mcp/github-mcp/Dockerfile",
-      "running_containers": [
-        {
-          "container": "t09dqe2eppn2eiqmhzlf8xzp-20261122T114018",
-          "engine_reported_repo_digests": [
-            "t09dqe2eppn2eiqmhzlf8xzp@sha256:094d32aec8f3aace3ebf8fda141f0a084207513674aceafa6415db4185877866"
-          ],
-          "image_id": "sha256:094d32aec8f3aace3ebf8fda141f0a084207513674aceafa6415db4185877866",
-          "image_ref": "t09dqe2eppn2eiqmhzlf8xzp:009a4966ef80b12ca4c9b3512c88a0c1d199f8e4",
-          "source_repository_label": null,
-          "source_revision_label": null
-        }
-      ],
-      "last_published_ghcr_tag": "ghcr.io/jtrtdhrst/harness-github-ops-mcp:sha-78e36297dd4df3cce5be91bd6fba21977ab01108",
-      "last_published_sha": "78e36297dd4df3cce5be91bd6fba21977ab01108",
-      "verified_remote_oci_digest": null,
-      "verified_production_source_sha": null,
-      "verified_production_e2e": false
-    },
-    {
       "service": "hermes-gateway",
       "coolify_uuid": "2sganhxhhnioiqh4an9g2f4k",
       "coolify_type": "application",

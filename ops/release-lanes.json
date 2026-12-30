@@ -566,38 +566,6 @@
       "reviewer_role": "CHO"
     },
     {
-      "id": "github-ops-mcp",
-      "platform": "coolify",
-      "coolify_kind": "application",
-      "coolify_uuid": "t09dqe2eppn2eiqmhzlf8xzp",
-      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
-      "git_branch": "main",
-      "source_root": "mcp/github-mcp",
-      "build_dockerfile": "mcp/github-mcp/Dockerfile",
-      "watch_paths": [
-        "mcp/github-mcp/**",
-        "!mcp/github-mcp/*.md",
-        "!mcp/github-mcp/package.json",
-        "!mcp/github-mcp/e2e/**"
-      ],
-      "observed_status": "running:healthy",
-      "observed_image_ref": "t09dqe2eppn2eiqmhzlf8xzp:0fea6c3665f150c481bbb0e74826958bbd4abe58",
-      "rollback_image_id": "sha256:143dbd0d52827483dfac212b11ee7adadce1eec79cd94c1f8292c3b85f9151c3",
-      "release_route": "coolify_auto_main_git",
-      "promotion_state": "auto_main",
-      "auto_deploy_expected": true,
-      "auto_main_authorized": true,
-      "review_required": true,
-      "exact_image_digest_required": true,
-      "source_commit_required_when_source_built": true,
-      "evidence_state": "open",
-      "observed_at": "2026-12-17",
-      "observed_baseline": "2026-12-17 owner/operator live Coolify 4.7.5 readback: native push auto-deploy trigger for this then-held application disabled through the native API (readback false); application running:healthy with no restart. The owner lifted the HOLD for this exact existing Git-backed application (ZARI-580, auto_main_authorized), conditional on fresh independent review, required CI, COO release and preserved rollback; the COO must verify the exact running image and preserved rollback identity (operator preflight 2026-12-17: the historical rollback IDs were no longer present on the Docker host, so the current healthy running images were preserved as immutable local tags with verified OCI archives; rollback_image_id records those preserved identities) before the operator enables the native trigger. Configuration evidence only: source authorization is not live enablement and not a running-SHA claim.",
-      "release_ticket": "ZARI-382",
-      "release_contract": "Native Coolify GitHub App auto-main lane for this existing Git-backed application only. The owner authorized auto-main for this exact target (ZARI-580); every other target keeps its HOLD. On protected main (exact watched root, existing UUID/repo/branch/Docker context/watch paths preserved) independent current-HEAD review, required CI, and trusted COO status must remain mandatory before merge. Live trigger enablement requires COO verification of the exact running image, rollback identity and live watched root; no unguarded webhook, no custom controller, no new token.",
-      "reviewer_role": "CHO"
-    },
-    {
       "id": "multica-mcp",
       "platform": "coolify",
       "coolify_kind": "application",

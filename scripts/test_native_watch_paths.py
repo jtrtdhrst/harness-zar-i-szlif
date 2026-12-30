@@ -19,7 +19,7 @@ import native_watch_paths as watch  # noqa: E402
 
 MANIFEST = ROOT / "ops" / "release-lanes.json"
 OWNED_SERVICES = {
-    "github-ops-mcp", "hermes-gateway", "multica-mcp",
+    "hermes-gateway", "multica-mcp",
     "emailens-mcp", "plasmic-mcp", "supabase-mcp", "ubuntu-mcp",
     "mantic-mcp", "playwright-mcp", "coolify-mcp", "comfy-mcp", "opik-mcp",
 }

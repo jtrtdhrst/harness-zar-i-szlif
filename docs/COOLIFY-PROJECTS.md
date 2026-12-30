@@ -2,7 +2,7 @@
 
 # Coolify project / service / volume map
 
-**Uwaga na zmiany katalogów:** Coolify produkcyjnie wskazuje jeszcze `/github-mcp` i `/multica-mcp` (odczyt 2026-11-23), a kanoniczne źródła tego PR to `mcp/github-mcp/` oraz `mcp/multica-mcp/`. Przed kolejnym deploy należy zsynchronizować `base_directory` i `watch_paths` w autoryzowanej procedurze release. Zielony CI PR nie dowodzi zgodności tych ustawień.
+**Uwaga na zmiany katalogów:** dla `multica-mcp` sprawdź bieżące `base_directory` i `watch_paths` w Coolify przed wdrożeniem.
 
 Source of truth for the Git layout. Service code is grouped by project; every project's runtime data must be attached to a resource in that
 same project.
@@ -36,7 +36,6 @@ same project.
 | `supabase-mcp` | `supabase-mcp` | stateless (talks to `supabase`) | `mcp/supabase-mcp/` |
 | `comfy-mcp` | `comfy-mcp` | stateless (talks to `comfy`) | `mcp/comfy-mcp/` |
 | `coolify-mcp` | `coolify-mcp` | `*_coolify-mcp-oauth` state volume | `mcp/coolify-mcp/` |
-| `github-ops-mcp` (BGH) | `github-ops-mcp` | stateless, root-owned rotated GitHub App credentials mounted read-only | `mcp/github-mcp/` |
 | `emailens-mcp` | `emailens-mcp` | stateless | `mcp/emailens-mcp/` |
 | `ubuntu-mcp` | `ubuntu-mcp` | `ubuntu-mcp-audit` | `mcp/ubuntu-mcp/` |
 | `Multica MCP Control Plane` | `multica-mcp` | stateless (talks to `multica`) | `mcp/multica-mcp/` |
@@ -61,7 +60,6 @@ same project.
 | `mcp/supabase-mcp/` | `docker build -t local/supabase-mcp:dev mcp/supabase-mcp/` | `mcp/supabase-mcp/Dockerfile` |
 | `mcp/ubuntu-mcp/` | `docker build -t local/ubuntu-mcp:dev mcp/ubuntu-mcp/` | `mcp/ubuntu-mcp/Dockerfile` |
 | `mcp/multica-mcp/` | `docker build -t local/multica-mcp:dev mcp/multica-mcp/` | `mcp/multica-mcp/Dockerfile` |
-| `mcp/github-mcp/` (BGH) | `docker build --target verify -t local/github-mcp:verify mcp/github-mcp/ && docker build -t local/github-mcp:dev mcp/github-mcp/` | `mcp/github-mcp/Dockerfile` |
 | `gateways/mcp-edge/` | `docker build -f gateways/mcp-edge/Dockerfile.coolify -t local/mcp-edge:dev gateways/mcp-edge/` | `gateways/mcp-edge/Dockerfile.coolify` |
 
 ## Migration notes (current canonical layout)

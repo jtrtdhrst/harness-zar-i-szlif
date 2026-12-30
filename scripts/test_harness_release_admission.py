@@ -119,8 +119,6 @@ class AdmissionTests(unittest.TestCase):
     def test_native_git_apps_are_authorized_auto_main_git_lane_and_fail_closed(self):
         data = json.loads(Path("ops/release-lanes.json").read_text(encoding="utf-8"))
         expected = {
-            "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
-                                "sha256:143dbd0d52827483dfac212b11ee7adadce1eec79cd94c1f8292c3b85f9151c3"),
             "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
                             "sha256:83dfd0283ee2351a0e5e37771ebfef96df2663bcb4ac0493256fd4161fd325b1"),
         }
@@ -297,7 +295,7 @@ class AdmissionTests(unittest.TestCase):
         migrated = {"emailens-mcp", "mantic-mcp", "plasmic-mcp",
                     "playwright-mcp", "supabase-mcp", "ubuntu-mcp",
                     "coolify-mcp", "comfy-mcp", "opik-mcp"}
-        authorized_auto_main_git = {"github-ops-mcp", "multica-mcp"}
+        authorized_auto_main_git = {"multica-mcp"}
         mcp = migrated | {"paperclip-mcp"} | authorized_auto_main_git
         self.assertTrue(mcp.issubset(entries), "MCP services must stay in the release manifest")
         migrations = {m["service"]: m for m in data["native_git_migrations"]}

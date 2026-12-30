@@ -7,7 +7,6 @@ Katalog `mcp/` zawiera tylko serwery MCP i ich kod/proxy bezpieczeństwa. Usług
 | [comfy-mcp](comfy-mcp/) | Sterowanie ComfyUI, narzędzia obrazu, integracja plików | `mcp/comfy-mcp/Dockerfile` | `kkhfw0napmeaqewgdirwhc1h` | Kod w repo; produkcja na natywnej aplikacji Git `5mumw6f62yi5dc9sfap52bvc`, stary serwis jako rollback |
 | [coolify-mcp](coolify-mcp/) | Operacje Coolify, OAuth, MCP HTTP | `mcp/coolify-mcp/Dockerfile` | `f7smgdueq8frlex9lfhp9iji` | Pełny kod v3.10.1; produkcja na obrazie Harness ze źródłową etykietą `b0bb233c`, health PASS; nowy układ katalogów nadal przed wydaniem |
 | [emailens-mcp](emailens-mcp/) | Emailens MCP Bridge, zabezpieczenia i testy HTTP | `mcp/emailens-mcp/Dockerfile` | `16qnapdkj0qqqmeokepdechk` | Kod w repo; produkcja używa wcześniejszego digestu |
-| [github-mcp](github-mcp/) | GitHub Ops MCP z kontrolą operacji | `mcp/github-mcp/Dockerfile` | `t09dqe2eppn2eiqmhzlf8xzp` | Kod w repo, Git-backed app |
 | [hindsight-mcp](hindsight-mcp/) | Bramka Caddy/Hindsight, izolacja banków | `mcp/hindsight-mcp/Dockerfile` | `aglen8ervlo2lpi30oz8iii9` | Produkcyjny Caddyfile + osobny nieaktywny wariant PR #132 |
 | [mantic-mcp](mantic-mcp/) | Operacje Mautic (kontakty, kampanie) przez MCP | `mcp/mantic-mcp/Dockerfile.http` | `bioufw4uxwuhmr51ueyahf0u` | Kod w repo |
 | [multica-mcp](multica-mcp/) | Native MCP interfejs orkiestratora Multica | `mcp/multica-mcp/Dockerfile` | `5o4edyfjo0wftfg08mtkknir` | Kod w repo, Git-backed app |

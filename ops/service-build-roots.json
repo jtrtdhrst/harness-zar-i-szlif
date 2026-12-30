@@ -20,62 +20,34 @@
     "image_pin_basis": "Public registry linux/amd64 manifests resolved anonymously on 2026-11-23, or immutable digest already present in Coolify config. Inventory only; not proof of running digest, source-to-image provenance, or release authorization.",
     "resources": [
       {
-        "id": "github-ops-mcp",
-        "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
         "name": "github-ops-mcp",
+        "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
         "type": "application",
-        "source": "owned-code",
-        "provenance_kind": "owned-source",
-        "source_root": "mcp/github-mcp",
-        "build_dockerfile": "mcp/github-mcp/Dockerfile",
-        "source_build_ready": true,
-        "release_eligible": false
+        "source": "retired-runtime",
+        "provenance_kind": "retired-runtime",
+        "source_build_ready": false,
+        "release_eligible": false,
+        "provenance_note": "Retirement requires verified native GitHub access and runtime shutdown."
       },
       {
-        "id": "github-ops-mcp-digest-canary-a4a2f9b",
-        "uuid": "o968ndolpcfecgswerjjeg6j",
         "name": "github-ops-mcp-digest-canary-a4a2f9b",
+        "uuid": "o968ndolpcfecgswerjjeg6j",
         "type": "application",
-        "source": "owned-image",
-        "provenance_kind": "owned-image-pin",
-        "source_repository": "jtrtdhrst/harness-zar-i-szlif",
-        "source_commit": "a4a2f9b8362115b98b12cc47604edd59612f5d01",
-        "origin_root": "mcp/github-mcp",
-        "configured_images": [
-          "ghcr.io/jtrtdhrst/harness-github-ops-mcp:sha-a4a2f9b8362115b98b12cc47604edd59612f5d01"
-        ],
-        "pinned_images": [
-          {
-            "configured_ref": "ghcr.io/jtrtdhrst/harness-github-ops-mcp:sha-a4a2f9b8362115b98b12cc47604edd59612f5d01",
-            "pinned_ref": "ghcr.io/jtrtdhrst/harness-github-ops-mcp@sha256:b09f871b4363717926a6015072af2f38ad6d1e673fa0b87eed6ad26d72bcb03c",
-            "platform": "linux/amd64"
-          }
-        ],
+        "source": "retired-runtime",
+        "provenance_kind": "retired-runtime",
         "source_build_ready": false,
-        "release_eligible": false
+        "release_eligible": false,
+        "provenance_note": "Retirement requires verified native GitHub access and runtime shutdown."
       },
       {
-        "id": "github-ops-mcp-immutable-prod-d17e135",
-        "uuid": "sf67p2qio3qf31dwvkp5gcfw",
         "name": "github-ops-mcp-immutable-prod-d17e135",
+        "uuid": "sf67p2qio3qf31dwvkp5gcfw",
         "type": "application",
-        "source": "owned-image",
-        "provenance_kind": "owned-image-pin",
-        "source_repository": "jtrtdhrst/harness-zar-i-szlif",
-        "source_commit": "d17e135fa4cce2ce20025f24d810d961cb29eb8a",
-        "origin_root": "mcp/github-mcp",
-        "configured_images": [
-          "ghcr.io/jtrtdhrst/harness-github-ops-mcp:sha-d17e135fa4cce2ce20025f24d810d961cb29eb8a"
-        ],
-        "pinned_images": [
-          {
-            "configured_ref": "ghcr.io/jtrtdhrst/harness-github-ops-mcp:sha-d17e135fa4cce2ce20025f24d810d961cb29eb8a",
-            "pinned_ref": "ghcr.io/jtrtdhrst/harness-github-ops-mcp@sha256:e0e4760b86de22efd8114d447837e69d26cf5dbde34c7f1410007affae5a93d8",
-            "platform": "linux/amd64"
-          }
-        ],
+        "source": "retired-runtime",
+        "provenance_kind": "retired-runtime",
         "source_build_ready": false,
-        "release_eligible": false
+        "release_eligible": false,
+        "provenance_note": "Retirement requires verified native GitHub access and runtime shutdown."
       },
       {
         "id": "hermes-gateway",
@@ -752,7 +724,16 @@
       {"id":"comfy-mcp-git-main-candidate","uuid":"5mumw6f62yi5dc9sfap52bvc","name":"comfy-mcp-git-main-candidate","type":"application","source":"production-git-app","provenance_kind":"production-git-app","canonical_source_uuid":"kkhfw0napmeaqewgdirwhc1h","release_lane":"comfy-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/comfy-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/comfy-mcp/**","auto_deploy":false},"source_build_ready":false,"release_eligible":false,"reason":"Native Git production target; its build root stays owned by canonical rollback source kkhfw0napmeaqewgdirwhc1h so one root never builds twice. Inventory does not attest the running image or authorize release."},
       {"id":"coolify-mcp-coolify-git-candidate","uuid":"gmhjl0et6iq9jqcwyatpmbbb","name":"coolify-mcp-coolify-git-candidate","type":"application","source":"unverified-candidate","provenance_kind":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/coolify-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/coolify-mcp/**","auto_deploy":true},"source_build_ready":false,"release_eligible":false},
       {"id":"emailens-mcp-coolify-git-candidate","uuid":"b9kopl6rohgzvt4xe2n1nb2g","name":"emailens-mcp-coolify-git-candidate","type":"application","source":"production-git-app","provenance_kind":"production-git-app","canonical_source_uuid":"16qnapdkj0qqqmeokepdechk","release_lane":"emailens-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/emailens-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/emailens-mcp/**","auto_deploy":true},"source_build_ready":false,"release_eligible":false,"reason":"Native Git production target; its build root stays owned by canonical rollback source 16qnapdkj0qqqmeokepdechk so one root never builds twice. Inventory does not attest the running image or authorize release."},
-      {"id":"github-ops-mcp-coolify-git-candidate","uuid":"dnyp0dbldofwwrqpmabkkm2i","name":"github-ops-mcp-coolify-git-candidate","type":"application","source":"unverified-candidate","provenance_kind":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/github-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/github-mcp/**","auto_deploy":false},"source_build_ready":false,"release_eligible":false},
+      {
+        "name": "github-ops-mcp-coolify-git-candidate",
+        "uuid": "dnyp0dbldofwwrqpmabkkm2i",
+        "type": "application",
+        "source": "retired-runtime",
+        "provenance_kind": "retired-runtime",
+        "source_build_ready": false,
+        "release_eligible": false,
+        "provenance_note": "Retirement requires verified native GitHub access and runtime shutdown."
+      },
       {"id":"mantic-mcp-native","uuid":"oolcak2xzdboybjcm6fv2egk","name":"mantic-mcp-native","type":"application","source":"production-git-app","provenance_kind":"production-git-app","canonical_source_uuid":"bioufw4uxwuhmr51ueyahf0u","release_lane":"mantic-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/mantic-mcp","dockerfile":"/Dockerfile.http","watch_paths":"mcp/mantic-mcp/**","auto_deploy":true},"source_build_ready":false,"release_eligible":false,"reason":"Native Git production target; its build root stays owned by canonical rollback source bioufw4uxwuhmr51ueyahf0u so one root never builds twice. Inventory does not attest the running image or authorize release."},
       {"id":"multica-mcp-coolify-git-candidate","uuid":"3kevwusafarwlt1iezkrqrej","name":"multica-mcp-coolify-git-candidate","type":"application","source":"unverified-candidate","provenance_kind":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/multica-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/multica-mcp/**","auto_deploy":false},"source_build_ready":false,"release_eligible":false},
       {"id":"opik-mcp-backend-watch-candidate","uuid":"hpezz8jvsjqfwm6u4s3swohu","name":"opik-mcp-git-main-candidate","type":"application","source":"unverified-candidate","provenance_kind":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/opik-mcp","dockerfile":"/backend/Dockerfile","watch_paths":"mcp/opik-mcp/backend/**","auto_deploy":false},"source_build_ready":false,"release_eligible":false},
@@ -776,14 +757,6 @@
     ]
   },
   "resources": [
-    {
-      "id": "github-ops-mcp",
-      "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
-      "source_root": "mcp/github-mcp",
-      "build_dockerfile": "mcp/github-mcp/Dockerfile",
-      "source_build_ready": true,
-      "reason": "Canonical source is mcp/github-mcp. Live Coolify base_directory=/github-mcp and watch_paths=github-mcp/** (readback 2026-11-23); must change to /mcp/github-mcp and mcp/github-mcp/** in an authorized release before next build. Auto-deploy is disabled."
-    },
     {
       "id": "hermes-gateway",
       "uuid": "2sganhxhhnioiqh4an9g2f4k",

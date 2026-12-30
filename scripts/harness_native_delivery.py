@@ -78,8 +78,8 @@ REGISTRY = "127.0.0.1:5000"
 GHCR = "ghcr.io/jtrtdhrst"
 # Exactly the services with a current trusted-main OCI publisher consumed by
 # this controller: the six image-only Coolify services (mcp-images-ghcr.yml)
-# and Coolify MCP (coolify-mcp-ci.yml). github-ops-mcp and multica-mcp are
-# Git-backed Coolify applications; their redundant OCI publications were
+# and Coolify MCP (coolify-mcp-ci.yml). multica-mcp is a
+# Git-backed Coolify application; their redundant OCI publications were
 # retired in ZARI-557, so they must never be admitted as GHCR source here.
 GHCR_SOURCE_SERVICES = frozenset({
     "coolify-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
@@ -119,12 +119,6 @@ SERVICES = {
                       "image_prefix": "paperclip-mcp", "health_url": None},
     "ubuntu-mcp": {"folder": "ubuntu-mcp", "dockerfile": "Dockerfile",
                    "image_prefix": "local/ubuntu-mcp-bridge", "health_url": None},
-    # Git-backed Coolify application, watch path mcp/github-mcp/**; the digest
-    # comes from the owned-runtime GHCR workflow. Publication is not release
-    # authorization: ops/release-lanes.json remains the only allowlist.
-    "github-ops-mcp": {"folder": "mcp/github-mcp", "dockerfile": "Dockerfile",
-                       "image_prefix": "harness-github-ops-mcp",
-                       "health_url": None},
 }
 
 

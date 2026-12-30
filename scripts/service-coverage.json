@@ -49,12 +49,6 @@
       "mode": "manual_only",
       "reason": "No targeted PR CI for emailens implementation; requires independent source review, immutable digest and authorized live E2E."
     },
-    "mcp/github-mcp": {
-      "mode": "workflow",
-      "workflows": [
-        ".github/workflows/github-ops-mcp-ci.yml"
-      ]
-    },
     "mcp/harness-scoped-mcp": {
       "mode": "workflow",
       "workflows": [

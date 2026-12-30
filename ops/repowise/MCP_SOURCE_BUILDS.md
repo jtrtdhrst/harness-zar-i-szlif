@@ -16,7 +16,6 @@ Every row below is derived from `ops/coolify-service-registry.json` and `ops/ser
 
 | Coolify service | UUID | Build context | Dockerfile (inside context) | Publisher / release lane |
 | --- | --- | --- | --- | --- |
-| github-ops-mcp | `t09dqe2eppn2eiqmhzlf8xzp` | `mcp/github-mcp` | `Dockerfile` | Coolify native Git build |
 | multica-mcp | `5o4edyfjo0wftfg08mtkknir` | `mcp/multica-mcp` | `Dockerfile` | Coolify native Git build |
 | coolify-mcp | `f7smgdueq8frlex9lfhp9iji` | `mcp/coolify-mcp` | `Dockerfile` | `coolify-mcp-ci.yml` |
 | comfy-mcp | `kkhfw0napmeaqewgdirwhc1h` | `mcp/comfy-mcp` | `Dockerfile` | `mcp-images-ghcr.yml` |

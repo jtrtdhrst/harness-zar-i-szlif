@@ -101,7 +101,7 @@ predate activation, so they are marked `pre_activation` and not
 webhook-verified. Authenticated E2E for the rebuilt images remains outstanding
 and is a QA decision; updating a record cannot claim it.
 
-### Owner-authorized auto-main for the existing Git-backed applications
+### Historical owner authorization for Git-backed applications
 
 The existing Git-backed Coolify applications `github-ops-mcp`
 (`t09dqe2eppn2eiqmhzlf8xzp`) and `multica-mcp`

@@ -1,0 +1,62 @@
+name: Harness security contracts
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/harness/credentials/**'
+      - 'ops/harness/landlock/**'
+      - 'ops/harness/release/**'
+      - 'scripts/service-coverage.json'
+      - 'scripts/check_service_coverage.py'
+      - '.github/workflows/harness-security-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/harness/credentials/**'
+      - 'ops/harness/landlock/**'
+      - 'ops/harness/release/**'
+      - 'scripts/service-coverage.json'
+      - 'scripts/check_service_coverage.py'
+      - '.github/workflows/harness-security-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Harness security contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate GitHub App credential broker source
+        run: |
+          python3 -m py_compile ops/harness/credentials/multica-zar-github-app-refresh.py ops/harness/credentials/github-ops-token-project.py
+          python3 -m py_compile ops/harness/credentials/github_app_capability_registry.py ops/harness/credentials/github-ops-runtime-preflight.py
+          python3 -m py_compile ops/harness/credentials/github-ops-image-reader-project.py
+      - name: Role-scoped GitHub workflow permission grant regressions
+        run: python3 ops/harness/credentials/test_zari213_refresh_acl.py -q
+      - name: One-repo Github Ops reader and volume projection negatives
+        run: python3 ops/harness/credentials/test_github_ops_image_reader_project.py -q
+      - name: Verify task-role OAuth isolation and cache ACL regressions
+        run: python3 -m unittest discover -s ops/harness/landlock -p 'test_zari213_*.py' -v
+      - name: Verify native release gate owner, HOLD and SHA review restrictions
+        run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
+      - name: Verify MCP root coverage and separate writer grant projection
+        run: |
+          python3 scripts/check_service_coverage.py
+          python3 ops/harness/credentials/test_zari263_projector_scope.py -q
+          python3 ops/harness/credentials/test_zari263_rotation_separation.py -q
+          python3 ops/harness/credentials/test_zari330_agent_env_rotation.py -q
+          python3 ops/harness/credentials/test_zari263_postissue_revocation.py -q
+          python3 ops/harness/credentials/test_zari263_runtime_preflight.py -q
+      - name: Verify COO checks publisher role authorization regressions
+        run: python3 ops/harness/credentials/test_zari468_checks_publisher_role.py -q
+      - name: Verify distinct root-owned reviewer and release scopes
+        run: |
+          python3 ops/harness/credentials/test_zari481_independent_reviewer_issuer.py -q
+          python3 ops/harness/credentials/test_zari482_coo_release_approval.py -q
+          python3 ops/harness/credentials/test_zari381_mcp_role_scope.py -q

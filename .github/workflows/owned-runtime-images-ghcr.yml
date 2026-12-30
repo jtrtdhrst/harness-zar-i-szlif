@@ -1,5 +1,5 @@
 name: Owned Harness runtime OCI images - two source roots
-# github-ops-mcp and multica-mcp are Git-backed Coolify applications with
+# multica-mcp is a Git-backed Coolify application with
 # native Git builds; their redundant OCI publications were retired in ZARI-557
 # (no live image consumer). Their PR source tests and historic rollback/image
 # pins are preserved. Historic images stay in GHCR/local registries.

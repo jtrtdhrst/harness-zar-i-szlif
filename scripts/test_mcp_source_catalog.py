@@ -62,18 +62,20 @@ class SourceLayoutTests(unittest.TestCase):
                 self.assertFalse(x.get("source_build_ready",False))
                 self.assertFalse(x.get("release_eligible",False))
                 self.assertTrue(x.get("release_lane"))
-    def test_github_ops_canaries_reuse_owned_source_without_phantom_root(self):
-        canaries = [x for x in self.rows if x["source"] == "owned-image"]
-        self.assertEqual({x["name"] for x in canaries}, {
+    def test_retired_github_ops_resources_have_no_source(self):
+        names = {
+            "github-ops-mcp",
             "github-ops-mcp-digest-canary-a4a2f9b",
             "github-ops-mcp-immutable-prod-d17e135",
-        })
-        for entry in canaries:
-            self.assertEqual(entry["origin_service"], "github-ops-mcp")
-            self.assertEqual(entry["origin_root"], "mcp/github-mcp")
-            self.assertEqual(entry["source_repository"], "jtrtdhrst/harness-zar-i-szlif")
-            self.assertEqual(entry["build_pack"], "dockerimage")
-            self.assertNotIn("root", entry)
+            "github-ops-mcp-coolify-git-candidate",
+        }
+        retired = [row for row in self.rows if row["name"] in names]
+        self.assertEqual({row["name"] for row in retired}, names)
+        for row in retired:
+            self.assertEqual(row["source"], "retired-runtime")
+            self.assertNotIn("root", row)
+            self.assertNotIn("dockerfile", row)
+
     def test_retired_resources_have_no_owned_source(self):
         for r in self.rows:
             if r["source"] == "retired-runtime":

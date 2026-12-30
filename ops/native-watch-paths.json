@@ -49,44 +49,6 @@
   ],
   "applications": [
     {
-      "service": "github-ops-mcp",
-      "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
-      "root": "mcp/github-mcp",
-      "build_components": [
-        {
-          "name": "verify",
-          "context": ".",
-          "dockerfile": "Dockerfile"
-        },
-        {
-          "name": "runtime",
-          "context": ".",
-          "dockerfile": "Dockerfile"
-        }
-      ],
-      "prior_watch_paths": [
-        "mcp/github-mcp/**"
-      ],
-      "prior_watch_source": "ops/release-lanes.json other_resources github-ops-mcp (contract); live readback for this UUID was not recorded with watch paths on 2026-12-17",
-      "inputs": [
-        "Dockerfile",
-        "extended-tools.mjs",
-        "server.mjs",
-        "tests/*.test.mjs",
-        "tests/server-fixture.mjs"
-      ],
-      "non_inputs": [
-        "*.md",
-        "package.json",
-        "e2e/**"
-      ],
-      "evidence": [
-        "Dockerfile COPY: server.mjs, extended-tools.mjs and tests into the verify stage; runtime ships server.mjs and extended-tools.mjs.",
-        "node --test executes tests/*.test.mjs and imports tests/server-fixture.mjs; package.json is never copied and no dependency install runs, so it cannot change the image.",
-        "README.md, RELEASE-DIAGNOSTICS.md, BUILD_DELIVERY_E2E.md and e2e/*.md are documentation only."
-      ]
-    },
-    {
       "service": "hermes-gateway",
       "uuid": "2sganhxhhnioiqh4an9g2f4k",
       "root": "integrations/hermes-paperclip/gateway",

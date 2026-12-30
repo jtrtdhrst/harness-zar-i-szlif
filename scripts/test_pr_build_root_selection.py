@@ -22,10 +22,10 @@ class PrBuildRootSelectionTests(unittest.TestCase):
         return [row["service"] for row in rows]
 
     def test_native_git_application_source_selects_no_oci_build(self):
-        # github-ops-mcp and multica-mcp are Coolify Git-backed applications;
+        # multica-mcp is a Coolify Git-backed application;
         # their OCI publications were retired (ZARI-557) and their own CI owns
         # the PR source tests.
-        for path in ("mcp/multica-mcp/Dockerfile", "mcp/github-mcp/server.mjs"):
+        for path in ("mcp/multica-mcp/Dockerfile",):
             with self.subTest(path=path):
                 self.assertEqual(select_pr_build_roots([path]), [])
 
@@ -63,7 +63,7 @@ class PrBuildRootSelectionTests(unittest.TestCase):
 
     def test_mcp_root_classifications_are_explicit(self):
         self.assertEqual(classify_mcp_root("mcp/hindsight-mcp"), "shared-oci-publisher")
-        self.assertEqual(classify_mcp_root("mcp/github-mcp"), "native-git-application")
+        self.assertEqual(classify_mcp_root("mcp/github-mcp"), "unregistered")
         self.assertEqual(classify_mcp_root("mcp/comfy-mcp"), "native-git-application")
         self.assertEqual(classify_mcp_root("mcp/coolify-mcp"), "native-git-application")
         self.assertEqual(classify_mcp_root("mcp/qdrant-mcp"), "retired")
@@ -254,7 +254,7 @@ class PrBuildRootSelectionTests(unittest.TestCase):
             ["scripts/select_mcp_builds.py"],
             [".github/workflows/mcp-images-ghcr.yml"],
             ["ops/service-build-roots.json"],
-            ["mcp/multica-mcp/Dockerfile", "mcp/github-mcp/Dockerfile"],
+            ["mcp/multica-mcp/Dockerfile"],
             ["docs/README.md", "ops/release-lanes.json"],
         )
         for paths in fixtures:

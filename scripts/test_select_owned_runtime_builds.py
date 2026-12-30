@@ -46,7 +46,7 @@ class OwnedRuntimeSelectorTests(unittest.TestCase):
         # Their Coolify applications build from Git directly; the retired OCI
         # publications must not come back through selection or dispatch.
         self.assertEqual(set(selector.NATIVE_GIT_APPS),
-                         {"github-ops-mcp", "multica-mcp"})
+                         {"multica-mcp"})
         for name, root in selector.NATIVE_GIT_APPS.items():
             with self.subTest(service=name):
                 self.assertNotIn(name, selector.SERVICE_ROOTS)
@@ -147,7 +147,6 @@ class OwnedRuntimeSelectorTests(unittest.TestCase):
             ".github/workflows/owned-runtime-images-ghcr.yml",
             ".github/workflows/pr-merge-gate.yml",
             ".github/workflows/source-build-roots-pr.yml",
-            "mcp/github-mcp/BUILD_DELIVERY_E2E.md",
             "ops/repowise/MCP_SOURCE_BUILDS.md",
             "scripts/mcp_build_recipe.py",
             "scripts/pr_build_root_selection.py",
@@ -268,7 +267,7 @@ class PublishRecipeEvidenceTests(unittest.TestCase):
                 "          - repowise-deployment-publisher-staging\n",
                 "          - repowise-deployment-publisher-staging\n          - other\n", 1),
             WORKFLOW_TEXT.replace(
-                "# github-ops-mcp and multica-mcp are Git-backed",
+                "# multica-mcp is a Git-backed",
                 "# edited comment about Git-backed", 1),
             # The selector and PR source-regression job are not publish inputs.
             WORKFLOW_TEXT.replace(

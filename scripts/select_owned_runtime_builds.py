@@ -32,11 +32,10 @@ FIRST_PUSH_PATHS = {WORKFLOW, INVENTORY}
 
 # Git-backed Coolify applications build natively from their watched Git root.
 # They are deliberately NOT OCI-published here: the former
-# harness-github-ops-mcp / harness-multica-mcp publications had no live image
+# harness-multica-mcp publications had no live image
 # consumer (harness_native_delivery only promotes service kinds, and these are
 # applications). Their per-service PR tests and historic rollback pins stay.
 NATIVE_GIT_APPS = {
-    "github-ops-mcp": "mcp/github-mcp",
     "multica-mcp": "mcp/multica-mcp",
 }
 SERVICE_ROOTS = {

@@ -21,7 +21,6 @@ NATIVE_LANE = "Coolify native Git build"
 # Native Git applications keep their existing PR source tests even though no
 # OCI publication exists in this repository.
 NATIVE_PR_TESTS = {
-    "github-ops-mcp": ("github-ops-mcp-ci.yml", "'mcp/github-mcp/**'"),
     "multica-mcp": ("owned-runtime-images-ghcr.yml", "'mcp/multica-mcp/**'"),
 }
 GENERAL_FLOW = "mcp-images-ghcr.yml"

@@ -466,8 +466,6 @@ def check(data):
     # healthy running images were tagged rollback-before-auto-* with verified
     # OCI archives). They are owner-supplied evidence, not remeasured here.
     inactive_native_git_apps = {
-        "github-ops-mcp": ("t09dqe2eppn2eiqmhzlf8xzp", "mcp/github-mcp",
-            "sha256:143dbd0d52827483dfac212b11ee7adadce1eec79cd94c1f8292c3b85f9151c3"),
         "multica-mcp": ("5o4edyfjo0wftfg08mtkknir", "mcp/multica-mcp",
             "sha256:83dfd0283ee2351a0e5e37771ebfef96df2663bcb4ac0493256fd4161fd325b1"),
     }
@@ -765,11 +763,11 @@ def positive_cases(manifest):
     def native_git_app(x, name):
         return next(r for r in x["other_resources"] if r["id"] == name)
     def hold_native_git_apps(x):
-        for name in ("github-ops-mcp", "multica-mcp"):
+        for name in ("multica-mcp",):
             native_git_app(x, name).update(promotion_state="hold",
                                           auto_deploy_expected=False)
     accept("held-native-git-auto-deploy-disabled",
-           lambda x: native_git_app(x, "github-ops-mcp").update(
+           lambda x: native_git_app(x, "multica-mcp").update(
                promotion_state="hold", auto_deploy_expected=False))
     accept("authorized-native-git-auto-deploy-enabled",
            lambda x: native_git_app(x, "multica-mcp").update(
@@ -820,22 +818,14 @@ def negative_cases(manifest):
     reject("false-approved-state", lambda x: x["other_resources"][0].update(promotion_state="approved"))
     def native_git_app(x, name):
         return next(r for r in x["other_resources"] if r["id"] == name)
-    reject("github-ops-native-uuid-drift", lambda x: native_git_app(x, "github-ops-mcp").update(coolify_uuid="another-uuid-not-allowed"))
     reject("multica-native-watch-drift", lambda x: native_git_app(x, "multica-mcp").update(watch_paths=["other/**"]))
-    reject("github-ops-rollback-forged", lambda x: native_git_app(x, "github-ops-mcp").update(rollback_image_id="sha256:" + "0" * 64))
     reject("multica-native-review-dropped", lambda x: native_git_app(x, "multica-mcp").update(review_required=False))
-    reject("github-ops-native-authorization-missing", lambda x: native_git_app(x, "github-ops-mcp").pop("release_ticket"))
-    reject("github-ops-native-auto-main-authorization-dropped", lambda x: native_git_app(x, "github-ops-mcp").update(auto_main_authorized=False))
     reject("multica-native-auto-main-authorization-dropped", lambda x: native_git_app(x, "multica-mcp").pop("auto_main_authorized"))
-    reject("github-ops-native-route-retargeted", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
     reject("multica-native-route-retargeted", lambda x: native_git_app(x, "multica-mcp").update(release_route="coolify_auto_main_digest", promotion_state="auto_main", auto_deploy_expected=True))
-    reject("github-ops-native-hold-dropped", lambda x: native_git_app(x, "github-ops-mcp").update(promotion_state="approved"))
     # Auto deploy must match the authorization state: held targets keep the
     # push trigger off, and an authorized target cannot lose it silently.
-    reject("github-ops-native-held-with-auto-deploy", lambda x: native_git_app(x, "github-ops-mcp").update(promotion_state="hold"))
     reject("multica-native-held-with-auto-deploy", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="hold"))
     reject("multica-native-authorized-auto-deploy-disabled", lambda x: native_git_app(x, "multica-mcp").update(promotion_state="auto_main", auto_deploy_expected=False))
-    reject("github-ops-native-route-drift", lambda x: native_git_app(x, "github-ops-mcp").update(release_route="inactive_no_promotion"))
 
     reject("missing-source-gate", lambda x: x["other_resources"][0].update(source_commit_required_when_source_built=False))
     reject("production-direct-integration-ref", lambda x: x["lanes"][0].update(release_ref=x["lanes"][0]["integration_ref"]))

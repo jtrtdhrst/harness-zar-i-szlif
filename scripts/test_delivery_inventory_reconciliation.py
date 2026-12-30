@@ -185,7 +185,7 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
             entries["mantic-mcp"]["reviewer_role"] = "CTO"
 
         def readd_ghcr(image_uuids, entries, ghcr):
-            ghcr.add("github-ops-mcp")
+            ghcr.add("multica-mcp")
 
         def drop_ghcr(image_uuids, entries, ghcr):
             ghcr.discard("coolify-mcp")
@@ -209,9 +209,9 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
 
         for label, mutate in {
             "watch-path-drift": lambda e: e["multica-mcp"].update(watch_paths=["other/**"]),
-            "hold-restored-with-auto-deploy": lambda e: e["github-ops-mcp"].update(promotion_state="hold"),
+            "hold-restored-with-auto-deploy": lambda e: e["multica-mcp"].update(promotion_state="hold"),
             "authorized-auto-deploy-disabled": lambda e: e["multica-mcp"].update(auto_deploy_expected=False),
-            "native-repo-drift": lambda e: e["github-ops-mcp"].update(source_repository="other/repo"),
+            "native-repo-drift": lambda e: e["multica-mcp"].update(source_repository="other/repo"),
         }.items():
             with self.subTest(mutation=label):
                 entries = copy.deepcopy(self.entries)
@@ -267,12 +267,8 @@ class DeliveryInventoryReconciliationTests(unittest.TestCase):
                     self.assertNotIn(f"'{root}/**'", self.push_paths_block(flow),
                                      f"{name}: retired OCI push path returned in {flow}")
                 # The per-service PR source test is the remaining native evidence.
-                if name == "github-ops-mcp":
-                    self.assertIn("'mcp/github-mcp/**'",
-                                  self.workflow("github-ops-mcp-ci.yml"))
-                else:
-                    self.assertIn("'mcp/multica-mcp/**'",
-                                  self.workflow("owned-runtime-images-ghcr.yml"))
+                self.assertIn(f"'{root}/**'",
+                              self.workflow("owned-runtime-images-ghcr.yml"))
 
     def test_every_ready_source_root_has_a_release_lane_or_recorded_disposition(self):
         for name, row in self.roots.items():

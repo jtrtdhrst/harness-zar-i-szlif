@@ -19,12 +19,12 @@ class HarnessBuildRootsTests(unittest.TestCase):
         cls.data = json.loads(MANIFEST.read_text(encoding="utf-8"))
         cls.rows = cls.data["resources"]
 
-    def test_exactly_15_in_repo_build_root_resources(self):
+    def test_in_repo_build_root_resources(self):
         self.assertEqual(self.data["schema_version"], 1)
         self.assertEqual(self.data["repo"], "jtrtdhrst/harness-zar-i-szlif")
-        self.assertEqual(len(self.rows), 15)
-        self.assertEqual(len({r["id"] for r in self.rows}), 15)
-        self.assertEqual(len({r["uuid"] for r in self.rows}), 15)
+        self.assertEqual(len(self.rows), 14)
+        self.assertEqual(len({r["id"] for r in self.rows}), 14)
+        self.assertEqual(len({r["uuid"] for r in self.rows}), 14)
 
     def test_every_source_root_is_non_root_and_explicit(self):
         for r in self.rows:
@@ -69,9 +69,9 @@ class HarnessBuildRootsTests(unittest.TestCase):
             with self.subTest(instruction=safe):
                 self.assertNotRegex(safe, PARENT_CONTEXT_COPY_RE)
 
-    def test_exact_fourteen_source_ready_and_unreleased_coolify(self):
+    def test_exact_thirteen_source_ready_and_unreleased_coolify(self):
         approved = {
-            "github-ops-mcp", "hermes-gateway", "multica-mcp",
+            "hermes-gateway", "multica-mcp",
             "repowise-deployment-publisher-staging", "emailens-mcp",
             "plasmic-mcp", "supabase-mcp", "ubuntu-mcp",
             "mantic-mcp", "playwright-mcp", "comfy-mcp",
@@ -110,7 +110,6 @@ class HarnessBuildRootsTests(unittest.TestCase):
         for service in ("plasmic",):
             row = next(r for r in self.rows if r["id"] == service)
             self.assertFalse(row["source_build_ready"], service)
-        self.assertTrue(next(r for r in self.rows if r["id"] == "github-ops-mcp")["source_build_ready"])
         self.assertTrue(next(r for r in self.rows if r["id"] == "multica-mcp")["source_build_ready"])
 
 MANAGED_COOLIFY_UUIDS = {
