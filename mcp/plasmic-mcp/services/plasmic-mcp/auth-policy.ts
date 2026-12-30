@@ -11,6 +11,12 @@ export interface PlasmicPolicy {
   allowedProjectIds?: string[];
 }
 
+const PROJECT_ID_PATTERN = /^[A-Za-z0-9]{22}$/;
+
+function isExactProjectId(value: unknown): value is string {
+  return typeof value === "string" && PROJECT_ID_PATTERN.test(value);
+}
+
 const READ_TOOLS = new Set([
   "plasmic_list_versions",
   "plasmic_list_comments",
@@ -105,9 +111,7 @@ export function parsePlasmicPolicies(raw?: string): Map<string, PlasmicPolicy> {
         !Array.isArray(rawAllowedProjectIds) ||
         rawAllowedProjectIds.length === 0 ||
         rawAllowedProjectIds.some((projectId) =>
-          typeof projectId !== "string" ||
-          !projectId ||
-          projectId.trim() !== projectId ||
+          !isExactProjectId(projectId) ||
           projectId === PRODUCT_PLASMIC_PROJECT_ID
         ) ||
         new Set(rawAllowedProjectIds).size !== rawAllowedProjectIds.length
