@@ -151,6 +151,17 @@ test("version listing is paginated and filters versions by design branch", async
   });
 });
 
+test("version branch IDs are checked against the requested project before reads", async () => {
+  await withTools(async (tools, mock) => {
+    const list = getTool(tools, "plasmic_list_versions");
+    await assert.rejects(() => list.handler({ projectId: "project-1", branchId: "foreign-branch" }), /BRANCH_NOT_FOUND/);
+    const restore = getTool(tools, "plasmic_restore_version");
+    await assert.rejects(() => restore.handler({ projectId: "project-1", branchId: "foreign-branch", version: "1.0.0" }), /BRANCH_NOT_FOUND/);
+    assert.equal(mock.requests.length, 2);
+    assert.ok(mock.requests.every((request) => request.path === "/api/v1/projects/project-1/branches"));
+  });
+});
+
 test("branch delete defaults to dry-run and verifies one confirmed live delete", async () => {
   await withTools(async (tools, mock) => {
     const del = getTool(tools, "plasmic_delete_branch");
