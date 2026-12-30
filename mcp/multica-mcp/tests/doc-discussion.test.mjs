@@ -42,7 +42,7 @@ const source = [
   '#!/usr/bin/env node',
   'import { readFileSync, appendFileSync, writeFileSync } from "node:fs";',
   'const args = process.argv.slice(2);',
-  "if (args[0] === '--version') { console.log('multica 0.15.1 (commit: ad2c3d2f2bed6d0e07b7bb53973fab090d00680e, built test)'); process.exit(0); }",
+  "if (args[0] === '--version') { console.log('multica 0.19.0 (commit: f1decae6d078061f91ef6b96245836139eb16ff7, built test)'); process.exit(0); }",
   'const rest = [];',
   'let workspace = null;',
   'for (let i = 0; i < args.length; i++) {',

@@ -8,7 +8,7 @@ const dir = mkdtempSync(join(process.cwd(), '.multica-mcp-test-'));
 const fakeCli = join(dir, 'fake-multica.mjs');
 writeFileSync(fakeCli, `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === '--version') { console.log('multica 0.15.1 (commit: ad2c3d2f2bed6d0e07b7bb53973fab090d00680e, built test)'); process.exit(0); }
+if (args[0] === '--version') { console.log('multica 0.19.0 (commit: f1decae6d078061f91ef6b96245836139eb16ff7, built test)'); process.exit(0); }
 const help = args.at(-1) === '--help';
 const command = args.filter((x) => x !== '--server-url' && x !== '--workspace-id');
 const path = command.filter((x) => !x.startsWith('--') && x !== 'https://multica.zariszlif.pl');
@@ -90,16 +90,16 @@ test('HTTP transport authenticates, exposes the CLI catalog, and forwards caller
   const headers = { authorization: 'Bearer mat_testtoken123456789abc', 'content-type': 'application/json' };
   const init = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) }).then((r) => r.json());
   assert.equal(init.result.serverInfo.name, 'multica-control-plane');
-  assert.match(init.result.instructions, /v0\.15\.1/);
+  assert.match(init.result.instructions, /v0\.19\.0/);
   const listing = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) }).then((r) => r.json());
   const names = listing.result.tools.map((tool) => tool.name);
   assert(names.includes('multica__issue__create'));
   assert(!names.includes('multica__daemon__status'));
 
   const resources = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 30, method: 'resources/list' }) }).then((r) => r.json());
-  assert(resources.result.resources.some((resource) => resource.uri === 'multica://capabilities/v0.15.1.json'));
-  const catalog = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 31, method: 'resources/read', params: { uri: 'multica://capabilities/v0.15.1.json' } }) }).then((r) => r.json());
-  assert.equal(JSON.parse(catalog.result.contents[0].text).multica.version, '0.15.1');
+  assert(resources.result.resources.some((resource) => resource.uri === 'multica://capabilities/v0.19.0.json'));
+  const catalog = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 31, method: 'resources/read', params: { uri: 'multica://capabilities/v0.19.0.json' } }) }).then((r) => r.json());
+  assert.equal(JSON.parse(catalog.result.contents[0].text).multica.version, '0.19.0');
 
   const result = await fetch(`${base}/mcp`, {
     method: 'POST', headers,

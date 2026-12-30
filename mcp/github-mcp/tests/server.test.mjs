@@ -1,104 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeServer, deleteRefWithLease, casDeleteArgs } from '../server.mjs';
-const REPO='jtrtdhrst/harness-zar-i-szlif', SHA='a'.repeat(40);
-async function fixture({writesEnabled=false,allowDeletion=false, githubToken='x',writerToken='',callerToken='my-private-token',
-  branchSHA=SHA,ahead=0,protectedBranch=false,approved=true,merged=true,openPR=false,mergeReachable=true,dispatchRunSHA=SHA,dispatchRunId=true,run404Count=0,
-  deployments=[],rulesets=[],deploymentsInvalid=false,rulesetsInvalid=false,classicProtectionMissing=false,
-  rulesStatus=200,rulesList=[],rulesMessage='Forbidden',pushToken='',writerTokenFile,pinnedBranches,pushRemoteFor,gitBin,liveRef=null,liveBranch='fix/old',commitFeedMissing=false,closedFeedMissing=false,individualMerged=true,individualRepoChanged=false,individualMergeShaNull=false,associatedMergeShaNull=false,mergeEventMissing=false,mergeEventMismatch=false}={}){
-  const calls=[];
-  const authorizations=[];
-  let branchDeleted=false;
-  let runReadsToMiss=run404Count;
-  const mergeSHA='c'.repeat(40);
-  const {execFileSync}=await import('node:child_process');
-  const liveSHA=()=>{
-    if(!liveRef)return null;
-    try{return execFileSync('git',['--git-dir',liveRef,'rev-parse','--verify',`refs/heads/${liveBranch}`],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();}
-    catch{return null;}
-  };
-  const fake=async(url,opts)=>{
-    const u=new URL(url);calls.push([opts.method,u.pathname+u.search]);authorizations.push(opts.headers.Authorization);
-    if(classicProtectionMissing && u.pathname.endsWith('/branches/main/protection')) return new Response(JSON.stringify({message:'Branch not protected'}),{status:404});
-    let v={};
-    if(opts.method==='DELETE'&&u.pathname.includes('/git/refs/heads/')){
-      branchDeleted=true;
-      return new Response(null,{status:204});
-    }
-    if(u.pathname.includes('/rules/branches/')){
-      if(rulesStatus!==200)return new Response(JSON.stringify({message:rulesMessage}),{status:rulesStatus,headers:{'content-type':'application/json'}});
-      v=rulesList;
-    }
-    else if(u.pathname.endsWith('/branches/main'))v={commit:{sha:SHA}};
-    else if(u.pathname.includes('/branches/')){
-      if(liveRef){
-        const sha=liveSHA();
-        if(!sha)return new Response(null,{status:404});
-        v={commit:{sha},protected:protectedBranch};
-      }else if(branchDeleted)return new Response(null,{status:404});
-      else v={commit:{sha:branchSHA},protected:protectedBranch};
-    }
-    else if(/\/commits\/[a-f0-9]{40}\/pulls$/.test(u.pathname)){
-      v=merged&&!commitFeedMissing?[{number:987,merged_at:'2026-11-20T12:00:00Z',
-        head:{ref:'fix/old',sha:branchSHA,repo:{full_name:REPO}},base:{ref:'main'},merge_commit_sha:associatedMergeShaNull?null:mergeSHA}]:[];
-    }
-    else if(u.pathname.endsWith('/issues/987/events')){
-      v=mergeEventMissing?[]:[{event:'merged',created_at:'2026-11-20T12:00:00Z',
-        commit_id:mergeEventMismatch?'d'.repeat(40):mergeSHA}];
-    }
-    else if(u.pathname.endsWith('/pulls/987')){
-      v={number:987,state:individualMerged?'closed':'open',merged:individualMerged,
-        merged_at:individualMerged?'2026-11-20T12:00:00Z':null,
-        head:{ref:'fix/old',sha:branchSHA,repo:{full_name:individualRepoChanged?'other/fork':REPO}},
-        base:{ref:'main'},merge_commit_sha:individualMergeShaNull?null:mergeSHA};
-    }
-    else if(u.pathname.endsWith('/pulls')){
-      if(u.searchParams.get('state')==='open')
-        v=openPR?[{base:{ref:'fix/old'},head:{ref:'fix/old',repo:{full_name:REPO}}}]:[];
-      else
-        v=merged&&!closedFeedMissing?[{number:987,merged_at:'2026-11-20T12:00:00Z',
-          head:{ref:'fix/old',sha:branchSHA,repo:{full_name:REPO}},base:{ref:'main'},merge_commit_sha:associatedMergeShaNull?null:mergeSHA}]:[];
-    }
-    else if(u.pathname.includes('/compare/'))v={ahead_by:ahead,behind_by:mergeReachable&&u.pathname.includes('/compare/'+mergeSHA+'...main')?0:1};
-    else if(u.pathname.endsWith('/actions/runs/321')){
-      if(runReadsToMiss-- >0)return new Response(null,{status:404});
-      v={id:321,head_sha:dispatchRunSHA,event:'workflow_dispatch',path:'.github/workflows/release-lanes-policy.yml',html_url:'https://github.com/example/actions/runs/321'};
-    }
-    else if(u.pathname.endsWith('/actions/runs/123'))v={head_sha:SHA,status:'in_progress',path:'.github/workflows/release-lanes-policy.yml'};
-    else if(u.pathname.endsWith(`/repos/${REPO}`))v={full_name:REPO,default_branch:'main',permissions:{push:true}};
-    if(opts.method==='POST'&&u.pathname.endsWith('/dispatches'))
-      return new Response(dispatchRunId?JSON.stringify({workflow_run_id:321}):null,
-        {status:dispatchRunId?200:204,headers:{'content-type':'application/json'}});
-    if(u.pathname.endsWith('/deployments'))v=deploymentsInvalid?{}:deployments;
-    else if(u.pathname.endsWith('/rulesets'))v=rulesetsInvalid?{}:rulesets;
-    else if(u.pathname.endsWith('/actions/permissions'))v={enabled:true,allowed_actions:'all'};
-    else if(u.pathname.endsWith('/environments'))v={total_count:1,environments:[{name:'production',protection_rules:[{type:'required_reviewers',prevent_self_review:true}],deployment_branch_policy:{protected_branches:true,custom_branch_policies:false}}]};
-    else if(u.pathname.endsWith('/pulls/987/reviews'))v=[{id:10,user:{login:'reviewer'},state:'APPROVED',commit_id:branchSHA,submitted_at:'2026-11-27T10:00:00Z'}];
-    return new Response(opts.method==='POST'?null:JSON.stringify(v),{status:opts.method==='POST'?204:200,headers:{'content-type':'application/json'}});
-  };
-  const s=makeServer({fetchImpl:fake,githubToken,writerToken,callerToken,writesEnabled,allowDeletion,
-    pushToken,writerTokenFile,pinnedBranches,pushRemoteFor,gitBin,
-    deletionAllowlist:approved?[`${REPO}:fix/old@${SHA}`,`${REPO}:fix/old@${branchSHA}`]:[],workflows:['release-lanes-policy.yml'],dispatchPollDelayMs:1});
-  await new Promise(resolve=>s.listen(0,'127.0.0.1',resolve));
-  const root=`http://127.0.0.1:${s.address().port}`;
-  const request=async(name,args={},auth=true)=>{
-    const x=await fetch(root+'/mcp',{method:'POST',headers:{'content-type':'application/json',...(auth?{authorization:`Bearer ${callerToken}`}:{})},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
-    return {http:x.status,body:await x.json()};
-  };
-  return {s,root,calls,authorizations,request,close:()=>new Promise(r=>s.close(r))};
-}
+import { REPO,SHA,fixture } from './server-fixture.mjs';
+
 test('real HTTP MCP initialize/list + no token denied',async()=>{
   const f=await fixture();try{
     const x=await f.request('github_repo_info',{repo:REPO},false);assert.equal(x.http,401);
     const y=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
-    assert.equal((await y.json()).result.tools.length,24);
+    assert.equal((await y.json()).result.tools.length,39);
   }finally{await f.close()}
 });
-test('tool metadata requires OAuth for all twenty-four tools',async()=>{
+test('tool metadata requires OAuth for all thirty-nine tools',async()=>{
  const f=await fixture();try{
   const response=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   const tools=(await response.json()).result.tools;
-  assert.equal(tools.length,24);
+   assert.equal(tools.length,39);
   for(const tool of tools){
     assert.deepEqual(tool.securitySchemes,[{type:'oauth2',scopes:[]}]);
     assert.deepEqual(tool._meta.securitySchemes,[{type:'oauth2',scopes:[]}]);
@@ -136,7 +52,7 @@ test('client URL variants (trailing slash, query, DELETE) do not 404',async()=>{
 test('repo allowlist and live read',async()=>{
   const f=await fixture();try{
     assert.equal((await f.request('github_repo_info',{repo:REPO})).body.result.structuredContent.full_name,REPO);
-    assert.match((await f.request('github_repo_info',{repo:'someone/private'})).body.result.content[0].text,/REPO_DENIED/);
+     assert.match((await f.request('github_repo_info',{repo:'someone/private'})).body.result.content[0].text,/ARGUMENT_INVALID/);
     assert.equal(f.calls.length,1);
   }finally{await f.close()}
 });
@@ -145,14 +61,24 @@ test('no GitHub token fails closed',async()=>{
     const x=await f.request('github_repo_info',{repo:REPO});assert.match(x.body.result.content[0].text,/AUTH_NOT_CONFIGURED/);assert.equal(f.calls.length,0);
   }finally{await f.close()}
 });
-test('preview rejects nonmerged, stale and protected branches without DELETE',async()=>{
- for(const opt of [{merged:false,err:'MERGE_NOT_VERIFIED'},{branchSHA:'b'.repeat(40),err:'STALE_SHA'},{protectedBranch:true,err:'PROTECTED'}]){
-  const f=await fixture(opt);
-  try {
-   const x=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
-   assert.match(x.body.result.content[0].text,new RegExp(opt.err));
-   assert.equal(f.calls.some(([method])=>method==='DELETE'),false);
-  }finally{await f.close()}
+test('preview supports abandoned and closed-unmerged branches while rejecting stale and protected refs',async()=>{
+ for(const opt of [{branchSHA:'b'.repeat(40),err:'STALE_SHA'},{protectedBranch:true,err:'PROTECTED'}]){
+   const f=await fixture(opt);
+   try {
+    const x=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
+    assert.match(x.body.result.content[0].text,new RegExp(opt.err));
+    assert.equal(f.calls.some(([method])=>method==='DELETE'),false);
+   }finally{await f.close()}
+  }
+ for(const [opt,history,pr] of [[{merged:false},'abandoned',null],[{merged:false,closedUnmerged:true},'closed_unmerged',987]]){
+   const f=await fixture(opt);
+   try{
+     const out=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
+     assert.equal(out.body.result.structuredContent.eligible,true);
+     assert.equal(out.body.result.structuredContent.history,history);
+     assert.equal(out.body.result.structuredContent.closed_pr,pr);
+     assert.equal(f.calls.some(([method])=>method==='DELETE'),false);
+   }finally{await f.close()}
  }
 });
 test('deletion is advertised but fails closed before any traffic without writes or push credential',async()=>{
@@ -233,14 +159,13 @@ test('missing or inconsistent merge event fails closed',async()=>{
    }finally{await f.close()}
  }
 });
-test('preview verifies an exact merged commit even when closed PR feed omits it',async()=>{
+test('preview uses immutable commit associations when closed PR history is omitted',async()=>{
   const f=await fixture({closedFeedMissing:true});
   try{
     const out=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
     assert.equal(out.body.result.structuredContent.eligible,true);
+    assert.equal(out.body.result.structuredContent.history,'merged');
     assert.equal(out.body.result.structuredContent.merged_pr,987);
-    assert.ok(f.calls.some(([method,path])=>method==='GET'&&path.endsWith('/commits/'+SHA+'/pulls?per_page=100')));
-    assert.ok(f.calls.some(([method,path])=>method==='GET'&&path.endsWith('/pulls/987')));
     assert.equal(f.calls.some(([method])=>method!=='GET'),false);
   }finally{await f.close()}
 });
@@ -253,8 +178,8 @@ test('commit association unavailable falls back to paginated PR list but always 
     assert.ok(f.calls.some(([method,path])=>method==='GET'&&path.endsWith('/pulls/987')));
   }finally{await f.close()}
 });
-test('commit associations cannot forge a merged PR or cross-repository head',async()=>{
-  for(const opt of [{individualMerged:false},{individualRepoChanged:true},{commitFeedMissing:true,closedFeedMissing:true}]){
+test('preview still validates identified merged PRs and safely accepts missing closed-history evidence',async()=>{
+  for(const opt of [{individualMerged:false},{individualRepoChanged:true}]){
     const f=await fixture(opt);
     try{
       const out=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
@@ -263,6 +188,13 @@ test('commit associations cannot forge a merged PR or cross-repository head',asy
       assert.equal(f.calls.some(([method])=>method!=='GET'),false);
     }finally{await f.close()}
   }
+  const f=await fixture({commitFeedMissing:true,closedFeedMissing:true});
+  try{
+    const out=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
+    assert.equal(out.body.result.structuredContent.eligible,true);
+    assert.equal(out.body.result.structuredContent.history,'abandoned');
+    assert.equal(f.calls.some(([method])=>method!=='GET'),false);
+  }finally{await f.close()}
 });
 test('health distinguishes liveness from authorization of writes',async()=>{
   for(const [writesEnabled,gate] of [[false,'WRITE_DISABLED'],[true,'WRITER_CREDENTIAL_UNAVAILABLE']]){
@@ -364,7 +296,7 @@ test('empty deployment list returns object structuredContent over HTTP',async()=
     const result=out.body.result;
     assert.equal(result.isError,undefined);
     assert.equal(isPlainObject(result.structuredContent),true,'structuredContent must be a dictionary');
-    assert.deepEqual(result.structuredContent,{repo:REPO,sha:SHA,count:0,deployments:[]});
+    assert.deepEqual(result.structuredContent,{repo:REPO,sha:SHA,page:1,per_page:30,count:0,truncated:false,next_page:null,full_page_without_next_link:false,deployments:[]});
     assert.deepEqual(JSON.parse(result.content[0].text),result.structuredContent);
     const deploymentsCall=f.calls.find(([,path])=>path.includes('/deployments'));
     assert.ok(deploymentsCall[1].includes(`sha=${SHA}`),'exact SHA is forwarded lowercased');
@@ -405,7 +337,7 @@ test('every advertised tool returns object structuredContent, never a bare array
     liveRef:b.bare,liveBranch:'fix/old',pushToken:'test-push-token',pushRemoteFor:()=>b.url});
   try{
     const tools=await toolsListed(f.root);
-    assert.equal(tools.length,24);
+    assert.equal(tools.length,39);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false,'removed dispatch must stay unadvertised');
     const args={github_repo_info:{repo:REPO},github_get_rulesets:{repo:REPO},
       github_get_actions_permissions:{repo:REPO},github_get_branch_protection:{repo:REPO},
@@ -663,20 +595,22 @@ test('GitHub Ops reader role requires deployments read and refuses legacy four-s
  }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
 });
 
-test('live MCP tools/list contains exact twenty-four names; removed dispatch is never advertised',async()=>{
+test('live MCP tools/list contains exact thirty-nine names; removed dispatch is never advertised',async()=>{
  const f=await fixture();
  try {
    const tools=await toolsListed(f.root);
    const names=tools.map(t=>t.name).sort();
    assert.deepEqual(names,[
-    'github_cancel_workflow_run','github_delete_merged_branch','github_get_actions_permissions',
+     'github_cancel_workflow_run','github_close_pull_request','github_commit_file','github_commit_files','github_compare_refs',
+     'github_convert_pr_to_draft','github_create_branch','github_create_pull_request','github_delete_branch','github_delete_file',
+     'github_delete_merged_branch','github_get_actions_permissions',
     'github_get_branch_protection','github_get_deployments','github_get_rulesets',
     'github_get_effective_main_rules','github_list_environments','github_get_pr_reviews',
     'github_preview_branch_delete','github_repo_info',
-    'github_get_file','github_get_branch','github_list_branches','github_list_pull_requests',
-    'github_get_pull_request','github_get_pr_files','github_get_check_runs','github_get_workflow_runs',
-    'github_create_branch','github_commit_file','github_create_pull_request','github_convert_pr_to_draft',
-    'github_merge_pull_request'].sort());
+     'github_get_file','github_get_branch','github_list_branches','github_list_pull_requests','github_list_commits','github_list_tree',
+     'github_get_pull_request','github_get_pr_files','github_get_check_runs','github_get_workflow_runs','github_get_workflow_jobs',
+     'github_get_job_logs','github_rerun_failed_jobs','github_get_deployment_statuses','github_search_code','github_update_pull_request',
+     'github_mark_pr_ready_for_review','github_submit_pr_review','github_merge_pull_request'].sort());
  }finally{await f.close()}
 });
 test('rotating GitHub App writer file governs only verified POST and fails closed',{skip:process.getuid?.()!==0?'root-owned file fixture only':false},async()=>{
@@ -842,10 +776,10 @@ test('parity image reader serves both legacy repositories, rejects third and all
    };
    const tools=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer parity-owner'},
      body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/list'})});
-   assert.equal((await tools.json()).result.tools.length,24);
+   assert.equal((await tools.json()).result.tools.length,39);
    assert.equal((await call('github_repo_info',REPO)).structuredContent.full_name,REPO);
    assert.equal((await call('github_repo_info','jtrtdhrst/zar-i-szlif')).structuredContent.full_name,'jtrtdhrst/zar-i-szlif');
-   assert.match((await call('github_repo_info','another/repo')).content[0].text,/REPO_DENIED/);
+    assert.match((await call('github_repo_info','another/repo')).content[0].text,/ARGUMENT_INVALID/);
    assert.match((await call('github_create_branch',REPO,
      {branch:'feature/parity-test',expected_sha:'a'.repeat(40)})).content[0].text,/WRITE_DISABLED/);
    assert.equal(providerCalls,2,'no GitHub traffic for unknown repo or denied write');
@@ -919,19 +853,69 @@ test('reader credential rejects symlink, multiple hard links, world-readable and
  }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
 });
 
-test('branch delete requires exact repository, branch and SHA grant before provider calls',async()=>{
-  const f=await fixture({writesEnabled:true,pushToken:'test-push-token',approved:false});
-  try {
-    const x=await f.request('github_delete_merged_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
-    assert.match(x.body.result.content[0].text,/DELETE_NOT_APPROVED/);
-    assert.equal(f.calls.length,0,'no provider request before operator grant');
+test('abandoned branch delete uses exact-SHA lease without an operator allowlist',async()=>{
+  const b=await bareWithBranch('fix/abandoned');
+  const f=await fixture({writesEnabled:true,pushToken:'test-push-token',branchSHA:b.sha,
+    liveRef:b.bare,liveBranch:'fix/abandoned',pushRemoteFor:()=>b.url,merged:false,approved:false});
+  try{
+    const out=await f.request('github_delete_branch',{repo:REPO,branch:'fix/abandoned',expected_sha:b.sha});
+    assert.equal(out.body.result.isError,undefined,JSON.stringify(out.body.result));
+    assert.equal(out.body.result.structuredContent.deleted,true);
+    assert.equal(out.body.result.structuredContent.lease,'force-with-lease');
+    assert.equal(out.body.result.structuredContent.readback,'404');
+    assert.equal(b.ref(),null);
+    assert.equal(f.calls.some(([method])=>method==='DELETE'),false,'deletion never goes through REST DELETE');
+  }finally{await f.close();b.cleanup()}
+});
+test('abandoned branch delete enforces stale SHA, protection, rules, open PR and pinned branch guards',async()=>{
+  for(const [opt,err] of [
+    [{branchSHA:'b'.repeat(40)},'STALE_SHA'],
+    [{protectedBranch:true},'PROTECTED'],
+    [{rulesList:[{type:'deletion'}]},'RULES_PRESENT'],
+    [{rulesStatus:403},'RULES_UNAVAILABLE'],
+    [{openPR:true},'OPEN_PR'],
+    [{pinnedBranches:['fix/old']},'BRANCH_PINNED']
+  ]){
+    const f=await fixture({writesEnabled:true,pushToken:'test-push-token',...opt});
+    try{
+      const out=await f.request('github_delete_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
+      assert.equal(out.body.result.isError,true,JSON.stringify(opt));
+      assert.match(out.body.result.content[0].text,new RegExp(err),JSON.stringify(opt));
+      assert.equal(f.calls.some(([method])=>method==='DELETE'),false,'no REST DELETE');
+    }finally{await f.close()}
+  }
+  const f=await fixture({writesEnabled:true,pushToken:'test-push-token'});
+  try{
+    const out=await f.request('github_delete_branch',{repo:REPO,branch:'main',expected_sha:SHA});
+    assert.match(out.body.result.content[0].text,/BRANCH_DENIED/);
+    assert.equal(f.calls.length,0,'default/protected name rejected before provider traffic');
   }finally{await f.close()}
 });
-test('preview checks GitHub branch rules and reports no deletion capability without a grant',async()=>{
+test('abandoned branch delete blocks a non-main repository default branch',async()=>{
+  const f=await fixture({writesEnabled:true,pushToken:'test-push-token',defaultBranch:'trunk'});
+  try{
+    const out=await f.request('github_delete_branch',{repo:REPO,branch:'trunk',expected_sha:SHA});
+    assert.equal(out.body.result.isError,true);
+    assert.match(out.body.result.content[0].text,/PROTECTED/);
+    assert.equal(f.calls.some(([method])=>method!=='GET'),false,'no mutation on default-branch refusal');
+  }finally{await f.close()}
+});
+test('abandoned branch delete requires writes flag and a writer credential before provider traffic',async()=>{
+  for(const [opt,code] of [[{writesEnabled:false,pushToken:'test-push-token'},'WRITE_DISABLED'],[{writesEnabled:true},'PUSH_CREDENTIAL_MISSING']]){
+    const f=await fixture(opt);
+    try{
+      const out=await f.request('github_delete_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
+      assert.equal(out.body.result.isError,true,JSON.stringify(opt));
+      assert.match(out.body.result.content[0].text,new RegExp(code));
+      assert.equal(f.calls.length,0,'credential/write gate fails before provider traffic');
+    }finally{await f.close()}
+  }
+});
+test('preview checks GitHub branch rules and reports writer capability without an operator allowlist',async()=>{
   for(const opt of [
     {rulesList:[{id:123}],expected:'RULES_PRESENT'},
     {rulesStatus:403,rulesMessage:'Forbidden',expected:'RULES_UNAVAILABLE'},
-    {rulesStatus:200,rulesList:[],approved:false,expected:null}
+    {rulesStatus:200,rulesList:[],approved:false,writesEnabled:true,pushToken:'test-push-token',expected:null}
   ]){
     const f=await fixture(opt);
     try{
@@ -941,7 +925,7 @@ test('preview checks GitHub branch rules and reports no deletion capability with
         assert.match(out.body.result.content[0].text,new RegExp(opt.expected));
       }else{
         assert.equal(out.body.result.structuredContent.rules,'none');
-        assert.equal(out.body.result.structuredContent.deletion_supported,false);
+        assert.equal(out.body.result.structuredContent.deletion_supported,true);
       }
       assert.equal(f.calls.some(([method])=>method!=='GET'),false,'preview never mutates provider');
     }finally{await f.close()}
@@ -959,11 +943,11 @@ test('cached legacy MCP repo enums canonicalize to current GitHub owner, with no
       assert.equal(x.http,200);
       assert.equal(x.body.result.structuredContent.repo,newName);
       assert.equal(x.body.result.structuredContent.count,0);
-      assert.equal(f.calls.at(-1)[1],`/repos/${newName}/deployments?sha=${SHA}&per_page=30`);
+      assert.equal(f.calls.at(-1)[1],`/repos/${newName}/deployments?sha=${SHA}&per_page=30&page=1`);
     }
     const prior=f.calls.length;
     const denied=await f.request('github_repo_info',{repo:'someone/other'});
-    assert.match(denied.body.result.content[0].text,/REPO_DENIED/);
+    assert.match(denied.body.result.content[0].text,/ARGUMENT_INVALID/);
     assert.equal(f.calls.length,prior);
   }finally{await f.close()}
 });

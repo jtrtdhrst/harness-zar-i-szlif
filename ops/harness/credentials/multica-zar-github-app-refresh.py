@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mint role-scoped GitHub App tokens and project them through native agents.
+"""Mint role-scoped GitHub App tokens for root-owned consumers.
 
 The writer App key stays in Coolify. The independent reviewer App uses a
 separate root-only key file, never forwarded to an agent. Tokens are written
@@ -43,7 +43,6 @@ ROLE_PERMISSIONS = {
     "github-ops-reader-harness": {"contents": "read", "metadata": "read"},
     "github-ops-reader-image": {"actions": "read", "administration": "read", "contents": "read", "deployments": "read", "pull_requests": "read", "metadata": "read"},
     "github-ops-writer": {"actions": "write", "contents": "write", "pull_requests": "write", "metadata": "read"},
-    "coo-check-publisher": {"checks": "write", "pull_requests": "read", "contents": "read", "metadata": "read"},
 }
 ROLE_REPO_NAMES = {"harness-reader": ("harness-zar-i-szlif",), "github-ops-reader-harness": ("harness-zar-i-szlif",)}
 ROLE_REPOS = {"harness-reader": (REPOS[0],), "github-ops-reader-harness": (REPOS[0],)}
@@ -51,11 +50,11 @@ INDEPENDENT_REVIEWER_ROLES = {
     "github-ops-reviewer-harness": (REPOS[0], "harness-zar-i-szlif"),
     "github-ops-reviewer-product": (REPOS[1], "zar-i-szlif"),
 }
-COO_RELEASE_APPROVAL_ROLES = {
+RETIRED_COO_RELEASE_APPROVAL_ROLES = {
     "coo-release-approval-harness": (REPOS[0], REPO_NAMES[0]),
     "coo-release-approval-product": (REPOS[1], REPO_NAMES[1]),
 }
-COO_RELEASE_APPROVAL_PERMISSIONS = {
+RETIRED_COO_RELEASE_APPROVAL_PERMISSIONS = {
     "statuses": "write", "contents": "read", "metadata": "read",
 }
 for _role, (_repo, _name) in INDEPENDENT_REVIEWER_ROLES.items():
@@ -63,10 +62,6 @@ for _role, (_repo, _name) in INDEPENDENT_REVIEWER_ROLES.items():
         "contents": "read", "pull_requests": "write",
         "checks": "read", "metadata": "read",
     }
-    ROLE_REPOS[_role] = (_repo,)
-    ROLE_REPO_NAMES[_role] = (_name,)
-for _role, (_repo, _name) in COO_RELEASE_APPROVAL_ROLES.items():
-    ROLE_PERMISSIONS[_role] = dict(COO_RELEASE_APPROVAL_PERMISSIONS)
     ROLE_REPOS[_role] = (_repo,)
     ROLE_REPO_NAMES[_role] = (_name,)
 # Scoped agent grants are consumed by the broker; runner is a separate privileged role.
@@ -87,8 +82,6 @@ for _base in ("implementer", "reviewer", "release"):
 # add reviewer credentials.
 ROLE_REPOS["release"] = REPOS
 ROLE_REPO_NAMES["release"] = REPO_NAMES
-ROLE_REPOS["coo-check-publisher"] = REPOS
-ROLE_REPO_NAMES["coo-check-publisher"] = REPO_NAMES
 # Distinct Product writer credential for MCP Engineer. The same app permissions
 # and repo boundary as Engineer, but an independently minted/revocable token.
 ROLE_PERMISSIONS["implementer-mcp-product"] = {
@@ -106,73 +99,33 @@ WRITER_ROLE = "github-ops-writer"
 WRITER_OPT_IN = "GITHUB_OPS_WRITER_MINT_ENABLED"
 REVIEWER_OPT_IN = "GITHUB_OPS_REVIEWER_MINT_ENABLED"
 REVIEWER_IDENTITY_MODE = "GITHUB_OPS_REVIEWER_IDENTITY_MODE"
-CHECK_PUBLISHER_ROLE = "coo-check-publisher"
-CHECK_PUBLISHER_OPT_IN = "COO_CHECK_PUBLISHER_MINT_ENABLED"
-COO_RELEASE_APPROVAL_OPT_IN = "COO_RELEASE_APPROVAL_MINT_ENABLED"
-COO_RELEASE_APPROVAL_AGENT_ID = "774ab8a9-4e60-42a1-af03-c1c09860c15f"
+RETIRED_CHECK_PUBLISHER_ROLE = "coo-check-publisher"
+RETIRED_CHECK_PUBLISHER_PERMISSIONS = {
+    "checks": "write", "pull_requests": "read", "contents": "read", "metadata": "read",
+}
 IMAGE_READER_APP_UUID = "sf67p2qio3qf31dwvkp5gcfw"
 IMAGE_READER_VOLUME = (
     "sf67p2qio3qf31dwvkp5gcfw-"
     "sf67p2qio3qf31dwvkp5gcfw-github-ops-image-reader"
 )
 IMAGE_READER_ROLE = "github-ops-reader-image"
-REVIEWER_AGENT_BINDINGS = {
-    "19eb944f-ff52-4fbd-ba67-56924764591b": {
-        "GH_TOKEN": "github-ops-reviewer-harness"},
-    "3a54e0b4-6526-4de5-a1fd-e66e205cb3b4": {
-        "GH_TOKEN": "github-ops-reviewer-product"},
-}
-# Prevent reviewer tasks from consulting inherited Git helpers or SSH.
-# GH_TOKEN is the intended separately checked, role-scoped API credential.
-REVIEWER_GIT_ISOLATION_ENV = {
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_CONFIG_SYSTEM": "/dev/null",
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_CONFIG_COUNT": "3",
-    "GIT_CONFIG_KEY_0": "credential.helper",
-    "GIT_CONFIG_VALUE_0": "",
-    "GIT_CONFIG_KEY_1": "core.askPass",
-    "GIT_CONFIG_VALUE_1": "/usr/bin/false",
-    "GIT_CONFIG_KEY_2": "credential.interactive",
-    "GIT_CONFIG_VALUE_2": "false",
-    "GIT_CONFIG_PARAMETERS": "",
-    "GIT_ASKPASS": "/usr/bin/false",
-    "SSH_ASKPASS": "/usr/bin/false",
-    "GIT_TERMINAL_PROMPT": "0",
-    "GIT_ALLOW_PROTOCOL": "https",
-}
-
-
 def selected_roles():
     enabled = os.environ.get(WRITER_OPT_IN, "false")
     if enabled not in ("true", "false"):
         raise RuntimeError("Invalid writer mint gate")
-    publisher_enabled = os.environ.get(CHECK_PUBLISHER_OPT_IN, "false")
-    if publisher_enabled not in ("true", "false"):
-        raise RuntimeError("Invalid COO check publisher mint gate")
     reviewer_enabled = _reviewer_rotation_enabled()
     _verify_reviewer_identity_mode()
-    coo_approval_enabled = _coo_release_approval_rotation_enabled()
     if reviewer_enabled:
         _verify_reviewer_workspace_git_identity()
     return [role for role in ROLE_PERMISSIONS
             if (role != WRITER_ROLE or enabled == "true")
-            and (role != CHECK_PUBLISHER_ROLE or publisher_enabled == "true")
-            and (role not in INDEPENDENT_REVIEWER_ROLES or reviewer_enabled)
-            and (role not in COO_RELEASE_APPROVAL_ROLES or coo_approval_enabled)]
+            and (role not in INDEPENDENT_REVIEWER_ROLES or reviewer_enabled)]
 
 
 def _reviewer_rotation_enabled():
     enabled = os.environ.get(REVIEWER_OPT_IN, "false")
     if enabled not in ("true", "false"):
         raise RuntimeError("Invalid independent reviewer mint gate")
-    return enabled == "true"
-
-
-def _coo_release_approval_rotation_enabled():
-    enabled = os.environ.get(COO_RELEASE_APPROVAL_OPT_IN, "false")
-    if enabled not in ("true", "false"):
-        raise RuntimeError("Invalid COO release approval mint gate")
     return enabled == "true"
 
 
@@ -269,19 +222,8 @@ def _issuer_for_role(role):
             key_path=REVIEWER_APP_PRIVATE_KEY,
         )
         return REVIEWER_APP_ID, REVIEWER_INSTALLATION_ID
-    if role in COO_RELEASE_APPROVAL_ROLES:
-        # Keep the independent reviewer registry contract unchanged while
-        # binding this separate role family to the same verified App/key.
-        verify_rotator_contract(
-            app_id=REVIEWER_APP_ID,
-            installation_id=REVIEWER_INSTALLATION_ID,
-            owner=REVIEWER_APP_OWNER,
-            roles=INDEPENDENT_REVIEWER_ROLES,
-            permissions=ROLE_PERMISSIONS,
-            repositories=ROLE_REPOS,
-            key_path=REVIEWER_APP_PRIVATE_KEY,
-        )
-        return REVIEWER_APP_ID, REVIEWER_INSTALLATION_ID
+    if role in RETIRED_COO_RELEASE_APPROVAL_ROLES:
+        raise RuntimeError("Retired COO status role cannot be issued")
     return APP_ID, INSTALLATION_ID
 
 
@@ -460,16 +402,13 @@ def mint(role):
             raise RuntimeError("Independent reviewer mint gate is disabled")
         _verify_reviewer_identity_mode()
         _verify_reviewer_workspace_git_identity()
-    if role in COO_RELEASE_APPROVAL_ROLES and not _coo_release_approval_rotation_enabled():
-        raise RuntimeError("COO release approval mint gate is disabled")
-    if role in COO_RELEASE_APPROVAL_ROLES:
-        _verify_reviewer_workspace_git_identity()
+    if role in RETIRED_COO_RELEASE_APPROVAL_ROLES or role == RETIRED_CHECK_PUBLISHER_ROLE:
+        raise RuntimeError("Retired COO status role cannot be issued")
     app_id, installation_id = _issuer_for_role(role)
-    critical = role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE,
-                        *INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES)
+    critical = role in (WRITER_ROLE, *INDEPENDENT_REVIEWER_ROLES)
     permissions = ROLE_PERMISSIONS[role]
     expected_repos = ROLE_REPOS.get(role, REPOS)
-    if role in (*INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES):
+    if role in INDEPENDENT_REVIEWER_ROLES:
         grant = _mint_reviewer_grant(role)
     else:
         names = ROLE_REPO_NAMES.get(role, REPO_NAMES)
@@ -557,7 +496,7 @@ def mint(role):
         "permissions": permissions,
         "role": role,
         **({"provider_readback": grant["provider_readback"]}
-           if role in (*INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES) else {}),
+           if role in INDEPENDENT_REVIEWER_ROLES else {}),
     }
 
 
@@ -710,7 +649,7 @@ def retire_writer_grant():
 def retire_check_publisher_grant():
     """Revoke and remove only the dedicated check-publisher grant."""
     import stat
-    target = DEST / f"{CHECK_PUBLISHER_ROLE}.json"
+    target = DEST / f"{RETIRED_CHECK_PUBLISHER_ROLE}.json"
     try:
         fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -722,13 +661,18 @@ def retire_check_publisher_grant():
                 stat.S_IMODE(info.st_mode) != 0o600):
             raise RuntimeError("Untrusted COO check publisher grant file")
         grant = json.load(stream)
-    if (grant.get("role") != CHECK_PUBLISHER_ROLE or
+    if (grant.get("role") != RETIRED_CHECK_PUBLISHER_ROLE or
             grant.get("app_id") != APP_ID or
             grant.get("installation_id") != INSTALLATION_ID or
             set(grant.get("repositories", [])) != set(REPOS) or
-            grant.get("permissions") != ROLE_PERMISSIONS[CHECK_PUBLISHER_ROLE]):
+            grant.get("permissions") != RETIRED_CHECK_PUBLISHER_PERMISSIONS):
         raise RuntimeError("COO check publisher grant scope mismatch")
-    revoke_new_writer_token(grant.get("token"))
+    try:
+        expiry = datetime.datetime.fromisoformat(grant["expires_at"].replace("Z", "+00:00"))
+    except (KeyError, AttributeError, TypeError, ValueError):
+        raise RuntimeError("COO check publisher grant expiry invalid") from None
+    if expiry > datetime.datetime.now(datetime.timezone.utc):
+        revoke_new_writer_token(grant.get("token"))
     os.unlink(target)
     return True
 
@@ -738,7 +682,7 @@ def retire_coo_release_approval_grants():
     import stat
     retired = 0
     now = datetime.datetime.now(datetime.timezone.utc)
-    for role in COO_RELEASE_APPROVAL_ROLES:
+    for role in RETIRED_COO_RELEASE_APPROVAL_ROLES:
         target = DEST / f"{role}.json"
         try:
             fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -754,11 +698,11 @@ def retire_coo_release_approval_grants():
                 grant = json.load(stream)
             except (TypeError, ValueError):
                 raise RuntimeError("COO release approval grant file invalid") from None
-        app_id, installation_id = _issuer_for_role(role)
-        if (grant.get("role") != role or grant.get("app_id") != app_id or
-                grant.get("installation_id") != installation_id or
-                grant.get("repositories") != sorted(ROLE_REPOS[role]) or
-                grant.get("permissions") != ROLE_PERMISSIONS[role]):
+        repo = RETIRED_COO_RELEASE_APPROVAL_ROLES[role][0]
+        if (grant.get("role") != role or grant.get("app_id") != REVIEWER_APP_ID or
+                grant.get("installation_id") != REVIEWER_INSTALLATION_ID or
+                grant.get("repositories") != [repo] or
+                grant.get("permissions") != RETIRED_COO_RELEASE_APPROVAL_PERMISSIONS):
             raise RuntimeError("COO release approval grant scope mismatch during retirement")
         try:
             expiry = datetime.datetime.fromisoformat(
@@ -811,17 +755,8 @@ def refresh_bgh_reader():
         raise RuntimeError("Image-reader grant scope mismatch")
     write_token(image_role, image_grant)
     volume["project"](image_grant, image_directory)
-    # Reader rotation MUST complete before any agent env update: a projection
-    # failure never prevents refreshing the production GitHub Ops readers.
-    agent_count = 0
-    gate = os.environ.get(AGENT_ENV_SYNC_OPT_IN, "false")
-    if gate not in ("true", "false"):
-        raise RuntimeError("Invalid native agent rotation gate")
-    if gate == "true":
-        agent_count = project_scoped_agent_grants(_load_scoped_agent_grants())
     print(json.dumps({"reader_refreshed": True,
                       "roles": [role, image_role],
-                      "agents_projected": agent_count,
                       "expires_at": {role: grant["expires_at"],
                                      image_role: image_grant["expires_at"]}}))
     return 0
@@ -831,35 +766,10 @@ def refresh_bgh_reader():
 # An opt-in phase of the EXISTING 15-minute native role rotator.
 # Implementer/COO grants retain their existing mappings. Reviewer GH_TOKENs
 # are separately gated and require per-task Git/gh configuration isolation.
-AGENT_ENV_SYNC_OPT_IN = "MULTICA_AGENT_GH_ROTATION_ENABLED"
 AGENT_WORKSPACE_ID = "28378cc8-2c3a-4f8e-af1c-63e308407b17"
-AGENT_OWNER_ID = "1f18ef41-ce12-4074-984f-6cb12e971040"
-AGENT_BINDINGS = {
-    "c1c8b457-e602-4eda-8ac7-67b994348878": {"GH_TOKEN": "implementer-harness"},
-    "3ae3fe95-5120-4053-8ab5-345f94b3a6e1": {"GH_TOKEN": "implementer-product"},
-    "25699638-4a0f-4a0d-acdb-01aad0a27ba6": {"GH_TOKEN": "implementer-mcp-product"},
-    "774ab8a9-4e60-42a1-af03-c1c09860c15f": {"GH_TOKEN": "release"},
-}
-COO_RELEASE_APPROVAL_BINDINGS = {
-    COO_RELEASE_APPROVAL_AGENT_ID: {
-        "COO_RELEASE_APPROVAL_TOKEN_HARNESS": "coo-release-approval-harness",
-        "COO_RELEASE_APPROVAL_TOKEN_PRODUCT": "coo-release-approval-product",
-    },
-}
-def _selected_agent_bindings():
-    # No role escalation by environment variable or operator misconfiguration.
-    bindings = dict(AGENT_BINDINGS)
-    _verify_reviewer_identity_mode()
-    if _coo_release_approval_rotation_enabled():
-        _verify_reviewer_workspace_git_identity()
-        for agent_id, targets in COO_RELEASE_APPROVAL_BINDINGS.items():
-            bindings[agent_id] = {**bindings.get(agent_id, {}), **targets}
-    if _reviewer_rotation_enabled():
-        bindings.update(REVIEWER_AGENT_BINDINGS)
-    return bindings
 
 
-def _native_agent_cli(*parts, stdin_json=None):
+def _native_agent_cli(*parts):
     """Use supported Multica CLI as its unprivileged owner; never log secrets."""
     command = ["/usr/local/bin/multica", "--profile", "zar-prod",
                *parts, "--output", "json"]
@@ -867,7 +777,7 @@ def _native_agent_cli(*parts, stdin_json=None):
            "LOGNAME": "multica-zar", "PATH": "/usr/local/bin:/usr/bin:/bin"}
     try:
         result = subprocess.run(
-            command, input=json.dumps(stdin_json) if stdin_json is not None else None,
+            command,
             capture_output=True, text=True, timeout=15, check=False,
             user=997, group=981, cwd="/srv/multica-zar", env=env)
     except Exception:
@@ -878,176 +788,6 @@ def _native_agent_cli(*parts, stdin_json=None):
         return json.loads(result.stdout)
     except (ValueError, TypeError):
         raise RuntimeError("Native agent CLI response invalid") from None
-
-
-def _expected_agent_runtime_id():
-    """Resolve the shared selected-agent runtime from native workspace state."""
-    runtime_ids = set()
-    for agent_id in _selected_agent_bindings():
-        agent = _native_agent_cli("agent", "get", agent_id)
-        if not isinstance(agent, dict):
-            raise RuntimeError("Agent identity/workspace/runtime mismatch")
-        runtime_id = agent.get("runtime_id")
-        if (agent.get("id") != agent_id or
-                agent.get("workspace_id") != AGENT_WORKSPACE_ID or
-                agent.get("owner_id") != AGENT_OWNER_ID or
-                agent.get("runtime_bound") is not True or
-                agent.get("runtime_mode") != "local" or
-                agent.get("runtime_config") != {} or
-                agent.get("permission_mode") != "private" or
-                not isinstance(runtime_id, str) or not runtime_id):
-            raise RuntimeError("Agent identity/workspace/runtime mismatch")
-        runtime_ids.add(runtime_id)
-    if len(runtime_ids) != 1:
-        raise RuntimeError("Selected agents disagree on native runtime identity")
-    expected_runtime_id = next(iter(runtime_ids))
-    answer = _native_agent_cli("runtime", "list")
-    records = answer if isinstance(answer, list) else answer.get("runtimes")
-    if not isinstance(records, list):
-        raise RuntimeError("Native runtime inventory invalid")
-    matches = [runtime for runtime in records
-               if isinstance(runtime, dict) and runtime.get("id") == expected_runtime_id and
-               runtime.get("workspace_id") == AGENT_WORKSPACE_ID and
-               runtime.get("owner_id") == AGENT_OWNER_ID and
-               runtime.get("provider") in ("codex", "opencode") and
-               runtime.get("runtime_mode") == "local" and
-               runtime.get("status") == "online"]
-    if len(matches) != 1:
-        raise RuntimeError("Selected native runtime is absent or untrusted")
-    return expected_runtime_id
-
-
-def _verified_agent_grant(role, grant):
-    app_id, installation_id = _issuer_for_role(role)
-    if (role not in ROLE_REPOS or role not in ROLE_PERMISSIONS or
-            grant.get("role") != role or grant.get("app_id") != app_id or
-            grant.get("installation_id") != installation_id or
-            grant.get("repositories") != sorted(ROLE_REPOS[role]) or
-            grant.get("permissions") != ROLE_PERMISSIONS[role]):
-        raise RuntimeError("Agent GitHub grant scope mismatch")
-    token = grant.get("token")
-    if not isinstance(token, str) or len(token) < 40 or any(c.isspace() for c in token):
-        raise RuntimeError("Agent GitHub grant invalid")
-    try:
-        expiry = datetime.datetime.fromisoformat(grant["expires_at"].replace("Z", "+00:00"))
-    except (KeyError, AttributeError, TypeError, ValueError):
-        raise RuntimeError("Agent GitHub grant expiry invalid") from None
-    if expiry <= datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=20):
-        raise RuntimeError("Agent GitHub grant expires too soon")
-    return token
-
-
-def _checked_agent_environment(agent_id, expected_runtime_id=None):
-    if agent_id not in _selected_agent_bindings():
-        raise RuntimeError("Unbound agent")
-    if expected_runtime_id is None:
-        expected_runtime_id = _expected_agent_runtime_id()
-    agent = _native_agent_cli("agent", "get", agent_id)
-    if (agent.get("id") != agent_id or agent.get("workspace_id") != AGENT_WORKSPACE_ID or
-            agent.get("owner_id") != AGENT_OWNER_ID or
-            agent.get("runtime_id") != expected_runtime_id or
-            agent.get("runtime_bound") is not True or
-            agent.get("runtime_mode") != "local" or
-            agent.get("runtime_config") != {} or
-            agent.get("permission_mode") != "private"):
-        raise RuntimeError("Agent identity/workspace/runtime mismatch")
-    answer = _native_agent_cli("agent", "env", "get", agent_id, "--show-values")
-    values = answer.get("custom_env")
-    if not isinstance(values, dict) or any(
-            not isinstance(k, str) or not isinstance(v, str) or v == "****"
-            for k, v in values.items()):
-        raise RuntimeError("Agent env readback invalid/redacted")
-    # Codex receives custom_env directly. Reject alternate credentials even
-    # when no legacy terminal forwarding list exists. Rotate existing slots only.
-    expected = {
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-        "GIT_TERMINAL_PROMPT": "0",
-    }
-    if agent_id in REVIEWER_AGENT_BINDINGS:
-        _verify_reviewer_identity_mode()
-        expected.update(REVIEWER_GIT_ISOLATION_ENV)
-        expected[REVIEWER_IDENTITY_MODE] = "runtime"
-    if (not values.get("GH_TOKEN") or
-            values.get("GH_CONFIG_DIR") not in (".gh", f"/tmp/multica-gh-{agent_id}") or
-            any(values.get(k) != v for k, v in expected.items()) or
-            any(v and k != "GH_TOKEN" and "TOKEN" in k and
-                ("GITHUB" in k or "GH_" in k) for k, v in values.items())):
-        raise RuntimeError("Agent token precedence/isolation not proven")
-    return values
-
-
-def _write_agent_environment(agent_id, values):
-    _native_agent_cli("agent", "env", "set", agent_id, "--custom-env-stdin",
-                      stdin_json=values)
-
-
-def project_scoped_agent_grants(grants):
-    """Native secret-stdin rotation under existing root lock; rollback on failure."""
-    if os.geteuid() != 0:
-        raise RuntimeError("Agent projection requires root service")
-    if _reviewer_rotation_enabled():
-        _verify_reviewer_workspace_git_identity()
-    expected_runtime_id = _expected_agent_runtime_id()
-    prepared = {}
-    for agent_id, targets in _selected_agent_bindings().items():
-        original = _checked_agent_environment(agent_id, expected_runtime_id)
-        patch = {key: "****" for key in original}
-        for variable, role in targets.items():
-            if role == WRITER_ROLE or role not in grants:
-                raise RuntimeError("Missing or prohibited agent grant")
-            patch[variable] = _verified_agent_grant(role, grants[role])
-        prepared[agent_id] = (original, patch, targets)
-    touched = []
-    try:
-        for agent_id, (original, patch, targets) in prepared.items():
-            touched.append(agent_id)  # Include uncertain/timed-out writes in rollback.
-            _write_agent_environment(agent_id, patch)
-            actual = _checked_agent_environment(agent_id, expected_runtime_id)
-            if any(actual.get(var) != grants[role]["token"]
-                   for var, role in targets.items()):
-                raise RuntimeError("Agent token readback mismatch")
-            if any(actual.get(key) != value
-                   for key, value in original.items() if key not in targets):
-                raise RuntimeError("Unrelated agent env field changed")
-    except Exception:
-        incomplete = False
-        for agent_id in reversed(touched):
-            try:
-                original = prepared[agent_id][0]
-                _write_agent_environment(agent_id, original)
-                if _checked_agent_environment(agent_id, expected_runtime_id) != original:
-                    incomplete = True
-            except Exception:
-                incomplete = True
-        if incomplete:
-            raise RuntimeError("Agent token rollback incomplete; stop admissions") from None
-        raise RuntimeError("Agent token projection failed; original env restored") from None
-    return len(prepared)
-
-
-
-def _load_scoped_agent_grants():
-    """Read root-owned single-repo role grants under the existing refresh lock."""
-    import stat
-    result = {}
-    roles = {role for targets in _selected_agent_bindings().values() for role in targets.values()}
-    for role in sorted(roles):
-        fd = os.open(DEST / (role + ".json"), os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
-        with os.fdopen(fd, "r", encoding="utf-8") as stream:
-            st = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or
-                    st.st_gid != 0 or st.st_nlink != 1 or
-                    stat.S_IMODE(st.st_mode) != 0o600):
-                raise RuntimeError("Untrusted scoped agent grant file")
-            try:
-                grant = json.load(stream)
-            except (TypeError, ValueError):
-                raise RuntimeError("Scoped agent grant file invalid") from None
-        _verified_agent_grant(role, grant)
-        result[role] = grant
-    return result
-
 
 
 def _refresh_core(*, reader_only=False):
@@ -1111,18 +851,15 @@ def _refresh_core(*, reader_only=False):
                     reviewer_cleanup_attempted = True
                     retire_independent_reviewer_grants()
                     raise
-            coo_approval_enabled = _coo_release_approval_rotation_enabled()
-            if not coo_approval_enabled:
-                coo_approval_cleanup_attempted = True
-                retire_coo_release_approval_grants()
+            # Retire legacy status grants even if an obsolete systemd opt-in remains.
+            coo_approval_cleanup_attempted = True
+            retire_coo_release_approval_grants()
             roles = selected_roles()
             summary = {}
             writer_blocked = False
-            publisher_blocked = False
-            coo_approval_blocked = False
-            if CHECK_PUBLISHER_ROLE not in roles:
-                publisher_cleanup_attempted = True
-                retire_check_publisher_grant()
+            # Retire the obsolete publisher even if its old opt-in is present.
+            publisher_cleanup_attempted = True
+            retire_check_publisher_grant()
             if WRITER_ROLE not in roles:
                 # A failed revocation blocks all subsequent mints even if
                 # the local copies were removed. Do not silently continue.
@@ -1135,20 +872,6 @@ def _refresh_core(*, reader_only=False):
                     if role in INDEPENDENT_REVIEWER_ROLES:
                         reviewer_failure = True
                         raise
-                    if role in COO_RELEASE_APPROVAL_ROLES:
-                        coo_approval_blocked = True
-                        coo_approval_cleanup_attempted = True
-                        retire_coo_release_approval_grants()
-                        raise
-                    if role == CHECK_PUBLISHER_ROLE:
-                        if isinstance(error, WriterGrantPostIssueError):
-                            raise
-                        # A missing App maximum permission is optional for
-                        # ordinary rotation; retire only this publisher grant.
-                        publisher_cleanup_attempted = True
-                        retire_check_publisher_grant()
-                        publisher_blocked = True
-                        continue
                     # A provider-issued token whose identity or response could
                     # not be verified is NEVER an optional grant refusal.
                     if role != WRITER_ROLE or isinstance(error, WriterGrantPostIssueError):
@@ -1166,20 +889,8 @@ def _refresh_core(*, reader_only=False):
                 except Exception as write_error:
                     if role in INDEPENDENT_REVIEWER_ROLES:
                         reviewer_failure = True
-                    if role in COO_RELEASE_APPROVAL_ROLES:
-                        coo_approval_cleanup_attempted = True
-                    if role == CHECK_PUBLISHER_ROLE:
-                        try:
-                            revoke_new_writer_token(payload["token"])
-                        except Exception as revoke_error:
-                            raise RuntimeError(
-                                "Check publisher persistence failed; token revocation unconfirmed") from revoke_error
-                        raise RuntimeError(
-                            "Check publisher persistence failed; new token revoked") from write_error
-                    if role in (WRITER_ROLE, CHECK_PUBLISHER_ROLE,
-                                *INDEPENDENT_REVIEWER_ROLES, *COO_RELEASE_APPROVAL_ROLES):
-                        if role in (*INDEPENDENT_REVIEWER_ROLES,
-                                    *COO_RELEASE_APPROVAL_ROLES) and persisted:
+                    if role in (WRITER_ROLE, *INDEPENDENT_REVIEWER_ROLES):
+                        if role in INDEPENDENT_REVIEWER_ROLES and persisted:
                             raise WriterGrantPostIssueError(
                                 "Reviewer grant persisted; cleanup will revoke it") from write_error
                         # The new token may exist only in memory; revoking
@@ -1208,13 +919,6 @@ def _refresh_core(*, reader_only=False):
                               "writer_mint_enabled": WRITER_ROLE in roles,
                               "writer_ready": WRITER_ROLE in summary,
                               "writer_grant_blocked": writer_blocked,
-                              "check_publisher_enabled": CHECK_PUBLISHER_ROLE in roles,
-                              "check_publisher_ready": CHECK_PUBLISHER_ROLE in summary,
-                              "check_publisher_grant_blocked": publisher_blocked,
-                              "coo_release_approval_enabled": coo_approval_enabled,
-                              "coo_release_approval_ready": any(
-                                  role in summary for role in COO_RELEASE_APPROVAL_ROLES),
-                              "coo_release_approval_grant_blocked": coo_approval_blocked,
                               "expiry": min(summary.values())}))
             return 0
         except Exception as refresh_error:
@@ -1231,7 +935,7 @@ def _refresh_core(*, reader_only=False):
                     cleanup_failed_writer()
                 except Exception:
                     cleanup_errors.append("writer")
-            if not reviewer_failure and not publisher_cleanup_attempted:
+            if not publisher_cleanup_attempted:
                 publisher_cleanup_attempted = True
                 try:
                     retire_check_publisher_grant()

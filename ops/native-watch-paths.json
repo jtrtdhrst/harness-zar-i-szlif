@@ -70,8 +70,10 @@
       "prior_watch_source": "ops/release-lanes.json other_resources github-ops-mcp (contract); live readback for this UUID was not recorded with watch paths on 2026-12-17",
       "inputs": [
         "Dockerfile",
+        "extended-tools.mjs",
         "server.mjs",
-        "tests/*.test.mjs"
+        "tests/*.test.mjs",
+        "tests/server-fixture.mjs"
       ],
       "non_inputs": [
         "*.md",
@@ -79,8 +81,8 @@
         "e2e/**"
       ],
       "evidence": [
-        "Dockerfile COPY: server.mjs and tests into the verify stage; runtime keeps only server.mjs.",
-        "node --test executes tests/*.test.mjs; package.json is never copied and no dependency install runs, so it cannot change the image.",
+        "Dockerfile COPY: server.mjs, extended-tools.mjs and tests into the verify stage; runtime ships server.mjs and extended-tools.mjs.",
+        "node --test executes tests/*.test.mjs and imports tests/server-fixture.mjs; package.json is never copied and no dependency install runs, so it cannot change the image.",
         "README.md, RELEASE-DIAGNOSTICS.md, BUILD_DELIVERY_E2E.md and e2e/*.md are documentation only."
       ]
     },
