@@ -571,6 +571,10 @@ export class PlasmicClient {
     if (existing.branches.some((b) => b.name === name)) {
       throw new Error(`BRANCH_EXISTS: ${name}`);
     }
+    if (opts.sourceBranchId && opts.sourceBranchId !== "main" &&
+        !existing.branches.some((branch) => branch.id === opts.sourceBranchId)) {
+      throw new Error("BRANCH_SOURCE_NOT_FOUND: " + opts.sourceBranchId);
+    }
     const created = await this.req<{ branch: { id: string; name: string; status?: string } }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/branches`,
       { method: "POST", body: JSON.stringify({ name, ...opts, ...(!opts.sourceBranchId ? { base: "latest" } : {}) }) },
@@ -614,6 +618,12 @@ export class PlasmicClient {
       throw new Error("INVALID_MERGE_BRANCHES");
     }
     await this.ensureAuth();
+    const { branches } = await this.listBranches(projectId);
+    const hasBranch = (branchId: string) => branchId === "main" ||
+      branches.some((branch) => branch.id === branchId);
+    if (!hasBranch(fromBranchId) || !hasBranch(toBranchId)) {
+      throw new Error("MERGE_BRANCH_NOT_FOUND");
+    }
     return this.req(`/api/v1/projects/${encodeURIComponent(projectId)}/merge`, {
       method: "POST",
       body: JSON.stringify({
@@ -647,6 +657,12 @@ export class PlasmicClient {
       throw new Error("INVALID_MERGE_REVISIONS");
     }
     await this.ensureAuth();
+    const { branches } = await this.listBranches(projectId);
+    const hasBranch = (branchId: string) => branchId === "main" ||
+      branches.some((branch) => branch.id === branchId);
+    if (!hasBranch(fromBranchId) || !hasBranch(toBranchId)) {
+      throw new Error("MERGE_BRANCH_NOT_FOUND");
+    }
     return this.req<Record<string, unknown>>(
       "/api/v1/projects/" + encodeURIComponent(projectId) + "/merge",
       {
