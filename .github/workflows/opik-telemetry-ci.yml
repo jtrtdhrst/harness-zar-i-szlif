@@ -13,9 +13,9 @@ on:
 permissions:
   contents: read
 jobs:
-  pure-python-tests:
+  pure-source-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,8 +28,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Compile tracked files
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile tracked Python files
         run: python -m compileall -q ops/observability/opik
+      - name: Run OpenCode plugin focused tests
+        working-directory: ops/observability/opik/opencode-plugin
+        run: |
+          node --check index.mjs
+          node --test telemetry.test.mjs
       - name: Price-model and execution-integrity tests
         run: |
           python ops/observability/opik/value_metrics.py
