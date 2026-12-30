@@ -11,6 +11,7 @@ import {
   requestWithRetry,
   sameLocation,
   spanPayload,
+  usageDelta,
 } from "./telemetry.mjs";
 
 const env = {
@@ -31,7 +32,7 @@ test("fails closed when identity, exact run scope, or location is missing or mal
 
 test("subscribes to the four installed OpenCode 2.5.1 public v2 session event names", () => {
   assert.deepEqual(V2_EVENT_TYPES, [
-    "session.usage.recorded",
+    "session.usage.updated",
     "session.message.content.updated",
     "session.tool.success",
     "session.tool.failed",
@@ -45,7 +46,7 @@ test("normalizes native v2 envelopes from data and envelope id/created", () => {
     created: "2026-12-30T12:00:00Z",
     data: {
       sessionID: "ses_native",
-      tokens: { input: 4, output: 3, cache: { read: 2, write: 1 } },
+      tokens: { input: 4, output: 3, reasoning: 5, cache: { read: 2, write: 1 } },
       text: "private prompt",
       error: "private error",
       args: "private tool args",
@@ -60,11 +61,21 @@ test("normalizes native v2 envelopes from data and envelope id/created", () => {
   assert.equal(normalizeV2Event(events[2]).sessionID, "ses_native");
 });
 
+test("session.usage.updated carries cumulative totals and usageDelta exports only the increment", () => {
+  const first = { input_tokens: 10, output_tokens: 7, cache_read_tokens: 6, cache_write_tokens: 3 };
+  const second = { input_tokens: 16, output_tokens: 9, cache_read_tokens: 8, cache_write_tokens: 4 };
+  assert.deepEqual(usageDelta(undefined, first), first);
+  assert.deepEqual(usageDelta(first, second), { input_tokens: 6, output_tokens: 2, cache_read_tokens: 2, cache_write_tokens: 1 });
+  assert.deepEqual(usageDelta(second, second), { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 });
+  assert.equal(usageDelta(second, first), undefined);
+  assert.equal(usageDelta(first, { input_tokens: 16 }), undefined);
+});
+
 test("rejects legacy properties envelopes and malformed v2 envelopes", () => {
   assert.equal(normalizeV2Event({ type: "message.updated", id: "legacy", properties: { sessionID: "ses_old" } }), null);
   assert.equal(normalizeV2Event({ type: "session.tool.success", id: "missing-data" }), null);
   assert.equal(normalizeV2Event({ type: "session.tool.failed", id: "missing-session", created: Date.now(), data: {} }), null);
-  assert.equal(normalizeV2Event({ type: "session.usage.recorded", created: Date.now(), data: { sessionID: "ses_a" } }), null);
+  assert.equal(normalizeV2Event({ type: "session.usage.updated", created: Date.now(), data: { sessionID: "ses_a" } }), null);
 });
 
 test("rejects events whose fetched session directory differs from this run", () => {
@@ -93,7 +104,7 @@ test("only complete measured usage is exported and event payload text is redacte
   assert.equal(measuredUsage({ input: 4, output: 3 }), undefined);
   assert.equal(measuredUsage({ input: -1, output: 3, cache: { read: 0, write: 0 } }), undefined);
   const event = {
-    type: "session.usage.recorded", id: "usage-1", created: "2026-12-30T12:00:00Z",
+    type: "session.usage.updated", id: "usage-1", created: "2026-12-30T12:00:00Z",
     data: {
       sessionID: "ses_native",
       tokens: { input: 4, output: 3, cache: { read: 2, write: 1 } },
