@@ -30,7 +30,6 @@ const RELEASE_LANES = JSON.parse(
 // (ops/coolify/product-service-delivery.json), which this repository's test
 // run does not check out.
 const APPROVED_HARNESS_LANES = [
-  'github-ops-mcp',
   'multica-mcp',
   'emailens-mcp',
   'plasmic-mcp',
