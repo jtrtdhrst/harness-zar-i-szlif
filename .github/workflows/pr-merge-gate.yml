@@ -158,6 +158,7 @@ jobs:
           # Emailens also runs the bridge queue/lifecycle regression, which
           # needs the service's pinned dependencies (no Emailens credential).
           npm ci --ignore-scripts --no-audit --no-fund --prefix mcp/emailens-mcp
+          npm ci --ignore-scripts --no-audit --no-fund --prefix mcp/mantic-mcp
           python3 -m unittest discover -s scripts -p test_mcp_service_startup_auth.py -v
       - name: Run Opik MCP native Compose contract
         shell: bash
