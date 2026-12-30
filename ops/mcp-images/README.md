@@ -8,4 +8,3 @@ Jedno miejsce: **[catalog.json](catalog.json)**. Obejmuje 19 zasobów MCP/gatewa
 
 
 Nie usuwaj obrazów oznaczonych w katalogu jako działające — dopiero rzeczywisty roll-out i test rollbacku mogą pozwolić na ich bezpieczne wycofanie.
-
