@@ -1,4 +1,4 @@
-import { V2_EVENT_TYPES, normalizeV2Event, ownsTrace, readIdentity, requestWithRetry, sameLocation, spanPayload } from "./telemetry.mjs";
+import { V2_EVENT_TYPES, normalizeV2Event, ownsTrace, readIdentity, requestWithRetry, sameLocation, spanPayload, usageDelta } from "./telemetry.mjs";
 
 const defaultEndpoint = "http://127.0.0.1:5173/api/v1/private";
 const defaultProjectName = "multica-zar-i-szlif";
@@ -25,6 +25,7 @@ export function startTelemetry(ctx, {
   }
   const controller = new AbortController();
   const seen = new Set();
+  const cumulativeBySession = new Map();
   let pending = 0;
   let queue = Promise.resolve();
 
@@ -77,10 +78,17 @@ export function startTelemetry(ctx, {
 
   const enqueue = async (normalized) => {
     if (controller.signal.aborted || pending >= maxPending) return;
-    const span = spanPayload(identity, normalized.sessionID, normalized.eventID, normalized.kind, normalized.at, normalized.usage);
+    let span = spanPayload(identity, normalized.sessionID, normalized.eventID, normalized.kind, normalized.at, normalized.usage);
     if (!span || seen.has(span.id)) return;
     seen.add(span.id);
     if (seen.size > maxSeen) seen.delete(seen.values().next().value);
+    if (normalized.kind === "session.usage.updated" && normalized.usage) {
+      const delta = usageDelta(cumulativeBySession.get(normalized.sessionID), normalized.usage);
+      cumulativeBySession.delete(normalized.sessionID);
+      cumulativeBySession.set(normalized.sessionID, normalized.usage);
+      if (cumulativeBySession.size > maxSeen) cumulativeBySession.delete(cumulativeBySession.keys().next().value);
+      span = spanPayload(identity, normalized.sessionID, normalized.eventID, normalized.kind, normalized.at, delta);
+    }
     pending += 1;
     queue = queue.then(async () => {
       try {
