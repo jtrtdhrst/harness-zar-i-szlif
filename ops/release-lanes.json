@@ -127,24 +127,6 @@
   ],
   "other_resources": [
     {
-      "id": "hermes-gateway-poc",
-      "platform": "coolify",
-      "coolify_kind": "application",
-      "coolify_uuid": "qycm1xpcgsemlxt6npyhuvkh",
-      "observed_status": "exited:unhealthy",
-      "observed_image_ref": "Unproven Coolify placeholder Git metadata",
-      "release_route": "inactive_no_promotion",
-      "promotion_state": "hold",
-      "auto_deploy_expected": false,
-      "review_required": true,
-      "exact_image_digest_required": true,
-      "source_commit_required_when_source_built": true,
-      "evidence_state": "open",
-      "observed_at": "2026-11-04",
-      "release_contract": "No deployment without independent reactivation approval",
-      "reviewer_role": "CHO"
-    },
-    {
       "id": "plasmic",
       "platform": "coolify",
       "coolify_kind": "service",
