@@ -3,6 +3,13 @@ import { createHash } from "node:crypto";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 
+export const V2_EVENT_TYPES = Object.freeze([
+  "session.usage.recorded",
+  "session.message.content.updated",
+  "session.tool.success",
+  "session.tool.failed",
+]);
+
 export function readIdentity(env, location) {
   const task = env.MULTICA_TASK_ID;
   const agent = env.MULTICA_AGENT_ID;
@@ -32,8 +39,7 @@ export function deterministicSpanID(runScope, sessionID, eventID, kind) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function measuredUsage(info) {
-  const tokens = info?.tokens;
+export function measuredUsage(tokens) {
   if (!tokens || typeof tokens !== "object") return undefined;
   const values = {
     input_tokens: tokens.input,
@@ -45,8 +51,19 @@ export function measuredUsage(info) {
   return values;
 }
 
+export function normalizeV2Event(event) {
+  if (!event || !V2_EVENT_TYPES.includes(event.type)) return null;
+  const data = event.data;
+  if (!data || typeof data !== "object" || typeof data.sessionID !== "string" || !data.sessionID) return null;
+  if (typeof event.id !== "string" || !event.id) return null;
+  if (event.created === undefined || !Number.isFinite(new Date(event.created).getTime())) return null;
+  const result = { sessionID: data.sessionID, eventID: event.id, kind: event.type, at: event.created };
+  if (event.type === "session.usage.recorded") result.usage = measuredUsage(data.tokens);
+  return result;
+}
+
 export function spanPayload(identity, sessionID, eventID, kind, at, usage) {
-  if (!sessionID || !eventID || !["message.updated", "message.part.updated", "session.idle", "tool.execute.after"].includes(kind)) return null;
+  if (!sessionID || !eventID || !V2_EVENT_TYPES.includes(kind)) return null;
   const timestamp = new Date(at);
   if (!Number.isFinite(timestamp.getTime())) return null;
   const time = timestamp.toISOString();
@@ -76,8 +93,7 @@ export function ownsTrace(trace, identity, projectID) {
   const metadata = trace.metadata;
   if (!metadata || metadata.source_run_id !== identity.task || metadata.source_workspace_id !== identity.workspace) return false;
   if (metadata.agent_id !== identity.agent && metadata.source_agent_id !== identity.agent) return false;
-  if (metadata.source_run_scope !== undefined && metadata.source_run_scope !== identity.runScope) return false;
-  return true;
+  return metadata.source_run_scope === identity.runScope;
 }
 
 export async function requestWithRetry(fetchImpl, url, init = {}, attempts = 3) {
