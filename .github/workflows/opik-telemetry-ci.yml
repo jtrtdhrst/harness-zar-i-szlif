@@ -37,7 +37,7 @@ jobs:
         working-directory: ops/observability/opik/opencode-plugin
         run: |
           node --check index.mjs
-          node --test telemetry.test.mjs
+          npm test
       - name: Price-model and execution-integrity tests
         run: |
           python ops/observability/opik/value_metrics.py
