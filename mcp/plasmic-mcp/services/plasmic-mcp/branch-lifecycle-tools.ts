@@ -122,7 +122,6 @@ export function plasmicBranchLifecycleTools(ctx: PlasmicCtx): ToolDef[] {
         assertProjectOrBranchId(projectId, "PROJECT");
         assertProjectOrBranchId(branchId, "BRANCH");
         await assertBranchInProject(ctx, projectId, branchId);
-        await assertBranchInProject(ctx, projectId, branchId);
         const offset = (a.offset as number | undefined) ?? 0;
         const limit = (a.limit as number | undefined) ?? VERSION_DEFAULT_LIMIT;
         const { versions } = await projectVersions(ctx, projectId, branchId);
@@ -151,7 +150,6 @@ export function plasmicBranchLifecycleTools(ctx: PlasmicCtx): ToolDef[] {
         const branchId = a.branchId as string;
         assertProjectOrBranchId(projectId, "PROJECT");
         assertProjectOrBranchId(branchId, "BRANCH");
-        await assertBranchInProject(ctx, projectId, branchId);
         if (branchId === "main") throw new Error("INVALID_BRANCH_DELETE_TARGET");
         const branch = (await c.listBranches(projectId)).branches.find((item) => item.id === branchId);
         if (!branch) return { status: "already-deleted", projectId, branchId };
@@ -269,7 +267,6 @@ export function plasmicBranchLifecycleTools(ctx: PlasmicCtx): ToolDef[] {
         const targetBranch = branchForWab(branchId);
         assertProjectOrBranchId(projectId, "PROJECT");
         assertProjectOrBranchId(branchId, "BRANCH");
-        await assertBranchInProject(ctx, projectId, branchId);
         await assertBranchInProject(ctx, projectId, branchId);
         const current = await c.getProjectRev(projectId, targetBranch);
         const { pkgId, versions } = await projectVersions(ctx, projectId, branchId);
