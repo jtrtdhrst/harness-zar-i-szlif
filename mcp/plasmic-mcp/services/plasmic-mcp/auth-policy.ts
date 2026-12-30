@@ -2,11 +2,13 @@ import type { ToolDef } from "@design-stack/mcp-server";
 import { z } from "zod";
 import { PRODUCT_PLASMIC_PROJECT_ID } from "./published-read-tools.ts";
 
-export type PlasmicProfile = "draft_read" | "draft_write" | "published_read";
+export type PlasmicProfile = "draft_read" | "draft_write" | "published_read" | "lifecycle_write";
 
 export interface PlasmicPolicy {
   profile: PlasmicProfile;
   projectId: string;
+  /** Additional exact project IDs; only lifecycle_write policies may set this. */
+  allowedProjectIds?: string[];
 }
 
 const READ_TOOLS = new Set([
@@ -56,6 +58,12 @@ const DRAFT_WRITE_TOOLS = new Set([
   "plasmic_bind_data_query",
 ]);
 
+const LIFECYCLE_WRITE_TOOLS = new Set([
+  "plasmic_delete_branch",
+  "plasmic_merge_branch",
+  "plasmic_restore_version",
+]);
+
 const PUBLISHED_READ_TOOLS = new Set([
   "plasmic_read_published_project",
   "plasmic_render_published_component",
@@ -74,13 +82,46 @@ export function parsePlasmicPolicies(raw?: string): Map<string, PlasmicPolicy> {
   for (const [token, value] of Object.entries(parsed)) {
     if (!token || !isRecord(value)) throw new Error("MCP_AUTH_POLICIES_INVALID");
     const profile = value.profile;
-    if (profile !== "draft_read" && profile !== "draft_write" && profile !== "published_read") {
+    if (
+      profile !== "draft_read" &&
+      profile !== "draft_write" &&
+      profile !== "published_read" &&
+      profile !== "lifecycle_write"
+    ) {
       throw new Error("MCP_AUTH_POLICIES_INVALID");
     }
     if (value.projectId !== PRODUCT_PLASMIC_PROJECT_ID) {
       throw new Error("MCP_AUTH_POLICIES_INVALID");
     }
-    policies.set(token, { profile, projectId: PRODUCT_PLASMIC_PROJECT_ID });
+
+    const rawAllowedProjectIds = value.allowedProjectIds;
+    if (rawAllowedProjectIds !== undefined && profile !== "lifecycle_write") {
+      throw new Error("MCP_AUTH_POLICIES_INVALID");
+    }
+
+    let allowedProjectIds: string[] | undefined;
+    if (rawAllowedProjectIds !== undefined) {
+      if (
+        !Array.isArray(rawAllowedProjectIds) ||
+        rawAllowedProjectIds.length === 0 ||
+        rawAllowedProjectIds.some((projectId) =>
+          typeof projectId !== "string" ||
+          !projectId ||
+          projectId.trim() !== projectId ||
+          projectId === PRODUCT_PLASMIC_PROJECT_ID
+        ) ||
+        new Set(rawAllowedProjectIds).size !== rawAllowedProjectIds.length
+      ) {
+        throw new Error("MCP_AUTH_POLICIES_INVALID");
+      }
+      allowedProjectIds = rawAllowedProjectIds as string[];
+    }
+
+    policies.set(token, {
+      profile,
+      projectId: PRODUCT_PLASMIC_PROJECT_ID,
+      ...(allowedProjectIds ? { allowedProjectIds } : {}),
+    });
   }
   return policies;
 }
@@ -90,7 +131,12 @@ export function toolsForPolicy(tools: ToolDef[], policy: PlasmicPolicy): ToolDef
     ? READ_TOOLS
     : policy.profile === "draft_write"
       ? new Set([...READ_TOOLS, ...DRAFT_WRITE_TOOLS])
-      : PUBLISHED_READ_TOOLS;
+      : policy.profile === "lifecycle_write"
+        ? new Set([...READ_TOOLS, ...LIFECYCLE_WRITE_TOOLS])
+        : PUBLISHED_READ_TOOLS;
+  const projectIds = policy.profile === "lifecycle_write"
+    ? [policy.projectId, ...(policy.allowedProjectIds ?? [])]
+    : [policy.projectId];
 
   return tools
     .filter((tool) => allowed.has(tool.name))
@@ -100,10 +146,12 @@ export function toolsForPolicy(tools: ToolDef[], policy: PlasmicPolicy): ToolDef
         ...tool,
         schema: {
           ...tool.schema,
-          projectId: z.literal(policy.projectId),
+          projectId: policy.profile === "lifecycle_write"
+            ? z.string().refine((projectId) => projectIds.includes(projectId), "PLASMIC_PROJECT_NOT_ALLOWED")
+            : z.literal(policy.projectId),
         },
         handler: async (args: Record<string, unknown>) => {
-          if (args.projectId !== policy.projectId) {
+          if (typeof args.projectId !== "string" || !projectIds.includes(args.projectId)) {
             throw new Error("PLASMIC_PROJECT_NOT_ALLOWED");
           }
           return tool.handler(args);
