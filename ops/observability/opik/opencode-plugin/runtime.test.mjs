@@ -7,6 +7,7 @@ const env = {
   MULTICA_AGENT_ID: "b2222222-2222-4222-8222-222222222222",
   MULTICA_WORKSPACE_ID: "c3333333-3333-4333-8333-333333333333",
   MULTICA_RUN_SCOPE: "run:2026-12-30:abc123",
+  MULTICA_TASK_CONFIG_ROOT: "/srv/private/task-config",
 };
 const projectID = "d4444444-4444-4444-8444-444444444444";
 
@@ -17,12 +18,13 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
   let trace;
   const events = [
     {
-      type: "session.usage.recorded",
+      type: "session.usage.updated",
       id: "evt-usage",
-      created: "2026-12-30T12:00:00Z",
+      created: Date.parse("2026-12-30T12:00:00Z"),
       data: {
         sessionID: "ses-native",
-        tokens: { input: 4, output: 3, cache: { read: 2, write: 1 } },
+        cost: 0.01,
+        tokens: { input: 10, output: 7, reasoning: 2, cache: { read: 6, write: 3 } },
       },
     },
     {
@@ -44,12 +46,23 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
       data: { sessionID: "ses-native", tool: "private-tool", error: "private error" },
     },
     {
-      type: "session.usage.recorded",
-      id: "evt-usage",
-      created: "2026-12-30T12:00:00Z",
+      type: "session.usage.updated",
+      id: "evt-usage-2",
+      created: Date.parse("2026-12-30T12:00:05Z"),
       data: {
         sessionID: "ses-native",
-        tokens: { input: 4, output: 3, cache: { read: 2, write: 1 } },
+        cost: 0.02,
+        tokens: { input: 16, output: 9, reasoning: 4, cache: { read: 8, write: 4 } },
+      },
+    },
+    {
+      type: "session.usage.updated",
+      id: "evt-usage",
+      created: Date.parse("2026-12-30T12:00:00Z"),
+      data: {
+        sessionID: "ses-native",
+        cost: 0.01,
+        tokens: { input: 10, output: 7, reasoning: 2, cache: { read: 6, write: 3 } },
       },
     },
     {
@@ -104,7 +117,7 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
 
   assert.deepEqual(subscriptions, [{
     types: [
-      "session.usage.recorded",
+      "session.usage.updated",
       "session.message.content.updated",
       "session.tool.success",
       "session.tool.failed",
@@ -117,15 +130,22 @@ test("V2 subscriptions dispatch spans and reject sessions outside this location"
     "ses-native",
     "ses-native",
     "ses-native",
+    "ses-native",
     "ses-other-location",
   ]);
   assert.deepEqual(submittedSpans.map((span) => span.name), [
-    "session.usage.recorded",
+    "session.usage.updated",
     "session.message.content.updated",
     "session.tool.success",
     "session.tool.failed",
+    "session.usage.updated",
   ]);
-  assert.equal(submittedSpans[0].metadata.usage.input_tokens, 4);
+  assert.deepEqual(submittedSpans[0].metadata.usage, {
+    input_tokens: 10, output_tokens: 7, cache_read_tokens: 6, cache_write_tokens: 3,
+  });
+  assert.deepEqual(submittedSpans[4].metadata.usage, {
+    input_tokens: 6, output_tokens: 2, cache_read_tokens: 2, cache_write_tokens: 1,
+  });
   assert.equal(submittedSpans[2].metadata.source_event_id, "evt-tool-ok");
   assert.equal(submittedSpans.some((span) => span.metadata.source_event_id === "evt-outside"), false);
   assert.equal(JSON.stringify(submittedSpans).includes("private prompt"), false);
