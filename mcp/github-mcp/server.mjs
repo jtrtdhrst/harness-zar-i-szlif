@@ -6,37 +6,12 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PAGE_META, createToolCatalog, EXTENSION_TOOL_NAMES, executeExtension } from './extended-tools.mjs';
 
 const REPOS = new Set(['jtrtdhrst/harness-zar-i-szlif', 'jtrtdhrst/zar-i-szlif']);
 const SHA = /^[a-f0-9]{40}$/i;
 const WORKFLOW = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.ya?ml$/;
-const TOOLS = [
-  ['github_repo_info', 'Read current GitHub repository metadata', ['repo']],
-  ['github_get_rulesets', 'Read rulesets; report GitHub plan/permission denials', ['repo']],
-  ['github_get_effective_main_rules', 'Read effective GitHub rules for main; no policy changes', ['repo']],
-  ['github_list_environments', 'Read deployment environment names and protection policies, never secrets', ['repo']],
-  ['github_get_pr_reviews', 'Read formal review submissions for the exact PR head; not an approval decision', ['repo', 'pr_number', 'expected_sha']],
-  ['github_get_actions_permissions', 'Read Actions permissions; report missing app permission', ['repo']],
-  ['github_get_branch_protection', 'Read main branch protection; report missing administration permission', ['repo']],
-  ['github_get_deployments', 'Read deployments for one exact source commit', ['repo', 'sha']],
-  ['github_preview_branch_delete', 'Verify branch SHA, protection and merge status; no write', ['repo', 'branch', 'expected_sha']],
-  ['github_delete_merged_branch', 'Delete one merged-PR branch with a git protocol expected-SHA lease (CAS)', ['repo', 'branch', 'expected_sha']],
-  ['github_cancel_workflow_run', 'Cancel an allowlisted in-flight run at its verified SHA', ['repo', 'run_id', 'expected_sha']],
-  ['github_get_file', 'Read exact repo source file and its Git blob SHA', ['repo', 'path']],
-  ['github_get_branch', 'Read branch SHA and protection state', ['repo', 'branch']],
-  ['github_list_branches', 'List first 100 branches with truncation signal', ['repo']],
-  ['github_list_pull_requests', 'List first 50 PRs including current source SHA', ['repo']],
-  ['github_get_pull_request', 'Read PR head/base SHAs and merge state', ['repo', 'pr_number']],
-  ['github_get_pr_files', 'Read PR changed files and bounded diff patches', ['repo', 'pr_number']],
-  ['github_get_check_runs', 'Read exact-SHA CI checks and conclusions', ['repo', 'sha']],
-  ['github_get_workflow_runs', 'Read exact-SHA GitHub Actions runs', ['repo', 'sha']],
-  ['github_create_branch', 'Create feature branch from verified current main SHA (write gate)', ['repo', 'branch', 'expected_sha']],
-  ['github_commit_file', 'Commit one file to verified unprotected branch with blob CAS (write gate)', ['repo', 'branch', 'path', 'content', 'commit_message', 'expected_sha']],
-  ['github_create_pull_request', 'Open PR against main from verified feature branch SHA (write gate)', ['repo', 'head', 'expected_sha', 'title']],
-  ['github_convert_pr_to_draft', 'Convert an exact-head open PR to draft; a native HOLD with no ready or merge operation (write gate)', ['repo', 'pr_number', 'expected_sha']],
-  ['github_merge_pull_request', 'Merge SHA-verified PR after exact operator grant, verified native protection, current-head approval, current COO release status and no draft/changes-requested hold (write gate)', ['repo', 'pr_number', 'expected_sha']],
-];
-
+const TOOLS=createToolCatalog(REPOS,SHA);
 // Branches a live Coolify application tracks. Deletion is refused for any of
 // them even though the name passes assertBranch: the ref is a deployment pin,
 // not a leftover. Keep in sync with ops/release-lanes.json.
@@ -117,6 +92,44 @@ function secureEqual(a,b) {
   return aa.length===bb.length && aa.length>0 && timingSafeEqual(aa,bb);
 }
 const error = (code,msg)=>Object.assign(new Error(msg),{code});
+function validateSchemaValue(value,schema,label){
+  if(schema.type==='string'){
+    if(typeof value!=='string')throw error('ARGUMENT_INVALID',`${label} must be a string`);
+    if(schema.minLength!==undefined&&value.length<schema.minLength)throw error('ARGUMENT_INVALID',`${label} is too short`);
+    if(schema.maxLength!==undefined&&value.length>schema.maxLength)throw error('ARGUMENT_INVALID',`${label} is too long`);
+    if(schema.pattern&&!new RegExp(schema.pattern,'i').test(value))throw error('ARGUMENT_INVALID',`${label} has invalid format`);
+  }else if(schema.type==='integer'){
+    if(!Number.isSafeInteger(value))throw error('ARGUMENT_INVALID',`${label} must be an integer`);
+    if(schema.minimum!==undefined&&value<schema.minimum)throw error('ARGUMENT_INVALID',`${label} is below the minimum`);
+    if(schema.maximum!==undefined&&value>schema.maximum)throw error('ARGUMENT_INVALID',`${label} exceeds the maximum`);
+  }else if(schema.type==='boolean'){
+    if(typeof value!=='boolean')throw error('ARGUMENT_INVALID',`${label} must be a boolean`);
+  }else if(schema.type==='array'){
+    if(!Array.isArray(value))throw error('ARGUMENT_INVALID',`${label} must be an array`);
+    if(schema.minItems!==undefined&&value.length<schema.minItems)throw error('ARGUMENT_INVALID',`${label} has too few items`);
+    if(schema.maxItems!==undefined&&value.length>schema.maxItems)throw error('ARGUMENT_INVALID',`${label} has too many items`);
+    value.forEach((item,index)=>validateSchemaValue(item,schema.items,`${label}[${index}]`));
+  }else if(schema.type==='object'){
+    if(!value||typeof value!=='object'||Array.isArray(value))throw error('ARGUMENT_INVALID',`${label} must be an object`);
+    for(const required of schema.required??[])if(!Object.hasOwn(value,required))throw error('ARGUMENT_REQUIRED',`${label}.${required} is required`);
+    for(const key of Object.keys(value)){
+      const property=schema.properties?.[key];
+      if(!property&&schema.additionalProperties===false)throw error('ARGUMENT_UNKNOWN',`Unexpected argument: ${label}.${key}`);
+      if(property)validateSchemaValue(value[key],property,`${label}.${key}`);
+    }
+  }
+  if(schema.enum&&!schema.enum.includes(value))throw error('ARGUMENT_INVALID',`${label} is not an allowed value`);
+}
+function validateToolInput(spec,args){
+  if(!args||typeof args!=='object'||Array.isArray(args))throw error('ARGUMENT_INVALID','Tool arguments must be an object');
+  const schema=spec.inputSchema;
+  for(const required of schema.required)if(!Object.hasOwn(args,required))throw error('ARGUMENT_REQUIRED',`${required} is required`);
+  for(const key of Object.keys(args)){
+    const property=schema.properties[key];
+    if(!property)throw error('ARGUMENT_UNKNOWN',`Unexpected argument: ${key}`);
+    validateSchemaValue(args[key],property,key);
+  }
+}
 
  // Cloudflare verifies user identity at the edge, but the origin MUST verify
  // Cf-Access-Jwt-Assertion too: Docker peers can bypass the edge.
@@ -219,40 +232,27 @@ async function scopedTokenFromFile(path, expectedRole='github-ops-reader', {incl
       throw error('AUTH_FILE_INVALID','GitHub installation token invalid');
     if(!v.expires_at || !Number.isFinite(Date.parse(v.expires_at)) || Date.parse(v.expires_at)<=Date.now()+120000)
       throw error('AUTH_FILE_EXPIRED','GitHub installation token expired');
-    if(v.app_id!==5398752 || v.installation_id!==173456397 || v.role!==expectedRole)
-      throw error('AUTH_SCOPE_INVALID','GitHub installation token identity invalid');
-    // The new restricted Harness reader is an explicit role, not a scope
-    // downgrade of the existing two-repository production reader/writer.
-    const allowedRepositories={
-      'github-ops-reader':['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],
-      'github-ops-reader-harness':['jtrtdhrst/harness-zar-i-szlif'],
-      'github-ops-reader-image':['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],
-      'github-ops-writer':['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],
+    const credentialRoles={
+      'github-ops-reader':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions:{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},legacy:{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'}},
+      'github-ops-reader-harness':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif'],permissions:{contents:'read',metadata:'read'}},
+      'github-ops-reader-image':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions:{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},legacy:{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'}},
+      'github-ops-writer':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions:{actions:'write',contents:'write',pull_requests:'write',metadata:'read'}},
+      'github-ops-reviewer-harness':{app_id:5774969,installation_id:182354529,repositories:['jtrtdhrst/harness-zar-i-szlif'],permissions:{checks:'read',contents:'read',metadata:'read',pull_requests:'write'}},
     };
-    const expected=allowedRepositories[expectedRole];
+    const role=credentialRoles[expectedRole];
+    if(!role || v.app_id!==role.app_id || v.installation_id!==role.installation_id || v.role!==expectedRole)
+      throw error('AUTH_SCOPE_INVALID','GitHub installation token identity invalid');
+    const expected=role.repositories;
     if(!expected || !Array.isArray(v.repositories) || v.repositories.length!==expected.length ||
        expected.some(r=>!v.repositories.includes(r)))
       throw error('AUTH_SCOPE_INVALID','GitHub installation repository scope invalid');
-    const allowedPermissions={
-      'github-ops-reader':{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},
-      'github-ops-reader-harness':{contents:'read',metadata:'read'},
-      'github-ops-reader-image':{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},
-      'github-ops-writer':{actions:'write',contents:'write',pull_requests:'write',metadata:'read'},
-    };
-    const required=allowedPermissions[expectedRole];
-    // Two-phase native rollout: the existing source-pinned Coolify service may
-    // run before the host's independently gated credential rotator is upgraded.
-    // Only exact legacy READ-only grants for the two parity readers are accepted
-    // temporarily. The merge/PR provenance operations still fail closed at the
-    // GitHub provider until Pull requests:read is actually granted.
-    const legacyRole=['github-ops-reader','github-ops-reader-image'].includes(expectedRole);
-    const legacy=legacyRole?{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'}:null;
+    const required=role.permissions;
     const matches=permissions=>Boolean(permissions&&v.permissions&&
       Object.keys(v.permissions).length===Object.keys(permissions).length&&
       Object.entries(permissions).every(([k,x])=>v.permissions[k]===x));
-    if(!matches(required)&&!matches(legacy))
+    if(!matches(required)&&!matches(role.legacy))
       throw error('AUTH_SCOPE_INVALID','GitHub installation permission scope invalid');
-    return includeScope?{token:v.token,pr_provenance_reader_ready:legacyRole&&matches(required)}:v.token;
+    return includeScope?{token:v.token,pr_provenance_reader_ready:Boolean(role.legacy&&matches(required))}:v.token;
   } catch(e) {
     if(e.code?.startsWith('AUTH_'))throw e;
     if(e.code==='ELOOP')
@@ -274,7 +274,19 @@ function githubClient({token,getToken,fetchImpl=fetch}){
       throw denied;
     }
     if(result.status===204)return {accepted:true};
-    return result.json();
+    const text=await result.text();
+    if(!text)return {accepted:true};
+    try{
+      const payload=JSON.parse(text),link=result.headers.get('link')??'';
+      let nextPage=null;
+      for(const part of link.split(',')){
+        if(!/rel="next"/.test(part))continue;
+        const match=part.match(/<([^>]+)>/);if(!match)continue;
+        try{const next=new URL(match[1]);const value=Number(next.searchParams.get('page'));if(Number.isSafeInteger(value)&&value>0)nextPage=value;}catch{}
+      }
+      if(payload&&typeof payload==='object')Object.defineProperty(payload,PAGE_META,{value:{nextPage},enumerable:false});
+      return payload;
+    }catch{throw error('GITHUB_RESPONSE_INVALID',`GitHub returned invalid JSON for ${method}`);}
   };
 }
 export function makeServer(config={}) {
@@ -285,6 +297,7 @@ export function makeServer(config={}) {
   if(!['github-ops-reader','github-ops-reader-harness','github-ops-reader-image'].includes(tokenFileRole))
     throw error('AUTH_SCOPE_INVALID','Unsupported read-only GitHub App credential role');
   const writerTokenFile=config.writerTokenFile??process.env.GITHUB_OPS_WRITER_TOKEN_FILE??'';
+  const reviewerTokenFile=config.reviewerTokenFile??process.env.GITHUB_OPS_REVIEWER_TOKEN_FILE??'';
   const writesEnabled=config.writesEnabled??(process.env.GITHUB_OPS_WRITES_ENABLED==='true');
   if(['github-ops-reader-harness','github-ops-reader-image'].includes(tokenFileRole) && writesEnabled)
     throw error('WRITE_DISABLED','Dedicated read-only reader role cannot enable writes');
@@ -294,29 +307,39 @@ export function makeServer(config={}) {
   // mutating calls resolve the short-lived GitHub App writer grant from a file.
   const injectedPushToken=config.pushToken??'';
   const injectedWriterToken=config.writerToken??'';
+  const injectedReviewerToken=config.reviewerToken??'';
   const pinnedBranches=new Set(config.pinnedBranches??(process.env.GITHUB_OPS_PINNED_BRANCHES??DEFAULT_PINNED_BRANCHES.join(',')).split(',').map(x=>x.trim()).filter(Boolean));
-  const deletionAllowlist=new Set(config.deletionAllowlist??(process.env.GITHUB_OPS_DELETION_ALLOWLIST??'').split(',').map(x=>x.trim()).filter(Boolean));
   const pushRemoteFor=config.pushRemoteFor??(repo=>`https://github.com/${repo}.git`);
   const gitBin=config.gitBin??'git';
   const workflows=new Set(config.workflows??(process.env.GITHUB_OPS_WORKFLOWS??'release-lanes-policy.yml').split(',').map(x=>x.trim()));
-  const mergeAllowlist=new Set(config.mergeAllowlist??(process.env.GITHUB_OPS_MERGE_ALLOWLIST??'').split(',').map(x=>x.trim()).filter(Boolean));
+  const rerunWorkflows=new Set(config.rerunWorkflows??(process.env.GITHUB_OPS_RERUN_WORKFLOWS??'.github/workflows/github-ops-mcp-ci.yml').split(',').map(x=>x.trim()));
   const ensureWrite=()=>{
     if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
     if(!writerTokenFile&&!injectedWriterToken)throw error('WRITE_CREDENTIAL_MISSING','Separate rotating writer grant required');
   };
+  const hasWriterCredential=()=>Boolean(writerTokenFile||injectedPushToken||injectedWriterToken);
+  const hasReviewerCredential=()=>Boolean(reviewerTokenFile||injectedReviewerToken);
   const ensureBranchWritable=branch=>{
     const b=assertBranch(branch);
     if(pinnedBranches.has(b))throw error('BRANCH_PINNED','Deployed branch is read-only');
     return b;
   };
-  const api=githubClient({token:githubToken,getToken:tokenFile?()=>scopedTokenFromFile(tokenFile,tokenFileRole):null,fetchImpl:config.fetchImpl});
+  const fetchImpl=config.fetchImpl??fetch;
+  const readGithubToken=async()=>tokenFile?scopedTokenFromFile(tokenFile,tokenFileRole):githubToken;
+  const api=githubClient({token:githubToken,getToken:tokenFile?readGithubToken:null,fetchImpl});
   const readWriterToken=async()=>{
     if(writerTokenFile)return scopedTokenFromFile(writerTokenFile,'github-ops-writer');
     if(injectedWriterToken)return injectedWriterToken;
     if(injectedPushToken)return injectedPushToken;
     throw error('WRITE_CREDENTIAL_MISSING','A dedicated short-lived GitHub App writer credential is required');
   };
-  const writerApi=githubClient({token:injectedWriterToken||injectedPushToken,getToken:readWriterToken,fetchImpl:config.fetchImpl});
+  const writerApi=githubClient({token:injectedWriterToken||injectedPushToken,getToken:readWriterToken,fetchImpl});
+  const readReviewerToken=async()=>{
+    if(reviewerTokenFile)return scopedTokenFromFile(reviewerTokenFile,'github-ops-reviewer-harness');
+    if(injectedReviewerToken)return injectedReviewerToken;
+    throw error('REVIEWER_CREDENTIAL_MISSING','Separate scoped reviewer App grant is required');
+  };
+  const reviewerApi=githubClient({token:injectedReviewerToken,getToken:readReviewerToken,fetchImpl});
 
   // REST PATCH checks fast-forward ancestry only. GraphQL updateRefs.beforeOid
   // binds the ref to its exact previous SHA, even after an ancestor rewind.
@@ -341,7 +364,7 @@ export function makeServer(config={}) {
       throw error('CAS_UNCONFIRMED','GitHub did not confirm atomic expected-SHA update');
   };
 
-  const access=cloudflareJwtVerifier({
+  const access=config.accessVerifier??cloudflareJwtVerifier({
     issuer:config.accessIssuer??process.env.CF_ACCESS_ISSUER??'',
     audience:config.accessAudience??process.env.CF_ACCESS_AUD??'',
     ownerEmail:config.accessOwnerEmail??process.env.CF_ACCESS_OWNER_EMAIL??'',
@@ -361,7 +384,7 @@ export function makeServer(config={}) {
   const openHasRef=(items,branch,repo)=>items.some(pr=>pr.base?.ref===branch||(pr.head?.ref===branch&&pr.head?.repo?.full_name===repo));
   // Shared by preview and delete: exact SHA, unprotected, no open PR, and a
   // merged PR whose head SHA is exactly this branch head.
-  async function branchDeleteEvidence(repo,root,branch,sha){
+  async function branchDeleteEvidence(repo,root,branch,sha,{allowNoMerge=false}={}){
     const current=await api('GET',`${root}/branches/${branchQ(branch)}`);
     if(current.commit?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','Branch moved');
     if(current.protected)throw error('PROTECTED','GitHub reports branch protection');
@@ -410,7 +433,10 @@ export function makeServer(config={}) {
       merged={...verified,merge_commit_sha:mergeSha};
       break;
     }
-        if(!merged)throw error('MERGE_NOT_VERIFIED','No individually verified merged PR for this exact branch SHA');
+        if(!merged){
+      if(allowNoMerge&&candidates.length===0)return {current,merged:null};
+      throw error('MERGE_NOT_VERIFIED','No individually verified merged PR for this exact branch SHA');
+    }
     const cmp=await api('GET',`${root}/compare/${merged.merge_commit_sha}...main`);
     if(cmp.behind_by!==0)throw error('MERGE_NOT_REACHABLE','Merged PR commit not on current main');
     return {current,merged};
@@ -433,110 +459,34 @@ export function makeServer(config={}) {
     if(rules.length)throw error('RULES_PRESENT','Repository rules apply to this branch');
     return {rules:'none',count:rules.length};
   }
-  // The native main rules are the review-freshness authority, so the merge
-  // path verifies that authority is actually effective and that the recorded
-  // approval is bound to the exact head. commit_id is the binding GitHub
-  // exposes; a mismatch is refused. Missing rule or review evidence fails
-  // closed instead of trusting an unread ruleset.
-  const REVIEW_DECISIVE=new Set(['APPROVED','CHANGES_REQUESTED','DISMISSED']);
-  const reviewTime=value=>{const t=typeof value==='string'?Date.parse(value):NaN;return Number.isFinite(t)?t:null;};
-  // The COO release authorization is a required commit status, not a comment.
-  // The ruleset pins each context to its publishing App, so a missing or
-  // re-pinned context is a weakened protection, not a configuration variant.
-  const REQUIRED_RELEASE_STATUSES=[
-    ['PR baseline',15368],
-    ['Verify GitHub PR and main checkout',15368],
-    ['COO release approval',5774969],
-  ];
-  const COO_RELEASE_CONTEXT='COO release approval';
-  // GitHub evaluates only the newest status per context. A HOLD is published
-  // as a non-success status on the same required context, so an earlier
-  // approval must be re-read as superseded rather than trusted as still green.
-  async function mergeReleaseStatus(root,sha){
-    const statuses=[];
-    for(let page=1;page<=10;page++){
-      let batch;
-      try{batch=await api('GET',`${root}/commits/${sha}/statuses?per_page=100&page=${page}`);}
-      catch(e){throw error('MERGE_RELEASE_AUTHORIZATION_UNVERIFIED',`Cannot read commit statuses (${e.code??'unknown'})`);}
-      if(!Array.isArray(batch))throw error('MERGE_RELEASE_STATUS_INVALID','GitHub commit status list is invalid');
-      statuses.push(...batch);
-      if(batch.length<100)break;
-      if(page===10)throw error('MERGE_RELEASE_STATUS_INVALID','Commit status pagination is unbounded');
-    }
-    const matching=statuses.filter(s=>s?.context===COO_RELEASE_CONTEXT);
-    if(matching.length===0)throw error('MERGE_RELEASE_AUTHORIZATION_MISSING','No COO release approval status exists on the exact head');
-    let latest=null;
-    for(const status of matching){
-      const at=reviewTime(status.created_at);
-      if(at===null||!Number.isSafeInteger(status.id)||typeof status.state!=='string')
-        throw error('MERGE_RELEASE_STATUS_INVALID','COO release approval status is malformed');
-      if(!latest||at>latest.at||(at===latest.at&&status.id>latest.status.id))latest={at,status};
-    }
-    if(latest.status.state!=='success')
-      throw error('MERGE_RELEASE_AUTHORIZATION_REVOKED',`Newest COO release approval status is ${latest.status.state}, not success`);
-    return {context:COO_RELEASE_CONTEXT,state:latest.status.state,status_id:latest.status.id,created_at:latest.status.created_at};
+  async function branchDeleteSafety(repo,root,branch,sha){
+    const current=await api('GET',`${root}/branches/${branchQ(branch)}`);
+    if(current.commit?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','Branch moved');
+    if(current.protected)throw error('PROTECTED','GitHub reports branch protection');
+    if(openHasRef(await listPulls(root,'open'),branch,repo))throw error('OPEN_PR','An open pull request uses this branch');
+    const repository=await api('GET',root);
+    if(repository.default_branch===branch)throw error('PROTECTED','Default branch is protected');
+    const rules=await assertNoRules(repo,root,branch);
+    return {current,rules};
   }
-  async function mergeApprovalEvidence(root,pr,sha){
-    if(typeof pr.user?.login!=='string')throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR author unavailable');
-    let rules;
-    try{rules=await api('GET',`${root}/rules/branches/main`);}
-    catch(e){throw error('MERGE_NATIVE_RULES_UNVERIFIED',`Cannot verify main rules (${e.code??'unknown'})`);}
-    if(!Array.isArray(rules))throw error('MERGE_NATIVE_RULES_UNVERIFIED','GitHub effective rules reply is not a list');
-    const params=rules.find(r=>r?.type==='pull_request')?.parameters;
-    if(!params||!Number.isSafeInteger(params.required_approving_review_count)||params.required_approving_review_count<1||
-       params.dismiss_stale_reviews_on_push!==true||params.require_last_push_approval!==true)
-      throw error('MERGE_NATIVE_RULES_UNVERIFIED','Native current-head review protection is not effective on main');
-    const statusParams=rules.find(r=>r?.type==='required_status_checks')?.parameters;
-    const requiredStatuses=statusParams?.required_status_checks;
-    if(statusParams?.strict_required_status_checks_policy!==true||!Array.isArray(requiredStatuses))
-      throw error('MERGE_NATIVE_RULES_UNVERIFIED','Required exact-head status checks are not effective on main');
-    for(const [context,integrationId] of REQUIRED_RELEASE_STATUSES){
-      if(!requiredStatuses.some(c=>c?.context===context&&c?.integration_id===integrationId))
-        throw error('MERGE_NATIVE_RULES_UNVERIFIED',`Required status ${context} is not pinned to its authorized GitHub App`);
-    }
-    const reviews=[];
-    for(let page=1;page<=20;page++){
-      const batch=await api('GET',`${root}/pulls/${pr.number}/reviews?per_page=100&page=${page}`);
-      if(!Array.isArray(batch))throw error('MERGE_REVIEW_EVIDENCE_MISSING','PR review list invalid');
-      reviews.push(...batch);
-      if(batch.length<100)break;
-      if(page===20)throw error('MERGE_REVIEW_EVIDENCE_MISSING','Review pagination unbounded');
-    }
-    // Latest decisive review per author, matching GitHub's review decision.
-    const latest=new Map();
-    for(const r of reviews){
-      const login=r?.user?.login;
-      if(typeof login!=='string'||!REVIEW_DECISIVE.has(r.state))continue;
-      const order=[reviewTime(r.submitted_at)??-Infinity,Number.isSafeInteger(r.id)?r.id:0];
-      const prior=latest.get(login);
-      if(!prior||order[0]>prior.order[0]||(order[0]===prior.order[0]&&order[1]>=prior.order[1]))
-        latest.set(login,{order,review:r});
-    }
-    // GitHub refuses a merge while any reviewer's latest decisive review is
-    // CHANGES_REQUESTED, whatever another reviewer approved earlier. Mirror it
-    // so a hold expressed as a review cannot be outlived by a stale approval.
-    const requesting=[...latest.values()].map(x=>x.review).filter(r=>r.state==='CHANGES_REQUESTED');
-    if(requesting.length)
-      throw error('MERGE_REVIEW_CHANGES_REQUESTED',`Changes requested by ${requesting.map(r=>r.user.login).sort().join(', ')}`);
-    const approvals=[...latest.values()].map(x=>x.review).filter(r=>r.state==='APPROVED');
-    if(approvals.length===0)throw error('MERGE_REVIEW_MISSING','No approving review is recorded');
-    const approval=approvals.find(r=>r.user.login!==pr.user.login&&r.commit_id?.toLowerCase()===sha);
-    if(!approval)
-      throw error(approvals.every(r=>r.user.login===pr.user.login)?'MERGE_REVIEW_SELF':'MERGE_REVIEW_STALE',
-        approvals.every(r=>r.user.login===pr.user.login)
-          ?'The approving review is the PR author\'s own'
-          :'No approval is bound to the exact head');
-    // Read the release status last: this is the authority a later HOLD revokes.
-    const release=await mergeReleaseStatus(root,sha);
-    return {review_id:approval.id,reviewer:approval.user.login,head_sha:sha,coo_release_status:release};
-  }
-  async function execute(name,p={}){
+  const pagination=(page=1,perPage=100)=>{
+    if(!Number.isSafeInteger(page)||page<1||page>1000)throw error('PAGE_INVALID','Page must be an integer from 1 to 1000');
+    if(!Number.isSafeInteger(perPage)||perPage<1||perPage>100)throw error('PER_PAGE_INVALID','per_page must be an integer from 1 to 100');
+    return {page,perPage};
+  };
+  const paginationInfo=(value,page,perPage,count)=>{
+    const next=value?.[PAGE_META]?.nextPage??null;
+    return {page,per_page:perPage,count,truncated:next!==null,next_page:next,
+      full_page_without_next_link:count===perPage&&next===null};
+  };
+  async function execute(name,p={},context={}){
     const repo=assertRepo(p.repo);
     if(!readerRepositories.has(repo))
       throw error('REPO_DENIED','Repository outside the configured reader role');
     const root=`/repos/${repo}`;
+    if(EXTENSION_TOOL_NAMES.has(name))return executeExtension(name,p,{repo,root,api,writerApi,reviewerApi,fetchImpl,readGithubToken,ensureWrite,ensureBranchWritable,assertSHA,assertPRNumber,assertFilePath,assertMessage,assertReadRef,writerGraphql,writerGraphqlRequest,hasReviewerCredential,writesEnabled,rerunWorkflows,accessAuthorized:context.accessAuthorized,listPulls});
     if(name==='github_repo_info'){
-      const r=await api('GET',root);return {full_name:r.full_name,default_branch:r.default_branch,permissions:r.permissions,allow_auto_merge:r.allow_auto_merge};
+      const r=await api('GET',root);return {full_name:r.full_name,default_branch:r.default_branch,permissions:r.permissions,allow_auto_merge:r.allow_auto_merge,delete_branch_on_merge:Boolean(r.delete_branch_on_merge)};
     }
     if(name==='github_get_rulesets'){
       const list=await api('GET',`${root}/rulesets`);
@@ -586,11 +536,11 @@ export function makeServer(config={}) {
     }
     if(name==='github_get_deployments'){
       const sha=assertSHA(p.sha).toLowerCase();
-      const list=await api('GET',`${root}/deployments?sha=${sha}&per_page=30`);
+      const {page,perPage}=pagination(p.page??1,p.per_page??30);
+      const list=await api('GET',`${root}/deployments?sha=${sha}&per_page=${perPage}&page=${page}`);
       if(!Array.isArray(list))throw error('DEPLOYMENTS_INVALID','GitHub deployment listing returned invalid data');
-      return {repo,sha,count:list.length,deployments:list};
+      return {repo,sha,...paginationInfo(list,page,perPage,list.length),deployments:list};
     }
-
     if(name==='github_get_file'){
       const path=assertFilePath(p.path);
       const branch=assertReadRef(p.branch);
@@ -608,17 +558,19 @@ export function makeServer(config={}) {
       return {repo,branch,sha:b.commit?.sha,protected:Boolean(b.protected)};
     }
     if(name==='github_list_branches'){
-      const rows=await api('GET',`${root}/branches?per_page=100`);
+      const {page,perPage}=pagination(p.page??1,p.per_page??100);
+      const rows=await api('GET',`${root}/branches?per_page=${perPage}&page=${page}`);
       if(!Array.isArray(rows))throw error('BRANCHES_INVALID','GitHub branch list invalid');
-      return {repo,count:rows.length,truncated:rows.length===100,
+      return {repo,...paginationInfo(rows,page,perPage,rows.length),
         branches:rows.map(b=>({name:b.name,sha:b.commit?.sha,protected:Boolean(b.protected)}))};
     }
     if(name==='github_list_pull_requests'){
       const state=p.state??'open';
       if(!['open','closed','all'].includes(state))throw error('STATE_INVALID','PR state invalid');
-      const rows=await api('GET',`${root}/pulls?state=${state}&per_page=50`);
+      const {page,perPage}=pagination(p.page??1,p.per_page??50);
+      const rows=await api('GET',`${root}/pulls?state=${state}&per_page=${perPage}&page=${page}`);
       if(!Array.isArray(rows))throw error('PR_LIST_INVALID','GitHub PR list invalid');
-      return {repo,state,count:rows.length,truncated:rows.length===50,
+      return {repo,state,...paginationInfo(rows,page,perPage,rows.length),
         pull_requests:rows.map(pr=>({number:pr.number,title:pr.title,state:pr.state,draft:Boolean(pr.draft),
           head:pr.head?.ref,head_sha:pr.head?.sha,base:pr.base?.ref,merged:Boolean(pr.merged_at),url:pr.html_url}))};
     }
@@ -634,25 +586,32 @@ export function makeServer(config={}) {
     }
     if(name==='github_get_pr_files'){
       const number=assertPRNumber(p.pr_number);
-      const list=await api('GET',`${root}/pulls/${number}/files?per_page=100`);
+      const {page,perPage}=pagination(p.page??1,p.per_page??100);
+      const list=await api('GET',`${root}/pulls/${number}/files?per_page=${perPage}&page=${page}`);
       if(!Array.isArray(list))throw error('PR_FILES_INVALID','GitHub PR files invalid');
-      return {repo,number,count:list.length,truncated:list.length===100,
-        files:list.map(f=>({path:f.filename,status:f.status,additions:f.additions,deletions:f.deletions,
-          blob_sha:f.sha,patch:typeof f.patch==='string'?f.patch.slice(0,5000):null}))};
+      const files=list.map(f=>({path:f.filename,status:f.status,additions:f.additions,deletions:f.deletions,
+        blob_sha:f.sha,patch:typeof f.patch==='string'?f.patch.slice(0,5000):null,
+        patch_available:typeof f.patch==='string',patch_truncated:typeof f.patch==='string'&&f.patch.length>5000}));
+      return {repo,number,...paginationInfo(list,page,perPage,list.length),files_truncated:list.length===perPage,
+        files};
     }
     if(name==='github_get_check_runs'){
       const sha=assertSHA(p.sha).toLowerCase();
-      const response=await api('GET',`${root}/commits/${sha}/check-runs?per_page=100`);
+      const {page,perPage}=pagination(p.page??1,p.per_page??100);
+      const response=await api('GET',`${root}/commits/${sha}/check-runs?per_page=${perPage}&page=${page}`);
       if(!Array.isArray(response.check_runs))throw error('CHECKS_INVALID','GitHub checks invalid');
-      return {repo,sha,count:response.total_count,truncated:response.total_count>response.check_runs.length,
+      return {repo,sha,page,per_page:perPage,count:response.check_runs.length,total_count:response.total_count,
+        truncated:page*perPage<response.total_count,next_page:page*perPage<response.total_count?page+1:null,
         checks:response.check_runs.map(x=>({name:x.name,status:x.status,conclusion:x.conclusion,
-          app:x.app?.slug,url:x.details_url}))};
+          app:x.app?.slug,app_id:x.app?.id??null,url:x.details_url}))};
     }
     if(name==='github_get_workflow_runs'){
       const sha=assertSHA(p.sha).toLowerCase();
-      const response=await api('GET',`${root}/actions/runs?head_sha=${sha}&per_page=30`);
+      const {page,perPage}=pagination(p.page??1,p.per_page??30);
+      const response=await api('GET',`${root}/actions/runs?head_sha=${sha}&per_page=${perPage}&page=${page}`);
       if(!Array.isArray(response.workflow_runs))throw error('RUNS_INVALID','GitHub runs invalid');
-      return {repo,sha,count:response.total_count,truncated:response.total_count>response.workflow_runs.length,
+      return {repo,sha,page,per_page:perPage,count:response.workflow_runs.length,total_count:response.total_count,
+        truncated:page*perPage<response.total_count,next_page:page*perPage<response.total_count?page+1:null,
         runs:response.workflow_runs.map(x=>({id:x.id,name:x.name,head_sha:x.head_sha,status:x.status,
           conclusion:x.conclusion,url:x.html_url,run_attempt:x.run_attempt}))};
     }
@@ -710,34 +669,6 @@ export function makeServer(config={}) {
         throw error('BRANCH_MOVED_AFTER_COMMIT','Branch advanced after this commit; refresh before next write');
       return {committed:true,repo,branch,path,commit_sha:commit.sha,blob_sha:blob.sha,created:!existing};
     }
-    if(name==='github_create_pull_request'){
-      const head=ensureBranchWritable(p.head),sha=assertSHA(p.expected_sha).toLowerCase();
-      if((p.base??'main')!=='main')throw error('BASE_DENIED','Only PRs into main supported');
-      const title=assertMessage(p.title,'title',200);
-      const body=p.body??'';
-      if(typeof body!=='string'||body.length>30000)throw error('TEXT_INVALID','PR body too long');
-      ensureWrite();
-      const b=await api('GET',`${root}/branches/${branchQ(head)}`);
-      if(b.commit?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head branch moved');
-      if((await listPulls(root,'open')).some(pr=>pr.head?.ref===head&&pr.head?.repo?.full_name===repo&&pr.base?.ref==='main'))
-        throw error('PR_EXISTS','Existing open PR for this branch; reuse it');
-      // GitHub PR creation binds to a branch name, not an immutable SHA. Validate
-      // the new PR by readback and compensate by closing it if a race is found.
-      const created=await writerApi('POST',`${root}/pulls`,{title,head,base:'main',body,draft:false});
-      if(!Number.isSafeInteger(created.number)||created.number<1)
-        throw error('PR_CREATE_INVALID','GitHub did not return an identifiable PR');
-      let observed=null;
-      try{observed=await api('GET',`${root}/pulls/${created.number}`);}catch{}
-      const matches=created.head?.sha?.toLowerCase()===sha&&
-        observed?.head?.sha?.toLowerCase()===sha&&observed?.head?.ref===head&&
-        observed?.base?.ref==='main'&&observed?.state==='open';
-      if(!matches){
-        try{await writerApi('PATCH',`${root}/pulls/${created.number}`,{state:'closed'});}
-        catch{throw error('PR_ROLLBACK_FAILED',`PR ${created.number} could not be verified or closed; manual intervention required`);}
-        throw error('STALE_SHA','PR head changed during creation or readback failed; created PR closed');
-      }
-      return {created:true,repo,number:created.number,head,head_sha:sha,base:'main',url:created.html_url};
-    }
     if(name==='github_convert_pr_to_draft'){
       // One-way HOLD projection only: there is deliberately no operation
       // that marks a PR ready or merges it, so a HOLD cannot be undone by
@@ -770,45 +701,50 @@ export function makeServer(config={}) {
       const method=p.merge_method??'squash';
       if(!['squash','merge','rebase'].includes(method))throw error('MERGE_METHOD_INVALID','Unsupported merge method');
       ensureWrite();
-      if(!mergeAllowlist.has(`${repo}:${number}@${sha}`))throw error('MERGE_NOT_APPROVED','Exact PR and SHA must be operator-authorized');
       const pr=await api('GET',`${root}/pulls/${number}`);
-      if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha)
-        throw error('STALE_SHA','PR missing or current head/base has moved');
-      // A draft is a structured, owner-controlled hold that no status can
-      // override. GitHub refuses to merge it; refuse before any other read.
+      if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha||
+         pr.head?.repo?.full_name!==repo)
+        throw error('STALE_SHA','PR missing or current head/base/repository has moved');
+      // A draft is the one-way structured HOLD projection. GitHub enforces
+      // reviews, required checks, rulesets and changes-requested natively.
       if(pr.draft===true)throw error('MERGE_PR_DRAFT','Draft pull request is held; mark it ready only after the HOLD is cleared');
-      const approval=await mergeApprovalEvidence(root,pr,sha);
-      const current=await api('GET',`${root}/pulls/${number}`);
-      if(current.head?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head changed during review verification');
       const result=await writerApi('PUT',`${root}/pulls/${number}/merge`,{sha,merge_method:method});
       if(result.merged!==true||!SHA.test(result.sha||''))throw error('MERGE_UNCONFIRMED','GitHub did not confirm merge');
       const readback=await api('GET',`${root}/pulls/${number}`);
       if(!readback.merged||readback.merge_commit_sha?.toLowerCase()!==result.sha.toLowerCase())
         throw error('MERGE_READBACK_MISMATCH','Merged PR readback does not match GitHub merge result');
-      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method,approval};
+      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method};
     }
     if(name==='github_preview_branch_delete'){
-      // Preview and mutation share the exact pinned-branch guard. A preview
-      // must never invite an operator to delete a deployment-pinned ref.
+      // Preview abandoned, cancelled and merged refs with the same exact-SHA,
+      // protection, no-open-PR and rules checks as github_delete_branch.
       const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
-      const {merged}=await branchDeleteEvidence(repo,root,branch,sha);
-      const rules=await assertNoRules(repo,root,branch);
+      const {rules}=await branchDeleteSafety(repo,root,branch,sha);
+      let closedPr=null,history='abandoned';
+      let candidates=[];
+      try{
+        candidates=(await listPulls(root,'closed')).filter(pr=>pr.head?.ref===branch&&pr.head?.sha?.toLowerCase()===sha&&
+          pr.head?.repo?.full_name===repo&&pr.base?.ref==='main');
+      }catch{history='history_unavailable';}
+      const associated=candidates.sort((a,b)=>Number(Boolean(b.merged_at))-Number(Boolean(a.merged_at)))[0];
+      const evidence=await branchDeleteEvidence(repo,root,branch,sha,{allowNoMerge:true});
+      if(evidence.merged){closedPr=evidence.merged.number;history='merged';}
+      else if(associated){closedPr=associated.number;history='closed_unmerged';}
       // A configured but absent/expired writer file is not an available
       // deletion capability. A preview is read-only and must not disclose it.
       let writerReady=false;
-      if(writesEnabled&&(writerTokenFile||injectedPushToken)&&deletionAllowlist.has(`${repo}:${branch}@${sha}`)){
+      if(writesEnabled&&hasWriterCredential()){
         writerReady=await readWriterToken().then(()=>true,()=>false);
       }
-      return {eligible:true,repo,branch,sha,merged_pr:merged.number,rules:rules.rules,
+      return {eligible:true,repo,branch,sha,history,closed_pr:closedPr,merged_pr:history==='merged'?closedPr:null,rules:rules.rules,
         deletion_supported:writerReady,
-        note:'Deletion is available only through github_delete_merged_branch, which deletes with a git --force-with-lease=<ref>:<expected> lease: a concurrent push is rejected (stale lease), never overwritten'};
+        note:'Preview covers abandoned, closed-unmerged/cancelled and merged branches. Delete only with github_delete_branch or github_delete_merged_branch using exact-SHA git --force-with-lease CAS; open PRs, protected/default/pinned branches and applicable rules are refused.'};
     }
     if(name==='github_delete_merged_branch'){
       const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
       // Fail closed before any provider or git traffic.
       if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
-      if(!writerTokenFile&&!injectedPushToken)throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
-      if(!deletionAllowlist.has(`${repo}:${branch}@${sha}`))throw error('DELETE_NOT_APPROVED','Exact repo:branch@sha operator grant required');
+      if(!hasWriterCredential())throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
       const pushToken=await readWriterToken();
       const {merged}=await branchDeleteEvidence(repo,root,branch,sha);
       const rules=await assertNoRules(repo,root,branch);
@@ -819,6 +755,20 @@ export function makeServer(config={}) {
       catch(e){ if(e.code==='GITHUB_HTTP_404')stillThere=false; else throw error('READBACK_UNAVAILABLE',`Deletion readback failed (${e.code??'unknown'})`); }
       if(stillThere)throw error('DELETE_NOT_CONFIRMED','Branch is still readable after a CAS delete');
       return {deleted:true,repo,branch,sha,merged_pr:merged.number,lease:'force-with-lease',rules:rules.rules,readback:'404'};
+    }
+    if(name==='github_delete_branch'){
+      const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
+      if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
+      if(!hasWriterCredential())throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
+      const pushToken=await readWriterToken();
+      const {rules}=await branchDeleteSafety(repo,root,branch,sha);
+      const lease=await deleteRefWithLease({remote:pushRemoteFor(repo),branch,expectedSha:sha,pushToken,gitBin});
+      if(!lease.accepted)throw error(lease.code,`CAS delete refused (${lease.code}); the ref was not removed`);
+      let stillThere=true;
+      try{ await api('GET',`${root}/branches/${branchQ(branch)}`); }
+      catch(e){ if(e.code==='GITHUB_HTTP_404')stillThere=false; else throw error('READBACK_UNAVAILABLE',`Deletion readback failed (${e.code??'unknown'})`); }
+      if(stillThere)throw error('DELETE_NOT_CONFIRMED','Branch is still readable after a CAS delete');
+      return {deleted:true,repo,branch,sha,lease:'force-with-lease',rules:rules.rules,readback:'404'};
     }
     // Disabled: workflow_dispatch with ref:main cannot atomically bind the requested SHA.
     if(name==='github_cancel_workflow_run'){
@@ -847,7 +797,11 @@ export function makeServer(config={}) {
       const readerInfo=tokenFile?await scopedTokenFromFile(tokenFile,tokenFileRole,{includeScope:true}).catch(()=>null):null;
       const configured=tokenFile?Boolean(readerInfo):Boolean(githubToken);
       const writerConfigured=writerTokenFile?await scopedTokenFromFile(writerTokenFile,'github-ops-writer').then(()=>true,()=>false):false;
-      return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,pr_provenance_reader_ready:Boolean(readerInfo?.pr_provenance_reader_ready),writer_configured:writerConfigured,write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'EXACT_OPERATOR_GRANT_REQUIRED'});
+      const reviewerConfigured=reviewerTokenFile?await scopedTokenFromFile(reviewerTokenFile,'github-ops-reviewer-harness').then(()=>true,()=>false):false;
+      return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,
+        pr_provenance_reader_ready:Boolean(readerInfo?.pr_provenance_reader_ready),writer_configured:writerConfigured,
+        write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'WRITE_READY',
+        reviewer_configured:reviewerConfigured,review_ready:Boolean(writesEnabled&&reviewerConfigured)});
     }
     if(urlPath==='/mcp'&&req.method==='GET'){res.writeHead(405,{'allow':'POST','cache-control':'no-store'});return res.end();}
     if(urlPath==='/mcp'&&req.method==='DELETE'){res.writeHead(204,{'cache-control':'no-store'});return res.end();}
@@ -866,12 +820,16 @@ export function makeServer(config={}) {
       if(v.jsonrpc!=='2.0'||typeof v.method!=='string')throw error('INVALID_REQUEST','Invalid JSON-RPC');
       if(v.method==='notifications/initialized')return json(202,{});
       if(v.method==='initialize')return json(200,{jsonrpc:'2.0',id,result:{protocolVersion:'2025-03-26',capabilities:{tools:{listChanged:false}},serverInfo:{name:'github-ops-mcp',version:'1.2.0'}}});
-      if(v.method==='tools/list')return json(200,{jsonrpc:'2.0',id,result:{tools:TOOLS.map(([name,description,required])=>({name,description,securitySchemes:[{type:'oauth2',scopes:[]}],_meta:{securitySchemes:[{type:'oauth2',scopes:[]}]},inputSchema:{type:'object',properties:{repo:{type:'string',enum:[...REPOS]},branch:{type:'string'},expected_sha:{type:'string',pattern:SHA.source},sha:{type:'string',pattern:SHA.source},run_id:{type:'integer'},path:{type:'string'},content:{type:'string'},blob_sha:{type:'string',pattern:SHA.source},commit_message:{type:'string'},head:{type:'string'},base:{type:'string'},title:{type:'string'},body:{type:'string'},state:{type:'string',enum:['open','closed','all']},pr_number:{type:'integer'},merge_method:{type:'string',enum:['squash','merge','rebase']}},required,additionalProperties:false}}))}});
+      if(v.method==='tools/list')return json(200,{jsonrpc:'2.0',id,result:{tools:TOOLS.map(({name,description,inputSchema})=>({name,description,
+        securitySchemes:[{type:'oauth2',scopes:[]}],_meta:{securitySchemes:[{type:'oauth2',scopes:[]}]},inputSchema}))}});
       if(v.method==='tools/call'){
         const name=v.params?.name;
-        if(!TOOLS.some(x=>x[0]===name))
+        const spec=TOOLS.find(x=>x.name===name);
+        if(!spec)
           throw error('TOOL_UNKNOWN','Tool not registered; removed tools stay disabled. Re-initialize the client tool list to reconcile a stale tool cache');
-        const answer=await execute(name,v.params?.arguments??{});
+        const args=v.params?.arguments??{};
+        validateToolInput(spec,args);
+        const answer=await execute(name,args,{accessAuthorized,bearerAuthorized});
         // MCP requires structuredContent to be an object. A bare array (an empty GitHub list) is invalid.
         const structured=answer&&typeof answer==='object'&&!Array.isArray(answer)?answer:{result:answer??null};
         return json(200,{jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(structured)}],structuredContent:structured}});
@@ -885,4 +843,3 @@ if(process.argv[1]&&import.meta.url.endsWith(process.argv[1])){
   const port=Number(process.env.PORT??3000);
   makeServer().listen(port,'0.0.0.0',()=>console.log(`github-ops-mcp listening on port ${port}; credential values never logged`));
 }
-
