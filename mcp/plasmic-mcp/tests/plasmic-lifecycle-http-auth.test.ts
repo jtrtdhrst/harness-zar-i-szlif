@@ -148,6 +148,14 @@ test("HTTP lifecycle profile exposes guarded tools, honors exact allowlist, and 
       assert.equal(upstreamPaths.length, beforeDenied, malformedProjectId);
     }
 
+    const beforeCrossProjectPreview = upstreamPaths.length;
+    const crossProjectPreview = await mcpRequest(port, lifecycleToken, "tools/call", {
+      name: "plasmic_preview_merge",
+      arguments: { projectId: "7Y96T8FkNRiKW5TQmbSpnQ", fromBranchId: "design-branch", toBranchId: "main" },
+    });
+    assert.equal(crossProjectPreview.message.result?.isError, true);
+    assert.equal(upstreamPaths.length, beforeCrossProjectPreview, "cross-project preview must not reach WAB");
+
     const draftWrite = await mcpRequest(port, writerToken, "tools/call", {
       name: "plasmic_delete_branch",
       arguments: { projectId: productProjectId, branchId: "design-branch", dryRun: true },
