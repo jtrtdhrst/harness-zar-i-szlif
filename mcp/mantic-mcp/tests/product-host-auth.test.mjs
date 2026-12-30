@@ -13,6 +13,7 @@ import {
   PRODUCT_HOST_ALLOWED_ARGS,
   productHostAllowedArguments,
   validateProductHostArgs,
+  mauticScopedToken, validateMauticArgs, MAUTIC_READ_ALLOWED_TOOLS, MAUTIC_EDIT_ALLOWED_TOOLS, MAUTIC_READ_ALLOWED_ARGS, MAUTIC_EDIT_ALLOWED_ARGS,
   productHostUnknownArguments,
 } from "../bridge-auth.mjs";
 
@@ -99,11 +100,41 @@ test("bridge source rejects identical scoped bearer and validates args before up
   assert.match(bridge, /RAW_PRODUCT_HOST_TOKEN === BRIDGE_TOKEN/);
   assert.match(bridge, /process\.exit\(1\)/);
   assert.match(bridge, /validateProductHostArgs\(toolName, request\.params\.arguments\)/);
-  assert.ok(
-    bridge.indexOf("validateProductHostArgs(toolName, request.params.arguments)") <
-      bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments)"),
-    "argument validation must precede upstream invocation",
-  );
+  const upstreamCall = bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments, retry)");
+  const productValidation = bridge.indexOf("validateProductHostArgs(toolName, request.params.arguments)");
+  assert.ok(productValidation >= 0 && productValidation < upstreamCall,
+    "argument validation must precede upstream invocation");
   assert.match(bridge, /delete env\.PRODUCT_HOST_TOKEN;/);
   assert.match(bridge, /delete env\.PRODUCT_HOST_BRIDGE_TOKEN;/);
+});
+
+test("Mautic scoped credentials and arguments fail closed", function () {
+  assert.equal(mauticScopedToken("read", ["read"]), null);
+  assert.equal(mauticScopedToken("", ["other"]), null);
+  assert.equal(mauticScopedToken("read", ["other"]), "read");
+  assert.equal(MAUTIC_READ_ALLOWED_TOOLS.includes("create_contact"), false);
+  assert.equal(MAUTIC_EDIT_ALLOWED_TOOLS.includes("update_contact"), true);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "get_contact", { id: 1 }).ok, true);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "create_contact", { email: "a@example.invalid" }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, email: { consent: true } }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, consent: true }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, tags: ["x"] }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1 }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, firstName: "Ada" }).ok, true);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "search_contacts", { limit: 201 }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "search_contacts", { orderByDir: "invalid" }).ok, false);
+  var req = function (token) { return { headers: { authorization: "Bearer " + token } }; };
+  assert.equal(resolveBinding(req("read"), "bridge", "product", "read", "edit").scope, "mautic-read");
+  assert.equal(resolveBinding(req("edit"), "bridge", "product", "read", "edit").scope, "mautic-edit");
+  assert.equal(resolveBinding(req("unknown"), "bridge", "product", "read", "edit").authorized, false);
+});
+
+test("Mautic bridge applies discovery allowlists and validates before upstream calls", function () {
+  const bridge = read("bridge.mjs");
+  assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS\)/);
+  assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS.concat\(MAUTIC_EDIT_ALLOWED_TOOLS\)\)/);
+  assert.match(bridge, /resolveBinding\(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN\)/);
+  const validation = bridge.indexOf("validateMauticArgs(allowedArgs, toolName, request.params.arguments)");
+  const upstream = bridge.indexOf("await callUpstreamTool(toolName, request.params.arguments, retry)");
+  assert.ok(validation >= 0 && validation < upstream);
 });
