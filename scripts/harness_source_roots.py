@@ -15,7 +15,6 @@ OTHER_ROOTS = {
     "github-ops-mcp": "mcp/github-mcp",
     "mcp-edge": "gateways/mcp-edge",
     "plasmic": "apps/plasmic",
-    "opik-run-enricher": "workers/opik-run-enricher",
     "hermes-gateway": "integrations/hermes-paperclip/gateway",
     "repowise-deployment-publisher-staging": "ops/repowise",
 }
