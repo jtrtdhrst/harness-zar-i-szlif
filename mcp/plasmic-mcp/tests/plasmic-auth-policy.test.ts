@@ -8,7 +8,7 @@ import {
 } from "../services/plasmic-mcp/auth-policy.ts";
 import { PRODUCT_PLASMIC_PROJECT_ID } from "../services/plasmic-mcp/published-read-tools.ts";
 
-const EXTRA_PROJECT_ID = "approved-extra-project";
+const EXTRA_PROJECT_ID = "3Y96T8FkNRiKW5TQmbSpnK";
 
 function fixtureTool(name: string, run: (args: Record<string, unknown>) => void = () => {}): ToolDef {
   return {
@@ -31,6 +31,11 @@ test("missing policy fails closed and invalid or unscoped policy is rejected", (
     { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: [] },
     { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: [EXTRA_PROJECT_ID, EXTRA_PROJECT_ID] },
     { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: [" extra "] },
+    { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: ["*"] },
+    { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: ["project/one"] },
+    { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: ["too-short"] },
+    { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: ["3Y96T8FkNRiKW5TQmbSpnK?"] },
+    { profile: "lifecycle_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: [PRODUCT_PLASMIC_PROJECT_ID] },
     { profile: "draft_write", projectId: PRODUCT_PLASMIC_PROJECT_ID, allowedProjectIds: [EXTRA_PROJECT_ID] },
   ];
   for (const policy of invalidPolicies) {
