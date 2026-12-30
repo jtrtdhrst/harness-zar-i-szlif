@@ -122,24 +122,28 @@ test("branch cleanup deletes only an existing non-main branch and verifies readb
 
 test("merge preview is WAB pretend=true without a commit", async () => {
   const { client, requests } = mockWab();
-  const result = await client.previewMerge("project-1", "feature", "main");
+  const feature = await client.createBranch("project-1", "feature");
+  const result = await client.previewMerge("project-1", feature.branch.id, "main");
   assert.deepEqual(result, { status: "can be merged", pretend: true });
   assert.deepEqual(requests.find((r) => r.path.endsWith("/merge"))?.body, {
-    subject: { fromBranchId: "feature", toBranchId: "main" },
+    subject: { fromBranchId: feature.branch.id, toBranchId: "main" },
     pretend: true, autoCommitOnToBranch: false,
   });
   await assert.rejects(client.previewMerge("project-1", "main", "main"), /INVALID_MERGE_BRANCHES/);
+  await assert.rejects(client.previewMerge("project-1", "foreign-branch", "main"), /MERGE_BRANCH_NOT_FOUND/);
+  assert.equal(requests.filter((request) => request.path.endsWith("/merge")).length, 1);
 });
 
 test("live WAB merge atomically pins source and target revisions", async () => {
   const { client, requests } = mockWab();
-  const result = await client.mergeBranch("project-1", "feature", "main", {
+  const feature = await client.createBranch("project-1", "feature");
+  const result = await client.mergeBranch("project-1", feature.branch.id, "main", {
     expectedSourceRevision: 8, expectedTargetRevision: 12,
     description: "Reviewed merge", tags: ["reviewed"],
   });
   assert.equal(result.status, "resolution accepted");
   assert.deepEqual(requests.find((r) => r.path.endsWith("/merge"))?.body, {
-    subject: { fromBranchId: "feature", toBranchId: "main" },
+    subject: { fromBranchId: feature.branch.id, toBranchId: "main" },
     pretend: false,
     autoCommitOnToBranch: false,
     resolution: { expectedFromRevisionNum: 8, expectedToRevisionNum: 12, picks: {} },
@@ -147,7 +151,7 @@ test("live WAB merge atomically pins source and target revisions", async () => {
     tags: ["reviewed"],
   });
   await assert.rejects(
-    client.mergeBranch("project-1", "feature", "main", {
+    client.mergeBranch("project-1", feature.branch.id, "main", {
       expectedSourceRevision: 0, expectedTargetRevision: 12,
     }),
     /INVALID_MERGE_REVISIONS/,
