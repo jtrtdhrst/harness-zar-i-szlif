@@ -24,7 +24,7 @@ export function readIdentity(env, location) {
 }
 
 export function sameLocation(session, identity) {
-  return session?.directory === identity.location;
+  return session?.location?.directory === identity.location;
 }
 
 export function locationFingerprint(location) {
