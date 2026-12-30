@@ -4,7 +4,7 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 
 export const V2_EVENT_TYPES = Object.freeze([
-  "session.usage.recorded",
+  "session.usage.updated",
   "session.message.content.updated",
   "session.tool.success",
   "session.tool.failed",
@@ -51,6 +51,22 @@ export function measuredUsage(tokens) {
   return values;
 }
 
+// session.usage.updated carries cumulative per-session totals, not per-step deltas.
+export function usageDelta(previous, current) {
+  const keys = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"];
+  const complete = (value) => Boolean(value) && typeof value === "object"
+    && keys.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0);
+  if (!complete(current)) return undefined;
+  if (previous !== undefined && !complete(previous)) return undefined;
+  const base = previous ?? { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
+  const delta = {};
+  for (const key of keys) {
+    delta[key] = current[key] - base[key];
+    if (delta[key] < 0) return undefined;
+  }
+  return delta;
+}
+
 export function normalizeV2Event(event) {
   if (!event || !V2_EVENT_TYPES.includes(event.type)) return null;
   const data = event.data;
@@ -58,7 +74,7 @@ export function normalizeV2Event(event) {
   if (typeof event.id !== "string" || !event.id) return null;
   if (event.created === undefined || !Number.isFinite(new Date(event.created).getTime())) return null;
   const result = { sessionID: data.sessionID, eventID: event.id, kind: event.type, at: event.created };
-  if (event.type === "session.usage.recorded") result.usage = measuredUsage(data.tokens);
+  if (event.type === "session.usage.updated") result.usage = measuredUsage(data.tokens);
   return result;
 }
 
