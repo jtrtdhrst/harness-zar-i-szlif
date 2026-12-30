@@ -209,7 +209,9 @@ export function plasmicBranchLifecycleTools(ctx: PlasmicCtx): ToolDef[] {
               throw new Error("MERGE_TARGET_REVISION_DRIFT: expected " + expectedTargetRevision + ", got " + targetNow.revision);
             }
             const latestPreview = await c.previewMerge(projectId, fromBranchId, toBranchId);
-            if (!isRecord(latestPreview) || latestPreview.status !== "can be merged") {
+            if (!isRecord(latestPreview) || latestPreview.status !== "can be merged" ||
+            latestPreview.fromHasOutstandingChanges !== false ||
+            latestPreview.toHasOutstandingChanges !== false) {
               throw new Error("MERGE_PREVIEW_REFUSED: " +
                 (isRecord(latestPreview) ? String(latestPreview.status) : "invalid WAB response"));
             }
