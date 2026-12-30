@@ -105,7 +105,13 @@ export function startTelemetry(ctx, {
   const acceptEvent = async (event) => {
     const normalized = normalizeV2Event(event);
     if (!normalized) return;
-    const session = await ctx.session.get({ sessionID: normalized.sessionID });
+    let session;
+    try {
+      session = await ctx.session.get({ sessionID: normalized.sessionID });
+    } catch {
+      // A failed lookup drops only this event; later events must still export.
+      return;
+    }
     if (!sameLocation(session, identity)) return;
     await enqueue(normalized);
   };
@@ -116,7 +122,12 @@ export function startTelemetry(ctx, {
         types: V2_EVENT_TYPES,
         signal: controller.signal,
       })) {
-        await acceptEvent(event);
+        try {
+          await acceptEvent(event);
+        } catch {
+          // Per-event failures stay local; stream and shutdown errors still end the loop.
+          if (controller.signal.aborted) break;
+        }
       }
     } catch {
       // Shutdown and transient event-stream failures stay local to telemetry.
