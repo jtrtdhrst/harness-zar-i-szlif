@@ -42,6 +42,8 @@ function mockWab() {
   let mergeCalls = 0;
   let restoreCalls = 0;
   let deleteCalls = 0;
+  let previewFromHasOutstandingChanges: boolean | undefined = false;
+  let previewToHasOutstandingChanges: boolean | undefined = false;
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -84,7 +86,7 @@ function mockWab() {
         rev: { id, revision, data: JSON.stringify(target) } });
     }
     if (path === project + "/merge" && method === "POST") {
-      if (body?.pretend === true) return json({ status: "can be merged", pretend: true });
+      if (body?.pretend === true) return json({ status: "can be merged", fromHasOutstandingChanges: previewFromHasOutstandingChanges, toHasOutstandingChanges: previewToHasOutstandingChanges, pretend: true });
       mergeCalls += 1;
       const target = body?.subject && typeof body.subject === "object"
         ? (body.subject as Record<string, unknown>).toBranchId as string
@@ -117,7 +119,7 @@ function mockWab() {
     return json({ error: "unmocked route", path, method }, 404);
   };
   const client = new PlasmicClient({ baseUrl: "https://wab.fixture.test", teamToken: "fixture-token", fetchImpl });
-  return { client, requests, get mergeCalls() { return mergeCalls; }, get restoreCalls() { return restoreCalls; }, get deleteCalls() { return deleteCalls; } };
+  return { client, requests, setOutstandingChanges(source: boolean | undefined, target: boolean | undefined) { previewFromHasOutstandingChanges = source; previewToHasOutstandingChanges = target; }, get mergeCalls() { return mergeCalls; }, get restoreCalls() { return restoreCalls; }, get deleteCalls() { return deleteCalls; } };
 }
 
 async function withTools<T>(fn: (tools: ReturnType<typeof plasmicTools>, mock: ReturnType<typeof mockWab>) => Promise<T>) {
@@ -165,6 +167,17 @@ test("branch delete defaults to dry-run and verifies one confirmed live delete",
       dryRun: false, confirm: true, idempotencyKey: "delete-1" }) as Record<string, unknown>;
     assert.equal(replay.status, "already-deleted");
     assert.equal(mock.deleteCalls, 1);
+  });
+});
+
+test("merge refuses outstanding or unknown source and target changes", async () => {
+  await withTools(async (tools, mock) => {
+    const merge = getTool(tools, "plasmic_merge_branch");
+    for (const [source, target] of [[true, false], [false, true], [undefined, false], [false, undefined]] as const) {
+      mock.setOutstandingChanges(source, target);
+      await assert.rejects(() => merge.handler({ projectId: "project-1", fromBranchId: "feature-1", toBranchId: "main", expectedSourceRevision: 4, expectedTargetRevision: 5, dryRun: false, confirm: true, idempotencyKey: "merge-outstanding-" + String(source) + "-" + String(target) }), /MERGE_PREVIEW_REFUSED/);
+      assert.equal(mock.mergeCalls, 0);
+    }
   });
 });
 
