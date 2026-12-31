@@ -10,7 +10,8 @@ on:
         required: true
         type: string
       shared_recipe_file:
-        required: true
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -62,7 +63,7 @@ jobs:
           if git diff --name-only --no-renames HEAD^1 HEAD -- "$root" | grep -q .; then
             build=true
           fi
-          if git diff --name-only HEAD^1 HEAD -- "$RECIPE_FILE" | grep -q .; then
+          if [ -n "$RECIPE_FILE" ] && git diff --name-only HEAD^1 HEAD -- "$RECIPE_FILE" | grep -q .; then
             build=true
           fi
           {

@@ -57,47 +57,35 @@ jobs:
   build-comfy-mcp:
     uses: ./.github/workflows/pr-build-service.yml
     with: {service: comfy-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
-  build-emailens-mcp:
-    uses: ./.github/workflows/pr-build-service.yml
-    with: {service: emailens-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
-  build-mantic-mcp:
-    uses: ./.github/workflows/pr-build-service.yml
-    with: {service: mantic-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
-  build-plasmic-mcp:
-    uses: ./.github/workflows/pr-build-service.yml
-    with: {service: plasmic-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
-  build-playwright-mcp:
-    uses: ./.github/workflows/pr-build-service.yml
-    with: {service: playwright-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
   build-hindsight-mcp:
     uses: ./.github/workflows/pr-build-service.yml
     with: {service: hindsight-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-mantic-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: mantic-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-multica-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: multica-mcp, shared: mcp}
   build-opik-mcp:
     uses: ./.github/workflows/pr-build-service.yml
     with: {service: opik-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-plasmic-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: plasmic-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
   build-supabase-mcp:
     uses: ./.github/workflows/pr-build-service.yml
     with: {service: supabase-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
-  build-ubuntu-mcp:
-    uses: ./.github/workflows/pr-build-service.yml
-    with: {service: ubuntu-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
-  build-hermes-gateway:
-    uses: ./.github/workflows/pr-build-service.yml
-    with: {service: hermes-gateway, shared: owned, shared_recipe_file: .github/workflows/owned-runtime-images-ghcr.yml}
 
   pr-baseline:
     name: PR baseline
     needs:
       - build-comfy-mcp
-      - build-emailens-mcp
-      - build-mantic-mcp
-      - build-plasmic-mcp
-      - build-playwright-mcp
       - build-hindsight-mcp
+      - build-mantic-mcp
+      - build-multica-mcp
       - build-opik-mcp
+      - build-plasmic-mcp
       - build-supabase-mcp
-      - build-ubuntu-mcp
-      - build-hermes-gateway
     if: always() && (github.event_name != 'push' || (github.event.head_commit != null && (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml'))))
     runs-on: ubuntu-latest
     timeout-minutes: 35

@@ -50,15 +50,14 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("workflow_call", on_section(recipe))
         self.assertIn("build-and-push", recipe["jobs"])
 
-    def test_required_baseline_depends_on_fixed_build_jobs_and_propagates_failure(self):
+    def test_required_baseline_depends_on_missing_active_builds_and_propagates_failure(self):
         data = load("pr-merge-gate.yml")
         jobs = data["jobs"]
         self.assertEqual(jobs["checkout-verification"]["name"], "Verify GitHub PR and main checkout")
         self.assertEqual(jobs["pr-baseline"]["name"], "PR baseline")
+        expected_services = ("comfy-mcp", "hindsight-mcp", "mantic-mcp",
+                             "multica-mcp", "opik-mcp", "plasmic-mcp", "supabase-mcp")
         needs = jobs["pr-baseline"]["needs"]
-        expected_services = ("comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
-                             "playwright-mcp", "hindsight-mcp", "opik-mcp",
-                             "supabase-mcp", "ubuntu-mcp", "hermes-gateway")
         for service in expected_services:
             job_id = "build-" + service
             self.assertIn(job_id, needs)
@@ -77,8 +76,29 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("test_mautic_sablier_route.py", run_text)
         self.assertIn("git diff --name-only -z", run_text)
         self.assertIn("unregistered MCP source path", run_text)
-        for service in expected_services:
+        for service in expected_services + ("emailens-mcp", "playwright-mcp", "ubuntu-mcp", "hermes-gateway"):
             self.assertFalse((WF / ("pr-build-" + service + ".yml")).exists())
+
+    def test_full_active_catalog_is_covered_without_duplicate_pr_builds(self):
+        catalog = json.loads((ROOT / "ops" / "service-build-roots.json").read_text(encoding="utf-8"))
+        active = {row["id"] for row in catalog["resources"]
+                  if row.get("source_build_ready") is True}
+        data = load("pr-merge-gate.yml")
+        required_jobs = {job["with"]["service"] for name, job in data["jobs"].items()
+                         if name.startswith("build-") and "with" in job}
+        existing = {
+            "github-ops-mcp": ("github-ops-mcp-ci.yml", "mcp/github-mcp"),
+            "coolify-mcp": ("coolify-mcp-ci.yml", "mcp/coolify-mcp"),
+            "emailens-mcp": ("native-coolify-health-ci.yml", "mcp/emailens-mcp"),
+            "ubuntu-mcp": ("native-coolify-health-ci.yml", "mcp/ubuntu-mcp"),
+            "playwright-mcp": ("playwright-mcp-ci.yml", "mcp/playwright-mcp"),
+            "hermes-gateway": ("owned-runtime-images-ghcr.yml", "integrations/hermes-paperclip/gateway"),
+        }
+        self.assertFalse(required_jobs & set(existing))
+        self.assertEqual(required_jobs | set(existing), active)
+        for service, (workflow, root) in existing.items():
+            paths = on_section(load(workflow))["pull_request"]["paths"]
+            self.assertIn(root + "/**", paths, service)
 
     def test_service_build_workflow_compares_mapping_and_shared_recipe(self):
         data = load("pr-build-service.yml")
