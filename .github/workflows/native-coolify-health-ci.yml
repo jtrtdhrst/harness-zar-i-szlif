@@ -14,6 +14,7 @@ jobs:
       service: emailens-mcp
       shared: mcp
       shared_recipe_file: .github/workflows/mcp-images-build.yml
+      shared_recipe_job: build-and-push
       extra_watch_paths: .github/workflows/native-coolify-health-ci.yml
   check_ubuntu:
     uses: ./.github/workflows/pr-check-service.yml
@@ -21,6 +22,7 @@ jobs:
       service: ubuntu-mcp
       shared: mcp
       shared_recipe_file: .github/workflows/mcp-images-build.yml
+      shared_recipe_job: build-and-push
       extra_watch_paths: .github/workflows/native-coolify-health-ci.yml
 
   emailens-health:
