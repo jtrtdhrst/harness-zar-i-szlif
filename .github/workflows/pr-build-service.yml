@@ -79,34 +79,7 @@ jobs:
             if [ ! -f "$old_recipe" ]; then
               build=true
             else
-              changed="$(
-              python3 - "$old_recipe" "$new_recipe" "$RECIPE_JOB" <<'PY'
-              import sys
-              import yaml
-
-              def view(path, job):
-                  try:
-                      with open(path, encoding="utf-8") as handle:
-                          document = yaml.safe_load(handle.read())
-                  except Exception:
-                      return None
-                  if not isinstance(document, dict):
-                      return None
-                  jobs = document.get("jobs")
-                  if not isinstance(jobs, dict) or job not in jobs:
-                      return None
-                  settings = {
-                      key: value
-                      for key, value in document.items()
-                      if key not in ("name", "on", True, "run-name", "jobs")
-                  }
-                  return settings, jobs[job]
-
-              before = view(sys.argv[1], sys.argv[3])
-              after = view(sys.argv[2], sys.argv[3])
-              print("true" if before is None or after is None or before != after else "false")
-              PY
-              )"
+              changed="$(python3 -c 'import sys,yaml; load=lambda p: yaml.safe_load(open(p, encoding="utf-8").read()); before=load(sys.argv[1]); after=load(sys.argv[2]); job=sys.argv[3]; view=lambda doc: None if not isinstance(doc,dict) or not isinstance(doc.get("jobs"),dict) or job not in doc["jobs"] else ({k:v for k,v in doc.items() if k not in ("name","on",True,"run-name","jobs")}, doc["jobs"][job]); b=view(before); a=view(after); print("true" if b is None or a is None or b != a else "false")' "$old_recipe" "$new_recipe" "$RECIPE_JOB")"
               if [ "$changed" = "true" ]; then
                 build=true
               fi
