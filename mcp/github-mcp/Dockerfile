@@ -10,12 +10,11 @@ COPY server.mjs ./server.mjs
 COPY extended-tools.mjs ./extended-tools.mjs
 COPY native-mcp-client.mjs ./native-mcp-client.mjs
 COPY tests ./tests
-COPY e2e ./e2e
 RUN node --check server.mjs \
  && node --check extended-tools.mjs \
  && node --check native-mcp-client.mjs \
  && node --test tests/*.test.mjs \
- && node e2e/native-catalog-smoke.mjs
+ && node tests/native-catalog-smoke.mjs
 
 # Runtime image contains only the tested server and pinned native read-only child.
 FROM node:24-alpine

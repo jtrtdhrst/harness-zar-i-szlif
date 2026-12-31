@@ -578,7 +578,7 @@
         "mcp/github-mcp/**",
         "!mcp/github-mcp/*.md",
         "!mcp/github-mcp/package.json",
-        "!mcp/github-mcp/e2e/*.md"
+        "!mcp/github-mcp/e2e/**"
       ],
       "observed_status": "running:healthy",
       "observed_image_ref": "t09dqe2eppn2eiqmhzlf8xzp:0fea6c3665f150c481bbb0e74826958bbd4abe58",
