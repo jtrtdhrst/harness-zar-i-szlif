@@ -23,9 +23,8 @@
 | Main Caddy | `/data/caddy/Caddyfile` had Sablier `forward_auth` stanzas for Emailens, Plasmic, Mantic and retired Qdrant, but some upstream names were historical; these MCPs had no opt-in labels | Existing stanzas do **not** prove a working route or a safely deployable sleep policy |
 | MCP images | Running MCP containers generally use 7–93 MiB of idle RAM; see current Docker metrics | Per-container savings may be small compared with cold-start failure risk |
 | Main reverse proxy | `coolify-caddy` was `caddy:2-alpine`, without the Sablier Caddy plugin; separate existing routes use `forward_auth` | A native Caddy plugin is **not** already installed; do not assume proxy-wide interception |
-| RepoWise | Harness index was stale against live HEAD at inspection; no indexed Sablier documentation found | Reindex and verify retrieval after this documentation reaches main |
 
-The canonical MCP list is in [`mcp/README.md`](../../mcp/README.md): Comfy, Coolify, Emailens, GitHub, Hindsight, Mantic, Multica, Opik, Plasmic, Playwright, Supabase and Ubuntu; RepoWise is an additional MCP service with its own running endpoint. The retired Qdrant MCP must **not** be reactivated. Core Opik/Hindsight databases, Hermes/Multica runtimes and bridges are separate lifecycle components, not interchangeable with stateless MCP frontends.
+The canonical MCP list is in [`mcp/README.md`](../../mcp/README.md): Comfy, Coolify, Emailens, GitHub, Hindsight, Mantic, Multica, Opik, Plasmic, Playwright, Supabase and Ubuntu. The retired Qdrant and RepoWise MCPs must **not** be reactivated. Core Opik/Hindsight databases, Hermes/Multica runtimes and bridges are separate lifecycle components, not interchangeable with stateless MCP frontends.
 
 ## Disposable production-host canary (completed, no MCP modified)
 
@@ -57,12 +56,12 @@ For **each** HTTP MCP (and every public/private path that can call it), collect 
 ### Suggested disposition before tests
 
 - **Do not stop:** Multica runtime and its indispensable MCP control path, Hermes Gateway, Coolify control plane, socket-proxy/Sablier, authentication bridges that must answer first requests, databases, Opik/Hindsight core services, background task executors, active browser sessions. This is a *safety classification*, not a deployed policy.
-- **Candidates subject to the full gate:** low-state HTTP MCP frontends (Emailens, Plasmic, Mantic, Supabase, Ubuntu, GitHub, Coolify, Comfy MCP, RepoWise, and other independently audited frontends). Their current traffic/routing and job semantics must be verified first.
-- **Special cases:** ComfyUI engine (high RAM, prior exit 137), Playwright (browser sessions), Hindsight (vector/memory state), Opik (trace writes), Multica (native orchestration), RepoWise (indexing). Sleeping a frontend is not equivalent to sleeping its backing state or in-flight jobs.
+- **Candidates subject to the full gate:** low-state HTTP MCP frontends (Emailens, Plasmic, Mantic, Supabase, Ubuntu, GitHub, Coolify, Comfy MCP, and other independently audited frontends). Their current traffic/routing and job semantics must be verified first.
+- **Special cases:** ComfyUI engine (high RAM, prior exit 137), Playwright (browser sessions), Hindsight (vector/memory state), Opik (trace writes), Multica (native orchestration). Sleeping a frontend is not equivalent to sleeping its backing state or in-flight jobs.
 
 ## Required next implementation
 
-The following are **not yet done**: correcting source-controlled Caddy routes and stale upstream names; validating internal agent routing; per-MCP labels and service-specific idle policy; one verified stop/wake/read-write-session test per endpoint; tracing merged Git SHA to the production container; RepoWise fresh reindex. A source-controlled rollout must be staged, tested, and independently verified before switching all MCP services.
+The following are **not yet done**: correcting source-controlled Caddy routes and stale upstream names; validating internal agent routing; per-MCP labels and service-specific idle policy; one verified stop/wake/read-write-session test per endpoint; tracing merged Git SHA to the production container. A source-controlled rollout must be staged, tested, and independently verified before switching all MCP services.
 
 Rollback for each future change: restore the last working image/config and normal always-on routing/labels through the authorized Git/Coolify deployment, ensure running digest matches the rollback target, and execute an authenticated MCP E2E call. Do **not** patch only the live `/data/caddy/Caddyfile` or hand-edit running containers as a substitute for source-controlled delivery.
 

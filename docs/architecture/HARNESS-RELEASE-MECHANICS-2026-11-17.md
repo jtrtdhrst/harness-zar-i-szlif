@@ -1,4 +1,6 @@
-# Harness / RepoWise current code mechanics — 2026-11-17
+# Harness / RepoWise historical code mechanics — 2026-11-17
+
+> **Historical archive (superseded).** RepoWise and its sync/freshness services are retired. This document preserves the 2026-11-17 source snapshot and is not active policy or current operational guidance. Current release guidance is `docs/architecture/HARNESS-DELIVERY-CONTRACT.md`; archived RepoWise evidence is under `docs/history/repowise/`.
 
 This is a **source-code snapshot**, not proof that a service is deployed or healthy.
 Check GitHub's exact commit, the host's running image/digest, and the live
@@ -40,7 +42,7 @@ E2E certification.
 - The RepoWise workspace is split into `harness` and `product`; the
   host-side GitHub sync stages both `main` branches, indexes without network
   model calls, verifies the full git tier, and promotes after checking both
-  Git SHAs and MCP smoke evidence. Sources: `ops/repowise/*`.
+  Git SHAs and MCP smoke evidence. Archived sources: `docs/history/repowise/`.
 - The freshness job compares live checkout commits to the most recently
   fetched GitHub main, not merely index-to-local-checkout equality.
 - Structured architecture/implementation facts belong in committed source
