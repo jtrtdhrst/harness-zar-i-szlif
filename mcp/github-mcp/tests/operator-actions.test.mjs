@@ -4,6 +4,7 @@ import { makeServer } from '../server.mjs';
 
 const REPO='jtrtdhrst/harness-zar-i-szlif';
 const SHA='a'.repeat(40),MERGE_SHA='b'.repeat(40),BLOB='c'.repeat(40);
+const REVIEWER_LOGIN='independent-reviewer';
 const TREE='d'.repeat(40),NEW_BLOB='e'.repeat(40),NEW_TREE='f'.repeat(40),RACED='1'.repeat(40),ANCESTOR='9'.repeat(40);
 async function harness(config={}){
   const requests=[];
@@ -47,7 +48,7 @@ async function harness(config={}){
     else if(method==='GET'&&route.endsWith('/git/commits/'+SHA))
       v={sha:SHA,tree:{sha:TREE}};
     else if(method==='GET'&&route.endsWith('/pulls'))
-      v=[];
+      v=u.searchParams.get('state')==='closed'&&config.priorClosed?[{head:{ref:'feat/safe',repo:{full_name:REPO}}}]:[];
     else if(method==='GET'&&route.endsWith('/pulls/42/reviews')){
       if(config.mergeHeadRace)prHead=RACED;
       v=reviews;
@@ -165,19 +166,19 @@ async function harness(config={}){
   const close=()=>new Promise(r=>server.close(r));
   return {call,requests,close,uri};
 }
-test('thirty-seven BGH tools have unique schemas and exclude review, merge and workflow dispatch',async()=>{
+test('BGH tools have unique schemas and exclude review and workflow dispatch',async()=>{
   const h=await harness();
   try{
     const r=await fetch(h.uri,{method:'POST',headers:{authorization:'Bearer test-auth','content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
     const tools=(await r.json()).result.tools;
-    assert.equal(tools.length,37);
+    assert.equal(tools.length,38);
     assert.equal(new Set(tools.map(t=>t.name)).size,tools.length,'tool names are unique');
     for(const name of ['github_close_pull_request','github_convert_pr_to_draft','github_delete_file','github_commit_files',
       'github_compare_refs','github_list_tree','github_update_pull_request','github_get_deployment_statuses',
       'github_get_workflow_jobs','github_get_job_logs','github_rerun_failed_jobs','github_list_commits','github_search_code'])
       assert.ok(tools.some(t=>t.name===name),name);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false);
-    for(const name of ['github_submit_pr_review','github_mark_pr_ready_for_review','github_merge_pull_request'])
+    for(const name of ['github_submit_pr_review','github_mark_pr_ready_for_review'])
       assert.equal(tools.some(t=>t.name===name),false,name);
     assert.equal(tools.some(t=>/auto_merge|enable_auto/i.test(t.name)),false);
     const f=tools.find(t=>t.name==='github_commit_file');
@@ -188,7 +189,8 @@ test('thirty-seven BGH tools have unique schemas and exclude review, merge and w
     const branch=tools.find(t=>t.name==='github_get_branch');
     assert.deepEqual(Object.keys(branch.inputSchema.properties).sort(),['branch','repo']);
     const create=tools.find(t=>t.name==='github_create_pull_request');
-    assert.equal(Object.hasOwn(create.inputSchema.properties,'draft'),false);
+    assert.equal(create.inputSchema.properties.draft.type,'boolean');
+    assert.ok(tools.some(t=>t.name==='github_merge_pull_request'));
     assert.deepEqual(create.inputSchema.required,['repo','head','expected_sha','title']);
     const batch=tools.find(t=>t.name==='github_commit_files');
     assert.equal(batch.inputSchema.properties.files.items.properties.action.enum.includes('delete'),true);
@@ -422,7 +424,7 @@ test('concurrent PR head movement is compensated by immediately closing the crea
     assert.deepEqual(writes[1].body,{state:'closed'});
   }finally{await h.close()}
 });
-test('PR lifecycle supports draft creation, updates and close but no review or merge orchestration',async()=>{
+test('PR lifecycle supports draft creation, updates and close without submitting reviews',async()=>{
   const h=await harness({writesEnabled:true});
   try{
     const created=await h.call('github_create_pull_request',{head:'feat/safe',expected_sha:SHA,title:'lifecycle'});
@@ -432,21 +434,22 @@ test('PR lifecycle supports draft creation, updates and close but no review or m
     const closed=await h.call('github_close_pull_request',{pr_number:42,expected_sha:SHA});
     assert.deepEqual({closed:closed.structuredContent.closed,changed:closed.structuredContent.changed},{closed:true,changed:true});
     assert.equal(h.requests.filter(r=>r.method==='PATCH'&&r.route.endsWith('/pulls/42')).length,2);
-    for(const removed of ['github_submit_pr_review','github_mark_pr_ready_for_review','github_merge_pull_request']){
+    for(const removed of ['github_submit_pr_review','github_mark_pr_ready_for_review']){
       const result=await h.call(removed,{pr_number:42,expected_sha:SHA});
       assert.match(result.content[0].text,/TOOL_UNKNOWN/,removed);
     }
   }finally{await h.close()}
 });
-test('custom PR creation is draft-only and cannot promote a PR to ready',async()=>{
+test('new PRs default to draft and may explicitly start ready',async()=>{
   const h=await harness({writesEnabled:true});
   try{
-    const denied=await h.call('github_create_pull_request',{head:'feat/safe',expected_sha:SHA,title:'ready',draft:false});
-    assert.match(denied.content[0].text,/ARGUMENT_UNKNOWN/);
-    assert.equal(h.requests.length,0,'ready PR is rejected before provider traffic');
+    const ready=await h.call('github_create_pull_request',{head:'feat/safe',expected_sha:SHA,title:'ready',draft:false});
+    assert.equal(ready.structuredContent.draft,false);
+    const readyPost=h.requests.find(r=>r.method==='POST'&&r.route.endsWith('/pulls'));
+    assert.equal(readyPost.body.draft,false);
     const draft=await h.call('github_create_pull_request',{head:'feat/safe',expected_sha:SHA,title:'draft'});
     assert.equal(draft.structuredContent.draft,true);
-    const post=h.requests.find(r=>r.method==='POST'&&r.route.endsWith('/pulls'));
+    const post=h.requests.filter(r=>r.method==='POST'&&r.route.endsWith('/pulls')).at(-1);
     assert.equal(post.body.draft,true);
   }finally{await h.close()}
 });
@@ -485,7 +488,7 @@ test('draft hold projection converts an exact-head PR once and remains idempoten
     assert.equal(mutation[0].auth,'Bearer reader-grant');
     assert.equal(mutation[0].body.variables.input.pullRequestId,'PR_kwDO12345678');
     const removed=await h.call('github_merge_pull_request',{pr_number:42,expected_sha:SHA});
-    assert.match(removed.content[0].text,/TOOL_UNKNOWN/);
+    assert.match(removed.content[0].text,/PR_NOT_ELIGIBLE/);
     const again=await h.call('github_convert_pr_to_draft',{pr_number:42,expected_sha:SHA});
     assert.equal(again.structuredContent.changed,false);
     assert.equal(h.requests.filter(r=>r.method==='POST'&&r.route==='/graphql').length,1);
@@ -504,5 +507,14 @@ test('draft hold projection fails closed when the head moves before readback',as
   try{
     const out=await h.call('github_convert_pr_to_draft',{pr_number:42,expected_sha:SHA});
     assert.match(out.content[0].text,/DRAFT_READBACK_MISMATCH/);
+  }finally{await h.close()}
+});
+
+test('a previous PR prevents recreation as ready',async()=>{
+  const h=await harness({writesEnabled:true,priorClosed:true});
+  try{
+    const out=await h.call('github_create_pull_request',{head:'feat/safe',expected_sha:SHA,title:'ready',draft:false});
+    assert.match(out.content[0].text,/PR_HISTORY_HOLD/);
+    assert.equal(h.requests.some(r=>r.method==='POST'&&r.route.endsWith('/pulls')),false);
   }finally{await h.close()}
 });
