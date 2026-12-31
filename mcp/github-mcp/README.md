@@ -58,3 +58,7 @@ A local unit suite can pass without a PAT; authenticated GitHub API behavior can
 ## Release boundary
 
 Source changes do not deploy themselves. The existing release HOLD, protected-branch review/merge gates, Coolify release authorization, live consumer readback, and rollback gate remain mandatory. Do not push/merge/deploy to production as part of this change without the separate release authorization.
+
+## Owner-only Harness merge bypass
+
+The explicit `use_repository_bypass` capability on `github_merge_pull_request` belongs only to the trusted owner-facing GitHub Ops MCP connection. Multica agents and agent-facing MCP routes must not expose or invoke it: the broker strips the parameter from `tools/list` and rejects bypass requests before GitHub, while agent merges continue through protected native squash merge with independent current-head approval, required checks and resolved review threads. No owner or BGH credential is projected into agent contexts.
