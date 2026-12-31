@@ -103,7 +103,7 @@ jobs:
               old_recipe="$RUNNER_TEMP/old-recipe.yml"
               new_recipe="$RUNNER_TEMP/new-recipe.yml"
               rm -f "$old_recipe"
-              git show "HEAD^1:$RECIPE_FILE" | tee "$old_recipe" | grep -q "" || rm -f "$old_recipe"
+              git show "HEAD^1:$RECIPE_FILE" | tee "$old_recipe" | wc -c || rm -f "$old_recipe"
               cp "$RECIPE_FILE" "$new_recipe"
               if [ ! -f "$old_recipe" ]; then
                 build=true
