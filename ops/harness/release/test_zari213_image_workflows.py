@@ -28,7 +28,25 @@ jobs:
       - run: echo base
 """
 
-METADATA_RECIPE = BASE_RECIPE.replace("name: Recipe", "name: Recipe metadata changed")
+METADATA_RECIPE = """# Metadata-only change: comments and top-level metadata must not rebuild.
+name: Recipe metadata changed
+run-name: Metadata only
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: Metadata description changed
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build-and-push:
+    # Comment inside the job does not alter executable recipe semantics.
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo base
+"""
 
 
 def load(name):
@@ -135,7 +153,6 @@ class ImageWorkflowPathTests(unittest.TestCase):
                                  ".github/workflows/mcp-images-build.yml")
             else:
                 self.assertNotIn("shared_recipe_file", job["with"])
-            self.assertNotIn("shared_recipe_job", job["with"])
         existing = {
             "github-ops-mcp-ci.yml": ("ci-github-ops-mcp", {"github-ops-mcp"}),
             "coolify-mcp-ci.yml": ("ci-coolify-mcp", {"coolify-mcp"}),
@@ -159,9 +176,9 @@ class ImageWorkflowPathTests(unittest.TestCase):
                 if service in shared_recipe_services:
                     self.assertEqual(job["with"].get("shared_recipe_file"),
                                      ".github/workflows/mcp-images-build.yml")
+                    self.assertEqual(job["with"].get("shared_recipe_job"), "build-and-push")
                 else:
                     self.assertNotIn("shared_recipe_file", job["with"])
-                self.assertNotIn("shared_recipe_job", job["with"])
         gated = {
             "github-ops-mcp-ci.yml": ("verify",),
             "coolify-mcp-ci.yml": ("verify",),
@@ -186,20 +203,18 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertNotIn("docker build", multica_steps)
         self.assertIn("npm --prefix mcp/multica-mcp test", multica_steps)
 
-    def test_service_build_workflow_uses_minimal_changed_path_selection(self):
+    def test_service_build_workflow_uses_standard_git_and_shared_recipe_semantics(self):
         data = load("pr-build-service.yml")
         self.assertIn("workflow_call", on_section(data))
         inputs = on_section(data)["workflow_call"]["inputs"]
-        for name in ("service", "shared", "shared_recipe_file"):
+        for name in ("service", "shared", "shared_recipe_file", "shared_recipe_job"):
             self.assertIn(name, inputs)
-        self.assertNotIn("shared_recipe_job", inputs)
         self.assertEqual(data["jobs"]["check"]["uses"], "./.github/workflows/pr-check-service.yml")
         self.assertEqual(data["jobs"]["build"]["if"], "needs.check.outputs.build == 'true'")
         check = load("pr-check-service.yml")
         check_inputs = on_section(check)["workflow_call"]["inputs"]
-        for name in ("service", "shared", "shared_recipe_file", "extra_watch_paths"):
+        for name in ("service", "shared", "shared_recipe_file", "shared_recipe_job", "extra_watch_paths"):
             self.assertIn(name, check_inputs)
-        self.assertNotIn("shared_recipe_job", check_inputs)
         check_steps = check["jobs"]["check"]["steps"]
         run_text = " ".join(str(step.get("run", "")) for step in check_steps)
         self.assertIn("ops/service-build-roots.json", run_text)
@@ -207,25 +222,31 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("source_build_ready", run_text)
         self.assertIn("missing_registered_build_context", run_text)
         self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "${paths[@]}"', run_text)
-        self.assertIn("RECIPE_FILE", run_text)
+        self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "$RECIPE_FILE"', run_text)
+        self.assertIn("yaml.safe_load", run_text)
+        self.assertIn("RECIPE_JOB", run_text)
         self.assertIn("EXTRA_WATCH_PATHS", run_text)
-        self.assertNotIn("yaml.safe_load", run_text)
-        self.assertNotIn("PyYAML", str(check_steps))
-        self.assertNotIn("shared_recipe_job", (WF / "pr-check-service.yml").read_text(encoding="utf-8"))
+        self.assertTrue(any("PyYAML" in str(step) for step in check_steps))
 
     def test_unregistered_mcp_root_guard_is_native_and_fail_closed(self):
-        data = load("mcp-unregistered-root-guard.yml")
-        paths = on_section(data)["pull_request"]["paths"]
-        self.assertEqual(paths[0], "mcp/**")
-        self.assertIn("!mcp/README.md", paths)
+        self.assertFalse((WF / "mcp-unregistered-root-guard.yml").exists())
+        data = load("pr-merge-gate.yml")
+        steps = data["jobs"]["pr-baseline"]["steps"]
+        step = next(item for item in steps
+                    if item.get("name") == "Reject unregistered MCP source roots")
+        run_text = str(step.get("run", ""))
+        self.assertIn("--no-renames", run_text)
+        self.assertIn("--diff-filter=ACMR", run_text)
+        self.assertIn("git diff --name-only -z --no-renames --diff-filter=ACMR HEAD^1 HEAD -- mcp", run_text)
+        self.assertIn("mcp/*)", run_text)
+        self.assertIn("unregistered MCP source path: $file", run_text)
+        self.assertIn("exit 1", run_text)
         catalog = json.loads((ROOT / "ops" / "service-build-roots.json").read_text(encoding="utf-8"))
         for row in catalog["resources"]:
             root = row.get("source_root")
             if isinstance(root, str) and root.startswith("mcp/") and root.count("/") == 1:
-                self.assertIn("!" + root + "/**", paths)
-        self.assertIn("!mcp/harness-scoped-mcp/**", paths)
-        run_text = "".join(str(step.get("run", "")) for step in data["jobs"]["reject-unregistered-root"]["steps"])
-        self.assertIn("exit 1", run_text)
+                self.assertIn(root + "/*", run_text)
+        self.assertNotIn("mcp/harness-scoped-mcp/*", run_text)
 
 
 class SharedRecipeSelectionFixtureTests(unittest.TestCase):
@@ -280,7 +301,8 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
 
     def run_selector(self, repo, service="hindsight-mcp", shared="mcp",
                      recipe_file=".github/workflows/mcp-images-build.yml",
-                     extra_watch_paths="", event="pull_request"):
+                     recipe_job="build-and-push", extra_watch_paths="",
+                     event="pull_request"):
         output = repo.parent / "github-output.txt"
         output.write_text("", encoding="utf-8")
         runner_temp = repo.parent / "runner-temp"
@@ -292,6 +314,7 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
             "SERVICE": service,
             "SHARED": shared,
             "RECIPE_FILE": recipe_file,
+            "RECIPE_JOB": recipe_job,
             "EXTRA_WATCH_PATHS": extra_watch_paths,
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_OUTPUT": str(output),
@@ -321,13 +344,13 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
                          completed.stderr + completed.stdout)
         return outputs
 
-    def test_shared_recipe_change_rebuilds_only_recipe_users(self):
+    def test_metadata_only_recipe_change_skips_but_real_change_builds_only_users(self):
         repo = self.new_repo()
         self.init_repo(repo)
         recipe = repo / ".github" / "workflows" / "mcp-images-build.yml"
         recipe.write_text(METADATA_RECIPE, encoding="utf-8")
         self.commit(repo, "metadata-only recipe edit")
-        self.assertBuild(repo, True)
+        self.assertBuild(repo, False)
         self.assertBuild(repo, False, service="comfy-mcp", recipe_file="")
         recipe.write_text(METADATA_RECIPE.replace("echo base", "echo changed"), encoding="utf-8")
         self.commit(repo, "real recipe edit")
