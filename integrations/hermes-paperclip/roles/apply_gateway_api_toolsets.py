@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Validate and apply scoped Hermes Gateway API toolsets after RepoWise retirement."""
+"""Validate and migrate scoped Hermes Gateway API toolsets after RepoWise retirement."""
 from __future__ import annotations
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
@@ -12,23 +13,69 @@ import yaml
 ROOT_DEFAULT = Path("/var/lib/docker/volumes/2sganhxhhnioiqh4an9g2f4k-hermes-gateway-poc-v2-data/_data/profiles")
 DENIED = frozenset(("hermes-cli", "terminal", "file", "code_execution", "computer_use", "cronjob", "delegation", "browser", "session_search", "connections"))
 SAFE = frozenset(("clarify", "image_gen", "memory", "skills", "todo", "tts", "vision", "web", "wiki_fs"))
-def verify_gateway_scope(profile, record):
-    servers = record.get("mcp_servers", {})
-    if not isinstance(servers, dict):
-        raise RuntimeError("Missing MCP servers for " + profile)
+REPOWISE_SCOPES = {
+    "ceo": "repowise",
+    "cho": "repowise_harness",
+    "cmo": None,
+    "coo": "repowise_product",
+    "cpo": "repowise_product",
+    "cto": "repowise_product",
+    "designer": "repowise_product",
+    "email-creative": None,
+    "engineer": "repowise_product",
+    "harness-engineer": "repowise_harness",
+    "lifecycle-ops": None,
+    "mascot-designer": None,
+    "mcp-engineer": "repowise_product",
+    "ui-qa": "repowise_product",
+}
+REPOWISE_ENDPOINTS = {
+    "repowise": "http://repowise-mcp:7338/mcp",
+    "repowise_product": "http://repowise-product-mcp:7338/mcp",
+    "repowise_harness": "http://repowise-harness-mcp:7338/mcp",
+}
+REPOWISE_SERVERS = frozenset(REPOWISE_ENDPOINTS)
+def verify_wiki(profile, servers):
     wiki = servers.get("wiki_fs")
     if (not isinstance(wiki, dict) or wiki.get("enabled") is not True or wiki.get("command") != "/opt/hermes/.venv/bin/python" or wiki.get("args") != ["/opt/data/mcp/wiki_scoped.py", "--profile", profile] or "url" in wiki):
         raise RuntimeError("Invalid scoped Wiki MCP identity for " + profile)
+def verify_repo_scope(profile, record):
+    expected = REPOWISE_SCOPES[profile]
+    servers = record.get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise RuntimeError("Missing MCP servers for " + profile)
+    verify_wiki(profile, servers)
+    allowed_names = {"wiki_fs"}.union({expected} if expected else set())
     for name, cfg in servers.items():
+        if name not in allowed_names:
+            if not isinstance(cfg, dict) or cfg.get("enabled") is not False:
+                if name in REPOWISE_SERVERS:
+                    raise RuntimeError("Foreign RepoWise enabled for " + profile)
+                raise RuntimeError("Foreign RepoWise/MCP enabled for " + profile)
+    if expected is None:
+        return
+    selected = servers.get(expected)
+    if (not isinstance(selected, dict) or selected.get("enabled") is not True or selected.get("url") != REPOWISE_ENDPOINTS[expected] or (selected.get("headers") or {}).get("Authorization") != "Bearer ${MCP_REPOWISE_API_KEY}"):
+        raise RuntimeError("RepoWise server identity/credential mismatch for " + profile)
+def verify_retired_scope(profile, record):
+    servers = record.get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise RuntimeError("Missing MCP servers for " + profile)
+    verify_wiki(profile, servers)
+    for name, cfg in servers.items():
+        if name in REPOWISE_SERVERS:
+            raise RuntimeError("RepoWise definition retained for " + profile)
         if name != "wiki_fs" and (not isinstance(cfg, dict) or cfg.get("enabled") is not False):
             raise RuntimeError("Foreign MCP enabled for " + profile)
+    tools = record.get("platform_toolsets", {}).get("api_server", [])
+    if any(str(item).startswith("repowise") for item in tools):
+        raise RuntimeError("RepoWise allowlist item retained for " + profile)
 def check_manifest(path):
     doc = json.loads(path.read_text(encoding="utf-8"))
     if doc.get("schema_version") != 1 or not isinstance(doc.get("profiles"), dict):
         raise RuntimeError("Unsupported manifest schema")
     roles = doc["profiles"]
-    expected_roles = {"ceo", "cho", "cmo", "coo", "cpo", "cto", "designer", "email-creative", "engineer", "harness-engineer", "lifecycle-ops", "mascot-designer", "mcp-engineer", "ui-qa"}
-    if set(roles) != expected_roles:
+    if set(roles) != set(REPOWISE_SCOPES):
         raise RuntimeError("Unexpected Hermes role inventory")
     for profile, items in roles.items():
         if (not isinstance(items, list) or len(set(items)) != len(items) or not {"memory", "skills", "wiki_fs"}.issubset(set(items)) or not set(items).issubset(SAFE) or set(items).intersection(DENIED)):
@@ -36,6 +83,19 @@ def check_manifest(path):
         if any(str(item).startswith("repowise") for item in items):
             raise RuntimeError("Retired RepoWise toolset in manifest for " + profile)
     return roles
+def migrate_record(profile, record, allow):
+    verify_repo_scope(profile, record)
+    if any(str(item).startswith("repowise") for item in allow):
+        raise RuntimeError("Retired RepoWise toolset in allowlist for " + profile)
+    nextrecord = copy.deepcopy(record)
+    servers = dict(record.get("mcp_servers", {}))
+    nextservers = {name: copy.deepcopy(cfg) for name, cfg in servers.items() if name not in REPOWISE_SERVERS}
+    nextrecord["mcp_servers"] = nextservers
+    nexttools = dict(record.get("platform_toolsets", {}))
+    nexttools["api_server"] = list(allow)
+    nextrecord["platform_toolsets"] = nexttools
+    verify_retired_scope(profile, nextrecord)
+    return nextrecord
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("gateway-api-toolsets.json"))
@@ -55,17 +115,8 @@ def main():
         bank = json.loads((args.profiles_root / role / "hindsight/config.json").read_text())["bank_id"]
         if bank != "hermes-" + role:
             raise RuntimeError("Incorrect Hindsight bank: " + role)
-        wiki = record.get("mcp_servers", {}).get("wiki_fs", {})
-        if wiki.get("args", [])[-2:] != ["--profile", role]:
-            raise RuntimeError("Scoped Wiki not configured: " + role)
-        verify_gateway_scope(role, record)
-        if set(record.get("platform_toolsets", {}).get("api_server", [])).intersection(DENIED):
-            raise RuntimeError("Current API toolset still unsafe: " + role)
-        nextrecord = dict(record)
-        nexttools = dict(record.get("platform_toolsets", {}))
-        before = nexttools.get("api_server", [])
-        nexttools["api_server"] = allow
-        nextrecord["platform_toolsets"] = nexttools
+        nextrecord = migrate_record(role, record, allow)
+        before = record.get("platform_toolsets", {}).get("api_server", [])
         changes.append((role, path, record, nextrecord, before, allow))
     if args.apply:
         args.backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -87,12 +138,15 @@ def main():
                     raise RuntimeError("Model unexpectedly changed: " + role)
                 if parsed["platform_toolsets"]["api_server"] != allow:
                     raise RuntimeError("API scope unexpectedly changed: " + role)
+                if parsed["mcp_servers"] != new["mcp_servers"]:
+                    raise RuntimeError("MCP server definitions unexpectedly changed: " + role)
+                verify_retired_scope(role, parsed)
                 os.replace(tmp, path)
                 updated.append((path, snapshot))
         except BaseException:
             for path, snapshot in reversed(updated):
                 shutil.copy2(snapshot, path)
             raise
-    print(json.dumps({"mode": "APPLY" if args.apply else "DRY_RUN", "verified_banks": 14, "verified_scoped_wiki": 14, "repowise_enabled": False, "profiles": [{"profile": role, "before": before, "after": after, "changed": before != after} for role, _, _, _, before, after in changes]}, ensure_ascii=False))
+    print(json.dumps({"mode": "APPLY" if args.apply else "DRY_RUN", "verified_banks": 14, "verified_scoped_wiki": 14, "verified_repowise_scope": 14, "profiles": [{"profile": role, "before": before, "after": after, "changed": before != after} for role, _, _, _, before, after in changes]}, ensure_ascii=False))
 if __name__ == "__main__":
     main()
