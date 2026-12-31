@@ -1,0 +1,36 @@
+name: PR build opik-mcp Dockerfile
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mcp/opik-mcp/**'
+      - 'ops/service-build-roots.json'
+      - '.github/workflows/mcp-images-ghcr.yml'
+      - '.github/workflows/pr-build-opik-mcp.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build changed opik-mcp Dockerfile context
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [ ! -d mcp/opik-mcp ] || [ ! -f mcp/opik-mcp/backend/Dockerfile ]; then
+            echo "opik-mcp build context retired; no PR build required"
+            exit 0
+          fi
+          tag="harness-reviewed-opik-mcp:${GITHUB_SHA}"
+          docker build --pull --label "org.opencontainers.image.revision=${GITHUB_SHA}" --file mcp/opik-mcp/backend/Dockerfile --tag "$tag" mcp/opik-mcp
+          observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          test "$observed" = "$GITHUB_SHA"

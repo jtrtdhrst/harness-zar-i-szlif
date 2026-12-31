@@ -43,17 +43,39 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("workflow_dispatch", on_section(data))
         self.assertIn("hindsight-mcp", on_section(data)["workflow_dispatch"]["inputs"]["service"]["options"])
 
-    def test_required_check_names_and_pr_build_step_are_preserved(self):
+    def test_fixed_pr_build_workflows_use_native_path_filters(self):
+        expected = {
+            "hindsight-mcp": ("mcp/hindsight-mcp/Dockerfile", "mcp/hindsight-mcp"),
+            "mantic-mcp": ("mcp/mantic-mcp/Dockerfile.http", "mcp/mantic-mcp"),
+            "plasmic-mcp": ("mcp/plasmic-mcp/Dockerfile", "mcp/plasmic-mcp"),
+            "supabase-mcp": ("mcp/supabase-mcp/Dockerfile", "mcp/supabase-mcp"),
+            "comfy-mcp": ("mcp/comfy-mcp/Dockerfile", "mcp/comfy-mcp"),
+            "opik-mcp": ("mcp/opik-mcp/backend/Dockerfile", "mcp/opik-mcp"),
+        }
+        for service, (dockerfile, context) in expected.items():
+            with self.subTest(service=service):
+                data = load("pr-build-" + service + ".yml")
+                paths = on_section(data)["pull_request"]["paths"]
+                self.assertIn("mcp/" + service + "/**", paths)
+                self.assertIn("ops/service-build-roots.json", paths)
+                self.assertIn(".github/workflows/mcp-images-ghcr.yml", paths)
+                run_text = "\n".join(
+                    str(step.get("run", ""))
+                    for step in data["jobs"]["build"]["steps"])
+                self.assertIn("--file " + dockerfile, run_text)
+                self.assertIn(" " + context + "\n", run_text + "\n")
+
+    def test_required_check_names_and_pr_baseline_regressions_are_preserved(self):
         data = load("pr-merge-gate.yml")
         jobs = data["jobs"]
         self.assertEqual(jobs["checkout-verification"]["name"], "Verify GitHub PR and main checkout")
         self.assertEqual(jobs["pr-baseline"]["name"], "PR baseline")
         names = [step.get("name") for step in jobs["pr-baseline"]["steps"]]
-        self.assertIn("Build changed owned Dockerfile contexts before merge", names)
         self.assertIn("Validate owner-local HOLD and rollback contract regressions", names)
         run_text = "\n".join(str(step.get("run", "")) for step in jobs["pr-baseline"]["steps"])
         self.assertIn("ops/caddy", run_text)
         self.assertIn("test_mautic_sablier_route.py", run_text)
+        self.assertIn("git diff --name-only -z", run_text)
 
 
 if __name__ == "__main__":

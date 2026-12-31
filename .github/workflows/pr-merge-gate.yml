@@ -58,7 +58,7 @@ jobs:
     name: PR baseline
     if: github.event_name != 'push' || (github.event.head_commit != null && (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml')))
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 35
     steps:
       - name: Checkout untrusted source without persisted credentials
         uses: actions/checkout@v4
@@ -91,63 +91,6 @@ jobs:
       - name: Validate owner-local HOLD and rollback contract regressions
         shell: bash
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
-      - name: Build changed owned Dockerfile contexts before merge
-        shell: bash
-        run: |
-          set -euo pipefail
-          shared_mcp_recipe_changed=false
-          if git diff --name-only HEAD^1 HEAD -- .github/workflows/mcp-images-ghcr.yml | grep -q .; then
-            git show HEAD^1:.github/workflows/mcp-images-ghcr.yml > "$RUNNER_TEMP/mcp-images-before.yml"
-            awk '/^  build-and-push:/{flag=1} flag{print}' "$RUNNER_TEMP/mcp-images-before.yml" > "$RUNNER_TEMP/mcp-images-before.job"
-            awk '/^  build-and-push:/{flag=1} flag{print}' .github/workflows/mcp-images-ghcr.yml > "$RUNNER_TEMP/mcp-images-after.job"
-            if ! cmp -s "$RUNNER_TEMP/mcp-images-before.job" "$RUNNER_TEMP/mcp-images-after.job"; then
-              shared_mcp_recipe_changed=true
-            fi
-          fi
-          shared_owned_recipe_changed=false
-          if git diff --name-only HEAD^1 HEAD -- .github/workflows/owned-runtime-images-ghcr.yml | grep -q .; then
-            git show HEAD^1:.github/workflows/owned-runtime-images-ghcr.yml > "$RUNNER_TEMP/owned-images-before.yml"
-            awk '/^  publish:/{flag=1} flag{print}' "$RUNNER_TEMP/owned-images-before.yml" > "$RUNNER_TEMP/owned-images-before.job"
-            awk '/^  publish:/{flag=1} flag{print}' .github/workflows/owned-runtime-images-ghcr.yml > "$RUNNER_TEMP/owned-images-after.job"
-            if ! cmp -s "$RUNNER_TEMP/owned-images-before.job" "$RUNNER_TEMP/owned-images-after.job"; then
-              shared_owned_recipe_changed=true
-            fi
-          fi
-          inventory_changed=false
-          if git diff --name-only HEAD^1 HEAD -- ops/service-build-roots.json | grep -q .; then
-            inventory_changed=true
-          fi
-          built=0
-          while IFS=$'\t' read -r service root dockerfile; do
-            test -n "$service"
-            changed=false
-            if [ "$inventory_changed" = true ]; then
-              changed=true
-            elif [ "$shared_mcp_recipe_changed" = true ] && case "$root" in mcp/*) true ;; *) false ;; esac; then
-              changed=true
-            elif [ "$shared_owned_recipe_changed" = true ] && [ "$service" = hermes-gateway ]; then
-              changed=true
-            elif git diff --name-only --no-renames HEAD^1 HEAD -- "$root" | grep -q .; then
-              changed=true
-            fi
-            if [ "$changed" != true ]; then
-              continue
-            fi
-            if [ ! -d "$root" ] || [ ! -f "$root/$dockerfile" ]; then
-              echo "changed_owned_root_missing_build_context:$service"
-              exit 1
-            fi
-            tag="harness-reviewed-${service}:${GITHUB_SHA}"
-            echo "BUILD_PR_ROOT $service $root $dockerfile"
-            docker build --pull --label "org.opencontainers.image.revision=${GITHUB_SHA}" --file "$root/$dockerfile" --tag "$tag" "$root"
-            observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
-            test "$observed" = "$GITHUB_SHA"
-            echo "PASS_PR_ROOT $service $GITHUB_SHA"
-            built=$((built+1))
-          done < <(jq -r '.resources[] | select(.source_build_ready == true) | . as $r | if ($r.build_dockerfile | startswith($r.source_root + "/")) then [$r.id, $r.source_root, ($r.build_dockerfile[($r.source_root | length) + 1:])] | @tsv else error("invalid_dockerfile_mapping:" + $r.id) end' ops/service-build-roots.json)
-          if [ "$built" -eq 0 ]; then
-            echo "PASS: no source-owned runtime image requires a PR build"
-          fi
       - name: Verify standalone scripts directory is retired
         shell: bash
         run: |

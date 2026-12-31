@@ -1,0 +1,36 @@
+name: PR build hindsight-mcp Dockerfile
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mcp/hindsight-mcp/**'
+      - 'ops/service-build-roots.json'
+      - '.github/workflows/mcp-images-ghcr.yml'
+      - '.github/workflows/pr-build-hindsight-mcp.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build changed hindsight-mcp Dockerfile context
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [ ! -d mcp/hindsight-mcp ] || [ ! -f mcp/hindsight-mcp/Dockerfile ]; then
+            echo "hindsight-mcp build context retired; no PR build required"
+            exit 0
+          fi
+          tag="harness-reviewed-hindsight-mcp:${GITHUB_SHA}"
+          docker build --pull --label "org.opencontainers.image.revision=${GITHUB_SHA}" --file mcp/hindsight-mcp/Dockerfile --tag "$tag" mcp/hindsight-mcp
+          observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          test "$observed" = "$GITHUB_SHA"

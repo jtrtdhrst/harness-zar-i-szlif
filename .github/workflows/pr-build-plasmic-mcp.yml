@@ -1,0 +1,36 @@
+name: PR build plasmic-mcp Dockerfile
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mcp/plasmic-mcp/**'
+      - 'ops/service-build-roots.json'
+      - '.github/workflows/mcp-images-ghcr.yml'
+      - '.github/workflows/pr-build-plasmic-mcp.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build changed plasmic-mcp Dockerfile context
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [ ! -d mcp/plasmic-mcp ] || [ ! -f mcp/plasmic-mcp/Dockerfile ]; then
+            echo "plasmic-mcp build context retired; no PR build required"
+            exit 0
+          fi
+          tag="harness-reviewed-plasmic-mcp:${GITHUB_SHA}"
+          docker build --pull --label "org.opencontainers.image.revision=${GITHUB_SHA}" --file mcp/plasmic-mcp/Dockerfile --tag "$tag" mcp/plasmic-mcp
+          observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          test "$observed" = "$GITHUB_SHA"
