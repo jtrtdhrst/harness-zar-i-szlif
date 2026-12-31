@@ -15,7 +15,7 @@ Status: **source contract, not evidence of a successful production release**. Re
 2. Determine the exact changed services and paths between the last verified delivery baseline (`HARNESS_BASE_SHA`) and the candidate SHA. **Never advance the baseline because a PR merged, a timer ran or a container is healthy.** Unclassified and manual/held changes stay pending.
 3. For **each** changed service require: correctly mapped source folder/Dockerfile/Coolify UUID, merged reviewed PR, independent exact-head approval, accepted source SHA, an authorized release request, independently issued nonexpired revocable **per-UUID grant**, and signed local-CI HMAC attestation naming the immutable image digest. The gate in `scripts/harness_release_admission.py` is the authoritative admission decision. User requests alone do not override `HOLD`.
 4. Only an admitted service may be built/pushed or promoted via the existing controller; Coolify target and image digest must match exactly. Read back the actual running image ID/digest, source revision, health and **authenticated positive and negative MCP E2E**; verify rollback source. If this fails, use the existing rollback path; no success claim.
-5. Record exact Git SHA, digest, Coolify UUID, release request/grant/attestation evidence, production HTTP/tool calls and E2E outcome in the existing Multica issue. RepoWise describes source, not runtime truth.
+5. Record exact Git SHA, digest, Coolify UUID, release request/grant/attestation evidence, production HTTP/tool calls and E2E outcome in the existing Multica issue. RepoWise is retired and is not an active source lookup; GitHub current main and the exact reviewed commit describe source, while only runtime readback is runtime truth.
 
 ## Current timer behavior / known limitation (2026-11-20)
 
@@ -25,7 +25,7 @@ The last observed Harness controller supports only the explicitly listed service
 
 ## Agent preflight (mandatory for CHO / CTO / COO / Harness Engineer)
 
-Read this file **from current GitHub main**, then read exact code/manifest/runbook. For repository analysis query RepoWise workspace `harness` (not `product`) and verify `list_repos` `last_commit_at_index == current GitHub main SHA`. On stale/low-confidence RepoWise answers, open exact GitHub files; never infer gate policy from an unrelated Paperclip legacy approval script. Inspect current Multica issue/run, PR reviews, trusted main CI, root-owned gate/artifact status and Coolify UUID before any release assertion.
+Read this file **from current GitHub main**, then read exact code/manifest/runbook. RepoWise is retired and must not be used as an active repository lookup; read exact GitHub main files directly and confirm the remote GitHub `refs/heads/main` SHA matches the candidate checkout. Never infer gate policy from an unrelated Paperclip legacy approval script. Inspect current Multica issue/run, PR reviews, trusted main CI, root-owned gate/artifact status and Coolify UUID before any release assertion.
 
 - Source PR / local tests / CI success: `SOURCE_READY`, **not production**.
 - Unapproved SHA, `source_parity:source_range_stale`, missing request/grant/signature, held lane, ambiguous image or unauthorized actor: `BLOCKED`, **no deployment or invented grant**.
@@ -45,6 +45,6 @@ journalctl -u harness-image-delivery.service -n 12 --no-pager
 
 For a **read-only** controller plan use the same `--mode plan --auto` and the same root-owned environment/manifest/gate paths as the installed systemd unit, without manufacturing authorization artifacts. Exit `0` from a plan or an idle/no-change tick does **not** mean an image was deployed.
 
-## RepoWise indexing and freshness
+## Source and runtime freshness
 
-RepoWise `harness` index is refreshed by the **existing** `repowise-github-sync.service` / timer and must be checked against the remote GitHub main SHA, not just its local staging checkout. The index may lag a newly merged commit. This document is the canonical retrieval anchor for queries `Harness controller`, `autodeploy`, `source-range`, `HOLD`, `CI attestation` and `production E2E`. Do not use archived `docs/knowledge/paperclip-archive/**/AGENTS.md` as the current Multica agent instruction source. Agent instructions must explicitly point at this file and the live prerequisites.
+RepoWise and its `repowise-github-sync.service` / timer are retired and are not active retrieval or indexing infrastructure. Verify repository facts directly from the current remote GitHub `refs/heads/main` and the exact commit under review, and verify runtime facts from live Coolify/VPS readback. This document is the canonical source-controlled contract for queries about `Harness controller`, `autodeploy`, `source-range`, `HOLD`, `CI attestation` and `production E2E`. Historical RepoWise evidence is retained only under `docs/history/repowise/`. Do not use archived `docs/knowledge/paperclip-archive/**/AGENTS.md` as the current Multica agent instruction source. Agent instructions must explicitly point at this file and the live prerequisites.

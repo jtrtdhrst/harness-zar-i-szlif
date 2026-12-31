@@ -1,11 +1,11 @@
-# Harness — agent knowledge
+# Harness - agent knowledge
 
 ## Owner boundary
 Owns standalone integration MCPs, Hermes, Multica, Hindsight, Opik, Coolify and infrastructure/agent orchestration.
 
 ## Navigation
 - [Verified runtime snapshot](../architecture/CURRENT-RUNTIME-2026-11-09.md)
-- [Repowise MCP query guide](./AGENT-LOOKUP.md)
+- [Agent lookup and repository boundary guide](./AGENT-LOOKUP.md)
 - [Verified development cycle evidence and remaining E2E blockers (2026-11-18)](./DEVELOPMENT-E2E-LIVE-EVIDENCE-2026-11-18.md)
 - [Paperclip historical pages](./PAPERCLIP-ARCHIVE-INDEX.md)
 

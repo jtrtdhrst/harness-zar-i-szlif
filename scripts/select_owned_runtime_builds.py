@@ -1,90 +1,23 @@
-#!/usr/bin/env python3
-"""Select only the source-ready Harness runtime images still published as OCI.
-
-Publication of a digest is never authorization to deploy or clear HOLD.
-
-Metadata is not a build input. A workflow (trigger, name, comments, selector or
-other jobs), selector, test, documentation or inventory edit alone publishes
-nothing: an image is selected only from an affected source root (deletions and
-renames included), a changed root/Dockerfile inventory mapping, or a changed
-shared publish recipe. Missing comparison evidence keeps the safe full-rebuild
-direction.
-
-Automatic main publication is further narrowed by ``PUSH_PUBLISH_EXCLUDED``:
-a source root whose only production route is a native Coolify Git application
-is still PR-validated and explicitly dispatchable, but a main push never
-publishes its OCI image.
-"""
 import json
 import os
 from pathlib import Path
 import subprocess
-
 from mcp_build_recipe import recipe_changed
-
 REPOSITORY = "jtrtdhrst/harness-zar-i-szlif"
 WORKFLOW = ".github/workflows/owned-runtime-images-ghcr.yml"
 INVENTORY = "ops/service-build-roots.json"
 PUBLISH_JOB = "publish"
-# First push or an unreadable base commit: no comparison evidence exists, so
-# keep the safe full-rebuild direction.
 FIRST_PUSH_PATHS = {WORKFLOW, INVENTORY}
-
-# Git-backed Coolify applications build natively from their watched Git root.
-# They are deliberately NOT OCI-published here: the former
-# harness-github-ops-mcp / harness-multica-mcp publications had no live image
-# consumer (harness_native_delivery only promotes service kinds, and these are
-# applications). Their per-service PR tests and historic rollback pins stay.
-NATIVE_GIT_APPS = {
-    "github-ops-mcp": "mcp/github-mcp",
-    "multica-mcp": "mcp/multica-mcp",
-}
-SERVICE_ROOTS = {
-    "hermes-gateway": ("integrations/hermes-paperclip/gateway",
-                       "integrations/hermes-paperclip/gateway/Dockerfile"),
-    "repowise-deployment-publisher-staging": (
-        "ops/repowise", "ops/repowise/Dockerfile.publisher"),
-}
-# The active Hermes Gateway Coolify application builds natively from Git and
-# no configured consumer uses harness-hermes-gateway. Its source root stays
-# registered for the PR source/build regression and explicitly authorized
-# workflow_dispatch recovery, but a main push must not publish it
-# automatically. Historical registry artifacts stay untouched.
-PUSH_PUBLISH_EXCLUDED = {
-    "hermes-gateway": "native Coolify Git application with no configured OCI consumer",
-}
-
-
+NATIVE_GIT_APPS = {"github-ops-mcp": "mcp/github-mcp", "multica-mcp": "mcp/multica-mcp"}
+SERVICE_ROOTS = {"hermes-gateway": ("integrations/hermes-paperclip/gateway", "integrations/hermes-paperclip/gateway/Dockerfile")}
+PUSH_PUBLISH_EXCLUDED = {"hermes-gateway": "native Coolify Git application with no configured OCI consumer"}
 def _source_changed(paths, root):
-    """True for a non-documentation path inside one exact source root."""
-    return any(path.startswith(root + "/")
-               and not path.lower().endswith((".md", ".markdown"))
-               for path in paths)
-
-
+    return any(path.startswith(root + "/") and not path.lower().endswith((".md", ".markdown")) for path in paths)
 def publish_recipe_changed(before, after):
-    """True only when the shared publish recipe or its settings changed.
-
-    Delegates to the single semantic comparison in ``mcp_build_recipe``: the
-    exact `publish` job plus every top-level setting that can affect it.
-    Missing or unreadable evidence stays on the safe full-rebuild side.
-    """
     return recipe_changed(before, after, job_id=PUBLISH_JOB)
-
-
 def _mapping(document):
-    return {
-        row["id"]: (row["source_root"], row["build_dockerfile"])
-        for row in json.loads(document)["resources"]
-    }
-
-
+    return {row["id"]: (row["source_root"], row["build_dockerfile"]) for row in json.loads(document)["resources"]}
 def inventory_mapping_changes(before, after):
-    """Owned services whose source root or Dockerfile mapping changed.
-
-    ``None`` means the comparison evidence is missing or unreadable and the
-    caller must fail closed. Metadata-only inventory edits return an empty set.
-    """
     if not isinstance(before, str) or not isinstance(after, str):
         return None
     try:
@@ -92,64 +25,32 @@ def inventory_mapping_changes(before, after):
     except (KeyError, TypeError, ValueError):
         return None
     return {name for name in SERVICE_ROOTS if old.get(name) != new.get(name)}
-
-
 def _git_show(revision, path):
     try:
-        return subprocess.check_output(
-            ["git", "show", f"{revision}:{path}"],
-            text=True, stderr=subprocess.DEVNULL)
+        return subprocess.check_output(["git", "show", revision + ":" + path], text=True, stderr=subprocess.DEVNULL)
     except subprocess.CalledProcessError:
         return None
-
-
 def _working_tree(path):
     try:
         return Path(path).read_text(encoding="utf-8")
     except OSError:
         return None
-
-
 def changed_paths(before, after):
-    """Paths changed between two commits; no evidence means full rebuild."""
     if not before or before == "0" * 40:
         return sorted(FIRST_PUSH_PATHS)
     try:
-        return subprocess.check_output(
-            ["git", "diff", "--name-only", "--no-renames", before, after],
-            text=True, stderr=subprocess.DEVNULL).splitlines()
+        return subprocess.check_output(["git", "diff", "--name-only", "--no-renames", before, after], text=True, stderr=subprocess.DEVNULL).splitlines()
     except subprocess.CalledProcessError:
         return sorted(FIRST_PUSH_PATHS)
-
-
 def comparison_evidence(before, paths):
-    """Resolve (publish recipe changed, inventory services changed) for a push.
-
-    Both values are ``None`` when the exact base or a compared file cannot be
-    read, which keeps ``select`` on the full-rebuild side.
-    """
     paths = set(paths)
     shared_recipe_changed = inventory_services_changed = None
     if WORKFLOW in paths:
-        shared_recipe_changed = publish_recipe_changed(
-            _git_show(before, WORKFLOW), _working_tree(WORKFLOW))
+        shared_recipe_changed = publish_recipe_changed(_git_show(before, WORKFLOW), _working_tree(WORKFLOW))
     if INVENTORY in paths:
-        inventory_services_changed = inventory_mapping_changes(
-            _git_show(before, INVENTORY), _working_tree(INVENTORY))
+        inventory_services_changed = inventory_mapping_changes(_git_show(before, INVENTORY), _working_tree(INVENTORY))
     return shared_recipe_changed, inventory_services_changed
-
-
-def select(paths, *, event_name, service="all", shared_recipe_changed=None,
-           inventory_services_changed=None, include_push_excluded=False):
-    """Select owned runtime images from changed paths and comparison evidence.
-
-    ``shared_recipe_changed=None`` or ``inventory_services_changed=None``
-    means the comparison evidence is missing: keep the safe full rebuild.
-
-    ``include_push_excluded=True`` is only for PR validation builds, which
-    still build every changed source root. Automatic main publication always
-    excludes ``PUSH_PUBLISH_EXCLUDED`` services.
-    """
+def select(paths, *, event_name, service="all", shared_recipe_changed=None, inventory_services_changed=None, include_push_excluded=False):
     if event_name == "workflow_dispatch":
         if service == "all":
             selected = set(SERVICE_ROOTS)
@@ -162,15 +63,8 @@ def select(paths, *, event_name, service="all", shared_recipe_changed=None,
         publishable = set(SERVICE_ROOTS)
         if not include_push_excluded:
             publishable -= set(PUSH_PUBLISH_EXCLUDED)
-        # Markdown updates are knowledge-only: the directory is also an OCI
-        # build context, but documentation bytes are not runtime inputs.
-        # A mixed source + docs push still selects the changed source root.
-        selected = {
-            name for name, (root, _) in SERVICE_ROOTS.items()
-            if name in publishable and _source_changed(paths, root)
-        }
-        if WORKFLOW in paths and (shared_recipe_changed is None
-                                  or shared_recipe_changed):
+        selected = {name for name, (root, _) in SERVICE_ROOTS.items() if name in publishable and _source_changed(paths, root)}
+        if WORKFLOW in paths and (shared_recipe_changed is None or shared_recipe_changed):
             selected.update(publishable)
         if INVENTORY in paths:
             if inventory_services_changed is None:
@@ -181,39 +75,18 @@ def select(paths, *, event_name, service="all", shared_recipe_changed=None,
                 selected.update(set(inventory_services_changed) & publishable)
     else:
         raise ValueError("untrusted_event")
-    return [
-        {"service": name, "directory": SERVICE_ROOTS[name][0],
-         "dockerfile": SERVICE_ROOTS[name][1]}
-        for name in sorted(selected)
-    ]
-
-
-def pr_source_targets(paths, *, shared_recipe_changed=None,
-                      inventory_services_changed=None):
-    """Per-service PR source-test flags for this workflow.
-
-    Metadata-only workflow or inventory edits run neither the Hermes gateway
-    build nor the Multica protocol test. Hermes follows its own source root,
-    the shared publish recipe and its inventory mapping; Multica is a native
-    Git application outside this OCI workflow, so only its own source root
-    counts. Missing comparison evidence keeps the Hermes build (fail closed).
-    """
+    return [{"service": name, "directory": SERVICE_ROOTS[name][0], "dockerfile": SERVICE_ROOTS[name][1]} for name in sorted(selected)]
+def pr_source_targets(paths, *, shared_recipe_changed=None, inventory_services_changed=None):
     paths = set(paths)
     hermes = _source_changed(paths, SERVICE_ROOTS["hermes-gateway"][0])
     multica = _source_changed(paths, NATIVE_GIT_APPS["multica-mcp"])
-    if WORKFLOW in paths and (shared_recipe_changed is None
-                              or shared_recipe_changed):
+    if WORKFLOW in paths and (shared_recipe_changed is None or shared_recipe_changed):
         hermes = True
-    if INVENTORY in paths and (
-            inventory_services_changed is None
-            or "hermes-gateway" in inventory_services_changed):
+    if INVENTORY in paths and (inventory_services_changed is None or "hermes-gateway" in inventory_services_changed):
         hermes = True
     return {"hermes": hermes, "multica": multica}
-
-
 def main():
-    if (os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or
-            os.environ.get("GITHUB_REF") != "refs/heads/main"):
+    if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise SystemExit("untrusted_repository_or_ref")
     sha = os.environ["GITHUB_SHA"]
     if len(sha) != 40 or any(x not in "0123456789abcdef" for x in sha):
@@ -227,26 +100,18 @@ def main():
     if event_name == "push":
         before = event.get("before", "")
         changed = changed_paths(before, sha)
-        shared_recipe_changed, inventory_services_changed = comparison_evidence(
-            before, changed)
+        shared_recipe_changed, inventory_services_changed = comparison_evidence(before, changed)
     else:
         changed = []
-    selected = select(changed, event_name=event_name,
-                      service=os.environ.get("INPUT_SERVICE", "all"),
-                      shared_recipe_changed=shared_recipe_changed,
-                      inventory_services_changed=inventory_services_changed)
+    selected = select(changed, event_name=event_name, service=os.environ.get("INPUT_SERVICE", "all"), shared_recipe_changed=shared_recipe_changed, inventory_services_changed=inventory_services_changed)
     root = Path.cwd().resolve()
     for item in selected:
         folder = (root / item["directory"]).resolve()
         dockerfile = (root / item["dockerfile"]).resolve()
-        if not (folder.is_dir() and dockerfile.is_file() and
-                folder != root and folder.is_relative_to(root) and
-                dockerfile.is_relative_to(folder)):
+        if not (folder.is_dir() and dockerfile.is_file() and folder != root and folder.is_relative_to(root) and dockerfile.is_relative_to(folder)):
             raise SystemExit("invalid_owned_build_context:" + item["service"])
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
         f.write("matrix=" + json.dumps(selected, separators=(",", ":")) + "\n")
     print(json.dumps({"source_sha": sha, "selected": selected}, sort_keys=True))
-
-
 if __name__ == "__main__":
     main()

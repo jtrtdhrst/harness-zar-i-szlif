@@ -17,7 +17,6 @@ OTHER_ROOTS = {
     "plasmic": "apps/plasmic",
     "opik-run-enricher": "workers/opik-run-enricher",
     "hermes-gateway": "integrations/hermes-paperclip/gateway",
-    "repowise-deployment-publisher-staging": "ops/repowise",
 }
 
 def source_path_prefix(service: str) -> str:

@@ -301,17 +301,6 @@
       header_up -X-Bank-Id
     }
   }
-  @vectorize_admin {
-    path /mcp /mcp/
-    query access_token={$VECTORIZE_ADMIN_MCP_TOKEN}
-  }
-  handle @vectorize_admin {
-    uri query -access_token
-    reverse_proxy hindsight-admin:8888 {
-      header_up Authorization "Bearer {$HINDSIGHT_UPSTREAM_MCP_TOKEN}"
-      header_up -X-Bank-Id
-    }
-  }
   handle {
     respond "Not Found" 404
   }

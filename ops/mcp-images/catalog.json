@@ -471,31 +471,6 @@
       "verified_production_e2e": false
     },
     {
-      "service": "repowise-mcp-runtime",
-      "coolify_uuid": "lecwi3emh9hjxir7gphmalie",
-      "coolify_type": "service",
-      "source_kind": "local-image-unknown-source",
-      "source_root": null,
-      "dockerfile": null,
-      "running_containers": [
-        {
-          "container": "repowise-mcp-lecwi3emh9hjxir7gphmalie",
-          "engine_reported_repo_digests": [
-            "fciqzgceop7mqtqickkfomd7@sha256:466bf284f5751720db82c6160ad5d014168fea8bd619e3c75c0a32502b3ba7a7"
-          ],
-          "image_id": "sha256:466bf284f5751720db82c6160ad5d014168fea8bd619e3c75c0a32502b3ba7a7",
-          "image_ref": "fciqzgceop7mqtqickkfomd7:HEAD",
-          "source_repository_label": null,
-          "source_revision_label": null
-        }
-      ],
-      "last_published_ghcr_tag": null,
-      "last_published_sha": null,
-      "verified_remote_oci_digest": null,
-      "verified_production_source_sha": null,
-      "verified_production_e2e": false
-    },
-    {
       "service": "hermes-openpost-mcp-proxy",
       "coolify_uuid": "coptyslkstj2g2s9rttshkoi",
       "coolify_type": "service",

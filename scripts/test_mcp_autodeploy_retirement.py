@@ -56,8 +56,6 @@ class McpAutodeployRetirementTests(unittest.TestCase):
             set(policy["unmodified_timers"]),
             {
                 "zis-ci-image-retention.timer",
-                "repowise-freshness-check.timer",
-                "repowise-github-sync.timer",
                 "multica-opik-export.timer",
             },
         )
@@ -74,7 +72,7 @@ class McpAutodeployRetirementTests(unittest.TestCase):
         self.assertIn("remains installed and unchanged", self.runbook)
         self.assertIn("They do not stop MCP services", self.runbook)
         self.assertIn("Compose/Coolify", self.runbook)
-        self.assertIn("including backup, Opik, and RepoWise timers", self.runbook)
+        self.assertIn("including backup and Opik timers", self.runbook)
 
     def test_guarded_recovery_and_negative_path_require_exact_source(self):
         for required in (

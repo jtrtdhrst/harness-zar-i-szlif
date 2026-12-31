@@ -114,7 +114,6 @@ class MergeGateWorkflowTests(unittest.TestCase):
         build = re.split(r"(?m)^      - name: ", build, maxsplit=1)[0]
         self.assertNotRegex(build, r"(?m)^        if:")
         self.assertIn("Validate canonical source roots and immutable publishing contracts", block)
-        self.assertIn("Validate owned RepoWise staging Compose on relevant changes", block)
 
 
 if __name__ == "__main__":

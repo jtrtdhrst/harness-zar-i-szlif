@@ -19,12 +19,12 @@ class HarnessBuildRootsTests(unittest.TestCase):
         cls.data = json.loads(MANIFEST.read_text(encoding="utf-8"))
         cls.rows = cls.data["resources"]
 
-    def test_exactly_15_in_repo_build_root_resources(self):
+    def test_exactly_14_in_repo_build_root_resources(self):
         self.assertEqual(self.data["schema_version"], 1)
         self.assertEqual(self.data["repo"], "jtrtdhrst/harness-zar-i-szlif")
-        self.assertEqual(len(self.rows), 15)
-        self.assertEqual(len({r["id"] for r in self.rows}), 15)
-        self.assertEqual(len({r["uuid"] for r in self.rows}), 15)
+        self.assertEqual(len(self.rows), 14)
+        self.assertEqual(len({r["id"] for r in self.rows}), 14)
+        self.assertEqual(len({r["uuid"] for r in self.rows}), 14)
 
     def test_every_source_root_is_non_root_and_explicit(self):
         for r in self.rows:
@@ -69,10 +69,10 @@ class HarnessBuildRootsTests(unittest.TestCase):
             with self.subTest(instruction=safe):
                 self.assertNotRegex(safe, PARENT_CONTEXT_COPY_RE)
 
-    def test_exact_fourteen_source_ready_and_unreleased_coolify(self):
+    def test_exact_thirteen_source_ready_and_unreleased_coolify(self):
         approved = {
             "github-ops-mcp", "hermes-gateway", "multica-mcp",
-            "repowise-deployment-publisher-staging", "emailens-mcp",
+            "emailens-mcp",
             "plasmic-mcp", "supabase-mcp", "ubuntu-mcp",
             "mantic-mcp", "playwright-mcp", "comfy-mcp",
             "coolify-mcp", "hindsight-mcp", "opik-mcp",
@@ -85,26 +85,6 @@ class HarnessBuildRootsTests(unittest.TestCase):
         # PR #221 source is now in main; production release parity remains unverified.
         self.assertTrue(coolify["source_build_ready"])
 
-    def test_staging_compose_has_owned_context_without_mount_drift(self):
-        """A safe staged migration never silently changes active Compose or host mounts."""
-        folder = ROOT / "ops" / "repowise"
-        active = (folder / "compose.publisher.coolify.yaml").read_text(encoding="utf-8")
-        owned = (folder / "compose.publisher.owned.yaml").read_text(encoding="utf-8")
-        self.assertIn("      context: ./ops/repowise", active.splitlines())
-        self.assertIn("      context: .", owned.splitlines())
-        self.assertNotIn("context: ./ops/repowise", owned)
-        self.assertIn("      dockerfile: Dockerfile.publisher", owned)
-        self.assertIn("base_directory=/ops/repowise", owned)
-        self.assertIn("docker_compose_location=/compose.publisher.owned.yaml", owned)
-        # The only Compose configuration difference is the relative build
-        # context. This prevents unnoticed data/volume/auth changes at cutover.
-        def non_comment_lines(text):
-            return [line for line in text.splitlines()
-                    if line.strip() and not line.lstrip().startswith("#")]
-        self.assertEqual(non_comment_lines(owned),
-                         non_comment_lines(active.replace(
-                             "      context: ./ops/repowise", "      context: .")))
-        self.assertTrue((folder / "Dockerfile.publisher").is_file())
 
     def test_missing_or_external_sources_are_never_marked_as_ready(self):
         for service in ("plasmic",):
@@ -117,7 +97,6 @@ MANAGED_COOLIFY_UUIDS = {
     "t09dqe2eppn2eiqmhzlf8xzp", "o968ndolpcfecgswerjjeg6j",
     "sf67p2qio3qf31dwvkp5gcfw", "2sganhxhhnioiqh4an9g2f4k",
     "g0xdkztpmjnhgwms7qelzxqd", "5o4edyfjo0wftfg08mtkknir",
-    "oea9obpkhzbgkmipxwqmz2hj", "gl8bvfjtw2af8hkox4mguzzr",
     "cs847jiwtuq5rlm8ntjeohgf", "e8rnh91jkim7cladg7lqdmfu",
     "xevk2uwgf7lgbnflyvwkaoqp", "z4ikllc2j5zvhjr2tyloovmg",
     "k0vwdsjazxguvgmh4qixjgxn", "mzmlcorgkfgdy44hqfmmtxgw",
@@ -132,13 +111,13 @@ MANAGED_COOLIFY_UUIDS = {
     "3byzyvjxsycixyzcpxbujzev", "ra0iy2xs7abgms1r0phx4iqg",
     "g16yynrbdpkab4hnmaoj7vxk", "bioufw4uxwuhmr51ueyahf0u",
     "9e4fzsodixl4qzzap4zg0ntp", "6ihjnudsifbcvklz5hqxdldc",
-    "vwe5lv4bniosxug34uhyf0ag", "lecwi3emh9hjxir7gphmalie",
+    "vwe5lv4bniosxug34uhyf0ag",
     "eciprwgeyol4znmdd0dpu3xc",
     "5mumw6f62yi5dc9sfap52bvc", "gmhjl0et6iq9jqcwyatpmbbb",
     "b9kopl6rohgzvt4xe2n1nb2g", "dnyp0dbldofwwrqpmabkkm2i",
     "oolcak2xzdboybjcm6fv2egk", "3kevwusafarwlt1iezkrqrej",
     "hpezz8jvsjqfwm6u4s3swohu", "mpmmvldtd18vko7ipxyapb6g",
-    "tsuax1haqlunwut2nsw8oou5", "1rv74bqb5vsttoaa47yvp2v7",
+    "tsuax1haqlunwut2nsw8oou5",
     "j2cgtpvno54pjdchn9jvmte0", "mq7dlbs5kdrytj81tmqth984",
     "06rcwr3t8tmhhmelsoif5vxa", "dbavqyzvq0gdphef6lxkln5b",
     "ggddhuhsy4t4jvpapp11fsxa", "9tdz15eqmvskyv1fechj1ijy",
@@ -147,8 +126,8 @@ MANAGED_COOLIFY_UUIDS = {
     "igmdjielzry2w57yzobfskle", "coptyslkstj2g2s9rttshkoi",
     "too8t4yimvuyue1gsuffqfay", "rx47jgk75jsv6rkawnodjwhz",
 }
-# The owner post-merge 2026-12-17 readback is 30 applications + 31 services = 61.
-OWNER_DECLARED_COUNTS = {"applications": 30, "services": 31, "total": 61}
+# The owner post-merge 2026-12-17 readback is 30 applications + 31 services = 61; 4 verified-retired RepoWise resources are removed (27 applications + 30 services = 57).
+OWNER_DECLARED_COUNTS = {"applications": 27, "services": 30, "total": 57}
 EXTERNAL_OTEL_UUID = "rx47jgk75jsv6rkawnodjwhz"
 OTEL_PIN = "otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
 PRODUCTION_GIT_APPS = {
@@ -171,7 +150,7 @@ def inventory_errors(data, registry, root):
     ids = [row.get("uuid") for row in entries]
     expected = {row["uuid"]: row for row in registry["resources"]}
     source_roots = {row["uuid"]: row for row in data.get("resources", [])}
-    if len(entries) != 61 or len(set(ids)) != 61 or set(ids) != MANAGED_COOLIFY_UUIDS:
+    if len(entries) != 57 or len(set(ids)) != 57 or set(ids) != MANAGED_COOLIFY_UUIDS:
         errors.append("live_uuid_coverage_mismatch")
     if set(ids) != set(expected):
         errors.append("registry_uuid_coverage_mismatch")
@@ -330,22 +309,22 @@ class FullCoolifyInventoryTests(unittest.TestCase):
         cls.data = json.loads(MANIFEST.read_text(encoding="utf-8"))
         cls.registry = json.loads((ROOT / "ops" / "coolify-service-registry.json").read_text(encoding="utf-8"))
 
-    def test_all_61_live_application_and_service_uuids_are_classified(self):
+    def test_all_57_live_application_and_service_uuids_are_classified(self):
         rows = self.data["coolify_inventory"]["resources"]
-        self.assertEqual(len(rows), 61)
-        self.assertEqual(len({row["uuid"] for row in rows}), 61)
+        self.assertEqual(len(rows), 57)
+        self.assertEqual(len({row["uuid"] for row in rows}), 57)
         self.assertEqual({row["uuid"] for row in rows}, MANAGED_COOLIFY_UUIDS)
-        self.assertEqual(sum(row["type"] == "application" for row in rows), 30)
-        self.assertEqual(sum(row["type"] == "service" for row in rows), 31)
+        self.assertEqual(sum(row["type"] == "application" for row in rows), 27)
+        self.assertEqual(sum(row["type"] == "service" for row in rows), 30)
         self.assertEqual(self.data["coolify_inventory"]["counts"],
-                         {"applications": 30, "services": 31})
+                         {"applications": 27, "services": 30})
         self.assertEqual(inventory_errors(self.data, self.registry, ROOT), [])
 
-    def test_owner_declared_61_is_exactly_identified_without_placeholder(self):
+    def test_owner_declared_57_is_exactly_identified_without_placeholder(self):
         inventory = self.data["coolify_inventory"]
-        self.assertEqual(inventory["owner_declared_counts"]["applications"], 30)
-        self.assertEqual(inventory["owner_declared_counts"]["services"], 31)
-        self.assertEqual(inventory["owner_declared_counts"]["total"], 61)
+        self.assertEqual(inventory["owner_declared_counts"]["applications"], 27)
+        self.assertEqual(inventory["owner_declared_counts"]["services"], 30)
+        self.assertEqual(inventory["owner_declared_counts"]["total"], 57)
         self.assertNotIn("unresolved_live_resources", inventory)
         broken = json.loads(json.dumps(self.data))
         broken["coolify_inventory"]["unresolved_live_resources"] = [
