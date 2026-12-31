@@ -84,11 +84,21 @@ def check_manifest(path):
             raise RuntimeError("Retired RepoWise toolset in manifest for " + profile)
     return roles
 def migrate_record(profile, record, allow):
-    verify_repo_scope(profile, record)
     if any(str(item).startswith("repowise") for item in allow):
         raise RuntimeError("Retired RepoWise toolset in allowlist for " + profile)
+    servers = record.get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise RuntimeError("Missing MCP servers for " + profile)
+    tools = record.get("platform_toolsets", {}).get("api_server", [])
+    has_repowise_server = any(name in REPOWISE_SERVERS for name in servers)
+    has_repowise_tool = any(str(item).startswith("repowise") for item in tools)
+    if not has_repowise_server and not has_repowise_tool:
+        verify_retired_scope(profile, record)
+        if list(tools) != list(allow):
+            raise RuntimeError("Retired profile API toolset drift for " + profile)
+        return copy.deepcopy(record)
+    verify_repo_scope(profile, record)
     nextrecord = copy.deepcopy(record)
-    servers = dict(record.get("mcp_servers", {}))
     nextservers = {name: copy.deepcopy(cfg) for name, cfg in servers.items() if name not in REPOWISE_SERVERS}
     nextrecord["mcp_servers"] = nextservers
     nexttools = dict(record.get("platform_toolsets", {}))
@@ -96,6 +106,9 @@ def migrate_record(profile, record, allow):
     nextrecord["platform_toolsets"] = nexttools
     verify_retired_scope(profile, nextrecord)
     return nextrecord
+def make_run_backup_dir(root):
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="run-", dir=str(root)))
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("gateway-api-toolsets.json"))
@@ -118,35 +131,43 @@ def main():
         nextrecord = migrate_record(role, record, allow)
         before = record.get("platform_toolsets", {}).get("api_server", [])
         changes.append((role, path, record, nextrecord, before, allow))
+    backup_dir = None
     if args.apply:
-        args.backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        backup_dir = make_run_backup_dir(args.backup_dir)
         updated = []
         try:
             for role, path, old, new, before, allow in changes:
-                snapshot = args.backup_dir / (role + "-config.yaml")
-                if not snapshot.exists():
-                    shutil.copy2(path, snapshot)
-                    os.chmod(snapshot, 0o600)
+                snapshot = backup_dir / (role + "-config.yaml")
+                if snapshot.exists():
+                    raise RuntimeError("Fresh backup snapshot unexpectedly exists: " + str(snapshot))
+                shutil.copy2(path, snapshot)
+                os.chmod(snapshot, 0o600)
+                if old == new:
+                    continue
                 st = path.stat()
                 fd, tmp = tempfile.mkstemp(prefix=".hermes-api-scope-", dir=path.parent)
-                with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                    yaml.safe_dump(new, stream, sort_keys=False, allow_unicode=True)
-                os.chown(tmp, st.st_uid, st.st_gid)
-                os.chmod(tmp, stat.S_IMODE(st.st_mode))
-                parsed = yaml.safe_load(Path(tmp).read_text())
-                if parsed["model"] != old["model"]:
-                    raise RuntimeError("Model unexpectedly changed: " + role)
-                if parsed["platform_toolsets"]["api_server"] != allow:
-                    raise RuntimeError("API scope unexpectedly changed: " + role)
-                if parsed["mcp_servers"] != new["mcp_servers"]:
-                    raise RuntimeError("MCP server definitions unexpectedly changed: " + role)
-                verify_retired_scope(role, parsed)
-                os.replace(tmp, path)
-                updated.append((path, snapshot))
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                        yaml.safe_dump(new, stream, sort_keys=False, allow_unicode=True)
+                    os.chown(tmp, st.st_uid, st.st_gid)
+                    os.chmod(tmp, stat.S_IMODE(st.st_mode))
+                    parsed = yaml.safe_load(Path(tmp).read_text())
+                    if parsed["model"] != old["model"]:
+                        raise RuntimeError("Model unexpectedly changed: " + role)
+                    if parsed["platform_toolsets"]["api_server"] != allow:
+                        raise RuntimeError("API scope unexpectedly changed: " + role)
+                    if parsed["mcp_servers"] != new["mcp_servers"]:
+                        raise RuntimeError("MCP server definitions unexpectedly changed: " + role)
+                    verify_retired_scope(role, parsed)
+                    os.replace(tmp, path)
+                    updated.append((path, snapshot))
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
         except BaseException:
             for path, snapshot in reversed(updated):
                 shutil.copy2(snapshot, path)
             raise
-    print(json.dumps({"mode": "APPLY" if args.apply else "DRY_RUN", "verified_banks": 14, "verified_scoped_wiki": 14, "verified_repowise_scope": 14, "profiles": [{"profile": role, "before": before, "after": after, "changed": before != after} for role, _, _, _, before, after in changes]}, ensure_ascii=False))
+    print(json.dumps({"mode": "APPLY" if args.apply else "DRY_RUN", "backup_dir": str(backup_dir) if backup_dir else None, "verified_banks": 14, "verified_scoped_wiki": 14, "verified_repowise_scope": 14, "profiles": [{"profile": role, "before": before, "after": after, "changed": before != after} for role, _, _, _, before, after in changes]}, ensure_ascii=False))
 if __name__ == "__main__":
     main()
