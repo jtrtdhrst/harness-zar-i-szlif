@@ -1,4 +1,4 @@
-# HTTP bridge image: the stdio mantic-mcp server plus a Streamable HTTP facade.
+# HTTP bridge image: the studio mantic-mcp server plus a Streamable HTTP facade.
 #
 # Self-contained on purpose: Coolify builds every service from its own folder,
 # so this image cannot rely on a locally built `mantic-mcp:latest` tag.
@@ -19,6 +19,7 @@ WORKDIR /app/bridge
 COPY bridge-package.json ./package.json
 RUN npm install --omit=dev
 COPY bridge.mjs bridge-auth.mjs ./
+COPY mautic-auth.mjs product-host-allowlist.mjs ./
 
 # Bridge env: BRIDGE_PORT, BRIDGE_TOKEN (required), MANTIC_ENTRYPOINT
 ENV BRIDGE_PORT=8090
