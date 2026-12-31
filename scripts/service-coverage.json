@@ -117,13 +117,7 @@
     },
     "workers": {
       "mode": "manual_only",
-      "reason": "Worker group only: nested workers/opik-run-enricher has independent mandatory workflow coverage."
-    },
-    "workers/opik-run-enricher": {
-      "mode": "workflow",
-      "workflows": [
-        ".github/workflows/opik-run-enricher.yml"
-      ]
+      "reason": "No nested worker path currently needs dedicated workflow coverage."
     }
   }
 }

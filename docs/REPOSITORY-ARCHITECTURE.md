@@ -6,11 +6,12 @@ Historyczny korzeń repo zawierał 13 katalogów `*-mcp`, niezależne WAB, proxy
 ## Warstwy
 1. `mcp/` — serwery i kod źródłowy; każdy ma UUID, Dockerfile, zależności, testy i README.
 2. `gateways/` — reverse proxy, worker edge, transport i autoryzacja. Nie implementują narzędzi providera.
-3. `workers/` — asynchroniczna telemetria i przetwarzanie; nie wystawiają endpointu MCP.
-4. `apps/` — aplikacje (np. Plasmic WAB) z własnym cyklem wydawniczym i DB.
-5. `integrations/` — Hermes/Paperclip, adaptery i ich E2E, oddzielone od adapterów MCP.
-6. `ops/` — podpisane wydania, katalog obrazów, zmienne źródła, systemd; `scripts/` — implementacja testów i kontrolerów.
-7. `docs/` — instrukcje i historia; `.github/workflows/` — deklaracje CI.
+3. `apps/` — aplikacje (np. Plasmic WAB) z własnym cyklem wydawniczym i DB.
+4. `integrations/` — Hermes/Paperclip, adaptery i ich E2E, oddzielone od adapterów MCP.
+5. `ops/` — podpisane wydania, katalog obrazów, zmienne źródła, systemd; `scripts/` — implementacja testów i kontrolerów.
+6. `docs/` — instrukcje i historia; `.github/workflows/` — deklaracje CI.
+
+Dawny `workers/opik-run-enricher/` został wycofany. Jego źródło pozostaje w historii Git.
 
 ## Źródła odzyskane z działającego Coolify
 - **Hindsight MCP:** domyślny `Caddyfile` identyczny bajtowo z /etc/caddy/Caddyfile działającego kontenera (ef90edbd744c6839416272652215130a79008729e1297746cb86b3b2994d34b8). Historyczny wariant 14-bankowy z PR #132 został wycofany i usunięty z repozytorium; aktywna pozostaje tylko domyślna konfiguracja.

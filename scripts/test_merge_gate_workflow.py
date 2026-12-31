@@ -116,5 +116,23 @@ class MergeGateWorkflowTests(unittest.TestCase):
         self.assertIn("Validate canonical source roots and immutable publishing contracts", block)
 
 
+class ProductReleaseWorkflowTests(unittest.TestCase):
+    def test_retired_product_release_workflow_is_absent(self):
+        self.assertFalse((WORKFLOWS / "native-product-release-ci.yml").exists())
+
+    def test_release_lanes_policy_uses_hosted_runner_and_exact_sha(self):
+        workflow = (WORKFLOWS / "release-lanes-policy.yml").read_text(encoding="utf-8")
+        self.assertNotIn("  pull_request:", workflow)
+        self.assertNotIn("  pull_request_target:", workflow)
+        self.assertIn("  push:\n    branches: [main]", workflow)
+        self.assertIn("  workflow_dispatch:", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("runs-on: ubuntu-latest", workflow)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', workflow)
+        self.assertIn("  contents: read", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("python scripts/check-release-lanes.py --self-test", workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
