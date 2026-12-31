@@ -229,19 +229,24 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("EXTRA_WATCH_PATHS", run_text)
 
     def test_unregistered_mcp_root_guard_is_native_and_fail_closed(self):
-        data = load("mcp-unregistered-root-guard.yml")
-        paths = on_section(data)["pull_request"]["paths"]
-        self.assertEqual(paths[0], "mcp/**")
-        self.assertIn("!mcp/README.md", paths)
+        self.assertFalse((WF / "mcp-unregistered-root-guard.yml").exists())
+        data = load("pr-merge-gate.yml")
+        steps = data["jobs"]["pr-baseline"]["steps"]
+        step = next(item for item in steps
+                    if item.get("name") == "Reject unregistered MCP source roots")
+        run_text = str(step.get("run", ""))
+        self.assertIn("--no-renames", run_text)
+        self.assertIn("--diff-filter=ACMR", run_text)
+        self.assertIn("git diff --name-only -z --no-renames --diff-filter=ACMR HEAD^1 HEAD -- mcp", run_text)
+        self.assertIn("mcp/*)", run_text)
+        self.assertIn("unregistered MCP source path: $file", run_text)
+        self.assertIn("exit 1", run_text)
         catalog = json.loads((ROOT / "ops" / "service-build-roots.json").read_text(encoding="utf-8"))
         for row in catalog["resources"]:
             root = row.get("source_root")
             if isinstance(root, str) and root.startswith("mcp/") and root.count("/") == 1:
-                self.assertIn("!" + root + "/**", paths)
-        self.assertIn("!mcp/harness-scoped-mcp/**", paths)
-        run_text = "".join(str(step.get("run", "")) for step in data["jobs"]["reject-unregistered-root"]["steps"])
-        self.assertIn("exit 1", run_text)
-
+                self.assertIn(root + "/*", run_text)
+        self.assertNotIn("mcp/harness-scoped-mcp/*", run_text)
 
 class SharedRecipeSelectionFixtureTests(unittest.TestCase):
     def git(self, repo, *args):
