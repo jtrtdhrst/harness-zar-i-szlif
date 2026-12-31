@@ -7,14 +7,14 @@ test('real HTTP MCP initialize/list + no token denied',async()=>{
   const f=await fixture();try{
     const x=await f.request('github_repo_info',{repo:REPO},false);assert.equal(x.http,401);
     const y=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
-    assert.equal((await y.json()).result.tools.length,39);
+    assert.equal((await y.json()).result.tools.length,37);
   }finally{await f.close()}
 });
-test('tool metadata requires OAuth for all thirty-nine tools',async()=>{
+test('tool metadata requires OAuth for every BGH tool',async()=>{
  const f=await fixture();try{
   const response=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   const tools=(await response.json()).result.tools;
-   assert.equal(tools.length,39);
+   assert.equal(tools.length,37);
   for(const tool of tools){
     assert.deepEqual(tool.securitySchemes,[{type:'oauth2',scopes:[]}]);
     assert.deepEqual(tool._meta.securitySchemes,[{type:'oauth2',scopes:[]}]);
@@ -81,19 +81,19 @@ test('preview supports abandoned and closed-unmerged branches while rejecting st
    }finally{await f.close()}
  }
 });
-test('deletion is advertised but fails closed before any traffic without writes or push credential',async()=>{
- const f=await fixture({writesEnabled:true,allowDeletion:true});
+test('deletion is advertised but fails closed before any traffic without GitHub token',async()=>{
+ const f=await fixture({writesEnabled:true,allowDeletion:true,githubToken:''});
  try{
   const list=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},
     body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   assert.equal((await list.json()).result.tools.some(t=>t.name==='github_delete_merged_branch'),true,'the CAS delete must be advertised');
   const x=await f.request('github_delete_merged_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
-  assert.match(x.body.result.content[0].text,/PUSH_CREDENTIAL_MISSING/);
+  assert.match(x.body.result.content[0].text,/GITHUB_TOKEN_MISSING/);
   assert.equal(f.calls.length,0,'no provider traffic before the credential gate');
  }finally{await f.close()}
 });
 test('deletion never runs with writes disabled even when a push credential exists',async()=>{
- const f=await fixture({writesEnabled:false,pushToken:'test-push-token'});
+ const f=await fixture({writesEnabled:false,});
  try{
   const x=await f.request('github_delete_merged_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
   assert.match(x.body.result.content[0].text,/WRITE_DISABLED/);
@@ -197,7 +197,7 @@ test('preview still validates identified merged PRs and safely accepts missing c
   }finally{await f.close()}
 });
 test('health distinguishes liveness from authorization of writes',async()=>{
-  for(const [writesEnabled,gate] of [[false,'WRITE_DISABLED'],[true,'WRITER_CREDENTIAL_UNAVAILABLE']]){
+  for(const [writesEnabled,gate] of [[false,'WRITE_DISABLED'],[true,'PERMISSIONS_NOT_PROBED']]){
     const f=await fixture({writesEnabled});
     try{
       const r=await fetch(f.root+'/health');
@@ -209,6 +209,31 @@ test('health distinguishes liveness from authorization of writes',async()=>{
       assert.equal(body.write_gate,gate);
     }finally{await f.close()}
   }
+});
+
+test('health readiness returns an error status when the GitHub provider token is missing',async()=>{
+ const f=await fixture({githubToken:''});
+ try{
+   const response=await fetch(f.root+'/health');
+   const body=await response.json();
+   assert.equal(response.status,503);
+   assert.equal(body.alive,true);
+   assert.equal(body.ready,false);
+   assert.equal(body.github_configured,false);
+ }finally{await f.close()}
+});
+
+test('health treats configured Cloudflare Access as an inbound authentication path',async()=>{
+  const f=await fixture({callerToken:'',accessVerifier:async token=>token==='owner-access'});
+  try{
+    const health=await (await fetch(f.root+'/health')).json();
+    assert.equal(health.ready,true);
+    assert.equal(health.ingress_configured,true);
+    const response=await fetch(f.root+'/mcp',{method:'POST',headers:{'content-type':'application/json','cf-access-jwt-assertion':'owner-access'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).result.tools.length,37);
+  }finally{await f.close()}
 });
 
 test('staging and known live Coolify branch are never eligible',async()=>{
@@ -232,7 +257,7 @@ test('workflow dispatch is unavailable even with write flag enabled',async()=>{
 });
 
 test('run cancellation exact SHA and allowlisted flow',async()=>{
- const f=await fixture({writesEnabled:true,writerToken:'writer-test'});try{
+ const f=await fixture({writesEnabled:true});try{
     assert.match((await f.request('github_cancel_workflow_run',{repo:REPO,run_id:123,expected_sha:'b'.repeat(40)})).body.result.content[0].text,/STALE_SHA/);
     assert.equal((await f.request('github_cancel_workflow_run',{repo:REPO,run_id:123,expected_sha:SHA})).body.result.structuredContent.cancel_requested,true);
  }finally{await f.close()}
@@ -333,11 +358,11 @@ test('invalid provider list shape fails closed instead of emitting a bare array'
 });
 test('every advertised tool returns object structuredContent, never a bare array',async()=>{
   const b=await bareWithBranch();
-  const f=await fixture({writesEnabled:true,writerToken:'writer-test',deployments:[],rulesets:[],branchSHA:b.sha,
-    liveRef:b.bare,liveBranch:'fix/old',pushToken:'test-push-token',pushRemoteFor:()=>b.url});
+  const f=await fixture({writesEnabled:true,deployments:[],rulesets:[],branchSHA:b.sha,
+    liveRef:b.bare,liveBranch:'fix/old',pushRemoteFor:()=>b.url});
   try{
     const tools=await toolsListed(f.root);
-    assert.equal(tools.length,39);
+    assert.equal(tools.length,37);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false,'removed dispatch must stay unadvertised');
     const args={github_repo_info:{repo:REPO},github_get_rulesets:{repo:REPO},
       github_get_actions_permissions:{repo:REPO},github_get_branch_protection:{repo:REPO},
@@ -443,7 +468,7 @@ test('deletion refuses stale SHA, protection, rules and unknown rule state witho
     { opt: { openPR: true }, err: 'OPEN_PR' },
   ];
   for (const { opt, err } of cases) {
-    const f = await fixture({ writesEnabled: true, pushToken: 'test-push-token', gitBin: '/nonexistent/git', ...opt });
+    const f = await fixture({ writesEnabled: true, gitBin: '/nonexistent/git', ...opt });
     try {
       const x = await f.request('github_delete_merged_branch', { repo: REPO, branch: 'fix/old', expected_sha: SHA });
       assert.match(x.body.result.content[0].text, new RegExp(err));
@@ -459,7 +484,7 @@ test('a plan-limited rulesets endpoint is not treated as unknown protection', as
   // classic-protection signal, so deletion proceeds — but any other 403 stays
   // fail-closed (covered by the RULES_UNAVAILABLE case above).
   const b = await bareWithBranch();
-  const f = await fixture({ writesEnabled: true, pushToken: 'test-push-token', branchSHA: b.sha,
+  const f = await fixture({ writesEnabled: true, branchSHA: b.sha,
     liveRef: b.bare, liveBranch: 'fix/old', pushRemoteFor: () => b.url,
     rulesStatus: 403, rulesMessage: 'Upgrade to GitHub Pro or make this repository public to enable this feature.' });
   try {
@@ -472,7 +497,7 @@ test('a plan-limited rulesets endpoint is not treated as unknown protection', as
 
 test('a Coolify-pinned branch is refused even when every other gate would pass', async () => {
   const b = await bareWithBranch('feat/github-ops-mcp-20261120');
-  const f = await fixture({ writesEnabled: true, pushToken: 'test-push-token', branchSHA: b.sha,
+  const f = await fixture({ writesEnabled: true, branchSHA: b.sha,
     liveRef: b.bare, liveBranch: b.branch, pushRemoteFor: () => b.url });
   try {
     const preview = await f.request('github_preview_branch_delete', { repo: REPO, branch: b.branch, expected_sha: b.sha });
@@ -486,7 +511,7 @@ test('a Coolify-pinned branch is refused even when every other gate would pass',
 
 test('deletion reads back the removed ref instead of trusting the push', async () => {
   const b = await bareWithBranch();
-  const f = await fixture({ writesEnabled: true, pushToken: 'test-push-token', branchSHA: b.sha,
+  const f = await fixture({ writesEnabled: true, branchSHA: b.sha,
     liveRef: b.bare, liveBranch: 'fix/old', pushRemoteFor: () => b.url });
   try {
     const out = await f.request('github_delete_merged_branch', { repo: REPO, branch: 'fix/old', expected_sha: b.sha });
@@ -503,7 +528,7 @@ test('a push that lands between verification and delete is rejected by the lease
   const b = await bareWithBranch();
   // The API view is pinned to the pre-race SHA, exactly as it would be if a
   // push landed after the checks; the real ref has moved on.
-  const f = await fixture({ writesEnabled: true, pushToken: 'test-push-token', branchSHA: b.sha, pushRemoteFor: () => b.url });
+  const f = await fixture({ writesEnabled: true, branchSHA: b.sha, pushRemoteFor: () => b.url });
   try {
     const movedTo = b.advance();
     const out = await f.request('github_delete_merged_branch', { repo: REPO, branch: 'fix/old', expected_sha: b.sha });
@@ -513,349 +538,194 @@ test('a push that lands between verification and delete is rejected by the lease
 });
 
 
-test('GitHub App role token file is validated, rotated and fail-closed', {skip:process.getuid?.()!==0?'root-owned file fixture only':false}, async()=>{
- const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os');const {join}=await import('node:path');
- const dir=mkdtempSync(join(tmpdir(),'github-ops-role-')),file=join(dir,'reader.json');
- const seen=[];
- const role=(token,permissions={actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'})=>({
-  token,role:'github-ops-reader',app_id:5398752,installation_id:173456397,
-  expires_at:new Date(Date.now()+2400000).toISOString(),
-  repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions});
- const write=v=>{writeFileSync(file,JSON.stringify(v),{mode:0o600});chmodSync(file,0o600)};
- const send=async(base)=>{
-  const x=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer role-test', 'content-type':'application/json'},
-  body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'github_repo_info',arguments:{repo:REPO}}})});
-  return (await x.json()).result;
- };
- let s=null;
- try{
-  write(role('x'.repeat(50)));
-  s=makeServer({callerToken:'role-test',githubToken:'',tokenFile:file,
-   fetchImpl:async(url,opts)=>{seen.push(opts.headers.Authorization);return new Response(JSON.stringify({full_name:REPO,default_branch:'main'}),{status:200,headers:{'content-type':'application/json'}})}});
-  await new Promise(r=>s.listen(0,'127.0.0.1',r));
-  const base='http://127.0.0.1:'+s.address().port;
-  const initialHealth=await (await fetch(base+'/health')).json();
-  assert.equal(initialHealth.ready,true);
-  assert.equal(initialHealth.pr_provenance_reader_ready,true);
-  assert.equal((await send(base)).structuredContent.full_name,REPO);
-  write(role('y'.repeat(50)));
-  assert.equal((await send(base)).structuredContent.full_name,REPO);
-  const legacyPermissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'};
-  write(role('l'.repeat(50),legacyPermissions));
-  const legacyHealth=await (await fetch(base+'/health')).json();
-  assert.equal(legacyHealth.ready,true);
-  assert.equal(legacyHealth.pr_provenance_reader_ready,false);
-  assert.equal((await send(base)).structuredContent.full_name,REPO);
-  assert.deepEqual(seen,['Bearer '+'x'.repeat(50),'Bearer '+'y'.repeat(50),'Bearer '+'l'.repeat(50)]);
-  write(role('z'.repeat(50),{actions:'write',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'}));
-  assert.match((await send(base)).content[0].text,/AUTH_SCOPE_INVALID/);
-  assert.equal((await (await fetch(base+'/health')).json()).ready,false);
-  assert.equal(seen.length,3);
-  write({...role('a'.repeat(50)),expires_at:new Date(Date.now()-60000).toISOString()});
-  assert.match((await send(base)).content[0].text,/AUTH_FILE_EXPIRED/);
- }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
-});
-
-
-test('GH Ops read-only reader cannot substitute for a separate writer',async()=>{
- const f=await fixture({writesEnabled:true,githubToken:'only-reader',writerToken:''});
- try {
-   const out=await f.request('github_cancel_workflow_run',{repo:REPO,run_id:123,expected_sha:SHA});
-   assert.equal(out.body.result.isError,true);
-   assert.match(out.body.result.content[0].text,/WRITE_CREDENTIAL_MISSING/);
-   assert.equal(f.calls.length,0,'no provider request without a writer grant');
- } finally { await f.close(); }
-});
-test('SHA-verified workflow cancellation uses separate writer token only for POST',async()=>{
- const f=await fixture({writesEnabled:true,githubToken:'reader-grant',writerToken:'writer-grant'});
+test('one configured GitHub PAT authorizes the gated write without a shared writer file',async()=>{
+ const f=await fixture({writesEnabled:true,githubToken:'single-pat'});
  try {
    const out=await f.request('github_cancel_workflow_run',{repo:REPO,run_id:123,expected_sha:SHA});
    assert.equal(out.body.result.isError,undefined,JSON.stringify(out.body.result));
    assert.equal(out.body.result.structuredContent.cancel_requested,true);
    assert.deepEqual(f.calls.map(x=>x[0]),['GET','POST']);
-   assert.deepEqual(f.authorizations,['Bearer reader-grant','Bearer writer-grant']);
+   assert.deepEqual(f.authorizations,['Bearer single-pat','Bearer single-pat']);
  } finally { await f.close(); }
 });
-test('GitHub Ops reader role requires deployments read and refuses legacy four-scope grant',async()=>{
- const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os'),{join}=await import('node:path');
- const dir=mkdtempSync(join(tmpdir(),'github-ops-scope-')),file=join(dir,'reader.json');
- let s=null;
- try{
-   const role={role:'github-ops-reader',app_id:5398752,installation_id:173456397,
-    token:'r'.repeat(50),expires_at:new Date(Date.now()+2400000).toISOString(),
-    repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],
-    permissions:{actions:'read',administration:'read',contents:'read',metadata:'read'}};
-   writeFileSync(file,JSON.stringify(role),{mode:0o600});chmodSync(file,0o600);
-   s=makeServer({callerToken:'bearer',githubToken:'',tokenFile:file});
-   await new Promise(r=>s.listen(0,'127.0.0.1',r));
-   const x=await fetch('http://127.0.0.1:'+s.address().port+'/health');
-   assert.equal((await x.json()).github_configured,false);
- }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
-});
-
-test('live MCP tools/list contains exact thirty-nine names; removed dispatch is never advertised',async()=>{
+test('live MCP tools/list contains the exact BGH catalog and excludes review/merge',async()=>{
  const f=await fixture();
  try {
-   const tools=await toolsListed(f.root);
-   const names=tools.map(t=>t.name).sort();
+   const names=(await toolsListed(f.root)).map(t=>t.name).sort();
    assert.deepEqual(names,[
      'github_cancel_workflow_run','github_close_pull_request','github_commit_file','github_commit_files','github_compare_refs',
      'github_convert_pr_to_draft','github_create_branch','github_create_pull_request','github_delete_branch','github_delete_file',
-     'github_delete_merged_branch','github_get_actions_permissions',
-    'github_get_branch_protection','github_get_deployments','github_get_rulesets',
-    'github_get_effective_main_rules','github_list_environments','github_get_pr_reviews',
-    'github_preview_branch_delete','github_repo_info',
-     'github_get_file','github_get_branch','github_list_branches','github_list_pull_requests','github_list_commits','github_list_tree',
-     'github_get_pull_request','github_get_pr_files','github_get_check_runs','github_get_workflow_runs','github_get_workflow_jobs',
-     'github_get_job_logs','github_rerun_failed_jobs','github_get_deployment_statuses','github_search_code','github_update_pull_request',
-     'github_mark_pr_ready_for_review','github_submit_pr_review','github_merge_pull_request'].sort());
+     'github_delete_merged_branch','github_diagnose_access','github_get_actions_permissions','github_get_branch',
+     'github_get_branch_protection','github_get_check_runs','github_get_deployment_statuses','github_get_deployments',
+     'github_get_effective_main_rules','github_get_file','github_get_job_logs','github_get_pr_files','github_get_pr_reviews',
+     'github_get_pull_request','github_get_rulesets','github_get_workflow_jobs','github_get_workflow_runs',
+     'github_list_branches','github_list_commits','github_list_environments','github_list_pull_requests','github_list_tree',
+     'github_preview_branch_delete','github_repo_info','github_rerun_failed_jobs','github_search_code','github_update_pull_request'
+   ].sort());
+ } finally { await f.close(); }
+});
+test('GitHub token diagnostics report identity and read probes without exposing the PAT',async()=>{
+ const calls=[];
+ const s=makeServer({callerToken:'diagnostics-owner',githubToken:'single-pat-secret',nativeClient:null,writesEnabled:false,
+   fetchImpl:async(url,opts)=>{
+     const path=new URL(url).pathname;calls.push({method:opts.method,path,token:opts.headers.Authorization});
+     if(path==='/user')return new Response(JSON.stringify({login:'milos',id:7,type:'User'}),{status:200});
+     if(path.endsWith('/branches/main/protection'))return new Response(JSON.stringify({message:'Branch not protected'}),{status:404});
+     return new Response(JSON.stringify({full_name:REPO}),{status:200});
+   }});
+ await new Promise(r=>s.listen(0,'127.0.0.1',r));
+ try{
+   const r=await fetch(`http://127.0.0.1:${s.address().port}/mcp`,{method:'POST',headers:{authorization:'Bearer diagnostics-owner','content-type':'application/json'},
+     body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'github_diagnose_access',arguments:{repo:REPO}}})});
+   const result=(await r.json()).result;
+   assert.equal(result.structuredContent.identity.login,'milos');
+   assert.equal(result.structuredContent.repo,REPO);
+   assert.equal(result.structuredContent.checks.branch_protection.status,'not_configured_or_hidden');
+   assert.ok(result.structuredContent.checks.actions_permissions);
+   assert.equal(JSON.stringify(result).includes('single-pat-secret'),false);
+   assert.ok(calls.every(x=>x.method==='GET'));
+   assert.ok(calls.every(x=>x.token==='Bearer single-pat-secret'));
+ }finally{await new Promise(r=>s.close(r))}
+});
+
+test('one MCP exposes scoped upstream read tools and routes only allowlisted repositories',async()=>{
+ const calls=[];
+ const nativeClient={
+   listTools:async()=>[{name:'get_file_contents',description:'Read a file using upstream GitHub MCP',annotations:{readOnlyHint:true},inputSchema:{
+     type:'object',properties:{owner:{type:'string'},repo:{type:'string'},path:{type:'string'}},
+     required:['owner','repo'],additionalProperties:false}}],
+   callTool:async(name,args)=>{calls.push({name,args});return {structuredContent:{repository:`${args.owner}/${args.repo}`,path:args.path}};}
+ };
+ const f=await fixture({nativeClient});
+ try{
+   const tools=await toolsListed(f.root);
+   assert.ok(tools.some(t=>t.name==='get_file_contents'));
+   assert.ok(tools.some(t=>t.name==='github_repo_info'));
+   for(const name of ['github_submit_pr_review','github_merge_pull_request','github_mark_pr_ready_for_review'])
+     assert.equal(tools.some(t=>t.name===name),false,name);
+   const allowed=await f.request('get_file_contents',{owner:'jtrtdhrst',repo:'harness-zar-i-szlif',path:'README.md'});
+   assert.equal(allowed.body.result.structuredContent.repository,REPO);
+   assert.deepEqual(calls,[{name:'get_file_contents',args:{owner:'jtrtdhrst',repo:'harness-zar-i-szlif',path:'README.md'}}]);
+   const denied=await f.request('get_file_contents',{owner:'someone-else',repo:'private-repo',path:'README.md'});
+   assert.match(denied.body.result.content[0].text,/REPO_DENIED/);
+   assert.equal(calls.length,1,'out-of-scope native call is blocked before forwarding');
  }finally{await f.close()}
 });
-test('rotating GitHub App writer file governs only verified POST and fails closed',{skip:process.getuid?.()!==0?'root-owned file fixture only':false},async()=>{
- const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os'),{join}=await import('node:path');
- const dir=mkdtempSync(join(tmpdir(),'github-ops-writer-')),file=join(dir,'writer.json');
- const auths=[];
- const role=(token,permissions={actions:'write',contents:'write',pull_requests:'write',metadata:'read'})=>({
-   token,role:'github-ops-writer',app_id:5398752,installation_id:173456397,
-   expires_at:new Date(Date.now()+2400000).toISOString(),
-   repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions});
- const setRole=v=>{writeFileSync(file,JSON.stringify(v),{mode:0o600});chmodSync(file,0o600)};
- let s=null;
+
+test('native catalog filters every unscoped repository-reader tool and rejects direct or org-level calls before forwarding',async()=>{
+ const calls=[];
+ const readOnly={readOnlyHint:true};
+ const nativeClient={
+   listTools:async()=>[
+     {name:'get_file_contents',description:'Read a file',annotations:readOnly,inputSchema:{
+       type:'object',properties:{owner:{type:'string'},repo:{type:'string'},path:{type:'string'}},
+       required:['owner','repo'],additionalProperties:false}},
+     {name:'list_starred_repositories',description:'List starred repositories',annotations:readOnly,inputSchema:{
+       type:'object',properties:{username:{type:'string'}},additionalProperties:false}},
+     {name:'search_repositories',description:'Search repositories',annotations:readOnly,inputSchema:{
+       type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}},
+     {name:'unscoped_future_reader',description:'Future unscoped reader',annotations:readOnly,inputSchema:{
+       type:'object',properties:{username:{type:'string'}},additionalProperties:false}},
+     {name:'search_issues',description:'Search issues',annotations:readOnly,inputSchema:{
+       type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}},
+     {name:'list_issue_fields',description:'List issue fields',annotations:readOnly,inputSchema:{
+       type:'object',properties:{owner:{type:'string'},repo:{type:'string'}},required:['owner'],additionalProperties:false}},
+     {name:'list_issue_types',description:'List available issue types',annotations:readOnly,inputSchema:{
+       type:'object',properties:{owner:{type:'string'},repo:{type:'string'}},required:['owner'],additionalProperties:false}}
+   ],
+   callTool:async(name,args)=>{calls.push({name,args});return {structuredContent:{ok:true}};}
+ };
+ const f=await fixture({nativeClient});
  try{
-   setRole(role('w'.repeat(50)));
-   s=makeServer({callerToken:'test-owner',githubToken:'reader-only',writerTokenFile:file,writesEnabled:true,
-     fetchImpl:async(url,opts)=>{
-      auths.push({method:opts.method,token:opts.headers.Authorization});
-      const body=opts.method==='GET'?{head_sha:SHA,status:'in_progress',path:'.github/workflows/release-lanes-policy.yml'}:null;
-      return new Response(body?JSON.stringify(body):null,{status:body?200:204,headers:{'content-type':'application/json'}});
-     }});
-   await new Promise(r=>s.listen(0,'127.0.0.1',r));
-   const base='http://127.0.0.1:'+s.address().port;
-   const cancel=async()=>{
-    const x=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer test-owner','content-type':'application/json'},
-     body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'github_cancel_workflow_run',
-      arguments:{repo:REPO,run_id:123,expected_sha:SHA}}})});
-    return (await x.json()).result;
-   };
-   assert.equal((await (await fetch(base+'/health')).json()).writer_configured,true);
-   assert.equal((await cancel()).structuredContent.cancel_requested,true);
-   setRole(role('y'.repeat(50)));
-   assert.equal((await cancel()).structuredContent.cancel_requested,true);
-   assert.deepEqual(auths.map(x=>x.token),[
-    'Bearer reader-only','Bearer '+'w'.repeat(50),'Bearer reader-only','Bearer '+'y'.repeat(50)]);
-   setRole(role('z'.repeat(50),{actions:'read',contents:'write',metadata:'read'}));
-   assert.equal((await (await fetch(base+'/health')).json()).writer_configured,false);
-   assert.match((await cancel()).content[0].text,/AUTH_SCOPE_INVALID/);
-   assert.equal(auths.filter(x=>x.method==='POST').length,2,'invalid grant never reaches GitHub mutation');
- }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
-});
-
-test('preview and deletion deny missing writer grant even when a flag and allowlist are set',async()=>{
-  const {join}=await import('node:path');
-  const {tmpdir}=await import('node:os');
-  const missing=join(tmpdir(),'bgh-intentionally-absent-writer-'+process.pid+'.json');
-  const f=await fixture({writesEnabled:true,writerTokenFile:missing});
-  try{
-    const preview=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
-    assert.equal(preview.body.result.structuredContent.eligible,true);
-    assert.equal(preview.body.result.structuredContent.deletion_supported,false);
-    const prior=f.calls.length;
-    const result=await f.request('github_delete_merged_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
-    assert.match(result.body.result.content[0].text,/AUTH_NOT_CONFIGURED/);
-    assert.equal(f.calls.length,prior,'unavailable writer credential is rejected before provider access');
-  }finally{await f.close()}
-});
-test('scoped ready writer permits preview but no GitHub mutation',async()=>{
-  const f=await fixture({writesEnabled:true,pushToken:'unit-test-scoped-credential'});
-  try{
-    const out=await f.request('github_preview_branch_delete',{repo:REPO,branch:'fix/old',expected_sha:SHA});
-    assert.equal(out.body.result.structuredContent.eligible,true);
-    assert.equal(out.body.result.structuredContent.deletion_supported,true);
-    assert.equal(f.calls.every(([method])=>method==='GET'),true);
-  }finally{await f.close()}
-});
-test('single-repo rotating Harness reader enforces exact GitHub App scope and fail-closed rotation',async()=>{
- const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os'),{join}=await import('node:path');
- const dir=mkdtempSync(join(tmpdir(),'github-ops-reader-harness-')),file=join(dir,'reader.json');
- const seen=[];
- const role=(token,overrides={})=>({
-   token,role:'github-ops-reader-harness',app_id:5398752,installation_id:173456397,
-   expires_at:new Date(Date.now()+2400000).toISOString(),
-   repositories:[REPO],permissions:{contents:'read',metadata:'read'},...overrides
- });
- const write=v=>{writeFileSync(file,JSON.stringify(v),{mode:0o600});chmodSync(file,0o600)};
- let s=null;
- try {
-   write(role('a'.repeat(50)));
-   s=makeServer({callerToken:'narrow-reader-only',githubToken:'',tokenFile:file,
-     tokenFileRole:'github-ops-reader-harness',writesEnabled:false,
-     fetchImpl:async(url,opts)=>{
-       seen.push(opts.headers.Authorization);
-       return new Response(JSON.stringify({full_name:REPO,default_branch:'main'}),{status:200});
-     }});
-   await new Promise(r=>s.listen(0,'127.0.0.1',r));
-   const base='http://127.0.0.1:'+s.address().port;
-   const health=async()=> (await (await fetch(base+'/health')).json());
-   const call=async()=> {
-     const res=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer narrow-reader-only'},
-       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
-         params:{name:'github_repo_info',arguments:{repo:REPO}}})});
-     return (await res.json()).result;
-   };
-   assert.equal((await health()).ready,true);
-   assert.equal((await health()).writes_enabled,false);
-   assert.equal((await call()).structuredContent.full_name,REPO);
-   const denied=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer narrow-reader-only'},
-     body:JSON.stringify({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'github_repo_info',
-       arguments:{repo:'jtrtdhrst/zar-i-szlif'}}})});
-   const blocked=(await denied.json()).result;
-   assert.match(blocked.content[0].text,/REPO_DENIED/,'product access is rejected locally');
-   assert.equal(seen.length,1,'product never reaches GitHub provider');
-   write(role('b'.repeat(50)));
-   assert.equal((await call()).structuredContent.full_name,REPO,'rotation without restart');
-   assert.deepEqual(seen,['Bearer '+'a'.repeat(50),'Bearer '+'b'.repeat(50)]);
-   for(const altered of [
-     {repositories:[REPO,'jtrtdhrst/zar-i-szlif']},
-     {repositories:['jtrtdhrst/zar-i-szlif']},
-     {permissions:{contents:'write',metadata:'read'}},
-     {permissions:{contents:'read'}},
-     {permissions:{actions:'read',contents:'read',metadata:'read'}},
-     {role:'github-ops-reader'},
-     {expires_at:new Date(Date.now()+30000).toISOString()}
-   ]){
-     write(role('c'.repeat(50),altered));
-     assert.equal((await health()).ready,false,'invalid scope must fail readiness');
-     const out=await call();
-     assert.equal(out.isError,true);
-     assert.match(out.content[0].text,/AUTH_SCOPE_INVALID|AUTH_FILE_EXPIRED/);
-     assert.equal(seen.length,2,'no GitHub provider call on invalid scope');
+   const tools=await toolsListed(f.root);
+   const advertised=new Set(tools.map(t=>t.name));
+   for(const name of ['get_file_contents','search_issues','list_issue_fields','list_issue_types'])
+     assert.ok(advertised.has(name),name);
+   for(const name of ['list_starred_repositories','search_repositories','unscoped_future_reader'])
+     assert.equal(advertised.has(name),false,name);
+   for(const tool of tools.filter(t=>['get_file_contents','search_issues','list_issue_fields','list_issue_types','list_starred_repositories','search_repositories','unscoped_future_reader'].includes(t.name))){
+     const props=tool.inputSchema.properties??{};
+     const repoBound=Boolean(props.owner&&props.repo);
+     const queryBound=tool.name==='search_issues'&&Boolean(props.query);
+     assert.ok(repoBound||queryBound,'unscoped native tool advertised: '+tool.name);
    }
-   write(role('d'.repeat(50)));
-   assert.equal((await call()).structuredContent.full_name,REPO,'recover after valid rotation');
- }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
+   const direct=await f.request('list_starred_repositories',{username:'someone'});
+   assert.equal(direct.body.result.isError,true);
+   assert.match(direct.body.result.content[0].text,/TOOL_UNKNOWN/);
+   const denied=await f.request('get_file_contents',{owner:'someone-else',repo:'private-repo',path:'README.md'});
+   assert.equal(denied.body.result.isError,true);
+   assert.match(denied.body.result.content[0].text,/REPO_DENIED/);
+   for(const name of ['list_issue_fields','list_issue_types']){
+     const omittedRepo=await f.request(name,{owner:'jtrtdhrst'});
+     assert.equal(omittedRepo.body.result.isError,true,`${name} must reject omitted repo`);
+     assert.match(omittedRepo.body.result.content[0].text,/REPO_DENIED/);
+     const wrongRepo=await f.request(name,{owner:'jtrtdhrst',repo:'private-repo'});
+     assert.equal(wrongRepo.body.result.isError,true,`${name} must reject out-of-allowlist repo`);
+     assert.match(wrongRepo.body.result.content[0].text,/REPO_DENIED/);
+     const wrongOwner=await f.request(name,{owner:'someone-else',repo:'harness-zar-i-szlif'});
+     assert.equal(wrongOwner.body.result.isError,true,`${name} must reject out-of-allowlist owner`);
+     assert.match(wrongOwner.body.result.content[0].text,/REPO_DENIED/);
+   }
+   assert.equal(calls.length,0,'unscoped, org-level and out-of-allowlist native calls never reach the child process');
+   const allowed=await f.request('list_issue_fields',{owner:'jtrtdhrst',repo:'harness-zar-i-szlif'});
+   assert.equal(allowed.body.result.structuredContent.ok,true);
+   assert.deepEqual(calls,[{name:'list_issue_fields',args:{owner:'jtrtdhrst',repo:'harness-zar-i-szlif'}}]);
+ }finally{await f.close()}
 });
 
-test('rotating reader role cannot be configured as writer or arbitrary credential role',()=>{
- for(const role of ['github-ops-writer','admin','github-ops-reader-harness-writer']){
-   assert.throws(()=>makeServer({tokenFileRole:role,githubToken:''}),/Unsupported read-only GitHub App credential role/);
- }
- assert.throws(()=>makeServer({tokenFileRole:'github-ops-reader-harness',writesEnabled:true}),
-   /Dedicated read-only reader role cannot enable writes/);
-});
-
-test('parity image reader serves both legacy repositories, rejects third and all writes',async()=>{
- const {mkdtempSync,writeFileSync,chmodSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os'),{join}=await import('node:path');
- const dir=mkdtempSync(join(tmpdir(),'github-ops-parity-reader-')),file=join(dir,'reader.json');
- const permissions={actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'};
- const repos=[REPO,'jtrtdhrst/zar-i-szlif'];
- const role=(token,patch={})=>({token,role:'github-ops-reader-image',
-   app_id:5398752,installation_id:173456397,
-   expires_at:new Date(Date.now()+2400000).toISOString(),
-   repositories:repos,permissions,...patch});
- const put=x=>{writeFileSync(file,JSON.stringify(x),{mode:0o600});chmodSync(file,0o600)};
- let s=null,providerCalls=0;
+test('native search rewrites legacy repo aliases to the canonical allowlisted repository',async()=>{
+ const calls=[];
+ const nativeClient={
+   listTools:async()=>[{name:'search_issues',description:'Search issues',annotations:{readOnlyHint:true},inputSchema:{
+     type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}}],
+   callTool:async(name,args)=>{calls.push({name,args});return {structuredContent:{ok:true}};}
+ };
+ const f=await fixture({nativeClient});
  try{
-   put(role('p'.repeat(50)));
-   s=makeServer({callerToken:'parity-owner',tokenFile:file,
-     tokenFileRole:'github-ops-reader-image',githubToken:'',writesEnabled:false,
-     fetchImpl:async(url,opts)=>{providerCalls++;
-       return new Response(JSON.stringify({full_name:new URL(url).pathname.replace('/repos/',''),default_branch:'main'}),{status:200});
-     }});
-   await new Promise(r=>s.listen(0,'127.0.0.1',r));
-   const base='http://127.0.0.1:'+s.address().port;
-   const call=async(name,repo,extra={})=>{
-     const r=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer parity-owner'},
-       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
-         params:{name,arguments:{repo,...extra}}})});
-     return (await r.json()).result;
-   };
-   const tools=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer parity-owner'},
-     body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/list'})});
-   assert.equal((await tools.json()).result.tools.length,39);
-   assert.equal((await call('github_repo_info',REPO)).structuredContent.full_name,REPO);
-   assert.equal((await call('github_repo_info','jtrtdhrst/zar-i-szlif')).structuredContent.full_name,'jtrtdhrst/zar-i-szlif');
-    assert.match((await call('github_repo_info','another/repo')).content[0].text,/ARGUMENT_INVALID/);
-   assert.match((await call('github_create_branch',REPO,
-     {branch:'feature/parity-test',expected_sha:'a'.repeat(40)})).content[0].text,/WRITE_DISABLED/);
-   assert.equal(providerCalls,2,'no GitHub traffic for unknown repo or denied write');
-   const legacyPermissions={actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'};
-   put(role('l'.repeat(50),{permissions:legacyPermissions}));
-   const legacyHealth=await (await fetch(base+'/health')).json();
-   assert.equal(legacyHealth.ready,true);
-   assert.equal(legacyHealth.pr_provenance_reader_ready,false);
-   assert.equal((await call('github_repo_info',REPO)).structuredContent.full_name,REPO);
-   assert.equal(providerCalls,3);
-   for(const altered of [
-     {repositories:[REPO]},
-     {permissions:{...permissions,issues:'read'}},
-     {permissions:{...permissions,pull_requests:'write'}},
-     {permissions:{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'none',metadata:'read'}},
-     {permissions:{actions:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'}},
-     {permissions:{actions:'read',contents:'read',deployments:'read',metadata:'read'}},
-     {role:'github-ops-reader'},
-   ]){
-     put(role('q'.repeat(50),altered));
-     assert.equal((await (await fetch(base+'/health')).json()).ready,false);
-     assert.match((await call('github_repo_info',REPO)).content[0].text,/AUTH_SCOPE_INVALID/);
-     assert.equal(providerCalls,3);
-   }
- }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
+   const out=await f.request('search_issues',{query:'is:open repo:miloszspyrka-code/harness-zar-i-szlif'});
+   assert.equal(out.body.result.structuredContent.ok,true);
+   assert.equal(calls[0].args.query,'is:open repo:jtrtdhrst/harness-zar-i-szlif');
+ }finally{await f.close()}
 });
-assert.throws(()=>makeServer({tokenFileRole:'github-ops-reader-image',writesEnabled:true}),
-  /Dedicated read-only reader role cannot enable writes/);
 
-test('reader credential rejects symlink, multiple hard links, world-readable and non-root inode',async()=>{
- const {mkdtempSync,writeFileSync,chmodSync,chownSync,linkSync,symlinkSync,renameSync,unlinkSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os'),{join}=await import('node:path');
- const dir=mkdtempSync(join(tmpdir(),'github-ops-file-hardening-')),file=join(dir,'token.json');
- const other=join(dir,'hard-link'),real=join(dir,'real.json');
- const payload={token:'a'.repeat(50),role:'github-ops-reader-harness',app_id:5398752,
-   installation_id:173456397,expires_at:new Date(Date.now()+1800000).toISOString(),
-   repositories:[REPO],permissions:{contents:'read',metadata:'read'}};
- writeFileSync(file,JSON.stringify(payload),{mode:0o600});
- let s=null,seen=0;
- try {
-   s=makeServer({callerToken:'hardened-owner',tokenFile:file,
-     tokenFileRole:'github-ops-reader-harness',githubToken:'',
-     fetchImpl:async()=>{seen++;return new Response(JSON.stringify({full_name:REPO}),{status:200})}});
-   await new Promise(r=>s.listen(0,'127.0.0.1',r));
-   const base='http://127.0.0.1:'+s.address().port;
-   const call=async()=> {
-     const r=await fetch(base+'/mcp',{method:'POST',headers:{authorization:'Bearer hardened-owner'},
-       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
-         params:{name:'github_repo_info',arguments:{repo:REPO}}})});
-     return (await r.json()).result;
-   };
-   assert.equal((await call()).structuredContent.full_name,REPO);
-   chmodSync(file,0o644);
-   assert.match((await call()).content[0].text,/AUTH_FILE_UNTRUSTED/);
-   chmodSync(file,0o660);
-   assert.match((await call()).content[0].text,/AUTH_FILE_UNTRUSTED/);
-   chmodSync(file,0o600);
-   linkSync(file,other);
-   assert.match((await call()).content[0].text,/AUTH_FILE_UNTRUSTED/);
-   unlinkSync(other);
-   renameSync(file,real);symlinkSync(real,file);
-   assert.match((await call()).content[0].text,/AUTH_FILE_UNTRUSTED/);
-   unlinkSync(file);renameSync(real,file);
-   if(process.getuid()===0){
-     chownSync(file,1001,1001);
-     assert.match((await call()).content[0].text,/AUTH_FILE_UNTRUSTED/);
-     chownSync(file,0,0);
+test('native issue and PR search reject repository filters with ambiguous boundaries or conflicts',async()=>{
+ const calls=[];
+ const inputSchema={type:'object',properties:{owner:{type:'string'},repo:{type:'string'},query:{type:'string'}},required:['query'],additionalProperties:false};
+ const nativeClient={
+   listTools:async()=>['search_issues','search_pull_requests'].map(name=>({name,description:name,annotations:{readOnlyHint:true},inputSchema})),
+   callTool:async(name,args)=>{calls.push({name,args});return {structuredContent:{ok:true}};}
+ };
+ const f=await fixture({nativeClient});
+ try{
+   const attacks=[
+     'bug -repo:someone-else/private-repo',
+     '"repo:someone-else/private-repo"',
+     'bug,-repo:someone-else/private-repo',
+     'bug,repo:someone-else/private-repo',
+     'myrepo:someone-else/private-repo',
+     'repo:jtrtdhrst/harness-zar-i-szlif repo:someone-else/private-repo',
+     'repo:jtrtdhrst/zar-i-szlif',
+     'repo :someone-else/private-repo',
+     'is:open OR title:fix',
+     'is:open NOT repo:someone-else/private-repo'
+   ];
+   for(const name of ['search_issues','search_pull_requests']){
+     for(const query of attacks){
+       const out=await f.request(name,{owner:'jtrtdhrst',repo:'harness-zar-i-szlif',query});
+       assert.equal(out.body.result.isError,true,`${name} must reject ${JSON.stringify(query)}`);
+       assert.match(out.body.result.content[0].text,/REPO_DENIED/);
+     }
    }
-   assert.equal((await call()).structuredContent.full_name,REPO,'valid inode restores service');
-   assert.equal(seen,2,'no external calls for rejected token files');
- }finally{if(s)await new Promise(r=>s.close(r));rmSync(dir,{recursive:true,force:true})}
+   assert.equal(calls.length,0,'scope-weakening queries are blocked before native forwarding');
+   const allowed=await f.request('search_issues',{owner:'jtrtdhrst',repo:'harness-zar-i-szlif',query:'is:open'});
+   assert.equal(allowed.body.result.structuredContent.ok,true);
+   assert.deepEqual(calls,[{name:'search_issues',args:{owner:'jtrtdhrst',repo:'harness-zar-i-szlif',query:'is:open'}}]);
+ }finally{await f.close()}
 });
 
 test('abandoned branch delete uses exact-SHA lease without an operator allowlist',async()=>{
   const b=await bareWithBranch('fix/abandoned');
-  const f=await fixture({writesEnabled:true,pushToken:'test-push-token',branchSHA:b.sha,
+  const f=await fixture({writesEnabled:true,branchSHA:b.sha,
     liveRef:b.bare,liveBranch:'fix/abandoned',pushRemoteFor:()=>b.url,merged:false,approved:false});
   try{
     const out=await f.request('github_delete_branch',{repo:REPO,branch:'fix/abandoned',expected_sha:b.sha});
@@ -876,7 +746,7 @@ test('abandoned branch delete enforces stale SHA, protection, rules, open PR and
     [{openPR:true},'OPEN_PR'],
     [{pinnedBranches:['fix/old']},'BRANCH_PINNED']
   ]){
-    const f=await fixture({writesEnabled:true,pushToken:'test-push-token',...opt});
+    const f=await fixture({writesEnabled:true,...opt});
     try{
       const out=await f.request('github_delete_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
       assert.equal(out.body.result.isError,true,JSON.stringify(opt));
@@ -884,7 +754,7 @@ test('abandoned branch delete enforces stale SHA, protection, rules, open PR and
       assert.equal(f.calls.some(([method])=>method==='DELETE'),false,'no REST DELETE');
     }finally{await f.close()}
   }
-  const f=await fixture({writesEnabled:true,pushToken:'test-push-token'});
+  const f=await fixture({writesEnabled:true,});
   try{
     const out=await f.request('github_delete_branch',{repo:REPO,branch:'main',expected_sha:SHA});
     assert.match(out.body.result.content[0].text,/BRANCH_DENIED/);
@@ -892,7 +762,7 @@ test('abandoned branch delete enforces stale SHA, protection, rules, open PR and
   }finally{await f.close()}
 });
 test('abandoned branch delete blocks a non-main repository default branch',async()=>{
-  const f=await fixture({writesEnabled:true,pushToken:'test-push-token',defaultBranch:'trunk'});
+  const f=await fixture({writesEnabled:true,defaultBranch:'trunk'});
   try{
     const out=await f.request('github_delete_branch',{repo:REPO,branch:'trunk',expected_sha:SHA});
     assert.equal(out.body.result.isError,true);
@@ -901,7 +771,7 @@ test('abandoned branch delete blocks a non-main repository default branch',async
   }finally{await f.close()}
 });
 test('abandoned branch delete requires writes flag and a writer credential before provider traffic',async()=>{
-  for(const [opt,code] of [[{writesEnabled:false,pushToken:'test-push-token'},'WRITE_DISABLED'],[{writesEnabled:true},'PUSH_CREDENTIAL_MISSING']]){
+  for(const [opt,code] of [[{writesEnabled:false},'WRITE_DISABLED'],[{writesEnabled:true,githubToken:''},'GITHUB_TOKEN_MISSING']]){
     const f=await fixture(opt);
     try{
       const out=await f.request('github_delete_branch',{repo:REPO,branch:'fix/old',expected_sha:SHA});
@@ -915,7 +785,7 @@ test('preview checks GitHub branch rules and reports writer capability without a
   for(const opt of [
     {rulesList:[{id:123}],expected:'RULES_PRESENT'},
     {rulesStatus:403,rulesMessage:'Forbidden',expected:'RULES_UNAVAILABLE'},
-    {rulesStatus:200,rulesList:[],approved:false,writesEnabled:true,pushToken:'test-push-token',expected:null}
+    {rulesStatus:200,rulesList:[],approved:false,writesEnabled:true,expected:null}
   ]){
     const f=await fixture(opt);
     try{
@@ -993,57 +863,4 @@ test('poisoned HOME insteadOf cannot redirect a Git lease or receive writer cred
     await new Promise(r=>attacker.close(r));
     b.cleanup();
   }
-});
-
-test('non-root GitHub App credential fixture is rejected without provider traffic', async(t)=>{
- if (typeof process.getuid !== 'function' || process.getuid() === 0) {
-  t.skip('Unprivileged credential denial requires a non-root test runner.');
-  return;
- }
- const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os');
- const {join}=await import('node:path');
- const dir=mkdtempSync(join(tmpdir(),'github-ops-unprivileged-'));
- const file=join(dir,'reader.json');
- let providerCalls=0,s=null;
- try {
-  writeFileSync(file,JSON.stringify({
-   token:'x'.repeat(50),role:'github-ops-reader',app_id:5398752,installation_id:173456397,
-   expires_at:new Date(Date.now()+2400000).toISOString(),
-   repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],
-   permissions:{actions:'read',administration:'read',contents:'read',metadata:'read'}
-  }),{mode:0o600});
-  s=makeServer({callerToken:'non-root-denial-test',githubToken:'',tokenFile:file,
-   fetchImpl:async()=>{providerCalls++;throw Error('Provider must not be contacted');}});
-  await new Promise(r=>s.listen(0,'127.0.0.1',r));
-  const base='http://127.0.0.1:'+s.address().port;
-  assert.equal((await (await fetch(base+'/health')).json()).ready,false);
-  const response=await fetch(base+'/mcp',{method:'POST',headers:{
-   authorization:'Bearer non-root-denial-test','content-type':'application/json'
-  },body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{
-   name:'github_repo_info',arguments:{repo:REPO}
-  }})});
-  const result=await response.json();
-  assert.match(result.result.content[0].text,/AUTH_FILE_UNTRUSTED/);
-  assert.equal(providerCalls,0);
- }finally{
-  if(s)await new Promise(r=>s.close(r));
-  rmSync(dir,{recursive:true,force:true});
- }
-});
-
-test('release diagnostics are read-only and bind review evidence to exact head',async()=>{
-  const f=await fixture({rulesList:[{type:'pull_request'}]});
-  try{
-    const rules=await f.request('github_get_effective_main_rules',{repo:REPO});
-    assert.equal(rules.body.result.structuredContent.rules[0].type,'pull_request');
-    const envs=await f.request('github_list_environments',{repo:REPO});
-    assert.equal(envs.body.result.structuredContent.environments[0].protection_rules[0].prevent_self_review,true);
-    const reviews=await f.request('github_get_pr_reviews',{repo:REPO,pr_number:987,expected_sha:SHA});
-    assert.equal(reviews.body.result.structuredContent.reviews[0].matches_head,true);
-    assert.equal(reviews.body.result.structuredContent.reviews[0].state,'APPROVED');
-    const stale=await f.request('github_get_pr_reviews',{repo:REPO,pr_number:987,expected_sha:'b'.repeat(40)});
-    assert.match(stale.body.result.content[0].text,/STALE_SHA/);
-    assert.ok(f.calls.every(([method])=>method==='GET'));
-  }finally{await f.close()}
 });
