@@ -59,5 +59,15 @@ class ScopedMcpWriter(unittest.TestCase):
         self.assertNotIn("GH_TOKEN:", mcp_text)
         self.assertNotIn("GITHUB_TOKEN:", mcp_text)
 
+    def test_owner_github_ops_credentials_stay_out_of_agent_surfaces(self):
+        project = (Path(__file__).with_name('github-ops-token-project.py')).read_text()
+        self.assertIn('/etc/github-ops-mcp/reader/token.json', project)
+        self.assertIn('/var/lib/docker/volumes/', project)
+        for forbidden in ('/srv/multica-zar/.hermes', 'profiles/', 'MULTICA_AGENT', 'TERMINAL_DOCKER', 'custom_env'):
+            self.assertNotIn(forbidden, project)
+        role_env = (Path(__file__).with_name('role_env_projector.py')).read_text()
+        for forbidden in ('GITHUB_TOKEN', 'GITHUB_OPS_CALLER_TOKEN', 'GH_TOKEN', 'github-ops', 'BGH'):
+            self.assertNotIn(forbidden, role_env)
+
 if __name__ == "__main__":
     unittest.main()
