@@ -864,3 +864,38 @@ test('poisoned HOME insteadOf cannot redirect a Git lease or receive writer cred
     b.cleanup();
   }
 });
+
+test('owner-facing MCP retains the Harness repository bypass parameter',async()=>{
+ const f=await fixture();
+ try{
+  const tools=await toolsListed(f.root);
+  const merge=tools.find(t=> t.name==='github_merge_pull_request');
+  assert.ok(merge);
+  assert.equal(merge.inputSchema.properties.use_repository_bypass?.type,'boolean');
+ }finally{await f.close()}
+});
+
+test('agent credentials cannot reach repository bypass before GitHub',async()=>{
+ const f=await fixture({writesEnabled:true});
+ try{
+  const args={repo:REPO,pr_number:7,expected_sha:SHA,use_repository_bypass:true};
+  for(const token of [`ghs_${'a'.repeat(60)}`,`github_pat_${'b'.repeat(40)}`,'mat_agent_task_token']){
+   const response=await fetch(f.root+'/mcp',{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${token}`},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'github_merge_pull_request',arguments:args}})});
+   assert.equal(response.status,401,token.slice(0,8));
+   assert.equal((await response.json()).error,'invalid_token');
+  }
+  assert.equal(f.calls.length,0,'agent credentials never reach GitHub');
+ }finally{await f.close()}
+});
+
+test('non-owner Cloudflare identity cannot reach repository bypass before GitHub',async()=>{
+ const f=await fixture({callerToken:'',accessVerifier:async token=> token==='owner-only'});
+ try{
+  const response=await fetch(f.root+'/mcp',{method:'POST',headers:{'content-type':'application/json','cf-access-jwt-assertion':'agent-jwt'},
+   body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'github_merge_pull_request',arguments:{repo:REPO,pr_number:7,expected_sha:SHA,use_repository_bypass:true}}})});
+  assert.equal(response.status,401);
+  assert.equal((await response.json()).error,'invalid_token');
+  assert.equal(f.calls.length,0);
+ }finally{await f.close()}
+});
