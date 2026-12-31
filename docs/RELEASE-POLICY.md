@@ -40,7 +40,7 @@ Full audited evidence: Paperclip native issue `KOMAA-1587`, document `release-e2
 | Missing `SOURCE_COMMIT` blocks product startup | Product CI negative container test | **PASS (real CI)** |
 | Fast-forward allowed, divergent ref denied | Isolated temp Git repo reproducing `git merge-base --is-ancestor` | **PASS (isolated)** |
 | Wrong expected release SHA rejected | Deliberately mismatched SHA in read-only production comparator | **PASS (read-only)** |
-| Missing Coolify service/Worker, duplicate, fake approval, unreviewed promotion | `scripts/check-release-lanes.py --self-test` performs 13 fail-closed mutations | **Structural regression only** |
+| Missing Coolify service/Worker, duplicate, fake approval, unreviewed promotion | The retired custom lane checker performed 13 fail-closed mutations; rollback contract regressions now live in `ops/harness/release/test_zari213_rollback_contract.py` | **Structural regression only** |
 | Unauthorized feature-branch push bypass impossible at GitHub server | GitHub private-repo rulesets read returned HTTP 403 under current plan | **NOT VERIFIED / NOT ENFORCED** |
 | Real failing production build preserves previous deployment | Deliberate destructive production failure not exercised | **NOT VERIFIED** |
 | Real rollback of product or Hermes | Coolify previous image tags available; `current=null` in rollback-images response; no rollback executed | **NOT VERIFIED** |
@@ -57,7 +57,7 @@ Keep all three existing Workers, secrets, production profiles and agent model al
 
 ## Inventory freshness and concurrent releases
 
-Snapshot 2026-11-04T17:02:30Z: **5 Coolify applications + 26 services = 31 distinct UUIDs**, plus 3 existing Cloudflare Workers. The extra Hermes Git release candidate was created at 16:49:56Z, after the previous 30-resource snapshot, and is represented explicitly. Another concurrent production change replaced the old upstream-only Paperclip Core runtime with a locally built overlay from PR #43; both source layers and runtime image ID are recorded separately. Fresh readback is required at merge time because other teams may create or redeploy services in parallel. A policy CI pass alone does not freeze live inventory or make a runtime release safe.
+Snapshot 2026-11-04T17:02:30Z: **5 Coolify applications + 26 services = 31 distinct UUIDs**, plus 3 existing Cloudflare Workers. The extra Hermes Git release candidate was created at 16:49:56Z, after the previous 30-resource snapshot and is represented explicitly. Another concurrent production change replaced the old upstream-only Paperclip Core runtime with a locally built overlay from PR #43; both source layers and runtime image ID are recorded separately. Fresh readback is required at merge time because other teams may create or redeploy services in parallel. A policy CI pass alone does not freeze live inventory or make a runtime release safe.
 
 ## Retired Product promotion mechanism (2026-12-14)
 

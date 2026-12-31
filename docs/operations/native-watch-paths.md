@@ -13,8 +13,9 @@ resources are out of scope.
 
 - Per-application audit: `ops/native-watch-paths.json`
 - Reviewed pattern list (single source for the settings): `ops/release-lanes.json`
-- Matcher port and contract validation: `scripts/native_watch_paths.py`
-- Regressions: `scripts/test_native_watch_paths.py`
+- Contract validation scripts were retired with the top-level `scripts/`
+  directory (ZARI-954); this document and the linked JSON files remain the
+  reviewed source contract and audit.
 
 ## Installed matcher semantics (Coolify 4.7.5)
 

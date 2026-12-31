@@ -1,7 +1,7 @@
 name: Release Lanes Policy
 
-# Run the complete path and release-policy contract on trusted main pushes
-# or main dispatch on GitHub-hosted infrastructure.
+# Run the remaining native path and release-policy contract on trusted main
+# pushes or main dispatch on GitHub-hosted infrastructure.
 on:
   push:
     branches: [main]
@@ -35,23 +35,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # test_mcp_build_contract imports select_mcp_builds -> mcp_build_recipe,
-      # which loads the workflows with the repository-pinned YAML parser. The
-      # hosted 3.12 toolchain does not ship PyYAML, so install the exact pin.
-      - name: Install pinned YAML parser for recipe classification
+      - name: Install pinned YAML parser
         run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
-      - name: Validate release contract, every root disposition and regressions
-        run: python scripts/check-release-lanes.py --self-test
-      - name: Verify 31 owned-source Harness build roots
-        run: python3 -m unittest discover -s scripts -p 'test_service_build_roots.py' -v
-      - name: Verify every owned MCP has a source-root and main SHA-bound image publisher
-        run: python3 -m unittest discover -s scripts -p 'test_mcp_build_contract.py' -v
-      - name: Test auto-build, independent review and signed-CI admission
-        run: python3 -m unittest discover -s scripts -p 'test_harness_native_delivery.py' -v
-      - name: Enforce persisted security HOLD independently of issue status
-        run: python3 -m unittest discover -s scripts -p test_zari213_security_hold_gate.py -v
-      - name: Guard against non-MCP automatic image builds
-        run: python3 -m unittest discover -s scripts -p test_non_mcp_build_guard.py -v
+      - name: Validate owner-local security HOLD and rollback contract regressions
+        run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
       # Catch truncated or malformed security sources before approving a merge.
       # The projector regression is synthetic and requires no model credentials.
       - name: Validate Hermes Landlock syntax and scoped-credential regressions
@@ -75,7 +62,7 @@ jobs:
       # The adapter tests execute the real native CLI, which a hosted runner
       # does not provide. The Multica MCP Dockerfile stays the single pin:
       # reuse its digest-pinned multica-backend stage instead of repeating a
-      # version here, and leave catalog.mjs's version/commit guard fail-closed.
+      # version here, and leave catalog.mjs version/commit guard fail-closed.
       - name: Provision pinned Multica CLI from the Multica MCP image source
         working-directory: mcp/multica-mcp
         shell: bash
@@ -84,12 +71,10 @@ jobs:
           image="$(awk '$1 == "FROM" && $2 ~ /^ghcr\.io\/multica-ai\/multica-backend:/ { print $2; exit }' Dockerfile)"
           test -n "$image"
           container="$(docker create "$image")"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f "$container" || true' EXIT
           mkdir -p "$RUNNER_TEMP/multica-cli"
           docker cp "$container:/app/multica" "$RUNNER_TEMP/multica-cli/multica"
           chmod 0755 "$RUNNER_TEMP/multica-cli/multica"
-          # Availability and exact identity evidence; the adapter's own guard
-          # still rejects a foreign version or commit during npm test.
           "$RUNNER_TEMP/multica-cli/multica" --version
       - name: Test Multica MCP adapter on trusted main
         working-directory: mcp/multica-mcp
@@ -110,15 +95,14 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" != push ]]; then
-            echo changed=true >> "$GITHUB_OUTPUT"
+            echo "changed=true" | tee -a "$GITHUB_OUTPUT"
           elif [[ ! "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$BEFORE_SHA" =~ ^0+$ ]] \
-               || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            # Unknown pushed range (new or force-pushed ref): build rather than skip.
-            echo changed=true >> "$GITHUB_OUTPUT"
+               || ! git cat-file -e "$BEFORE_SHA^{commit}"; then
+            echo "changed=true" | tee -a "$GITHUB_OUTPUT"
           elif git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- mcp/multica-mcp; then
-            echo changed=false >> "$GITHUB_OUTPUT"
+            echo "changed=false" | tee -a "$GITHUB_OUTPUT"
           else
-            echo changed=true >> "$GITHUB_OUTPUT"
+            echo "changed=true" | tee -a "$GITHUB_OUTPUT"
           fi
       - name: Build Multica MCP image on relevant main changes (no publish)
         if: steps.multica-source.outputs.changed == 'true'

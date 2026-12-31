@@ -73,7 +73,7 @@ Jeden task → CHO (priorytet, zakres i właściciel)
 
 **Zapis dowodów:** w istniejącym issue Multica: task, PR, reviewed SHA, wynik CI, digest, grant/autoryzacja, Coolify UUID i deployment, rzeczywisty runtime SHA/digest, dodatnie/ujemne E2E, rollback oraz końcowy status. **RepoWise = fakty z aktualnego kodu i decyzje** (wymagane indeksowane SHA równe bieżącemu GitHub main). **Hindsight = zweryfikowane doświadczenie wykonawcze**, nie substytut kodu ani dowodów produkcyjnych.
 
-**Źródła normatywne do weryfikacji:** `docs/architecture/HARNESS-DELIVERY-CONTRACT.md`, `docs/RELEASE-POLICY.md`, `ops/release-lanes.json`, `scripts/harness_native_delivery.py`, `scripts/harness_release_admission.py` oraz aktualne konfiguracje GitHub CI i Coolify. Zawsze sprawdzić na bieżąco — ta notatka nie nadaje uprawnień do deploymentu.
+**Źródła normatywne do weryfikacji:** `docs/RELEASE-POLICY.md`, `ops/release-lanes.json`, aktywne workflow GitHub w `.github/workflows/` oraz aktualne konfiguracje GitHub CI i Coolify. Zawsze sprawdzić na bieżąco — ta notatka nie nadaje uprawnień do deploymentu.
 
 ## Przykłady i kontrprzykłady
 

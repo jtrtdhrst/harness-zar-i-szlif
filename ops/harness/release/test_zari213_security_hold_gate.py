@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT=Path(__file__).resolve().parent.parent
+ROOT=Path(__file__).resolve().parents[3]
 GATE=ROOT/"ops/harness/release/multica_native_release_gate.py"
 spec=importlib.util.spec_from_file_location("native_hold_gate",GATE)
 gate=importlib.util.module_from_spec(spec)

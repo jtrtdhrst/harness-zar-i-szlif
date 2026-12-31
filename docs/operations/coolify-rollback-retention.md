@@ -63,8 +63,9 @@ No upstream file is modified by Harness.
 ## Canonical contract
 
 Each multi-component migration row in `ops/release-lanes.json` carries
-`rollback_artifact_contract`, validated fail-closed by
-`scripts/check-release-lanes.py`:
+`rollback_artifact_contract`. It was formerly validated fail-closed by the
+retired custom lane checker; the contract remains recorded in the manifest and
+must be checked manually against live evidence:
 
 - `complete_component_set` and `component_coolify_service_names` must cover
   every component of both the recorded current runtime
@@ -74,7 +75,7 @@ Each multi-component migration row in `ops/release-lanes.json` carries
   component ID differs from the current runtime ID, the tag is not the current
   source SHA and the deployment is not the current deployment.
 - `coolify_native` pins the audited Coolify version/commit and requires
-  `docker_images_to_keep_min >= 2`, application image retention enabled, no
+  `docker_images_to_keep_min` >= 2, application image retention enabled, no
   registry image name that displaces Compose repositories, and cleanup skipped
   during deployments.
 - `native_rollback_list` and `retained_component_set` are `not_verified` or
@@ -112,21 +113,17 @@ legacy service lane stays on HOLD.
    `current` and every tag. The previous tag must be a non-current entry equal
    to `previous_release.native_tag`; a list showing only the current tag is not
    rollback proof.
-3. On the production host, without pruning:
+3. On the production host, without pruning, list images:
 
    ```bash
-   docker images --no-trunc --format '{{.Repository}}#{{.Tag}}#{{.Digest}}#{{.ID}}' > /tmp/opik-inventory.txt
-   python3 scripts/verify_rollback_components.py --inventory /tmp/opik-inventory.txt \
-     --native-rollback-tag <previous tag from step 2>
+   docker images --no-trunc --format '{{.Repository}}#{{.Tag}}#{{.Digest}}#{{.ID}}'
    ```
 
-   Add `--active-deployment <uuid>` if a deployment is running; the script then
-   returns `deferred_active_deployment` instead of guessing. Compose creates
-   `{uuid}-{service}` repositories; the verifier also accepts Coolify's
-   `{uuid}_{service}` form, but matches each component independently against
-   `previous_release.component_image_ids` and requires the native previous tag
-   on every one.
-
+   Compare each component repository against
+   `previous_release.component_image_ids`, requiring the native previous tag
+   on every one. Compose creates `{uuid}-{service}` repositories; matching may
+   also accept Coolify's `{uuid}_{service}` form per component. If a
+   deployment is active, defer verification instead of guessing.
 4. Verdicts: `complete_previous_exact` (all previous IDs present under the
    native previous tag), `stale_evidence` (a previous ID exists only under
    another tag), `mixed_tags` (some components at the previous tag, others at

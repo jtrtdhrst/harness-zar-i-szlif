@@ -1,0 +1,58 @@
+name: Native PR build for one owned service
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        required: true
+        type: string
+      shared:
+        required: true
+        type: string
+      shared_recipe_file:
+        required: false
+        default: ''
+        type: string
+      shared_recipe_job:
+        required: false
+        default: build-and-push
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/pr-check-service.yml
+    with:
+      service: ${{ inputs.service }}
+      shared: ${{ inputs.shared }}
+      shared_recipe_file: ${{ inputs.shared_recipe_file }}
+      shared_recipe_job: ${{ inputs.shared_recipe_job }}
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build affected service Dockerfile context
+        shell: bash
+        env:
+          SERVICE: ${{ inputs.service }}
+          ROOT: ${{ needs.check.outputs.root }}
+          DOCKERFILE: ${{ needs.check.outputs.dockerfile }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -f "$ROOT/$DOCKERFILE"
+          tag="harness-reviewed-${SERVICE}:${GITHUB_SHA}"
+          echo "BUILD_PR_ROOT $SERVICE $ROOT $DOCKERFILE"
+          docker build --pull --label "org.opencontainers.image.revision=${GITHUB_SHA}" --file "$ROOT/$DOCKERFILE" --tag "$tag" "$ROOT"
+          observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          test "$observed" = "$GITHUB_SHA"
+          echo "PASS_PR_ROOT $SERVICE $GITHUB_SHA"
