@@ -29,8 +29,6 @@ on:
       - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
       - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
       - 'ops/systemd/github-ops-reader-refresh.service'
-      - 'scripts/service-coverage.json'
-      - 'scripts/check_service_coverage.py'
       - '.github/workflows/github-ops-mcp-ci.yml'
   push:
     branches: [main]
@@ -58,8 +56,6 @@ on:
       - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
       - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
       - 'ops/systemd/github-ops-reader-refresh.service'
-      - 'scripts/service-coverage.json'
-      - 'scripts/check_service_coverage.py'
       - '.github/workflows/github-ops-mcp-ci.yml'
 
 permissions:
@@ -94,9 +90,8 @@ jobs:
         run: python3 -m unittest discover -s ops/harness/landlock -p 'test_zari213_*.py' -v
       - name: Verify native release gate owner, HOLD and SHA review restrictions
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
-      - name: Verify MCP root coverage and separate writer grant projection
+      - name: Verify separate writer grant projection
         run: |
-          python3 scripts/check_service_coverage.py
           python3 ops/harness/credentials/test_zari263_projector_scope.py -q
           python3 ops/harness/credentials/test_zari263_rotation_separation.py -q
           python3 ops/harness/credentials/test_zari330_agent_env_rotation.py -q

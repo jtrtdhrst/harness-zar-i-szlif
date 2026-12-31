@@ -8,7 +8,7 @@ Historyczny korzeń repo zawierał 13 katalogów `*-mcp`, niezależne WAB, proxy
 2. `gateways/` — reverse proxy, worker edge, transport i autoryzacja. Nie implementują narzędzi providera.
 3. `apps/` — aplikacje (np. Plasmic WAB) z własnym cyklem wydawniczym i DB.
 4. `integrations/` — Hermes/Paperclip, adaptery i ich E2E, oddzielone od adapterów MCP.
-5. `ops/` — podpisane wydania, katalog obrazów, zmienne źródła, systemd; `scripts/` — implementacja testów i kontrolerów.
+5. `ops/` — podpisane wydania, katalog obrazów, zmienne źródła, systemd. Testy i kontrolery wydań były historycznie w `scripts/`; ten katalog został wycofany przez ZARI-954.
 6. `docs/` — instrukcje i historia; `.github/workflows/` — deklaracje CI.
 
 Dawny `workers/opik-run-enricher/` został wycofany. Jego źródło pozostaje w historii Git.

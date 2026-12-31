@@ -11,7 +11,6 @@
 | [`apps/`](apps/) | Plasmic WAB / Studio — aplikacja self-hosted | Wieloskładnikowa aplikacja, nie MCP |
 | [`integrations/`](integrations/) | Hermes–Paperclip, gateway, adaptery, testy E2E i historie integracji | Hermes Gateway i integracje agenta |
 | [`ops/`](ops/) | Mapa Coolify UUID, katalog obrazów, polityka wydań, systemd, kontrakty i dowody | Konfiguracja i system operacyjny, nie sama aplikacja |
-| [`scripts/`](scripts/) | Skrypty CI, testy, selektory buildów, kontrolery wydań | Narzędzia repozytorium |
 | [`docs/`](docs/) | Architektura, bieżące runbooki, decyzje, archiwum | Dokumentacja |
 | [`.github/workflows/`](.github/workflows/) | Przypisane źródłom workflow CI i publikacji OCI | Build z katalogu wskazanego przez mapę |
 

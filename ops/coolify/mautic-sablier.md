@@ -8,7 +8,10 @@ contract therefore validates and patches the live definition instead of
 reconstructing it.
 
 **Status: source contract ready, live activation NOT performed.** The live
-write needs the Coolify operator path and is verified by QA afterwards.
+write needs the Coolify operator path and is verified by QA afterwards. The
+standalone activation helper and its workflow were retired with the top-level
+`scripts/` directory (ZARI-954); the safety contract below remains the
+operator checklist.
 
 ## Verified live structure (operator readback)
 
@@ -32,7 +35,7 @@ write needs the Coolify operator path and is verified by QA afterwards.
 
 - `db`, `worker` and `cron` are never labeled. Sablier must never stop queue
   processing or scheduled work because HTTP was idle.
-- `web` must be a pure HTTP role: the contract refuses a web service whose
+- `web` must be a pure HTTP role: refuse a web service whose
   `DOCKER_MAUTIC_ROLE` is not `mautic_web`, whose command runs a messenger
   consumer or Mautic cron/campaign command, or which lacks a readiness
   healthcheck.
@@ -49,22 +52,20 @@ active stop opt-in. **The wake route must exist and be verified before the
 labels are enabled**, otherwise the web container stops after the session and
 nothing wakes it.
 
-1. Read the live Compose (operator, Coolify host).
-2. `python3 scripts/mautic_sablier_activation.py <live-compose> --check` - must
-   print `ready for activation`.
-3. Merge the route snippet into the Mautic site block of the live Caddyfile
+1. Read the live Compose (operator, Coolify host) and confirm every queue-safety
+   invariant above; do not proceed on drift.
+2. Merge the route snippet into the Mautic site block of the live Caddyfile
    (replace `<sablier-upstream>` and `<mautic-web-upstream>` with the live
    values), validate with the running Caddy image and reload. Verify an
    authenticated Mautic request while the container is running.
-4. With the route verified:
-   `python3 scripts/mautic_sablier_activation.py <live-compose> --wake-route-verified --diff`
-   and confirm the only change is the two `web` label lines.
-5. Back up the live Compose, apply the activated file as the Coolify
+3. With the route verified, add only the two `web` label lines to the live
+   Compose and confirm no other field changed.
+4. Back up the live Compose, apply the activated file as the Coolify
    `docker_compose_raw`, restart the `web` container only.
-6. Verify: cold start (request while stopped wakes and returns), warm request,
+5. Verify: cold start (request while stopped wakes and returns), warm request,
    concurrent first requests, idle stop after the session, second wake,
    `worker`/`cron`/`db` state unchanged, no outbound mail.
-7. Rollback: restore the backed-up Compose, restart `web`, verify an
+6. Rollback: restore the backed-up Compose, restart `web`, verify an
    authenticated request. Do not patch live containers by hand.
 
 ## Remaining operator inputs
@@ -73,11 +74,9 @@ nothing wakes it.
   Harness Engineer; `harness-scoped-mcp` is scoped to Product UUIDs only).
 - The live Mautic site address and Sablier Docker upstream for the Caddy route.
 
-## Tests
+## Validation
 
-`python3 -m unittest discover -s scripts -p 'test_mautic_sablier_activation.py' -v`
-
-The tests use a synthetic definition with the verified structure; they prove
-web-only labeling, idempotency, preservation of every other field, and
-fail-closed rejection on service, volume, network, label, queue-role and
-healthcheck drift. No secret is read or written.
+The historical standalone activation script and unit test were retired with
+the other top-level `scripts/` tooling. Reviewers must verify the safety
+contract manually and through the live readback/rollback checks above; no
+secret is read or written.

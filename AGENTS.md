@@ -11,7 +11,6 @@ To repozytorium zawiera **kod własnych integracji MCP oraz konfigurację ich ur
 | `apps/plasmic/` | Osobna wielokomponentowa aplikacja Plasmic WAB | Nie przenoś jej do `mcp/` |
 | `integrations/hermes-paperclip/` | Gateway Hermes, adaptery Multica/Paperclip, testy integracyjne | Zachowaj task-scoped runtime i izolację |
 | `ops/` | UUID i mapy Coolify, kontrakty release, obrazy, systemd, dowody | **Konfiguracja operacyjna, nie kod kolejnego MCP** |
-| `scripts/` | Skrypty testowe, walidacyjne, CI/release tooling | Nie tworzyć alternatywnego kontrolera wydawania |
 | `docs/` | Architektura, decyzje i instrukcje | Nie traktować starych runbooków jako żywego stanu |
 | `.github/workflows/` | Build i testy zależne od katalogów | Każdy selector musi odpowiadać kanonicznym ścieżkom |
 

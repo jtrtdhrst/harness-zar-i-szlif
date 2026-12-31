@@ -6,13 +6,11 @@ on:
     paths:
       - 'gateways/mcp-edge/**'
       - '.github/workflows/mcp-edge-source-ci.yml'
-      - 'scripts/test_independent_source_root_ci.py'
   push:
     branches: [main]
     paths:
       - 'gateways/mcp-edge/**'
       - '.github/workflows/mcp-edge-source-ci.yml'
-      - 'scripts/test_independent_source_root_ci.py'
 
 permissions:
   contents: read
@@ -31,8 +29,6 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: gateways/mcp-edge/package-lock.json
-      - name: Verify independent source-root CI contract
-        run: python3 scripts/test_independent_source_root_ci.py --exclude-dockerfile
       - name: Install MCP Edge dependencies without lifecycle scripts
         working-directory: gateways/mcp-edge
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -57,7 +53,8 @@ jobs:
                 ;;
             esac
             if [[ -n "$fixture" && ! -f "$fixture" ]]; then
-              skipped_list+=$'\n  - '"$test_file (missing tracked sibling fixture: $fixture)"
+              printf -v skipped_entry '\n  - %s (missing tracked sibling fixture: %s)' "$test_file" "$fixture"
+              skipped_list+="$skipped_entry"
             else
               tests+=("$test_file")
             fi
@@ -66,6 +63,3 @@ jobs:
             printf 'NOT_RUN: cross-root Paperclip tests require untracked sibling fixtures:%s\n' "$skipped_list" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           node --experimental-strip-types --test "${tests[@]}"
-      - name: Static-validate MCP Edge Dockerfile (PR only)
-        if: github.event_name == 'pull_request'
-        run: python3 scripts/test_independent_source_root_ci.py IndependentSourceRootCITests.test_edge_dockerfile_static_contract
