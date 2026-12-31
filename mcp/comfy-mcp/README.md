@@ -1,4 +1,4 @@
-> **Nowy układ:** pełny kod MCP, Dockerfile, patche i testy są w `comfy-mcp/`, UUID Coolify: `kkhfw0napmeaqewgdirwhc1h`. Produkcja zachowuje stary obraz do autoryzowanego wdrożenia i testu E2E.
+> **Nowy układ:** pełny kod MCP, Dockerfile, patche i testy są w `mcp/comfy-mcp/`, UUID Coolify: `kkhfw0napmeaqewgdirwhc1h`. Produkcja zachowuje stary obraz do autoryzowanego wdrożenia i testu E2E.
 
 # comfy-mcp — canonical source code of ComfyUI MCP
 
@@ -15,7 +15,7 @@ Production configuration deliberately supports **NO interactive login, no Cloudf
 - The Dockerfile already runs `comfyui-mcp --http --host 0.0.0.0 --port 9100 --allow-unauthenticated-non-loopback`. Do not require the old OAuth bridge as an upstream.
 - Verified on public HTTPS, without authorization headers/cookies: `initialize` HTTP 200, `tools/list` HTTP 200 (44 tools), `tools/call get_system_stats({action:"health"})` HTTP 200; `get_output_image_ref` → external image HTTP 200, SHA-256 match → `stage_output_image_reference` → `byte_identical:true`, `loader_selectable:true`.
 - Public exposure warning: ALL advertised tools are currently unauthenticated, including mutating/compute-consuming functions. This is intentional for current access requirements but leaves abuse/cost risk. Reassess rate limits, allowed tool set, quotas, and origin protection before offering this URL to untrusted third parties.
-- Deterministic anonymous smoke test: `python3 comfy-mcp/anonymous-mcp-smoke.py`. Do not consider only HTTP GET or container health sufficient.
+- Deterministic anonymous smoke test: `python3 mcp/comfy-mcp/anonymous-mcp-smoke.py`. Do not consider only HTTP GET or container health sufficient.
 - Container health: the upstream server exposes no HTTP health endpoint (`GET /` is 404, `GET /mcp` without an MCP body is 400), and the slim image has no `curl`/`wget`. `Dockerfile`, `Dockerfile.mcp` and `compose.yml` therefore use the Node-only TCP probe `healthcheck.mjs` on port 9100 (`node --test mcp/comfy-mcp/tests/healthcheck.test.mjs`). TCP readiness is not functional acceptance; use the smoke test above for MCP behavior.
 - ComfyUI target: `COMFYUI_URL` is the supported runtime override; the image `ENV` keeps the generic `http://comfyui:8188` default and `compose.yml` uses `${COMFYUI_URL:-http://comfyui:8188}`. Do **not** pin `--comfyui-url` in `CMD`: the CLI resolves argv before the environment, so a pinned flag would ignore the operator's configured gateway (`node --test mcp/comfy-mcp/tests/runtime-config.test.mjs`).
 - Runtime immutability: the final image sets `COMFYUI_MCP_AUTOUPDATE=0`, because the pinned upstream self-updates on load otherwise (rewriting the runtime and growing the image by >1 GB), and the install layer runs `npm cache clean --force` plus `rm -rf /root/.npm` (`node --test mcp/comfy-mcp/tests/image-runtime-hardening.test.mjs`).
@@ -25,12 +25,12 @@ Production configuration deliberately supports **NO interactive login, no Cloudf
 ### Historical notes
 The prior 2026-11-02 OAuth bridge state below is superseded by this public release. Bridge source files are retained for rollback, **not** active traffic.
 
-**Current deployment (2026-11-02):** All ComfyUI MCP implementation changes are authored under `comfy-mcp/` in this repo, built with `comfy-mcp/Dockerfile` and deployed to the existing Coolify service (`kkhfw0napmeaqewgdirwhc1h`, app `y1ugra7qn0s7sygccgfbwrpe`) as `local/comfyui-mcp:0.52.206-chatfiles7`. `comfy-mcp/` is now the canonical source code folder and build context; the metadata-only duplicate was removed.
+**Current deployment (2026-11-02):** All ComfyUI MCP implementation changes are authored under `mcp/comfy-mcp/` in this repo, built with `mcp/comfy-mcp/Dockerfile` and deployed to the existing Coolify service (`kkhfw0napmeaqewgdirwhc1h`, app `y1ugra7qn0s7sygccgfbwrpe`) as `local/comfyui-mcp:0.52.206-chatfiles7`. `mcp/comfy-mcp/` is now the canonical source code folder and build context; the metadata-only duplicate was removed.
 
 - Upload implementation: `chatgpt-file-tool.js`, registered by `patches/patch-chatgpt-upload.mjs`, built **after** the retained validator/base64/color patch chain. Tool `upload_chatgpt_image` declares `_meta["openai/fileParams"]=["file"]` so ChatGPT attachments can be passed through MCP after connecting the client.
 - Exact image-byte preservation: downloads original HTTPS file (not ChatGPT preview), blocks private DNS/SSRF, enforces 30 MiB limit and image signatures, SHA-256, optional expected SHA-256/bytes, checks server-stored `/view` bytes and `LoadImage` selection. Returns `byte_identical:true` and hashes only after readback.
 - Backward-compatible `upload_image(data_base64,filename)` remains usable for direct raw bytes. A PNG RGBA 1254×1254 passed a byte-perfect roundtrip on the canonical built canary.
-- Build on Ubuntu from the actual `comfy-mcp/` folder with `docker build --pull=false -f Dockerfile -t local/comfyui-mcp:0.52.206-chatfiles7 .`; production Coolify application image is set to that tag and deployed. Build only from `comfy-mcp/` and do not treat an unreviewed image as a production release.
+- Build on Ubuntu from the actual `mcp/comfy-mcp/` folder with `docker build --pull=false -f Dockerfile -t local/comfyui-mcp:0.52.206-chatfiles7 .`; production Coolify application image is set to that tag and deployed. Build only from `mcp/comfy-mcp/` and do not treat an unreviewed image as a production release.
 - Validated after production redeploy: `tools/list` 44 tools; `upload_chatgpt_image` with original-public PNG → `byte_identical:true`, same SHA-256 from ComfyUI storage, `LoadImage` selectable. A forged/wrong SHA fails; invalid/expired JWT denied on OAuth bridge fixture.
 - Historical OAuth bridge source: `oauth-bridge.mjs` and `oauth-bridge.compose.yml` (rollback only; not the active public route). No upstream Bearer token is required for the current release.
 - User-facing endpoint: `https://mcp-comfy.kompaszbiorek.pl/mcp`; anonymous Streamable HTTP. ChatGPT may need a one-time connector refresh/rescan to clear stale OAuth metadata, **not a login**.
@@ -39,7 +39,7 @@ The prior 2026-11-02 OAuth bridge state below is superseded by this public relea
 
 ## Exact generated-image links and reusable references (2026-11-02, production v7)
 
-**These capabilities are native MCP tools registered from `comfy-mcp/output-image-refs.js`. They do not require constructing URLs manually.**
+**These capabilities are native MCP tools registered from `mcp/comfy-mcp/output-image-refs.js`. They do not require constructing URLs manually.**
 
 Workflow:
 
