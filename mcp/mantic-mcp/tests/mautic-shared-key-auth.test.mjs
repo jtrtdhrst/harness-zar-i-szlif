@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
-function read(relative) { return readFileSync(join(root, relative), "utf8").replace(/\r\n/g, "\n"); }
+function read(relative) { return readFileSync(join(root, relative), "utf8"); }
 function reqFor(path, token) { return { url: path, headers: { authorization: "Bearer " + token } }; }
 
 test("shared Mautic key resolves only on the two scoped paths", function () {
@@ -25,6 +26,8 @@ test("shared Mautic key resolves only on the two scoped paths", function () {
   assert.equal(resolveBinding(reqFor("/mcp/mautic-read", "wrong"), "bridge", "product", "shared", "shared").authorized, false);
   assert.equal(resolveBinding(reqFor("/mcp", "bridge"), "bridge", "product", "shared", "shared").scope, "bridge");
   assert.equal(resolveBinding(reqFor("/mcp", "product"), "bridge", "product", "shared", "shared").scope, "product-host");
+  assert.equal(resolveBinding(reqFor("/mcp/mautic-read", "legacy-read"), "bridge", "product", "legacy-read", "legacy-edit").authorized, false);
+  assert.equal(resolveBinding(reqFor("/mcp/mautic-edit", "legacy-edit"), "bridge", "product", "legacy-read", "legacy-edit").authorized, false);
 });
 
 test("read and edit scope allowlists stay narrow", function () {
@@ -73,10 +76,43 @@ test("bridge and auth sources keep shared token and scoped allowlists wired", fu
   const bridge = read("bridge.mjs");
   const bridgeAuth = read("bridge-auth.mjs");
   const mauticAuth = read("mautic-auth.mjs");
-  assert.match(bridge, /resolveBinding\(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN\)/);
-  assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS\)/);
-  assert.match(bridge, /new Set\(MAUTIC_READ_ALLOWED_TOOLS\.concat\(MAUTIC_EDIT_ALLOWED_TOOLS\)\)/);
-  assert.match(bridge, /validateMauticArgs\(allowedArgs, toolName, request\.params\.arguments\)/);
-  assert.match(bridgeAuth, /export \* from "\.\/mautic-auth\.mjs";/);
-  assert.match(mauticAuth, /process\.env\.MAUTIC_MCP_TOKEN/);
+  assert.equal(bridge.includes("resolveBinding(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN)"), true);
+  assert.equal(bridge.includes("new Set(MAUTIC_READ_ALLOWED_TOOLS)"), true);
+  assert.equal(bridge.includes("new Set(MAUTIC_READ_ALLOWED_TOOLS.concat(MAUTIC_EDIT_ALLOWED_TOOLS))"), true);
+  assert.equal(bridge.includes("validateMauticArgs(allowedArgs, toolName, request.params.arguments)"), true);
+  assert.equal(bridgeAuth.includes(`export * from "./mautic-auth.mjs";`), true);
+  assert.equal(bridgeAuth.includes("mauticReadToken && authorized"), false);
+  assert.equal(mauticAuth.includes("process.env.MAUTIC_MCP_TOKEN"), true);
+});
+
+function runLegacyOnlyBridge(extraEnv) {
+  return new Promise(function (resolve, reject) {
+    const env = Object.assign({}, process.env, {
+      BRIDGE_HOST: "127.0.0.1",
+      BRIDGE_PORT: "0",
+      BRIDGE_TOKEN: "bridge-token",
+      PRODUCT_HOST_TOKEN: "product-token",
+      MAUTIC_MCP_TOKEN: "",
+      MAUTIC_READ_TOKEN: "",
+      MAUTIC_EDIT_TOKEN: "",
+    }, extraEnv);
+    const proc = spawn(process.execPath, ["bridge.mjs"], {
+      cwd: root,
+      env: env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    proc.stderr.on("data", function (chunk) { stderr += chunk.toString(); });
+    const timer = setTimeout(function () { proc.kill("SIGTERM"); reject(new Error("bridge did not exit for legacy-only env")); }, 10000);
+    proc.on("exit", function (code) { clearTimeout(timer); resolve({ code: code, stderr: stderr }); });
+  });
+}
+
+test("legacy-only Mautic tokens are rejected at startup", async function () {
+  for (const extra of [{ MAUTIC_READ_TOKEN: "legacy-read" }, { MAUTIC_EDIT_TOKEN: "legacy-edit" }]) {
+    const result = await runLegacyOnlyBridge(extra);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /MAUTIC_MCP_TOKEN is required/);
+    assert.match(result.stderr, /legacy MAUTIC_READ_TOKEN and MAUTIC_EDIT_TOKEN are not accepted/);
+  }
 });
