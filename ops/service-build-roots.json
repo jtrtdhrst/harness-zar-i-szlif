@@ -3,7 +3,7 @@
   "repo": "jtrtdhrst/harness-zar-i-szlif",
   "branch": "main",
   "observed_at": "2026-12-31",
-  "description": "Source roots are only verified in-repo code; RepoWise and dedicated Vectorize admin entries retired after verified legacy UUID lookups not found.",
+  "description": "Source roots are only verified in-repo code; verified obsolete legacy entries were removed after legacy UUID lookups returned not found.",
   "coolify_inventory": {
     "observed_at": "2026-12-31",
     "counts": {"applications": 27, "services": 30},
@@ -29,7 +29,7 @@
     {"id":"hermes-gateway","uuid":"2sganhxhhnioiqh4an9g2f4k","source_root":"integrations/hermes-paperclip/gateway","build_dockerfile":"integrations/hermes-paperclip/gateway/Dockerfile","source_build_ready":true,"reason":"Owned source and Dockerfile verified; release remains gated."},
     {"id":"multica-mcp","uuid":"5o4edyfjo0wftfg08mtkknir","source_root":"mcp/multica-mcp","build_dockerfile":"mcp/multica-mcp/Dockerfile","source_build_ready":true,"reason":"Owned source and Dockerfile verified; release remains gated."},
     {"id":"plasmic","uuid":"mzmlcorgkfgdy44hqfmmtxgw","source_root":"apps/plasmic","build_dockerfile":"apps/plasmic/studio.Dockerfile","source_build_ready":false,"reason":"Three application images plus PostgreSQL; versioned multi-image Compose and source-context E2E not completed."},
-    {"id":"hindsight-mcp","uuid":"aglen8ervlo2lpi30oz8iii9","source_root":"mcp/hindsight-mcp","build_dockerfile":"mcp/hindsight-mcp/Dockerfile","source_build_ready":true,"reason":"Owned source and Dockerfile verified; release remains gated. Dedicated Vectorize admin gateway retired."},
+    {"id":"hindsight-mcp","uuid":"aglen8ervlo2lpi30oz8iii9","source_root":"mcp/hindsight-mcp","build_dockerfile":"mcp/hindsight-mcp/Dockerfile","source_build_ready":true,"reason":"Owned source and Dockerfile verified; release remains gated. Dedicated admin gateway retired."},
     {"id":"opik-mcp","uuid":"egasedqaofxnzcqppuxi805h","source_root":"mcp/opik-mcp","build_dockerfile":"mcp/opik-mcp/backend/Dockerfile","source_build_ready":true,"reason":"Owned source and Dockerfile verified; release remains gated."},
     {"id":"emailens-mcp","uuid":"16qnapdkj0qqqmeokepdechk","source_root":"mcp/emailens-mcp","build_dockerfile":"mcp/emailens-mcp/Dockerfile","source_build_ready":true,"reason":"Owned source and Dockerfile verified; release remains gated."},
     {"id":"plasmic-mcp","uuid":"a6ci2beifbinzckfnneiqnjd","source_root":"mcp/plasmic-mcp","build_dockerfile":"mcp/plasmic-mcp/Dockerfile","source_build_ready":true,"reason":"Owned source and Dockerfile verified; official Plasmic cloud replacement verification remains pending."},
