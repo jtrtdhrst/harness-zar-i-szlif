@@ -884,4 +884,3 @@ if(process.argv[1]&&import.meta.url.endsWith(process.argv[1])){
   const port=Number(process.env.PORT??3000);
   makeServer().listen(port,'0.0.0.0',()=>console.log(`github-ops-mcp listening on port ${port}; credential values never logged`));
 }
-
