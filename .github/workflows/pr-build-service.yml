@@ -11,7 +11,11 @@ on:
         type: string
       shared_recipe_file:
         required: false
-        default: ""
+        default: ''
+        type: string
+      shared_recipe_job:
+        required: false
+        default: build-and-push
         type: string
 
 permissions:
@@ -24,6 +28,7 @@ jobs:
       service: ${{ inputs.service }}
       shared: ${{ inputs.shared }}
       shared_recipe_file: ${{ inputs.shared_recipe_file }}
+      shared_recipe_job: ${{ inputs.shared_recipe_job }}
 
   build:
     needs: check
