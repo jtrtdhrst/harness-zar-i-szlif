@@ -26,8 +26,6 @@
   ],
   "unmodified_timers": [
     "zis-ci-image-retention.timer",
-    "repowise-freshness-check.timer",
-    "repowise-github-sync.timer",
     "multica-opik-export.timer"
   ]
 }

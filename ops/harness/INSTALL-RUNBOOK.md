@@ -75,7 +75,7 @@ Read back `LoadState=masked`, `UnitFileState=masked`, and
 verify `mcp-autodeploy.service` remains installed and unchanged. Once the mask
 readback succeeds, verify the staged file still matches the backup before
 removing that exact staged file; retain the backup. No other timer
-(including backup, Opik, and RepoWise timers) is targeted. Record the exact
+(including backup and Opik timers) is targeted. Record the exact
 unit readback and backup digest on this issue. No MCP service or deployment
 should change.
 
