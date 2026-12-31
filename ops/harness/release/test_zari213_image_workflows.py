@@ -203,7 +203,7 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertNotIn("docker build", multica_steps)
         self.assertIn("npm --prefix mcp/multica-mcp test", multica_steps)
 
-    def test_service_build_workflow_compares_mapping_and_shared_recipe(self):
+    def test_service_build_workflow_uses_standard_git_and_shared_recipe_semantics(self):
         data = load("pr-build-service.yml")
         self.assertIn("workflow_call", on_section(data))
         inputs = on_section(data)["workflow_call"]["inputs"]
@@ -215,18 +215,18 @@ class ImageWorkflowPathTests(unittest.TestCase):
         check_inputs = on_section(check)["workflow_call"]["inputs"]
         for name in ("service", "shared", "shared_recipe_file", "shared_recipe_job", "extra_watch_paths"):
             self.assertIn(name, check_inputs)
-        run_text = " ".join(
-            str(step.get("run", ""))
-            for job in check["jobs"].values() for step in job.get("steps", []))
+        check_steps = check["jobs"]["check"]["steps"]
+        run_text = " ".join(str(step.get("run", "")) for step in check_steps)
         self.assertIn("ops/service-build-roots.json", run_text)
         self.assertIn("git show HEAD^1:ops/service-build-roots.json", run_text)
         self.assertIn("source_build_ready", run_text)
         self.assertIn("missing_registered_build_context", run_text)
-        self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "$root"', run_text)
-        self.assertIn('git diff --name-only HEAD^1 HEAD -- "$RECIPE_FILE"', run_text)
+        self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "${paths[@]}"', run_text)
+        self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "$RECIPE_FILE"', run_text)
         self.assertIn("yaml.safe_load", run_text)
-        self.assertIn("shared_recipe_job", check_inputs)
+        self.assertIn("RECIPE_JOB", run_text)
         self.assertIn("EXTRA_WATCH_PATHS", run_text)
+        self.assertTrue(any("PyYAML" in str(step) for step in check_steps))
 
     def test_unregistered_mcp_root_guard_is_native_and_fail_closed(self):
         self.assertFalse((WF / "mcp-unregistered-root-guard.yml").exists())
@@ -248,17 +248,64 @@ class ImageWorkflowPathTests(unittest.TestCase):
                 self.assertIn(root + "/*", run_text)
         self.assertNotIn("mcp/harness-scoped-mcp/*", run_text)
 
+
 class SharedRecipeSelectionFixtureTests(unittest.TestCase):
     def git(self, repo, *args):
         subprocess.run(["git", *args], cwd=str(repo), check=True,
                        capture_output=True, text=True)
 
+    def commit(self, repo, message):
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", message)
+
+    def new_repo(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        repo = Path(temporary.name) / "repo"
+        repo.mkdir()
+        return repo
+
+    def init_repo(self, repo):
+        catalog = {
+            "resources": [
+                {
+                    "id": "hindsight-mcp",
+                    "source_root": "mcp/hindsight-mcp",
+                    "build_dockerfile": "mcp/hindsight-mcp/Dockerfile",
+                    "source_build_ready": True,
+                },
+                {
+                    "id": "comfy-mcp",
+                    "source_root": "mcp/comfy-mcp",
+                    "build_dockerfile": "mcp/comfy-mcp/Dockerfile",
+                    "source_build_ready": True,
+                },
+            ]
+        }
+        (repo / "ops").mkdir()
+        for root in ("mcp/hindsight-mcp", "mcp/comfy-mcp"):
+            (repo / root).mkdir(parents=True)
+            (repo / root / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+            (repo / root / "Dockerfile.alt").write_text("FROM scratch\n", encoding="utf-8")
+            (repo / root / "server.py").write_text("print(1)\n", encoding="utf-8")
+        (repo / ".github" / "workflows").mkdir(parents=True)
+        (repo / "ops" / "service-build-roots.json").write_text(
+            json.dumps(catalog), encoding="utf-8")
+        (repo / "ops" / "watch.json").write_text("{}\n", encoding="utf-8")
+        (repo / ".github" / "workflows" / "mcp-images-build.yml").write_text(
+            BASE_RECIPE, encoding="utf-8")
+        self.git(repo, "init", "-q")
+        self.git(repo, "config", "user.email", "fixture@example.invalid")
+        self.git(repo, "config", "user.name", "Fixture")
+        self.commit(repo, "base")
+
     def run_selector(self, repo, service="hindsight-mcp", shared="mcp",
                      recipe_file=".github/workflows/mcp-images-build.yml",
-                     recipe_job="build-and-push", event="pull_request"):
-        output = repo / "github-output.txt"
+                     recipe_job="build-and-push", extra_watch_paths="",
+                     event="pull_request"):
+        output = repo.parent / "github-output.txt"
         output.write_text("", encoding="utf-8")
-        runner_temp = repo / "runner-temp"
+        runner_temp = repo.parent / "runner-temp"
         runner_temp.mkdir(exist_ok=True)
         environment = os.environ.copy()
         environment.update({
@@ -268,7 +315,7 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
             "SHARED": shared,
             "RECIPE_FILE": recipe_file,
             "RECIPE_JOB": recipe_job,
-            "EXTRA_WATCH_PATHS": "",
+            "EXTRA_WATCH_PATHS": extra_watch_paths,
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_OUTPUT": str(output),
         })
@@ -290,47 +337,83 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
                 outputs[key] = value
         return completed, outputs
 
-    def test_metadata_only_recipe_change_skips_but_real_recipe_change_builds(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            repo = Path(temporary)
-            self.git(repo, "init", "-q")
-            self.git(repo, "config", "user.email", "fixture@example.invalid")
-            self.git(repo, "config", "user.name", "Fixture")
-            catalog = {
-                "resources": [
-                    {
-                        "id": "hindsight-mcp",
-                        "source_root": "mcp/hindsight-mcp",
-                        "build_dockerfile": "mcp/hindsight-mcp/Dockerfile",
-                        "source_build_ready": True,
-                    }
-                ]
-            }
-            (repo / "ops").mkdir()
-            (repo / "mcp" / "hindsight-mcp").mkdir(parents=True)
-            (repo / ".github" / "workflows").mkdir(parents=True)
-            (repo / "ops" / "service-build-roots.json").write_text(
-                json.dumps(catalog), encoding="utf-8")
-            (repo / "mcp" / "hindsight-mcp" / "Dockerfile").write_text(
-                "FROM scratch", encoding="utf-8")
-            recipe_path = repo / ".github" / "workflows" / "mcp-images-build.yml"
-            recipe_path.write_text(BASE_RECIPE, encoding="utf-8")
-            self.git(repo, "add", "-A")
-            self.git(repo, "commit", "-q", "-m", "base")
-            recipe_path.write_text(METADATA_RECIPE, encoding="utf-8")
-            self.git(repo, "add", "-A")
-            self.git(repo, "commit", "-q", "-m", "metadata only")
-            completed, outputs = self.run_selector(repo)
-            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
-            self.assertEqual(outputs.get("build"), "false")
-            recipe_path.write_text(
-                METADATA_RECIPE.replace("echo base", "echo changed"),
-                encoding="utf-8")
-            self.git(repo, "add", "-A")
-            self.git(repo, "commit", "-q", "-m", "real recipe change")
-            completed, outputs = self.run_selector(repo)
-            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
-            self.assertEqual(outputs.get("build"), "true")
+    def assertBuild(self, repo, expected, **kwargs):
+        completed, outputs = self.run_selector(repo, **kwargs)
+        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+        self.assertEqual(outputs.get("build"), "true" if expected else "false",
+                         completed.stderr + completed.stdout)
+        return outputs
+
+    def test_metadata_only_recipe_change_skips_but_real_change_builds_only_users(self):
+        repo = self.new_repo()
+        self.init_repo(repo)
+        recipe = repo / ".github" / "workflows" / "mcp-images-build.yml"
+        recipe.write_text(METADATA_RECIPE, encoding="utf-8")
+        self.commit(repo, "metadata-only recipe edit")
+        self.assertBuild(repo, False)
+        self.assertBuild(repo, False, service="comfy-mcp", recipe_file="")
+        recipe.write_text(METADATA_RECIPE.replace("echo base", "echo changed"), encoding="utf-8")
+        self.commit(repo, "real recipe edit")
+        self.assertBuild(repo, True)
+        self.assertBuild(repo, False, service="comfy-mcp", recipe_file="")
+
+    def test_shared_recipe_rename_rebuilds_recipe_users(self):
+        repo = self.new_repo()
+        self.init_repo(repo)
+        self.git(repo, "mv", ".github/workflows/mcp-images-build.yml",
+                 ".github/workflows/mcp-images-build-renamed.yml")
+        self.commit(repo, "rename shared recipe")
+        self.assertBuild(repo, True)
+        self.assertBuild(repo, False, service="comfy-mcp", recipe_file="")
+
+    def test_unrelated_service_change_does_not_build_selected_service(self):
+        repo = self.new_repo()
+        self.init_repo(repo)
+        (repo / "mcp" / "comfy-mcp" / "server.py").write_text("print(2)\n", encoding="utf-8")
+        self.commit(repo, "comfy change")
+        self.assertBuild(repo, False, service="hindsight-mcp")
+        self.assertBuild(repo, True, service="comfy-mcp")
+
+    def test_add_delete_and_rename_build_affected_service_only(self):
+        repo = self.new_repo()
+        self.init_repo(repo)
+        target = repo / "mcp" / "hindsight-mcp"
+        (target / "added.txt").write_text("add\n", encoding="utf-8")
+        self.commit(repo, "add file under root")
+        self.assertBuild(repo, True)
+        self.assertBuild(repo, False, service="comfy-mcp")
+        (target / "server.py").unlink()
+        self.commit(repo, "delete file under root")
+        self.assertBuild(repo, True)
+        self.assertBuild(repo, False, service="comfy-mcp")
+        (target / "renamed-source.txt").write_text("move\n", encoding="utf-8")
+        self.commit(repo, "seed rename source")
+        self.git(repo, "mv", "mcp/hindsight-mcp/renamed-source.txt",
+                 "mcp/hindsight-mcp/renamed.txt")
+        self.commit(repo, "rename within root")
+        self.assertBuild(repo, True)
+        self.git(repo, "mv", "mcp/hindsight-mcp/renamed.txt", "renamed-outside.txt")
+        self.commit(repo, "rename out of root")
+        self.assertBuild(repo, True)
+        self.assertBuild(repo, False, service="comfy-mcp")
+
+    def test_extra_watch_path_and_mapping_changes_build_selected_service_only(self):
+        repo = self.new_repo()
+        self.init_repo(repo)
+        (repo / "ops" / "watch.json").write_text('{"changed": true}\n', encoding="utf-8")
+        self.commit(repo, "change extra watch path")
+        self.assertBuild(repo, True, extra_watch_paths="ops/watch.json")
+        self.assertBuild(repo, False, service="comfy-mcp", extra_watch_paths="")
+        catalog_path = repo / "ops" / "service-build-roots.json"
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+        for row in catalog["resources"]:
+            if row["id"] == "hindsight-mcp":
+                row["build_dockerfile"] = "mcp/hindsight-mcp/Dockerfile.alt"
+        catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+        self.commit(repo, "change mapping")
+        outputs = self.assertBuild(repo, True)
+        self.assertEqual(outputs.get("dockerfile"), "Dockerfile.alt")
+        self.assertBuild(repo, False, service="comfy-mcp")
 
     def test_affected_coolify_failure_propagates_to_required_baseline(self):
         gate = load("pr-merge-gate.yml")
