@@ -80,10 +80,10 @@ test("Mautic shared credentials and scoped arguments fail closed", function () {
   assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "search_contacts", { limit: 201 }).ok, false);
   assert.equal(validateMauticArgs(MAUTIC_READ_ALLOWED_ARGS, "search_contacts", { orderByDir: "invalid" }).ok, false);
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, email: { consent: true } }).ok, false);
-  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_tcontact", { id: 1, consent: true }).ok, false);
-  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_tcontact", { id: 1, tags: ["x"] }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, consent: true }).ok, false);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, tags: ["x"] }).ok, false);
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1 }).ok, false);
-  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "updatd_tcontact", { id: 1, firstName: "Ada" }).ok, true);
+  assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "update_contact", { id: 1, firstName: "Ada" }).ok, true);
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "create_tag", { tag: "x" }).ok, true);
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "add_contact_tags", { contactId: 2, tags: ["x"] }).ok, true);
   assert.equal(validateMauticArgs(MAUTIC_EDIT_ALLOWED_ARGS, "add_contact_tags", { contactId: 2, tags: [] }).ok, false);
