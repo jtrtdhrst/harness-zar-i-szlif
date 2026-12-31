@@ -1,300 +1,65 @@
 {
   "schema_version": 1,
   "repository": "jtrtdhrst/harness-zar-i-szlif",
-  "inventory_date": "2026-12-17",
-  "purpose": "Managed source/provenance inventory of the 61 live Coolify UUIDs (30 applications, 31 services) reconciled against the owner post-merge readback. Distinguishes native Git production targets, rollback-only image services, private candidates, external resources and unknown images without claiming production provenance or release eligibility.",
+  "inventory_date": "2026-12-31",
+  "purpose": "Managed source/provenance inventory reconciled after verified retirement of RepoWise and the dedicated Vectorize Hindsight admin gateway (legacy Coolify UUIDs not found).",
   "resources": [
-    {
-      "name": "github-ops-mcp",
-      "uuid": "t09dqe2eppn2eiqmhzlf8xzp",
-      "type": "application",
-      "source": "owned-code",
-      "root": "mcp/github-mcp",
-      "dockerfile": "mcp/github-mcp/Dockerfile"
-    },
-    {
-      "name": "github-ops-mcp-digest-canary-a4a2f9b",
-      "uuid": "o968ndolpcfecgswerjjeg6j",
-      "type": "application",
-      "source": "owned-image",
-      "origin_service": "github-ops-mcp",
-      "origin_root": "mcp/github-mcp",
-      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
-      "build_pack": "dockerimage",
-      "note": "Image-only GHCR canary with no traffic; Coolify exited:unhealthy at 2026-11-23 audit. It must consume reviewed images produced from mcp/github-mcp; image digest and live SHA require independent attestation."
-    },
-    {
-      "name": "github-ops-mcp-immutable-prod-d17e135",
-      "uuid": "sf67p2qio3qf31dwvkp5gcfw",
-      "type": "application",
-      "source": "owned-image",
-      "origin_service": "github-ops-mcp",
-      "origin_root": "mcp/github-mcp",
-      "source_repository": "jtrtdhrst/harness-zar-i-szlif",
-      "build_pack": "dockerimage",
-      "note": "Image-only immutable GHCR candidate running healthy without production traffic at 2026-11-23 audit. It must consume reviewed images produced from mcp/github-mcp; running image alone is not a source attestation."
-    },
-    {
-      "name": "hermes-gateway",
-      "uuid": "2sganhxhhnioiqh4an9g2f4k",
-      "type": "application",
-      "source": "owned-code",
-      "root": "integrations/hermes-paperclip/gateway",
-      "dockerfile": "integrations/hermes-paperclip/gateway/Dockerfile"
-    },
-    {
-      "name": "local-build-registry",
-      "uuid": "g0xdkztpmjnhgwms7qelzxqd",
-      "type": "application",
-      "source": "vendor-image"
-    },
-    {
-      "name": "multica-mcp",
-      "uuid": "5o4edyfjo0wftfg08mtkknir",
-      "type": "application",
-      "source": "owned-code",
-      "root": "mcp/multica-mcp",
-      "dockerfile": "mcp/multica-mcp/Dockerfile"
-    },
-    {
-      "name": "repowise",
-      "uuid": "oea9obpkhzbgkmipxwqmz2hj",
-      "type": "application",
-      "source": "upstream-git"
-    },
-    {
-      "name": "repowise-deployment-publisher-staging",
-      "uuid": "gl8bvfjtw2af8hkox4mguzzr",
-      "type": "application",
-      "source": "owned-code",
-      "root": "ops/repowise",
-      "dockerfile": "ops/repowise/Dockerfile.publisher"
-    },
-    {
-      "name": "zar-i-szlif-image-canary",
-      "uuid": "cs847jiwtuq5rlm8ntjeohgf",
-      "type": "application",
-      "source": "other-repository"
-    },
-    {
-      "name": "zar-i-szlif-mascot-worker",
-      "uuid": "e8rnh91jkim7cladg7lqdmfu",
-      "type": "application",
-      "source": "other-repository"
-    },
-    {
-      "name": "zar-i-szlif-mcp-host",
-      "uuid": "xevk2uwgf7lgbnflyvwkaoqp",
-      "type": "application",
-      "source": "other-repository"
-    },
-    {
-      "name": "zar-i-szlif-mcp-host-image",
-      "uuid": "z4ikllc2j5zvhjr2tyloovmg",
-      "type": "application",
-      "source": "other-repository"
-    },
-    {
-      "name": "zar-i-szlif-web",
-      "uuid": "k0vwdsjazxguvgmh4qixjgxn",
-      "type": "application",
-      "source": "other-repository"
-    },
-    {
-      "name": "plasmic",
-      "uuid": "mzmlcorgkfgdy44hqfmmtxgw",
-      "type": "service",
-      "source": "non-mcp-custom-code",
-      "root": "apps/plasmic",
-      "note": "Actual custom WAB application source retained outside MCP scope until separately verified production migration."
-    },
-    {
-      "name": "hindsight-core",
-      "uuid": "hjda7ckq5z4luhd1vpdepi0r",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "hindsight-mcp",
-      "uuid": "aglen8ervlo2lpi30oz8iii9",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/hindsight-mcp",
-      "note": "Repo owns the exact source folder and Dockerfile. Coolify production image/SHA/digest is not yet verified against this code, and release may be on HOLD.",
-      "dockerfile": "mcp/hindsight-mcp/Dockerfile"
-    },
-    {
-      "name": "opik",
-      "uuid": "s7a4rwqbij7w4fxlnauriblo",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "mautic",
-      "uuid": "8byf8qjxdixpwp7lsnr8zpto",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "supabase",
-      "uuid": "r2gnunvpkqwmuew1tupbf7lx",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "opik-mcp",
-      "uuid": "egasedqaofxnzcqppuxi805h",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/opik-mcp",
-      "note": "Repo owns the exact source folder and Dockerfile. Coolify production image/SHA/digest is not yet verified against this code, and release may be on HOLD.",
-      "dockerfile": "mcp/opik-mcp/backend/Dockerfile"
-    },
-    {
-      "name": "emailens-mcp",
-      "uuid": "16qnapdkj0qqqmeokepdechk",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/emailens-mcp",
-      "dockerfile": "mcp/emailens-mcp/Dockerfile"
-    },
-    {
-      "name": "plasmic-mcp",
-      "uuid": "a6ci2beifbinzckfnneiqnjd",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/plasmic-mcp",
-      "dockerfile": "mcp/plasmic-mcp/Dockerfile"
-    },
-    {
-      "name": "coolify-mcp",
-      "uuid": "f7smgdueq8frlex9lfhp9iji",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/coolify-mcp",
-      "note": "Running healthy since reviewed release of source SHA b0bb233c2c6ca5c1a81c38d80aa75d3fd9f9c4b9, image ghcr.io/jtrtdhrst/coolify-mcp@sha256:3680d1b58fbc6c5097ac3f525e9e1b0aaec390be0a05ab5580eba322f70d734d; /data retained; release of reorganized mcp/coolify-mcp/ source not yet authorized or production E2E verified.",
-      "dockerfile": "mcp/coolify-mcp/Dockerfile"
-    },
-    {
-      "name": "supabase-mcp",
-      "uuid": "tjit4c8m0kjh8brkmdhyvkde",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/supabase-mcp",
-      "dockerfile": "mcp/supabase-mcp/Dockerfile"
-    },
-    {
-      "name": "qdrant",
-      "uuid": "eciprwgeyol4znmdd0dpu3xc",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "comfy-mcp",
-      "uuid": "kkhfw0napmeaqewgdirwhc1h",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/comfy-mcp",
-      "dockerfile": "mcp/comfy-mcp/Dockerfile",
-      "note": "Canonical code moved from comfyui-mcp/ to mcp/comfy-mcp/; running image unchanged until authorized deployment."
-    },
-    {
-      "name": "opencode",
-      "uuid": "26aqp0flyvdinjn6dklxnb1c",
-      "type": "service",
-      "source": "local-image-unknown-source"
-    },
-    {
-      "name": "ubuntu-mcp",
-      "uuid": "lcnjb3vreec7saihkhan6akh",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/ubuntu-mcp",
-      "dockerfile": "mcp/ubuntu-mcp/Dockerfile"
-    },
-    {
-      "name": "comfy",
-      "uuid": "hdn0rl4wznbvaoizna61bbyy",
-      "type": "service",
-      "source": "local-image-unknown-source"
-    },
-    {
-      "name": "cloudflared-mcp",
-      "uuid": "3byzyvjxsycixyzcpxbujzev",
-      "type": "service",
-      "source": "vendor-image",
-      "note": "Cloudflare tunnel runtime image only; no MCP source to build here."
-    },
-    {
-      "name": "mcp-activation",
-      "uuid": "ra0iy2xs7abgms1r0phx4iqg",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "outline-knowledge",
-      "uuid": "g16yynrbdpkab4hnmaoj7vxk",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "mantic-mcp",
-      "uuid": "bioufw4uxwuhmr51ueyahf0u",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/mantic-mcp",
-      "dockerfile": "mcp/mantic-mcp/Dockerfile.http"
-    },
-    {
-      "name": "playwright-mcp",
-      "uuid": "9e4fzsodixl4qzzap4zg0ntp",
-      "type": "service",
-      "source": "owned-code",
-      "root": "mcp/playwright-mcp",
-      "dockerfile": "mcp/playwright-mcp/Dockerfile"
-    },
-    {
-      "name": "multica-stack",
-      "uuid": "6ihjnudsifbcvklz5hqxdldc",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "multica-edge",
-      "uuid": "vwe5lv4bniosxug34uhyf0ag",
-      "type": "service",
-      "source": "vendor-image"
-    },
-    {
-      "name": "repowise-mcp-runtime",
-      "uuid": "lecwi3emh9hjxir7gphmalie",
-      "type": "service",
-      "source": "local-image-unknown-source",
-      "note": "Runs local tagged HEAD image; source-to-image provenance is unverified, no fake source folder."
-    },
-    {"name":"comfy-mcp-git-main-candidate","uuid":"5mumw6f62yi5dc9sfap52bvc","type":"application","source":"production-git-app","canonical_source_uuid":"kkhfw0napmeaqewgdirwhc1h","release_lane":"comfy-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/comfy-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/comfy-mcp/**","auto_deploy":false},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"coolify-mcp-coolify-git-candidate","uuid":"gmhjl0et6iq9jqcwyatpmbbb","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/coolify-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/coolify-mcp/**","auto_deploy":true}},
-    {"name":"emailens-mcp-coolify-git-candidate","uuid":"b9kopl6rohgzvt4xe2n1nb2g","type":"application","source":"production-git-app","canonical_source_uuid":"16qnapdkj0qqqmeokepdechk","release_lane":"emailens-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/emailens-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/emailens-mcp/**","auto_deploy":true},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"github-ops-mcp-coolify-git-candidate","uuid":"dnyp0dbldofwwrqpmabkkm2i","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/github-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/github-mcp/**","auto_deploy":false}},
-    {"name":"mantic-mcp-native","uuid":"oolcak2xzdboybjcm6fv2egk","type":"application","source":"production-git-app","canonical_source_uuid":"bioufw4uxwuhmr51ueyahf0u","release_lane":"mantic-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/mantic-mcp","dockerfile":"/Dockerfile.http","watch_paths":"mcp/mantic-mcp/**","auto_deploy":true},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"multica-mcp-coolify-git-candidate","uuid":"3kevwusafarwlt1iezkrqrej","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/multica-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/multica-mcp/**","auto_deploy":false}},
-    {"name":"opik-mcp-git-main-candidate","uuid":"hpezz8jvsjqfwm6u4s3swohu","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/opik-mcp","dockerfile":"/backend/Dockerfile","watch_paths":"mcp/opik-mcp/backend/**","auto_deploy":false}},
-    {"name":"opik-mcp-git-main-candidate","uuid":"mpmmvldtd18vko7ipxyapb6g","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/opik-mcp","dockerfile":"/backend/Dockerfile","watch_paths":"mcp/opik-mcp/**","auto_deploy":false}},
-    {"name":"plasmic-mcp-coolify-git-candidate","uuid":"tsuax1haqlunwut2nsw8oou5","type":"application","source":"production-git-app","canonical_source_uuid":"a6ci2beifbinzckfnneiqnjd","release_lane":"plasmic-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/plasmic-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/plasmic-mcp/**","auto_deploy":true},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"repowise-mcp-git-candidate","uuid":"1rv74bqb5vsttoaa47yvp2v7","type":"application","source":"unverified-candidate","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"fix/repowise-build-branch-retrieval-20261120","base":"/mcp/repowise-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/repowise-mcp/**","auto_deploy":false}},
-    {"name":"supabase-mcp-coolify-git-candidate","uuid":"j2cgtpvno54pjdchn9jvmte0","type":"application","source":"production-git-app","canonical_source_uuid":"tjit4c8m0kjh8brkmdhyvkde","release_lane":"supabase-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/supabase-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/supabase-mcp/**","auto_deploy":false},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"ubuntu-mcp-coolify-git-candidate","uuid":"mq7dlbs5kdrytj81tmqth984","type":"application","source":"production-git-app","canonical_source_uuid":"lcnjb3vreec7saihkhan6akh","release_lane":"ubuntu-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/ubuntu-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/ubuntu-mcp/**","auto_deploy":true},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"playwright-mcp-git-production-candidate","uuid":"too8t4yimvuyue1gsuffqfay","type":"application","source":"production-git-app","canonical_source_uuid":"9e4fzsodixl4qzzap4zg0ntp","release_lane":"playwright-mcp","observed":{"repo":"jtrtdhrst/harness-zar-i-szlif","branch":"main","base":"/mcp/playwright-mcp","dockerfile":"/Dockerfile","watch_paths":"mcp/playwright-mcp/**","auto_deploy":true},"note":"Native Git production target recorded in ops/release-lanes.json; inventory classification does not attest its image or authorize build, release or deployment."},
-    {"name":"openpost","uuid":"06rcwr3t8tmhhmelsoif5vxa","type":"application","source":"unverified-external","observed":{"repo":"coollabsio/coolify","branch":"main","base":"/","build_pack":"dockerimage","auto_deploy":true,"registry_image_name":"localhost:5000/openpost-portrait-preview","registry_image_tag":"v8.0.3-9fd1a1dd"}},
-    {"name":"openshorts-backend","uuid":"dbavqyzvq0gdphef6lxkln5b","type":"application","source":"unverified-external","observed":{"repo":"mutonby/openshorts","branch":"main","base":"/","dockerfile":"/Dockerfile","auto_deploy":true}},
-    {"name":"openshorts-frontend","uuid":"ggddhuhsy4t4jvpapp11fsxa","type":"application","source":"unverified-external","observed":{"repo":"mutonby/openshorts","branch":"main","base":"/dashboard","dockerfile":"/Dockerfile","auto_deploy":true}},
-    {"name":"openshorts-renderer","uuid":"9tdz15eqmvskyv1fechj1ijy","type":"application","source":"unverified-external","observed":{"repo":"mutonby/openshorts","branch":"main","base":"/","dockerfile":"/render-service/Dockerfile","auto_deploy":true}},
-    {"name":"comfy-wake-gateway","uuid":"vd8p9vvwbmlbf2drqtfmwczt","type":"service","source":"local-image-unknown-source","observed_images":["caddy:2-alpine"],"source_build_ready":false,"release_eligible":false},
-    {"name":"n8n","uuid":"o7l8u5avvcqqjcxpspcojkww","type":"service","source":"local-image-unknown-source","observed_images":["n8nio/n8n:2.47.7","n8nio/runners:2.47.7"],"source_build_ready":false,"release_eligible":false},
-    {"name":"metube","uuid":"ajnzjiuxhbkdhxv5vxjwof3l","type":"service","source":"local-image-unknown-source","observed_images":["ghcr.io/alexta69/metube:2026.11.24"],"source_build_ready":false,"release_eligible":false},
-    {"name":"cli-proxy-api","uuid":"uogo6putwxkzzudg3nexcqtn","type":"service","source":"local-image-unknown-source","observed_images":["eceasy/cli-proxy-api:latest"],"source_build_ready":false,"release_eligible":false},
-    {"name":"alpha-moves-codex-asr","uuid":"igmdjielzry2w57yzobfskle","type":"service","source":"local-image-unknown-source","observed_images":["ghcr.io/wangnov/codex-asr@sha256:cfe3497c38454388ad4b45dbbcde65faee907f9c5ec3918d333de9520a85d690"],"source_build_ready":false,"release_eligible":false},
-    {"name":"hermes-openpost-mcp-proxy","uuid":"coptyslkstj2g2s9rttshkoi","type":"service","source":"local-image-unknown-source","observed_images":["node:24-alpine"],"source_build_ready":false,"release_eligible":false},
-    {"name":"multica-opik-otel","uuid":"rx47jgk75jsv6rkawnodjwhz","type":"service","source":"vendor-image","note":"External OpenTelemetry collector image pin; no Harness build root and no release eligibility."}
+    {"name":"github-ops-mcp","uuid":"t09dqe2eppn2eiqmhzlf8xzp","type":"application","source":"owned-code","root":"mcp/github-mcp","dockerfile":"mcp/github-mcp/Dockerfile"},
+    {"name":"github-ops-mcp-digest-canary-a4a2f9b","uuid":"o968ndolpcfecgswerjjeg6j","type":"application","source":"owned-image","origin_service":"github-ops-mcp","origin_root":"mcp/github-mcp","source_repository":"jtrtdhrst/harness-zar-i-szlif","build_pack":"dockerimage"},
+    {"name":"github-ops-mcp-immutable-prod-d17e135","uuid":"sf67p2qio3qf31dwvkp5gcfw","type":"application","source":"owned-image","origin_service":"github-ops-mcp","origin_root":"mcp/github-mcp","source_repository":"jtrtdhrst/harness-zar-i-szlif","build_pack":"dockerimage"},
+    {"name":"hermes-gateway","uuid":"2sganhxhhnioiqh4an9g2f4k","type":"application","source":"owned-code","root":"integrations/hermes-paperclip/gateway","dockerfile":"integrations/hermes-paperclip/gateway/Dockerfile"},
+    {"name":"local-build-registry","uuid":"g0xdkztpmjnhgwms7qelzxqd","type":"application","source":"vendor-image"},
+    {"name":"multica-mcp","uuid":"5o4edyfjo0wftfg08mtkknir","type":"application","source":"owned-code","root":"mcp/multica-mcp","dockerfile":"mcp/multica-mcp/Dockerfile"},
+    {"name":"zar-i-szlif-image-canary","uuid":"cs847jiwtuq5rlm8ntjeohgf","type":"application","source":"other-repository"},
+    {"name":"zar-i-szlif-mascot-worker","uuid":"e8rnh91jkim7cladg7lqdmfu","type":"application","source":"other-repository"},
+    {"name":"zar-i-szlif-mcp-host","uuid":"xevk2uwgf7lgbnflyvwkaoqp","type":"application","source":"other-repository"},
+    {"name":"zar-i-szlif-mcp-host-image","uuid":"z4ikllc2j5zvhjr2tyloovmg","type":"application","source":"other-repository"},
+    {"name":"zar-i-szlif-web","uuid":"k0vwdsjazxguvgmh4qixjgxn","type":"application","source":"other-repository"},
+    {"name":"plasmic","uuid":"mzmlcorgkfgdy44hqfmmtxgw","type":"service","source":"non-mcp-custom-code","root":"apps/plasmic"},
+    {"name":"hindsight-core","uuid":"hjda7ckq5z4luhd1vpdepi0r","type":"service","source":"vendor-image"},
+    {"name":"hindsight-mcp","uuid":"aglen8ervlo2lpi30oz8iii9","type":"service","source":"owned-code","root":"mcp/hindsight-mcp","dockerfile":"mcp/hindsight-mcp/Dockerfile"},
+    {"name":"opik","uuid":"s7a4rwqbij7w4fxlnauriblo","type":"service","source":"vendor-image"},
+    {"name":"mautic","uuid":"8byf8qjxdixpwp7lsnr8zpto","type":"service","source":"vendor-image"},
+    {"name":"supabase","uuid":"r2gnunvpkqwmuew1tupbf7lx","type":"service","source":"vendor-image"},
+    {"name":"opik-mcp","uuid":"egasedqaofxnzcqppuxi805h","type":"service","source":"owned-code","root":"mcp/opik-mcp","dockerfile":"mcp/opik-mcp/backend/Dockerfile"},
+    {"name":"emailens-mcp","uuid":"16qnapdkj0qqqmeokepdechk","type":"service","source":"owned-code","root":"mcp/emailens-mcp","dockerfile":"mcp/emailens-mcp/Dockerfile"},
+    {"name":"plasmic-mcp","uuid":"a6ci2beifbinzckfnneiqnjd","type":"service","source":"owned-code","root":"mcp/plasmic-mcp","dockerfile":"mcp/plasmic-mcp/Dockerfile"},
+    {"name":"coolify-mcp","uuid":"f7smgdueq8frlex9lfhp9iji","type":"service","source":"owned-code","root":"mcp/coolify-mcp","dockerfile":"mcp/coolify-mcp/Dockerfile"},
+    {"name":"supabase-mcp","uuid":"tjit4c8m0kjh8brkmdhyvkde","type":"service","source":"owned-code","root":"mcp/supabase-mcp","dockerfile":"mcp/supabase-mcp/Dockerfile"},
+    {"name":"qdrant","uuid":"eciprwgeyol4znmdd0dpu3xc","type":"service","source":"vendor-image"},
+    {"name":"comfy-mcp","uuid":"kkhfw0napmeaqewgdirwhc1h","type":"service","source":"owned-code","root":"mcp/comfy-mcp","dockerfile":"mcp/comfy-mcp/Dockerfile"},
+    {"name":"opencode","uuid":"26aqp0flyvdinjn6dklxnb1c","type":"service","source":"local-image-unknown-source"},
+    {"name":"ubuntu-mcp","uuid":"lcnjb3vreec7saihkhan6akh","type":"service","source":"owned-code","root":"mcp/ubuntu-mcp","dockerfile":"mcp/ubuntu-mcp/Dockerfile"},
+    {"name":"comfy","uuid":"hdn0rl4wznbvaoizna61bbyy","type":"service","source":"local-image-unknown-source"},
+    {"name":"cloudflared-mcp","uuid":"3byzyvjxsycixyzcpxbujzev","type":"service","source":"vendor-image"},
+    {"name":"mcp-activation","uuid":"ra0iy2xs7abgms1r0phx4iqg","type":"service","source":"vendor-image"},
+    {"name":"outline-knowledge","uuid":"g16yynrbdpkab4hnmaoj7vxk","type":"service","source":"vendor-image"},
+    {"name":"mantic-mcp","uuid":"bioufw4uxwuhmr51ueyahf0u","type":"service","source":"owned-code","root":"mcp/mantic-mcp","dockerfile":"mcp/mantic-mcp/Dockerfile.http"},
+    {"name":"playwright-mcp","uuid":"9e4fzsodixl4qzzap4zg0ntp","type":"service","source":"owned-code","root":"mcp/playwright-mcp","dockerfile":"mcp/playwright-mcp/Dockerfile"},
+    {"name":"multica-stack","uuid":"6ihjnudsifbcvklz5hqxdldc","type":"service","source":"vendor-image"},
+    {"name":"multica-edge","uuid":"vwe5lv4bniosxug34uhyf0ag","type":"service","source":"vendor-image"},
+    {"name":"comfy-mcp-git-main-candidate","uuid":"5mumw6f62yi5dc9sfap52bvc","type":"application","source":"production-git-app","canonical_source_uuid":"kkhfw0napmeaqewgdirwhc1h","release_lane":"comfy-mcp"},
+    {"name":"coolify-mcp-coolify-git-candidate","uuid":"gmhjl0et6iq9jqcwyatpmbbb","type":"application","source":"unverified-candidate"},
+    {"name":"emailens-mcp-coolify-git-candidate","uuid":"b9kopl6rohgzvt4xe2n1nb2g","type":"application","source":"production-git-app","canonical_source_uuid":"16qnapdkj0qqqmeokepdechk","release_lane":"emailens-mcp"},
+    {"name":"github-ops-mcp-coolify-git-candidate","uuid":"dnyp0dbldofwwrqpmabkkm2i","type":"application","source":"unverified-candidate"},
+    {"name":"mantic-mcp-native","uuid":"oolcak2xzdboybjcm6fv2egk","type":"application","source":"production-git-app","canonical_source_uuid":"bioufw4uxwuhmr51ueyahf0u","release_lane":"mantic-mcp"},
+    {"name":"multica-mcp-coolify-git-candidate","uuid":"3kevwusafarwlt1iezkrqrej","type":"application","source":"unverified-candidate"},
+    {"name":"opik-mcp-git-main-candidate","uuid":"hpezz8jvsjqfwm6u4s3swohu","type":"application","source":"unverified-candidate"},
+    {"name":"opik-mcp-git-main-candidate","uuid":"mpmmvldtd18vko7ipxyapb6g","type":"application","source":"unverified-candidate"},
+    {"name":"plasmic-mcp-coolify-git-candidate","uuid":"tsuax1haqlunwut2nsw8oou5","type":"application","source":"production-git-app","canonical_source_uuid":"a6ci2beifbinzckfnneiqnjd","release_lane":"plasmic-mcp"},
+    {"name":"supabase-mcp-coolify-git-candidate","uuid":"j2cgtpvno54pjdchn9jvmte0","type":"application","source":"production-git-app","canonical_source_uuid":"tjit4c8m0kjh8brkmdhyvkde","release_lane":"supabase-mcp"},
+    {"name":"ubuntu-mcp-coolify-git-candidate","uuid":"mq7dlbs5kdrytj81tmqth984","type":"application","source":"production-git-app","canonical_source_uuid":"lcnjb3vreec7saihkhan6akh","release_lane":"ubuntu-mcp"},
+    {"name":"playwright-mcp-git-production-candidate","uuid":"too8t4yimvuyue1gsuffqfay","type":"application","source":"production-git-app","canonical_source_uuid":"9e4fzsodixl4qzzap4zg0ntp","release_lane":"playwright-mcp"},
+    {"name":"openpost","uuid":"06rcwr3t8tmhhmelsoif5vxa","type":"application","source":"unverified-external"},
+    {"name":"openshorts-backend","uuid":"dbavqyzvq0gdphef6lxkln5b","type":"application","source":"unverified-external"},
+    {"name":"openshorts-frontend","uuid":"ggddhuhsy4t4jvpapp11fsxa","type":"application","source":"unverified-external"},
+    {"name":"openshorts-renderer","uuid":"9tdz15eqmvskyv1fechj1ijy","type":"application","source":"unverified-external"},
+    {"name":"comfy-wake-gateway","uuid":"vd8p9vvwbmlbf2drqtfmwczt","type":"service","source":"local-image-unknown-source"},
+    {"name":"n8n","uuid":"o7l8u5avvcqqjcxpspcojkww","type":"service","source":"local-image-unknown-source"},
+    {"name":"metube","uuid":"ajnzjiuxhbkdhxv5vxjwof3l","type":"service","source":"local-image-unknown-source"},
+    {"name":"cli-proxy-api","uuid":"uogo6putwxkzzudg3nexcqtn","type":"service","source":"local-image-unknown-source"},
+    {"name":"alpha-moves-codex-asr","uuid":"igmdjielzry2w57yzobfskle","type":"service","source":"local-image-unknown-source"},
+    {"name":"hermes-openpost-mcp-proxy","uuid":"coptyslkstj2g2s9rttshkoi","type":"service","source":"local-image-unknown-source"},
+    {"name":"multica-opik-otel","uuid":"rx47jgk75jsv6rkawnodjwhz","type":"service","source":"vendor-image"}
   ]
 }

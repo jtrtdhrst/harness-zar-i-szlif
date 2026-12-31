@@ -1,133 +1,20 @@
 {
   "schema_version": 1,
-  "comment": "API toolsets mirror native Multica read grants for active agents. Disabled RepoWise roles do not receive a RepoWise tool. Legacy ceo/cpo profiles require separate lifecycle review.",
+  "comment": "API toolsets mirror native Multica grants for active agents after RepoWise retirement. Legacy ceo/cpo profiles require separate lifecycle review.",
   "profiles": {
-    "ceo": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs",
-      "repowise"
-    ],
-    "cho": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs",
-      "repowise_harness"
-    ],
-    "cmo": [
-      "clarify",
-      "image_gen",
-      "memory",
-      "skills",
-      "todo",
-      "vision",
-      "web",
-      "wiki_fs"
-    ],
-    "coo": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs",
-      "repowise_product"
-    ],
-    "cpo": [
-      "clarify",
-      "image_gen",
-      "memory",
-      "skills",
-      "todo",
-      "vision",
-      "wiki_fs",
-      "repowise_product"
-    ],
-    "cto": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs",
-      "repowise_product"
-    ],
-    "designer": [
-      "clarify",
-      "image_gen",
-      "memory",
-      "skills",
-      "todo",
-      "vision",
-      "wiki_fs",
-      "repowise_product"
-    ],
-    "email-creative": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs"
-    ],
-    "engineer": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs",
-      "repowise_product"
-    ],
-    "harness-engineer": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs",
-      "repowise_harness"
-    ],
-    "lifecycle-ops": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs"
-    ],
-    "mascot-designer": [
-      "clarify",
-      "image_gen",
-      "memory",
-      "skills",
-      "todo",
-      "vision",
-      "wiki_fs"
-    ],
-    "mcp-engineer": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "web",
-      "wiki_fs",
-      "repowise_product"
-    ],
-    "ui-qa": [
-      "clarify",
-      "memory",
-      "skills",
-      "todo",
-      "vision",
-      "wiki_fs",
-      "repowise_product"
-    ]
+    "ceo": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "cho": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "cmo": ["clarify", "image_gen", "memory", "skills", "todo", "vision", "web", "wiki_fs"],
+    "coo": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "cpo": ["clarify", "image_gen", "memory", "skills", "todo", "vision", "web", "wiki_fs"],
+    "cto": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "designer": ["clarify", "image_gen", "memory", "skills", "todo", "vision", "web", "wiki_fs"],
+    "email-creative": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "engineer": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "harness-engineer": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "lifecycle-ops": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "mascot-designer": ["clarify", "image_gen", "memory", "skills", "todo", "vision", "web", "wiki_fs"],
+    "mcp-engineer": ["clarify", "memory", "skills", "todo", "web", "wiki_fs"],
+    "ui-qa": ["clarify", "memory", "skills", "todo", "vision", "web", "wiki_fs"]
   }
 }

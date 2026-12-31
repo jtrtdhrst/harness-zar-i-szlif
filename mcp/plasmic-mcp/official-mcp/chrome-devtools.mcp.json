@@ -1,0 +1,9 @@
+{
+  "mcp": {
+    "chrome-devtools": {
+      "type": "local",
+      "command": ["npx", "--yes", "chrome-devtools-mcp@1.17.0", "--no-usage-statistics"],
+      "enabled": true
+    }
+  }
+}
