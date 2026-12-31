@@ -612,6 +612,55 @@ test('one MCP exposes scoped upstream read tools and routes only allowlisted rep
  }finally{await f.close()}
 });
 
+test('native catalog filters every unscoped repository-reader tool and rejects direct calls before forwarding',async()=>{
+ const calls=[];
+ const readOnly={readOnlyHint:true};
+ const nativeClient={
+   listTools:async()=>[
+     {name:'get_file_contents',description:'Read a file',annotations:readOnly,inputSchema:{
+       type:'object',properties:{owner:{type:'string'},repo:{type:'string'},path:{type:'string'}},
+       required:['owner','repo'],additionalProperties:false}},
+     {name:'list_starred_repositories',description:'List starred repositories',annotations:readOnly,inputSchema:{
+       type:'object',properties:{username:{type:'string'}},additionalProperties:false}},
+     {name:'search_repositories',description:'Search repositories',annotations:readOnly,inputSchema:{
+       type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}},
+     {name:'unscoped_future_reader',description:'Future unscoped reader',annotations:readOnly,inputSchema:{
+       type:'object',properties:{username:{type:'string'}},additionalProperties:false}},
+     {name:'search_issues',description:'Search issues',annotations:readOnly,inputSchema:{
+       type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}},
+     {name:'list_issue_fields',description:'List issue fields',annotations:readOnly,inputSchema:{
+       type:'object',properties:{owner:{type:'string'},repo:{type:'string'}},required:['owner'],additionalProperties:false}}
+   ],
+   callTool:async(name,args)=>{calls.push({name,args});return {structuredContent:{ok:true}};}
+ };
+ const f=await fixture({nativeClient});
+ try{
+   const tools=await toolsListed(f.root);
+   const advertised=new Set(tools.map(t=>t.name));
+   for(const name of ['get_file_contents','search_issues','list_issue_fields'])
+     assert.ok(advertised.has(name),name);
+   for(const name of ['list_starred_repositories','search_repositories','unscoped_future_reader'])
+     assert.equal(advertised.has(name),false,name);
+   for(const tool of tools.filter(t=>['get_file_contents','search_issues','list_issue_fields','list_starred_repositories','search_repositories','unscoped_future_reader'].includes(t.name))){
+     const props=tool.inputSchema.properties??{};
+     const repoBound=Boolean(props.owner&&props.repo);
+     const queryBound=tool.name==='search_issues'&&Boolean(props.query);
+     const ownerBound=tool.name==='list_issue_fields'&&Boolean(props.owner);
+     assert.ok(repoBound||queryBound||ownerBound,'unscoped native tool advertised: '+tool.name);
+   }
+   const direct=await f.request('list_starred_repositories',{username:'someone'});
+   assert.equal(direct.body.result.isError,true);
+   assert.match(direct.body.result.content[0].text,/TOOL_UNKNOWN/);
+   const denied=await f.request('get_file_contents',{owner:'someone-else',repo:'private-repo',path:'README.md'});
+   assert.equal(denied.body.result.isError,true);
+   assert.match(denied.body.result.content[0].text,/REPO_DENIED/);
+   assert.equal(calls.length,0,'unscoped and out-of-allowlist native calls never reach the child process');
+   const allowed=await f.request('list_issue_fields',{owner:'jtrtdhrst'});
+   assert.equal(allowed.body.result.structuredContent.ok,true);
+   assert.deepEqual(calls,[{name:'list_issue_fields',args:{owner:'jtrtdhrst'}}]);
+ }finally{await f.close()}
+});
+
 test('native search rewrites legacy repo aliases to the canonical allowlisted repository',async()=>{
  const calls=[];
  const nativeClient={
