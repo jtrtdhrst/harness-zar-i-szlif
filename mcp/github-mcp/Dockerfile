@@ -19,13 +19,15 @@ RUN node --check server.mjs \
 # Runtime image contains only the tested server and pinned native read-only child.
 FROM node:24-alpine
 ENV NODE_ENV=production PORT=3000
-RUN apk add --no-cache git
+RUN apk add --no-cache git \
+ && addgroup -g 10001 -S github-ops \
+ && adduser -u 10001 -S -G github-ops -H -s /sbin/nologin github-ops
 COPY --from=github-native /server/github-mcp-server /usr/local/bin/github-mcp-server
 WORKDIR /app
 COPY --from=verify /app/server.mjs ./server.mjs
 COPY --from=verify /app/extended-tools.mjs ./extended-tools.mjs
 COPY --from=verify /app/native-mcp-client.mjs ./native-mcp-client.mjs
-USER node
+USER 10001:10001
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=4s --start-period=10s CMD node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "server.mjs"]
