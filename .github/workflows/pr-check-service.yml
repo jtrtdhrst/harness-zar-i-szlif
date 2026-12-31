@@ -1,11 +1,11 @@
 name: Native per-service PR affected check
 
-# Reusable workflow_call callers cannot use GitHub Actions event path filters,
-# and the required PR baseline gate must report on every pull request. This
-# workflow therefore keeps only a minimal changed-path check using standard
-# Git. It does not parse YAML or compare shared-recipe job semantics: any
-# changed input path rebuilds its affected service and leaves unrelated
-# services skipped.
+# GitHub Actions event path filters cannot distinguish executable YAML job
+# changes from metadata-only shared-recipe edits, so this minimal check keeps
+# the existing shared-recipe job-level comparison. Source root and explicit
+# watch paths use standard Git diff --no-renames. Reusable workflow_call
+# callers cannot use event path filters, and the required PR baseline gate
+# must report on every pull request.
 
 on:
   workflow_call:
@@ -19,6 +19,10 @@ on:
       shared_recipe_file:
         required: false
         default: ""
+        type: string
+      shared_recipe_job:
+        required: false
+        default: build-and-push
         type: string
       extra_watch_paths:
         required: false
@@ -51,6 +55,8 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Install pinned YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet PyYAML==6.0.3
       - name: Validate own mapping and determine whether this service is affected
         id: check
         shell: bash
@@ -58,12 +64,14 @@ jobs:
           SERVICE: ${{ inputs.service }}
           SHARED: ${{ inputs.shared }}
           RECIPE_FILE: ${{ inputs.shared_recipe_file }}
+          RECIPE_JOB: ${{ inputs.shared_recipe_job }}
           EXTRA_WATCH_PATHS: ${{ inputs.extra_watch_paths }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
           current="$(jq -c --arg id "$SERVICE" '[.resources[] | select(.id == $id) | {id, source_root, build_dockerfile, source_build_ready}]' ops/service-build-roots.json)"
           test "$(printf "%s" "$current" | jq 'length')" -le 1
+          old="$(git show HEAD^1:ops/service-build-roots.json | jq -c --arg id "$SERVICE" '[.resources[] | select(.id == $id) | {id, source_root, build_dockerfile, source_build_ready}]')"
           if [ "$current" = "[]" ] || [ "$(printf "%s" "$current" | jq -r '.[0].source_build_ready')" != "true" ]; then
             echo "SERVICE=$SERVICE is not active in ops/service-build-roots.json; skipping build"
             echo "build=false" | tee -a "$GITHUB_OUTPUT"
@@ -77,20 +85,35 @@ jobs:
             echo "missing_registered_build_context:$SERVICE:$root:$dockerfile"
             exit 1
           fi
-          old="$(git show HEAD^1:ops/service-build-roots.json | jq -c --arg id "$SERVICE" '[.resources[] | select(.id == $id) | {id, source_root, build_dockerfile, source_build_ready}]')"
           build=false
           if [ "$current" != "$old" ]; then
             build=true
           fi
           paths=("$root")
-          if [ -n "$RECIPE_FILE" ]; then
-            paths+=("$RECIPE_FILE")
-          fi
           for path in $EXTRA_WATCH_PATHS; do
             paths+=("$path")
           done
           if git diff --name-only --no-renames HEAD^1 HEAD -- "${paths[@]}" | grep -q .; then
             build=true
+          fi
+          if [ -n "$RECIPE_FILE" ] && git diff --name-only --no-renames HEAD^1 HEAD -- "$RECIPE_FILE" | grep -q .; then
+            if [ ! -f "$RECIPE_FILE" ]; then
+              build=true
+            else
+              old_recipe="$RUNNER_TEMP/old-recipe.yml"
+              new_recipe="$RUNNER_TEMP/new-recipe.yml"
+              rm -f "$old_recipe"
+              git show "HEAD^1:$RECIPE_FILE" | tee "$old_recipe" | grep -q "" || rm -f "$old_recipe"
+              cp "$RECIPE_FILE" "$new_recipe"
+              if [ ! -f "$old_recipe" ]; then
+                build=true
+              else
+                changed="$(python3 -c 'import sys,yaml; load=lambda p: yaml.safe_load(open(p, encoding="utf-8").read()); before=load(sys.argv[1]); after=load(sys.argv[2]); job=sys.argv[3]; view=lambda doc: None if not isinstance(doc,dict) or not isinstance(doc.get("jobs"),dict) or job not in doc["jobs"] else ({k:v for k,v in doc.items() if k not in ("name","on",True,"run-name","jobs")}, doc["jobs"][job]); b=view(before); a=view(after); print("true" if b is None or a is None or b != a else "false")' "$old_recipe" "$new_recipe" "$RECIPE_JOB")"
+                if [ "$changed" = "true" ]; then
+                  build=true
+                fi
+              fi
+            fi
           fi
           {
             echo "build=$build"
