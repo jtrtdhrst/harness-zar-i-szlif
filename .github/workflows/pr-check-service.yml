@@ -62,22 +62,22 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
-          current="$(jq -c --arg id "$SERVICE" "[.resources[] | select(.id == $id) | {id, source_root, build_dockerfile, source_build_ready}]" ops/service-build-roots.json)"
-          test "$(printf "%s" "$current" | jq "length")" -le 1
-          if [ "$current" = "[]" ] || [ "$(printf "%s" "$current" | jq -r ".[0].source_build_ready")" != "true" ]; then
+          current="$(jq -c --arg id "$SERVICE" '[.resources[] | select(.id == $id) | {id, source_root, build_dockerfile, source_build_ready}]' ops/service-build-roots.json)"
+          test "$(printf "%s" "$current" | jq 'length')" -le 1
+          if [ "$current" = "[]" ] || [ "$(printf "%s" "$current" | jq -r '.[0].source_build_ready')" != "true" ]; then
             echo "SERVICE=$SERVICE is not active in ops/service-build-roots.json; skipping build"
             echo "build=false" | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
-          root="$(printf "%s" "$current" | jq -r ".[0].source_root")"
-          dockerfile="$(printf "%s" "$current" | jq -r ".[0].build_dockerfile")"
+          root="$(printf "%s" "$current" | jq -r '.[0].source_root')"
+          dockerfile="$(printf "%s" "$current" | jq -r '.[0].build_dockerfile')"
           case "$root" in mcp/*) test "$SHARED" = "mcp" ;; *) test "$SHARED" = "owned" ;; esac
           case "$dockerfile" in "$root"/*) ;; *) echo "inconsistent_registered_dockerfile:$SERVICE"; exit 1 ;; esac
           if [ ! -d "$root" ] || [ ! -f "$dockerfile" ]; then
             echo "missing_registered_build_context:$SERVICE:$root:$dockerfile"
             exit 1
           fi
-          old="$(git show HEAD^1:ops/service-build-roots.json | jq -c --arg id "$SERVICE" "[.resources[] | select(.id == $id) | {id, source_root, build_dockerfile, source_build_ready}]")"
+          old="$(git show HEAD^1:ops/service-build-roots.json | jq -c --arg id "$SERVICE" '[.resources[] | select(.id == $id) | {id, source_root, build_dockerfile, source_build_ready}]')"
           build=false
           if [ "$current" != "$old" ]; then
             build=true
