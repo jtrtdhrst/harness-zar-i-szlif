@@ -185,13 +185,12 @@ function assertRepo(repo){
   return canonical;
 }
 export const NATIVE_QUERY_TOOLS=new Set(['search_code','search_commits','search_issues','search_pull_requests']);
-export const NATIVE_OWNER_ONLY_TOOLS=new Set(['list_issue_fields','list_issue_types']);
 export const NATIVE_UNSCOPED_TOOLS=new Set(['search_repositories','list_starred_repositories']);
 export function scopeNativeTool(tool){
   if(!tool||typeof tool.name!=='string'||!tool.inputSchema||tool.annotations?.readOnlyHint!==true)return null;
-  // Fail closed: expose only tools bound to an allowlisted repository, an
-  // explicitly supported search-query shape, or the two owner-scoped issue
-  // metadata tools. Broad/unscoped upstream readers are filtered out.
+  // Fail closed: expose only tools bound to an allowlisted repository or an
+  // explicitly supported search-query shape. Unscoped and org-level readers
+  // are filtered out.
   if(NATIVE_UNSCOPED_TOOLS.has(tool.name))return null;
   const schema=structuredClone(tool.inputSchema);
   if(schema.type!=='object'||!schema.properties)return null;
@@ -199,8 +198,6 @@ export function scopeNativeTool(tool){
   const hasRepo=Object.hasOwn(schema.properties,'repo');
   if(NATIVE_QUERY_TOOLS.has(tool.name)){
     if(!Object.hasOwn(schema.properties,'query'))return null;
-  }else if(NATIVE_OWNER_ONLY_TOOLS.has(tool.name)){
-    if(!hasOwner)return null;
   }else if(!hasOwner||!hasRepo){
     return null;
   }
@@ -323,9 +320,6 @@ export function makeServer(config={}) {
       if(!hasOwner)throw error('REPO_DENIED','Native repository tool requires both owner and repo');
       const canonical=assertRepo(`${scoped.owner}/${scoped.repo}`);
       [scoped.owner,scoped.repo]=canonical.split('/');
-    }else if(NATIVE_OWNER_ONLY_TOOLS.has(name)){
-      if(!hasOwner||scoped.owner!=='jtrtdhrst')
-        throw error('REPO_DENIED','Native GitHub owner is not allowlisted');
     }else if(hasOwner||!NATIVE_QUERY_TOOLS.has(name)){
       throw error('REPO_DENIED','Native GitHub tool requires an allowlisted repository scope');
     }

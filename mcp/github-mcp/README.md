@@ -15,12 +15,12 @@ No reader/writer/reviewer token files are read. No BGH token projector, shared M
 
 ## Tool surface
 
-The service exposes 37 scoped custom tools, including repository/branch/PR/CI reads, atomic file commits, guarded branch deletion, draft-only PR creation/update/close, failed-job rerun, and access diagnosis. It also exposes the upstream read-only tools from pinned `ghcr.io/github/github-mcp-server` toolsets `repos,issues,pull_requests,actions,governance`; unscoped repository tools such as the global `search_repositories` and `list_starred_repositories` are filtered out, every admitted upstream tool must be repository-bound (or an allowlisted search-query or owner-metadata shape), and repository arguments/search queries are restricted to the allowlist:
+The service exposes 37 scoped custom tools, including repository/branch/PR/CI reads, atomic file commits, guarded branch deletion, draft-only PR creation/update/close, failed-job rerun, and access diagnosis. It also exposes the upstream read-only tools from pinned `ghcr.io/github/github-mcp-server` toolsets `repos,issues,pull_requests,actions,governance`; unscoped repository tools such as the global `search_repositories` and `list_starred_repositories` are filtered out, every admitted upstream tool must be repository-bound (or an allowlisted search-query shape), and repository arguments/search queries are restricted to the allowlist:
 
 - `jtrtdhrst/harness-zar-i-szlif`
 - `jtrtdhrst/zar-i-szlif`
 
-Native search rejects `OR`/`NOT`, grouping parentheses, duplicate repository qualifiers, and negated repository filters. Any explicit `repo:` qualifier must be a single positive exact allowlisted repository and begin at the query start or after whitespace; punctuation-prefixed, quoted, and word-prefixed variants are rejected. Otherwise structured `owner`/`repo` arguments must provide the scope.
+`list_issue_fields` and `list_issue_types` also require both an allowlisted `owner` and `repo`; calls omitting `repo` to reach organization-level endpoints are rejected. Native search rejects `OR`/`NOT`, grouping parentheses, duplicate repository qualifiers, and negated repository filters. Any explicit `repo:` qualifier must be a single positive exact allowlisted repository and begin at the query start or after whitespace; punctuation-prefixed, quoted, and word-prefixed variants are rejected. Otherwise structured `owner`/`repo` arguments must provide the scope.
 
 Formal PR review submission, marking a PR ready, and merge are intentionally absent. Those workflow steps belong to Multica's native GitHub integration. `workflow_dispatch` is also absent because GitHub's dispatch API accepts a mutable branch/tag ref, not the expected immutable SHA used by this service's write gates.
 

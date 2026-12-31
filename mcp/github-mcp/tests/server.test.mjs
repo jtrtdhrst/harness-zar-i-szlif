@@ -612,7 +612,7 @@ test('one MCP exposes scoped upstream read tools and routes only allowlisted rep
  }finally{await f.close()}
 });
 
-test('native catalog filters every unscoped repository-reader tool and rejects direct calls before forwarding',async()=>{
+test('native catalog filters every unscoped repository-reader tool and rejects direct or org-level calls before forwarding',async()=>{
  const calls=[];
  const readOnly={readOnlyHint:true};
  const nativeClient={
@@ -629,6 +629,8 @@ test('native catalog filters every unscoped repository-reader tool and rejects d
      {name:'search_issues',description:'Search issues',annotations:readOnly,inputSchema:{
        type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}},
      {name:'list_issue_fields',description:'List issue fields',annotations:readOnly,inputSchema:{
+       type:'object',properties:{owner:{type:'string'},repo:{type:'string'}},required:['owner'],additionalProperties:false}},
+     {name:'list_issue_types',description:'List available issue types',annotations:readOnly,inputSchema:{
        type:'object',properties:{owner:{type:'string'},repo:{type:'string'}},required:['owner'],additionalProperties:false}}
    ],
    callTool:async(name,args)=>{calls.push({name,args});return {structuredContent:{ok:true}};}
@@ -637,16 +639,15 @@ test('native catalog filters every unscoped repository-reader tool and rejects d
  try{
    const tools=await toolsListed(f.root);
    const advertised=new Set(tools.map(t=>t.name));
-   for(const name of ['get_file_contents','search_issues','list_issue_fields'])
+   for(const name of ['get_file_contents','search_issues','list_issue_fields','list_issue_types'])
      assert.ok(advertised.has(name),name);
    for(const name of ['list_starred_repositories','search_repositories','unscoped_future_reader'])
      assert.equal(advertised.has(name),false,name);
-   for(const tool of tools.filter(t=>['get_file_contents','search_issues','list_issue_fields','list_starred_repositories','search_repositories','unscoped_future_reader'].includes(t.name))){
+   for(const tool of tools.filter(t=>['get_file_contents','search_issues','list_issue_fields','list_issue_types','list_starred_repositories','search_repositories','unscoped_future_reader'].includes(t.name))){
      const props=tool.inputSchema.properties??{};
      const repoBound=Boolean(props.owner&&props.repo);
      const queryBound=tool.name==='search_issues'&&Boolean(props.query);
-     const ownerBound=tool.name==='list_issue_fields'&&Boolean(props.owner);
-     assert.ok(repoBound||queryBound||ownerBound,'unscoped native tool advertised: '+tool.name);
+     assert.ok(repoBound||queryBound,'unscoped native tool advertised: '+tool.name);
    }
    const direct=await f.request('list_starred_repositories',{username:'someone'});
    assert.equal(direct.body.result.isError,true);
@@ -654,10 +655,21 @@ test('native catalog filters every unscoped repository-reader tool and rejects d
    const denied=await f.request('get_file_contents',{owner:'someone-else',repo:'private-repo',path:'README.md'});
    assert.equal(denied.body.result.isError,true);
    assert.match(denied.body.result.content[0].text,/REPO_DENIED/);
-   assert.equal(calls.length,0,'unscoped and out-of-allowlist native calls never reach the child process');
-   const allowed=await f.request('list_issue_fields',{owner:'jtrtdhrst'});
+   for(const name of ['list_issue_fields','list_issue_types']){
+     const omittedRepo=await f.request(name,{owner:'jtrtdhrst'});
+     assert.equal(omittedRepo.body.result.isError,true,`${name} must reject omitted repo`);
+     assert.match(omittedRepo.body.result.content[0].text,/REPO_DENIED/);
+     const wrongRepo=await f.request(name,{owner:'jtrtdhrst',repo:'private-repo'});
+     assert.equal(wrongRepo.body.result.isError,true,`${name} must reject out-of-allowlist repo`);
+     assert.match(wrongRepo.body.result.content[0].text,/REPO_DENIED/);
+     const wrongOwner=await f.request(name,{owner:'someone-else',repo:'harness-zar-i-szlif'});
+     assert.equal(wrongOwner.body.result.isError,true,`${name} must reject out-of-allowlist owner`);
+     assert.match(wrongOwner.body.result.content[0].text,/REPO_DENIED/);
+   }
+   assert.equal(calls.length,0,'unscoped, org-level and out-of-allowlist native calls never reach the child process');
+   const allowed=await f.request('list_issue_fields',{owner:'jtrtdhrst',repo:'harness-zar-i-szlif'});
    assert.equal(allowed.body.result.structuredContent.ok,true);
-   assert.deepEqual(calls,[{name:'list_issue_fields',args:{owner:'jtrtdhrst'}}]);
+   assert.deepEqual(calls,[{name:'list_issue_fields',args:{owner:'jtrtdhrst',repo:'harness-zar-i-szlif'}}]);
  }finally{await f.close()}
 });
 

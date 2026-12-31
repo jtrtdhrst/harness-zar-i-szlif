@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { NativeGitHubMcpClient } from '../native-mcp-client.mjs';
-import { NATIVE_OWNER_ONLY_TOOLS, NATIVE_QUERY_TOOLS, NATIVE_UNSCOPED_TOOLS, scopeNativeTool } from '../server.mjs';
+import { NATIVE_QUERY_TOOLS, NATIVE_UNSCOPED_TOOLS, scopeNativeTool } from '../server.mjs';
 
 const dockerImage=process.env.GITHUB_MCP_E2E_DOCKER_IMAGE;
 const spawnImpl=dockerImage
@@ -24,8 +24,11 @@ try{
     const props=tool.inputSchema.properties??{};
     const repoBound=Boolean(props.owner&&props.repo);
     const queryBound=NATIVE_QUERY_TOOLS.has(tool.name)&&Boolean(props.query);
-    const ownerBound=NATIVE_OWNER_ONLY_TOOLS.has(tool.name)&&Boolean(props.owner);
-    assert.ok(repoBound||queryBound||ownerBound,`unscoped upstream tool exposed: ${tool.name}`);
+    assert.ok(repoBound||queryBound,`unscoped upstream tool exposed: ${tool.name}`);
+  }
+  for(const name of ['list_issue_fields','list_issue_types']){
+    const tool=exposed.find(candidate=>candidate.name===name);
+    assert.ok(tool&&tool.inputSchema.properties?.owner&&tool.inputSchema.properties?.repo,`${name} must be repository-bound`);
   }
   console.log(`native GitHub MCP child E2E: initialize + tools/list; 28 read-only upstream tools, ${exposed.length} repository-scoped exposed`);
 }finally{
