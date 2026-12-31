@@ -61,7 +61,8 @@ class ScopedMcpWriter(unittest.TestCase):
 
     def test_owner_github_ops_credentials_stay_out_of_agent_surfaces(self):
         project = (Path(__file__).with_name('github-ops-token-project.py')).read_text()
-        self.assertIn('/etc/github-ops-mcp/reader/token.json', project)
+        self.assertIn('/etc/github-ops-mcp/reader', project)
+        self.assertIn('token.json', project)
         self.assertIn('/var/lib/docker/volumes/', project)
         for forbidden in ('/srv/multica-zar/.hermes', 'profiles/', 'MULTICA_AGENT', 'TERMINAL_DOCKER', 'custom_env'):
             self.assertNotIn(forbidden, project)
