@@ -13,6 +13,10 @@ on:
         required: false
         default: ''
         type: string
+      shared_recipe_job:
+        required: false
+        default: build-and-push
+        type: string
 
 permissions:
   contents: read
@@ -30,6 +34,8 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Install pinned YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet PyYAML==6.0.3
       - name: Validate own mapping and determine whether this service is affected
         id: check
         shell: bash
@@ -37,6 +43,7 @@ jobs:
           SERVICE: ${{ inputs.service }}
           SHARED: ${{ inputs.shared }}
           RECIPE_FILE: ${{ inputs.shared_recipe_file }}
+          RECIPE_JOB: ${{ inputs.shared_recipe_job }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
@@ -64,7 +71,46 @@ jobs:
             build=true
           fi
           if [ -n "$RECIPE_FILE" ] && git diff --name-only HEAD^1 HEAD -- "$RECIPE_FILE" | grep -q .; then
-            build=true
+            old_recipe="$RUNNER_TEMP/old-recipe.yml"
+            new_recipe="$RUNNER_TEMP/new-recipe.yml"
+            rm -f "$old_recipe"
+            git show "HEAD^1:$RECIPE_FILE" > "$old_recipe" || rm -f "$old_recipe"
+            cp "$RECIPE_FILE" "$new_recipe"
+            if [ ! -f "$old_recipe" ]; then
+              build=true
+            else
+              changed="$(
+              python3 - "$old_recipe" "$new_recipe" "$RECIPE_JOB" <<'PY'
+              import sys
+              import yaml
+
+              def view(path, job):
+                  try:
+                      with open(path, encoding="utf-8") as handle:
+                          document = yaml.safe_load(handle.read())
+                  except Exception:
+                      return None
+                  if not isinstance(document, dict):
+                      return None
+                  jobs = document.get("jobs")
+                  if not isinstance(jobs, dict) or job not in jobs:
+                      return None
+                  settings = {
+                      key: value
+                      for key, value in document.items()
+                      if key not in ("name", "on", True, "run-name", "jobs")
+                  }
+                  return settings, jobs[job]
+
+              before = view(sys.argv[1], sys.argv[3])
+              after = view(sys.argv[2], sys.argv[3])
+              print("true" if before is None or after is None or before != after else "false")
+              PY
+              )"
+              if [ "$changed" = "true" ]; then
+                build=true
+              fi
+            fi
           fi
           {
             echo "build=$build"

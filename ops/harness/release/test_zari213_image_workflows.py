@@ -1,6 +1,9 @@
 """Owner-local regressions for native GitHub Actions image workflow path selection."""
 import fnmatch
 import json
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,6 +11,42 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 WF = ROOT / ".github" / "workflows"
+
+BASE_RECIPE = """name: Recipe
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo base
+"""
+
+METADATA_RECIPE = """# Metadata-only change: comments and top-level metadata must not rebuild.
+name: Recipe metadata changed
+run-name: Metadata only
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: Metadata description changed
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build-and-push:
+    # Comment inside the job does not alter executable recipe semantics.
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo base
+"""
 
 
 def load(name):
@@ -39,7 +78,7 @@ class ImageWorkflowPathTests(unittest.TestCase):
         data = load("mcp-images-ghcr.yml")
         steps = data["jobs"]["select"]["steps"]
         self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"))
-        run_text = "\n".join(str(step.get("run", "")) for step in steps[1:])
+        run_text = " ".join(str(step.get("run", "")) for step in steps[1:])
         self.assertNotIn("python3", run_text)
         self.assertIn("ops/service-build-roots.json", run_text)
         self.assertIn("jq", run_text)
@@ -71,7 +110,7 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("exit 1", propagation["run"])
         names = [step.get("name") for step in steps]
         self.assertIn("Validate owner-local HOLD and rollback contract regressions", names)
-        run_text = "\n".join(str(step.get("run", "")) for step in steps)
+        run_text = " ".join(str(step.get("run", "")) for step in steps)
         self.assertIn("ops/caddy", run_text)
         self.assertIn("test_mautic_sablier_route.py", run_text)
         self.assertIn("git diff --name-only -z", run_text)
@@ -104,19 +143,21 @@ class ImageWorkflowPathTests(unittest.TestCase):
         data = load("pr-build-service.yml")
         self.assertIn("workflow_call", on_section(data))
         inputs = on_section(data)["workflow_call"]["inputs"]
-        for name in ("service", "shared", "shared_recipe_file"):
+        for name in ("service", "shared", "shared_recipe_file", "shared_recipe_job"):
             self.assertIn(name, inputs)
         self.assertIn("build", data["jobs"])
         self.assertEqual(data["jobs"]["build"]["if"], "needs.check.outputs.build == 'true'")
-        run_text = "\n".join(
+        run_text = " ".join(
             str(step.get("run", ""))
             for job in data["jobs"].values() for step in job.get("steps", []))
         self.assertIn("ops/service-build-roots.json", run_text)
         self.assertIn("git show HEAD^1:ops/service-build-roots.json", run_text)
         self.assertIn("source_build_ready", run_text)
         self.assertIn("missing_registered_build_context", run_text)
-        self.assertIn("git diff --name-only --no-renames HEAD^1 HEAD -- \"$root\"", run_text)
-        self.assertIn("git diff --name-only HEAD^1 HEAD -- \"$RECIPE_FILE\"", run_text)
+        self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "$root"', run_text)
+        self.assertIn('git diff --name-only HEAD^1 HEAD -- "$RECIPE_FILE"', run_text)
+        self.assertIn("yaml.safe_load", run_text)
+        self.assertIn("shared_recipe_job", inputs)
 
     def test_unregistered_mcp_root_guard_is_native_and_fail_closed(self):
         data = load("mcp-unregistered-root-guard.yml")
@@ -131,6 +172,110 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("!mcp/harness-scoped-mcp/**", paths)
         run_text = "".join(str(step.get("run", "")) for step in data["jobs"]["reject-unregistered-root"]["steps"])
         self.assertIn("exit 1", run_text)
+
+
+class SharedRecipeSelectionFixtureTests(unittest.TestCase):
+    def git(self, repo, *args):
+        subprocess.run(["git", *args], cwd=str(repo), check=True,
+                       capture_output=True, text=True)
+
+    def run_selector(self, repo, service="hindsight-mcp", shared="mcp",
+                     recipe_file=".github/workflows/mcp-images-build.yml",
+                     recipe_job="build-and-push", event="pull_request"):
+        output = repo / "github-output.txt"
+        output.write_text("", encoding="utf-8")
+        runner_temp = repo / "runner-temp"
+        runner_temp.mkdir(exist_ok=True)
+        environment = os.environ.copy()
+        environment.update({
+            "GITHUB_REPOSITORY": "jtrtdhrst/harness-zar-i-szlif",
+            "GITHUB_EVENT_NAME": event,
+            "SERVICE": service,
+            "SHARED": shared,
+            "RECIPE_FILE": recipe_file,
+            "RECIPE_JOB": recipe_job,
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_OUTPUT": str(output),
+        })
+        workflow = load("pr-build-service.yml")
+        step = next(item for item in workflow["jobs"]["check"]["steps"]
+                    if item.get("id") == "check")
+        completed = subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=str(repo),
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        outputs = {}
+        for line in output.read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                outputs[key] = value
+        return completed, outputs
+
+    def test_metadata_only_recipe_change_skips_but_real_recipe_change_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            self.git(repo, "init", "-q")
+            self.git(repo, "config", "user.email", "fixture@example.invalid")
+            self.git(repo, "config", "user.name", "Fixture")
+            catalog = {
+                "resources": [
+                    {
+                        "id": "hindsight-mcp",
+                        "source_root": "mcp/hindsight-mcp",
+                        "build_dockerfile": "mcp/hindsight-mcp/Dockerfile",
+                        "source_build_ready": True,
+                    }
+                ]
+            }
+            (repo / "ops").mkdir()
+            (repo / "mcp" / "hindsight-mcp").mkdir(parents=True)
+            (repo / ".github" / "workflows").mkdir(parents=True)
+            (repo / "ops" / "service-build-roots.json").write_text(
+                json.dumps(catalog), encoding="utf-8")
+            (repo / "mcp" / "hindsight-mcp" / "Dockerfile").write_text(
+                "FROM scratch", encoding="utf-8")
+            recipe_path = repo / ".github" / "workflows" / "mcp-images-build.yml"
+            recipe_path.write_text(BASE_RECIPE, encoding="utf-8")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "base")
+            recipe_path.write_text(METADATA_RECIPE, encoding="utf-8")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "metadata only")
+            completed, outputs = self.run_selector(repo)
+            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+            self.assertEqual(outputs.get("build"), "false")
+            recipe_path.write_text(
+                METADATA_RECIPE.replace("echo base", "echo changed"),
+                encoding="utf-8")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "real recipe change")
+            completed, outputs = self.run_selector(repo)
+            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+            self.assertEqual(outputs.get("build"), "true")
+
+    def test_selected_real_recipe_change_failure_propagates_to_required_baseline(self):
+        gate = load("pr-merge-gate.yml")
+        jobs = gate["jobs"]
+        baseline = jobs["pr-baseline"]
+        self.assertEqual(baseline["name"], "PR baseline")
+        self.assertIn("build-hindsight-mcp", baseline["needs"])
+        self.assertEqual(jobs["build-hindsight-mcp"]["uses"],
+                         "./.github/workflows/pr-build-service.yml")
+        self.assertEqual(jobs["build-hindsight-mcp"]["with"]["service"], "hindsight-mcp")
+        self.assertEqual(jobs["build-hindsight-mcp"]["with"]["shared_recipe_file"],
+                         ".github/workflows/mcp-images-build.yml")
+        service = load("pr-build-service.yml")
+        self.assertEqual(service["jobs"]["build"]["if"],
+                         "needs.check.outputs.build == 'true'")
+        propagation = next(step for step in baseline["steps"]
+                           if step.get("name") == "Propagate required native build job failures")
+        self.assertIn("contains(needs.*.result, 'failure')", propagation["if"])
+        self.assertIn("contains(needs.*.result, 'cancelled')", propagation["if"])
+        self.assertIn("exit 1", propagation["run"])
 
 
 if __name__ == "__main__":
