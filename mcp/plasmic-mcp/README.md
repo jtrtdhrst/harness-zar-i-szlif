@@ -1,10 +1,10 @@
 # Plasmic MCP — canonical self-hosted adapter
 
-> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `a6ci2beifbinzckfnneiqnjd`; katalog `plasmic-mcp/`; Dockerfile `plasmic-mcp/Dockerfile`; implementacja: `services/, libs/, design-sync/`.
+> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `a6ci2beifbinzckfnneiqnjd`; katalog `mcp/plasmic-mcp/`; Dockerfile `mcp/plasmic-mcp/Dockerfile`; implementacja: `services/, libs/, design-sync/`.
 > Kod jest w tym folderze; bieżąca produkcyjna wersja musi być potwierdzona digestem i pozytywnym E2E.
 
 
-The canonical self-hosted source lives in `harness-zar-i-szlif/plasmic-mcp/**`. Product-specific MCP remains in the separate `zar-i-szlif` repository. This adapter talks to the
+The canonical self-hosted source lives in `harness-zar-i-szlif/mcp/plasmic-mcp/**`. Product-specific MCP remains in the separate `zar-i-szlif` repository. This adapter talks to the
 self-hosted **Plasmic WAB REST API**, not GitHub. Repository branches, PRs and
 CI checks belong to GitHub MCP.
 
@@ -240,7 +240,7 @@ npm run preflight:release
 This checks the actual repository's GHCR workflow, canonical source path,
 Dockerfile, `main` push gate and immutable Compose `IMAGE_TAG`.
 The current `.github/workflows/opendesign-brand-mcp.yml` tests and builds
-`mcp/plasmic` with `mcp/plasmic/Dockerfile`; `RELEASE_PREFLIGHT_OK`
+`mcp/plasmic` with `mcp/plasmic-mcp/Dockerfile`; `RELEASE_PREFLIGHT_OK`
 confirms this mapping. Green PR CI validates source but does not publish
 or deploy an image.
 
@@ -249,7 +249,7 @@ host release lane remain required):
 
 1. Verify the workflow source trigger, test working directory,
    package-lock cache and Docker build context continue to target
-   `mcp/plasmic/**` (Dockerfile `mcp/plasmic/Dockerfile`).
+   `mcp/plasmic-mcp/**` (Dockerfile `mcp/plasmic-mcp/Dockerfile`).
 2. Run `npm ci --include=dev`, `npm test`, `npm run typecheck`, `npm run lint`
    and `npm run preflight:release` before GHCR publication.
 3. Publish a digest-verified image tagged by the **merge commit SHA on
