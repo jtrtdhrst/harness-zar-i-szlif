@@ -21,10 +21,14 @@ class NativeRotationTests(unittest.TestCase):
             self.assertFalse(hasattr(m, name))
         self.assertNotIn("MULTICA_AGENT_GH_ROTATION_ENABLED", SOURCE.read_text())
 
-    def test_retired_reader_refresh_units_are_absent(self):
-        for suffix in (".service", ".timer"):
-            unit = SOURCE.parents[2] / "systemd" / ("github-ops-reader-refresh" + suffix)
-            self.assertFalse(unit.exists())
+    def test_unit_keeps_reader_and_root_rotation(self):
+        unit = SOURCE.parents[2] / "systemd" / "github-ops-reader-refresh.service"
+        content = unit.read_text()
+        self.assertNotIn("MULTICA_AGENT_GH_ROTATION_ENABLED", content)
+        self.assertIn("Environment=GITHUB_OPS_WRITER_MINT_ENABLED=false", content)
+        self.assertEqual(content.count("ExecStart="), 1)
+        self.assertEqual(content.count("ExecStartPost="), 1)
+        self.assertIn("--github-ops-reader-only", content)
 
     def test_reader_rotation_keeps_both_root_consumers(self):
         reader = {"PERMISSIONS": m.ROLE_PERMISSIONS["github-ops-reader"],
