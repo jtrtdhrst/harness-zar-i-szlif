@@ -73,20 +73,21 @@ jobs:
         run: |
           set -euo pipefail
           git diff --check HEAD^1 HEAD -- .
-          for file in $(git diff --name-only --diff-filter=ACMR HEAD^1 HEAD -- .); do
+          while IFS= read -r -d '' file; do
             [[ -f "$file" ]] || continue
             case "$file" in
               *.py) python3 -m py_compile "$file" ;;
               *.sh) bash -n "$file" ;;
               *.mjs|*.cjs) node --check "$file" ;;
             esac
-          done
+          done < <(git diff --name-only -z --diff-filter=ACMR HEAD^1 HEAD -- .)
       - name: Validate service-local regressions
         shell: bash
         run: |
           set -euo pipefail
           python3 -m unittest discover -s integrations/hermes-paperclip/roles/tests -p test_gateway_repowise_migration.py -v
           python3 -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
+          python3 -m unittest discover -s ops/caddy -p 'test_mautic_sablier_route.py' -v
       - name: Validate owner-local HOLD and rollback contract regressions
         shell: bash
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
@@ -94,68 +95,59 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, os, subprocess
-          from pathlib import Path
-          catalog = json.loads(Path("ops/service-build-roots.json").read_text(encoding="utf-8"))
-          roots = []
-          for row in catalog["resources"]:
-              if row.get("source_build_ready") is not True:
-                  continue
-              root = row.get("source_root")
-              dockerfile = row.get("build_dockerfile")
-              if not isinstance(root, str) or not isinstance(dockerfile, str):
-                  raise SystemExit("invalid_source_inventory_row:" + str(row.get("id")))
-              if not dockerfile.startswith(root + "/"):
-                  raise SystemExit("invalid_dockerfile_mapping:" + str(row.get("id")))
-              roots.append({"service": row["id"], "directory": root,
-                            "dockerfile": dockerfile[len(root) + 1:]})
-          raw = subprocess.check_output(
-              ["git", "diff", "--name-status", "--find-renames", "-z", "HEAD^1", "HEAD"])
-          parts = raw.split(b"\0")
-          changed = []
-          i = 0
-          while i < len(parts):
-              if not parts[i]:
-                  i += 1
-                  continue
-              status = parts[i].decode("utf-8")
-              i += 1
-              if status[:1] in ("R", "C"):
-                  old = parts[i].decode("utf-8")
-                  new = parts[i + 1].decode("utf-8")
-                  i += 2
-                  changed.extend([old, new])
-              else:
-                  changed.append(parts[i].decode("utf-8"))
-                  i += 1
-          selected = {}
-          for row in roots:
-              root = row["directory"].rstrip("/")
-              prefix = root + "/"
-              if any(path == root or path.startswith(prefix) for path in changed):
-                  folder = Path(root)
-                  source = folder / row["dockerfile"]
-                  if not folder.is_dir() or not source.is_file():
-                      raise SystemExit("changed_owned_root_missing_build_context:" + row["service"])
-                  selected[row["service"]] = row
-          ordered = [selected[name] for name in sorted(selected)]
-          out = Path(os.environ["RUNNER_TEMP"]) / "pr-build-matrix.txt"
-          out.write_text("".join("%s %s %s\n" % (row["service"], row["directory"], row["dockerfile"]) for row in ordered), encoding="utf-8")
-          if not ordered:
-              print("PASS: no source-owned runtime image requires a PR build")
-          PY
-          if [ ! -s "$RUNNER_TEMP/pr-build-matrix.txt" ]; then
-            exit 0
+          shared_mcp_recipe_changed=false
+          if git diff --name-only HEAD^1 HEAD -- .github/workflows/mcp-images-ghcr.yml | grep -q .; then
+            git show HEAD^1:.github/workflows/mcp-images-ghcr.yml > "$RUNNER_TEMP/mcp-images-before.yml"
+            awk '/^  build-and-push:/{flag=1} flag{print}' "$RUNNER_TEMP/mcp-images-before.yml" > "$RUNNER_TEMP/mcp-images-before.job"
+            awk '/^  build-and-push:/{flag=1} flag{print}' .github/workflows/mcp-images-ghcr.yml > "$RUNNER_TEMP/mcp-images-after.job"
+            if ! cmp -s "$RUNNER_TEMP/mcp-images-before.job" "$RUNNER_TEMP/mcp-images-after.job"; then
+              shared_mcp_recipe_changed=true
+            fi
           fi
-          while read -r service root dockerfile; do
+          shared_owned_recipe_changed=false
+          if git diff --name-only HEAD^1 HEAD -- .github/workflows/owned-runtime-images-ghcr.yml | grep -q .; then
+            git show HEAD^1:.github/workflows/owned-runtime-images-ghcr.yml > "$RUNNER_TEMP/owned-images-before.yml"
+            awk '/^  publish:/{flag=1} flag{print}' "$RUNNER_TEMP/owned-images-before.yml" > "$RUNNER_TEMP/owned-images-before.job"
+            awk '/^  publish:/{flag=1} flag{print}' .github/workflows/owned-runtime-images-ghcr.yml > "$RUNNER_TEMP/owned-images-after.job"
+            if ! cmp -s "$RUNNER_TEMP/owned-images-before.job" "$RUNNER_TEMP/owned-images-after.job"; then
+              shared_owned_recipe_changed=true
+            fi
+          fi
+          inventory_changed=false
+          if git diff --name-only HEAD^1 HEAD -- ops/service-build-roots.json | grep -q .; then
+            inventory_changed=true
+          fi
+          built=0
+          while IFS=$'\t' read -r service root dockerfile; do
+            test -n "$service"
+            changed=false
+            if [ "$inventory_changed" = true ]; then
+              changed=true
+            elif [ "$shared_mcp_recipe_changed" = true ] && case "$root" in mcp/*) true ;; *) false ;; esac; then
+              changed=true
+            elif [ "$shared_owned_recipe_changed" = true ] && [ "$service" = hermes-gateway ]; then
+              changed=true
+            elif git diff --name-only --no-renames HEAD^1 HEAD -- "$root" | grep -q .; then
+              changed=true
+            fi
+            if [ "$changed" != true ]; then
+              continue
+            fi
+            if [ ! -d "$root" ] || [ ! -f "$root/$dockerfile" ]; then
+              echo "changed_owned_root_missing_build_context:$service"
+              exit 1
+            fi
             tag="harness-reviewed-${service}:${GITHUB_SHA}"
             echo "BUILD_PR_ROOT $service $root $dockerfile"
             docker build --pull --label "org.opencontainers.image.revision=${GITHUB_SHA}" --file "$root/$dockerfile" --tag "$tag" "$root"
             observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
             test "$observed" = "$GITHUB_SHA"
             echo "PASS_PR_ROOT $service $GITHUB_SHA"
-          done < "$RUNNER_TEMP/pr-build-matrix.txt"
+            built=$((built+1))
+          done < <(jq -r '.resources[] | select(.source_build_ready == true) | . as $r | if ($r.build_dockerfile | startswith($r.source_root + "/")) then [$r.id, $r.source_root, ($r.build_dockerfile[($r.source_root | length) + 1:])] | @tsv else error("invalid_dockerfile_mapping:" + $r.id) end' ops/service-build-roots.json)
+          if [ "$built" -eq 0 ]; then
+            echo "PASS: no source-owned runtime image requires a PR build"
+          fi
       - name: Verify standalone scripts directory is retired
         shell: bash
         run: |

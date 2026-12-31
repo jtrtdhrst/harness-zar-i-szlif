@@ -4,11 +4,13 @@ on:
     paths:
       - 'mcp/coolify-mcp/**'
       - '.github/workflows/coolify-mcp-ci.yml'
+      - 'ops/release-lanes.json'
   push:
     branches: [main]
     paths:
       - 'mcp/coolify-mcp/**'
       - '.github/workflows/coolify-mcp-ci.yml'
+      - 'ops/release-lanes.json'
   workflow_dispatch:
 
 permissions:
@@ -44,10 +46,10 @@ jobs:
           volume="coolify-mcp-data-smoke-${GITHUB_RUN_ID}"
           container="coolify-mcp-http-smoke-${GITHUB_RUN_ID}"
           docker image inspect --format '{{json .Config.Volumes}}' coolify-mcp:ci | grep -Fq '"/data"'
-          docker volume create "$volume"
+          docker volume create "$volume" >/dev/null
           cleanup() {
-            docker rm -f "$container" || true
-            docker volume rm "$volume" || true
+            docker rm -f "$container" >/dev/null 2>&1 || true
+            docker volume rm "$volume" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
           docker run --rm --network none --volume "$volume:/data" --entrypoint node coolify-mcp:ci \
@@ -60,9 +62,9 @@ jobs:
             --env COOLIFY_ACCESS_TOKEN=ci-dummy-token \
             --env MCP_PUBLIC_URL=https://mcp.example.com \
             --env MCP_OAUTH_STATE_FILE=/data/oauth-state.json \
-            coolify-mcp:ci
+            coolify-mcp:ci >/dev/null
           for attempt in $(seq 1 30); do
-            if docker exec "$container" node -e "fetch('http://127.0.0.1:8080/healthz').then(function(r) { return r.json().then(function(body) { if (!r.ok || body.status !== 'ok') process.exit(1); }); }).catch(function() { process.exit(1); })"; then
+            if docker exec "$container" node -e "fetch('http://127.0.0.1:8080/healthz').then(async r => { const body = await r.json(); if (!r.ok || body.status !== 'ok') process.exit(1); }).catch(() => process.exit(1))"; then
               exit 0
             fi
             sleep 1
@@ -123,9 +125,11 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           test -f mcp/coolify-mcp/Dockerfile
           mkdir -p "$RUNNER_TEMP/coolify-mcp-release"
-          python3 -c '
-          import json, os, pathlib
+          python3 - <<'PY'
+          import json, os, pathlib, re
           e = os.environ
+          assert re.fullmatch(r"[a-f0-9]{40}", e["SOURCE_SHA"])
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}", e["DIGEST"])
           data = {"schema_version": 1, "service": "coolify-mcp",
                   "source_repository": e["SOURCE_REPO"], "source_sha": e["SOURCE_SHA"],
                   "source_root": "mcp/coolify-mcp", "dockerfile": "mcp/coolify-mcp/Dockerfile",
@@ -134,12 +138,12 @@ jobs:
                   "release_authorized": False, "production_verified": False}
           p = pathlib.Path(e["RUNNER_TEMP"]) / "coolify-mcp-release" / "release.json"
           p.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
-          '
-          echo "manifest=$RUNNER_TEMP/coolify-mcp-release/release.json" | tee -a "$GITHUB_OUTPUT"
-          echo "image=$IMAGE" | tee -a "$GITHUB_OUTPUT"
-          echo "digest=$DIGEST" | tee -a "$GITHUB_OUTPUT"
-          echo "Owned Coolify MCP image: $IMAGE@$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Artifact publication is not authorized production deployment." | tee -a "$GITHUB_STEP_SUMMARY"
+          PY
+          echo "manifest=$RUNNER_TEMP/coolify-mcp-release/release.json" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Owned Coolify MCP image: $IMAGE@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifact publication is not authorized production deployment." >> "$GITHUB_STEP_SUMMARY"
       - name: Attest SHA-bound OCI image provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:

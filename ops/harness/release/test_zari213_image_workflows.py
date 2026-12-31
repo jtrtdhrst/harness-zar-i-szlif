@@ -51,6 +51,9 @@ class ImageWorkflowPathTests(unittest.TestCase):
         names = [step.get("name") for step in jobs["pr-baseline"]["steps"]]
         self.assertIn("Build changed owned Dockerfile contexts before merge", names)
         self.assertIn("Validate owner-local HOLD and rollback contract regressions", names)
+        run_text = "\n".join(str(step.get("run", "")) for step in jobs["pr-baseline"]["steps"])
+        self.assertIn("ops/caddy", run_text)
+        self.assertIn("test_mautic_sablier_route.py", run_text)
 
 
 if __name__ == "__main__":

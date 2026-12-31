@@ -53,13 +53,17 @@ labels are enabled**, otherwise the web container stops after the session and
 nothing wakes it.
 
 1. Read the live Compose (operator, Coolify host) and confirm every queue-safety
-   invariant above; do not proceed on drift.
+   invariant above; do not proceed on drift. **Live Compose validation is
+   mandatory before activation:** verify the exact `web`/`db`/`worker`/`cron`
+   services, volumes, network, roles, readiness healthcheck and queue safety
+   against the host file. If any invariant is unverified or drifts, preserve
+   the fail-closed HOLD: do not enable labels or activate the route.
 2. Merge the route snippet into the Mautic site block of the live Caddyfile
    (replace `<sablier-upstream>` and `<mautic-web-upstream>` with the live
    values), validate with the running Caddy image and reload. Verify an
    authenticated Mautic request while the container is running.
-3. With the route verified, add only the two `web` label lines to the live
-   Compose and confirm no other field changed.
+3. With the route verified and the HOLD cleared, add only the two `web` label
+   lines to the live Compose and confirm no other field changed.
 4. Back up the live Compose, apply the activated file as the Coolify
    `docker_compose_raw`, restart the `web` container only.
 5. Verify: cold start (request while stopped wakes and returns), warm request,
@@ -76,7 +80,12 @@ nothing wakes it.
 
 ## Validation
 
-The historical standalone activation script and unit test were retired with
-the other top-level `scripts/` tooling. Reviewers must verify the safety
-contract manually and through the live readback/rollback checks above; no
-secret is read or written.
+Static CI regression checks only the source-controlled wake route and operator
+checklist (`ops/caddy/test_mautic_sablier_route.py`). It cannot prove live
+Compose service, volume, network, healthcheck or queue-role invariants.
+
+Live Compose validation remains mandatory before activation. Keep the
+fail-closed HOLD on any unverified wake route, service, volume or queue
+invariant. The historical activation helper was retired with top-level
+`scripts/` (ZARI-954); do not recreate a controller or copy the retired
+script. No secret is read or written by the static regression.

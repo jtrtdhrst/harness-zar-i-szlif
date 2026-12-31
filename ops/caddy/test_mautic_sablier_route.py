@@ -1,4 +1,9 @@
-"""Static regression checks for the Mautic Sablier activation contract artifacts."""
+"""Static regression checks for the Mautic Sablier activation contract artifacts.
+
+These checks validate only the source-controlled route and checklist. Live
+Compose validation remains mandatory before activation and the fail-closed HOLD
+is preserved for unverified wake routes and queue services.
+"""
 import unittest
 from pathlib import Path
 
@@ -23,7 +28,9 @@ class MauticSablierRouteContractTests(unittest.TestCase):
         doc = DOC.read_text(encoding="utf-8")
         for marker in ("db", "worker", "cron", "never labeled",
                        "mautic_web", "readiness", "auto-stop-externally-started=true",
-                       "cold start", "Rollback"):
+                       "cold start", "Rollback",
+                       "Live Compose validation remains mandatory",
+                       "fail-closed HOLD"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, doc)
 
