@@ -2,7 +2,7 @@
   "mcp": {
     "chrome-devtools": {
       "type": "local",
-      "command": ["npx", "--yes", "chrome-devtools-mcp@1.17.0", "--no-usage-statistics"],
+      "command": ["npx", "--yes", "chrome-devtools-mcp@1.17.0", "--no-usage-statistics", "--no-performance-crux", "--headless", "--executablePath", "/opt/google/chrome/chrome", "--userDataDir", "/srv/multica-zar/.local/share/plasmic-studio-chrome"],
       "enabled": true
     }
   }

@@ -18,7 +18,7 @@
     "multica_workspace_skill": {
       "name": "plasmic-designer-2",
       "id": "b9c24e98-3cba-4358-b9e6-a8d38a625443",
-      "note": "Imported from the pinned upstream path without overwriting the existing custom skill; native agent binding is tracked separately by the owner."
+      "note": "Imported from the pinned upstream path without overwriting the existing custom skill; native agent binding is tracked separately by the owner. Designer verification is tracked in ZARI-981."
     }
   },
   "chrome_devtools_mcp": {
@@ -28,6 +28,10 @@
     "license": "BSD-3-Clause",
     "npm_integrity": "sha512-ak40ip3Q5hp9U45Dta4nKM1rmG1PhKO66JoQvR1jCdfqK8m/HWPxEhXC9LZT4VVenAUkNjkfnYCjrisX53rHPg==",
     "git_head": "926947a31681253ff8630990582988e2a820ab73",
-    "usage_statistics": "disabled (--no-usage-statistics)"
+    "usage_statistics": "disabled (--no-usage-statistics)",
+    "verified_arguments": ["--no-usage-statistics", "--no-performance-crux", "--headless", "--executablePath", "/opt/google/chrome/chrome", "--userDataDir", "/srv/multica-zar/.local/share/plasmic-studio-chrome"],
+    "verified_chrome": "Google Chrome Stable 159.0.8154.112 (signed Google apt package)",
+    "runtime_transport": "verified in the shared native runtime on 2026-12-31",
+    "profile": "private 0700 isolated profile without a verified cloud login; no browser debugging port exposed"
   }
 }

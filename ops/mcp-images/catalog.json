@@ -2,7 +2,7 @@
   "schema_version": 1,
   "repo": "jtrtdhrst/harness-zar-i-szlif",
   "snapshot_date": "2026-12-31",
-  "scope": "Owned and retained MCP Coolify resources after RepoWise and dedicated Vectorize admin retirement.",
+  "scope": "Owned and retained MCP Coolify resources after verified legacy retirement.",
   "evidence": "Historical readback retained; not proof of running digest or end-to-end provenance.",
   "items": [
     {"service":"github-ops-mcp","coolify_uuid":"t09dqe2eppn2eiqmhzlf8xzp","coolify_type":"application","source_kind":"owned-code","source_root":"mcp/github-mcp","dockerfile":"mcp/github-mcp/Dockerfile","running_containers":[],"last_published_ghcr_tag":null,"last_published_sha":null,"verified_remote_oci_digest":null,"verified_production_source_sha":null,"verified_production_e2e":false},

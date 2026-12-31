@@ -9,12 +9,12 @@ The official Plasmic MCP is the `plasmic-designer` skill plus Chrome DevTools MC
 - License: MIT, Copyright (c) 2021 Plasmic; the upstream `LICENSE.md` at the pinned commit is preserved in `LICENSE.md`
 - Chrome DevTools MCP package: `chrome-devtools-mcp@1.17.0` (BSD-3-Clause, ChromeDevTools; npm integrity and git head in `PIN.json`)
 
-`chrome-devtools.mcp.json` is the native OpenCode MCP configuration equivalent to the official guide, pinned to the exact package version with usage statistics disabled.
+`chrome-devtools.mcp.json` is the native OpenCode MCP configuration equivalent to the official guide, pinned to the exact package version and matching the verified shared-runtime arguments: `--no-usage-statistics --no-performance-crux --headless --executablePath /opt/google/chrome/chrome --userDataDir /srv/multica-zar/.local/share/plasmic-studio-chrome`.
 
-The upstream skill was imported natively into Multica as `plasmic-designer-2` (`b9c24e98-3cba-4358-b9e6-a8d38a625443`) without overwriting the existing custom skill. Native agent binding is handled separately by the owner after the prerequisites are verified.
+The upstream skill was imported natively into Multica as `plasmic-designer-2` (`b9c24e98-3cba-4358-b9e6-a8d38a625443`) without overwriting the existing custom skill. Native agent binding is handled separately by the owner.
 
-## Replacement verification blocker
+## Verification state
 
-The official workflow requires an interactive Chrome window running Chrome DevTools MCP with a persisted, manually authenticated Plasmic Studio session for the authorized cloud project. No browser was started directly by this cleanup, and no Plasmic Cloud credentials, cookies, project tokens or authorization grants were created or committed here. The authenticated Studio/MCP transport and a real authorized cloud project read/authorization-denial E2E are NOT VERIFIED. The self-hosted WAB adapter source remains in place until that replacement verification is independently completed by the authorized owner/QA path.
+Native runtime transport through Chrome DevTools MCP 1.17.0 succeeds after installing official Google Chrome Stable 159.0.8154.112 (signed Google apt package). The isolated browser profile is private (0700) and has no verified cloud login; no browser debugging port is exposed. Designer verification is tracked in ZARI-981. The self-hosted WAB adapter source remains in place until that replacement verification is independently completed.
 
 The previous draft custom Write API client/tools were not committed: the Write API requires a separate enterprise secret and is not the native official MCP workflow.
