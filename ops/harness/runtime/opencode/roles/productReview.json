@@ -177,6 +177,16 @@
     },
     {
       "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif/contents/* --method GET --jq .content",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif/contents/* --method GET --jq .sha",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
       "resource": "*>*",
       "effect": "deny"
     },
