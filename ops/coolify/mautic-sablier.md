@@ -70,7 +70,7 @@ nothing wakes it.
 ## Remaining operator inputs
 
 - Coolify write authority for the Mautic service (currently not available to
-  Harness Engineer; `harness-scoped-mcp` is scoped to Product UUIDs only).
+  Harness Engineer; the assigned Coolify MCP is read-only).
 - The live Mautic site address and Sablier Docker upstream for the Caddy route.
 
 ## Tests
