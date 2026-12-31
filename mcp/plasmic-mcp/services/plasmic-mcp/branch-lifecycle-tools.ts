@@ -279,9 +279,6 @@ export function plasmicBranchLifecycleTools(ctx: PlasmicCtx): ToolDef[] {
         if (a.confirm !== true) throw new Error("RESTORE_CONFIRMATION_REQUIRED");
         const expectedCurrentRevision = a.expectedCurrentRevision as number | undefined;
         if (expectedCurrentRevision === undefined) throw new Error("EXPECTED_CURRENT_REVISION_REQUIRED");
-        if (current.revision !== expectedCurrentRevision) {
-          throw new Error("RESTORE_REVISION_DRIFT: expected " + expectedCurrentRevision + ", got " + current.revision);
-        }
         const idempotencyKey = a.idempotencyKey as string | undefined;
         if (!idempotencyKey) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
         const input = { projectId, branchId, version, expectedCurrentRevision };

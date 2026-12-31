@@ -236,3 +236,21 @@ test("version restore is dry-run first, requires confirmation and verifies the r
     assert.equal(mock.restoreCalls, 1);
   });
 });
+
+test("version restore replay returns the cached result with one upstream restore", async () => {
+  await withTools(async (tools, mock) => {
+    const restore = getTool(tools, "plasmic_restore_version");
+    const input = { projectId: "project-1", version: "1.0.0", expectedCurrentRevision: 5,
+      dryRun: false, confirm: true, idempotencyKey: "restore-replay-1" };
+    const first = await restore.handler(input) as Record<string, unknown>;
+    assert.equal(first.status, "restored-to-draft");
+    assert.equal(first.revision, 6);
+    assert.equal(mock.restoreCalls, 1);
+    const replay = await restore.handler(input) as Record<string, unknown>;
+    assert.equal(replay.deduped, true);
+    assert.equal(replay.status, first.status);
+    assert.equal(replay.revision, first.revision);
+    assert.equal(replay.revisionId, first.revisionId);
+    assert.equal(mock.restoreCalls, 1);
+  });
+});
