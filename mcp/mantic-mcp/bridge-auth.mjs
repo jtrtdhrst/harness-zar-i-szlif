@@ -31,18 +31,13 @@ function requestPath(req) {
 
 export function resolveBinding(req, bridgeToken, productToken, mauticReadToken, mauticEditToken) {
   if (authorized(req, bridgeToken)) return { scope: "bridge", authorized: true, productHost: false };
-  const shared = Boolean(mauticReadToken && mauticEditToken && startupToken(mauticReadToken) === startupToken(mauticEditToken));
   const matches = [];
   if (productToken && authorized(req, productToken)) matches.push("product-host");
-  if (shared) {
-    if (authorized(req, mauticReadToken)) {
-      const path = requestPath(req);
-      if (path === "/mcp/mautic-read") matches.push("mautic-read");
-      if (path === "/mcp/mautic-edit") matches.push("mautic-edit");
-    }
-  } else {
-    if (mauticReadToken && authorized(req, mauticReadToken)) matches.push("mautic-read");
-    if (mauticEditToken && authorized(req, mauticEditToken)) matches.push("mautic-edit");
+  const readToken = startupToken(mauticReadToken);
+  if (readToken && readToken === startupToken(mauticEditToken) && authorized(req, mauticReadToken)) {
+    const path = requestPath(req);
+    if (path === "/mcp/mautic-read") matches.push("mautic-read");
+    if (path === "/mcp/mautic-edit") matches.push("mautic-edit");
   }
   if (matches.length !== 1) return { scope: null, authorized: false, productHost: false };
   return { scope: matches[0], authorized: true, productHost: matches[0] === "product-host" };
