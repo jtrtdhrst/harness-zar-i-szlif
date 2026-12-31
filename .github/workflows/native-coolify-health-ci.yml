@@ -6,6 +6,7 @@ on:
     paths:
       - 'mcp/emailens-mcp/**'
       - 'mcp/ubuntu-mcp/**'
+      - '.github/workflows/mcp-images-build.yml'
       - '.github/workflows/native-coolify-health-ci.yml'
   workflow_dispatch:
 

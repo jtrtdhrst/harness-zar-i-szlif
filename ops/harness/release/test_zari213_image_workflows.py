@@ -1,5 +1,6 @@
 """Owner-local regressions for native GitHub Actions image workflow path selection."""
 import fnmatch
+import json
 import unittest
 from pathlib import Path
 
@@ -18,13 +19,15 @@ def on_section(data):
 
 
 class ImageWorkflowPathTests(unittest.TestCase):
-    def test_main_push_publishes_only_changed_hindsight_root(self):
+    def test_main_push_publishes_hindsight_and_shared_recipe_only(self):
         data = load("mcp-images-ghcr.yml")
         push = on_section(data)["push"]
         self.assertEqual(push["branches"], ["main"])
         paths = push["paths"]
-        self.assertEqual(paths, ["mcp/hindsight-mcp/**"])
-        for changed in ("mcp/hindsight-mcp/Dockerfile", "mcp/hindsight-mcp/server.py"):
+        self.assertEqual(paths, ["mcp/hindsight-mcp/**",
+                                 ".github/workflows/mcp-images-build.yml"])
+        for changed in ("mcp/hindsight-mcp/Dockerfile", "mcp/hindsight-mcp/server.py",
+                        ".github/workflows/mcp-images-build.yml"):
             self.assertTrue(any(fnmatch.fnmatchcase(changed, pattern) for pattern in paths))
         for unrelated in ("mcp/comfy-mcp/Dockerfile", "mcp/mantic-mcp/Dockerfile",
                           "mcp/plasmic-mcp/Dockerfile", "mcp/supabase-mcp/Dockerfile",
@@ -42,6 +45,10 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("ops/service-build-roots.json", run_text)
         self.assertIn("workflow_dispatch", on_section(data))
         self.assertIn("hindsight-mcp", on_section(data)["workflow_dispatch"]["inputs"]["service"]["options"])
+        self.assertEqual(data["jobs"]["build-and-push"]["uses"], "./.github/workflows/mcp-images-build.yml")
+        recipe = load("mcp-images-build.yml")
+        self.assertIn("workflow_call", on_section(recipe))
+        self.assertIn("build-and-push", recipe["jobs"])
 
     def test_fixed_pr_build_workflows_use_native_path_filters(self):
         expected = {
@@ -58,12 +65,31 @@ class ImageWorkflowPathTests(unittest.TestCase):
                 paths = on_section(data)["pull_request"]["paths"]
                 self.assertIn("mcp/" + service + "/**", paths)
                 self.assertIn("ops/service-build-roots.json", paths)
-                self.assertIn(".github/workflows/mcp-images-ghcr.yml", paths)
+                self.assertIn(".github/workflows/mcp-images-build.yml", paths)
+                self.assertNotIn(".github/workflows/mcp-images-ghcr.yml", paths)
                 run_text = "\n".join(
                     str(step.get("run", ""))
                     for step in data["jobs"]["build"]["steps"])
                 self.assertIn("--file " + dockerfile, run_text)
                 self.assertIn(" " + context + "\n", run_text + "\n")
+        for name, service in (("native-coolify-health-ci.yml", "emailens-mcp"),
+                              ("playwright-mcp-ci.yml", "playwright-mcp")):
+            paths = on_section(load(name))["pull_request"]["paths"]
+            self.assertIn(".github/workflows/mcp-images-build.yml", paths)
+
+    def test_unregistered_mcp_root_guard_is_native_and_fail_closed(self):
+        data = load("mcp-unregistered-root-guard.yml")
+        paths = on_section(data)["pull_request"]["paths"]
+        self.assertEqual(paths[0], "mcp/**")
+        self.assertIn("!mcp/README.md", paths)
+        catalog = json.loads((ROOT / "ops" / "service-build-roots.json").read_text(encoding="utf-8"))
+        for row in catalog["resources"]:
+            root = row.get("source_root")
+            if isinstance(root, str) and root.startswith("mcp/") and root.count("/") == 1:
+                self.assertIn("!" + root + "/**", paths)
+        self.assertIn("!mcp/harness-scoped-mcp/**", paths)
+        run_text = "".join(str(step.get("run", "")) for step in data["jobs"]["reject-unregistered-root"]["steps"])
+        self.assertIn("exit 1", run_text)
 
     def test_required_check_names_and_pr_baseline_regressions_are_preserved(self):
         data = load("pr-merge-gate.yml")

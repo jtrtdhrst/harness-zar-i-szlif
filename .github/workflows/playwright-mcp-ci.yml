@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'mcp/playwright-mcp/**'
+      - '.github/workflows/mcp-images-build.yml'
       - '.github/workflows/playwright-mcp-ci.yml'
   push:
     branches: [main]

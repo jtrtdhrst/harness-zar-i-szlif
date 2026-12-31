@@ -6,7 +6,7 @@ on:
     paths:
       - 'mcp/supabase-mcp/**'
       - 'ops/service-build-roots.json'
-      - '.github/workflows/mcp-images-ghcr.yml'
+      - '.github/workflows/mcp-images-build.yml'
       - '.github/workflows/pr-build-supabase-mcp.yml'
 
 permissions:
