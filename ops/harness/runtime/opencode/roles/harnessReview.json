@@ -187,6 +187,36 @@
     },
     {
       "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api \"repos/jtrtdhrst/harness-zar-i-szlif/contents/*?ref=*\" --method GET",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api \"repos/jtrtdhrst/harness-zar-i-szlif/contents/*?ref=*\" --method GET --jq .content",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api \"repos/jtrtdhrst/harness-zar-i-szlif/contents/*?ref=*\" --method GET --jq .sha",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/harness-zar-i-szlif/contents/*?ref=* --method GET",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/harness-zar-i-szlif/contents/*?ref=* --method GET --jq .content",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/harness-zar-i-szlif/contents/*?ref=* --method GET --jq .sha",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
       "resource": "*>*",
       "effect": "deny"
     },
@@ -213,7 +243,7 @@
     {
       "action": "grep",
       "resource": "*",
-      "effect": "allow"
+      "effect": "deny"
     },
     {
       "action": "read",
