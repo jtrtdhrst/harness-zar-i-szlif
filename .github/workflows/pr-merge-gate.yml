@@ -158,7 +158,7 @@ jobs:
                 exit 1
                 ;;
             esac
-          done < <(git diff --name-only -z --no-renames HEAD^1 HEAD -- mcp)
+          done < <(git diff --name-only -z --no-renames --diff-filter=ACMR HEAD^1 HEAD -- mcp)
       - name: Check changed files on isolated hosted runner
         id: changed
         shell: bash
