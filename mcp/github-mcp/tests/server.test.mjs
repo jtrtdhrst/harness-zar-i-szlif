@@ -7,14 +7,14 @@ test('real HTTP MCP initialize/list + no token denied',async()=>{
   const f=await fixture();try{
     const x=await f.request('github_repo_info',{repo:REPO},false);assert.equal(x.http,401);
     const y=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
-    assert.equal((await y.json()).result.tools.length,37);
+    assert.equal((await y.json()).result.tools.length,38);
   }finally{await f.close()}
 });
 test('tool metadata requires OAuth for every BGH tool',async()=>{
  const f=await fixture();try{
   const response=await fetch(f.root+'/mcp',{method:'POST',headers:{authorization:'Bearer my-private-token'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   const tools=(await response.json()).result.tools;
-   assert.equal(tools.length,37);
+   assert.equal(tools.length,38);
   for(const tool of tools){
     assert.deepEqual(tool.securitySchemes,[{type:'oauth2',scopes:[]}]);
     assert.deepEqual(tool._meta.securitySchemes,[{type:'oauth2',scopes:[]}]);
@@ -232,7 +232,7 @@ test('health treats configured Cloudflare Access as an inbound authentication pa
     const response=await fetch(f.root+'/mcp',{method:'POST',headers:{'content-type':'application/json','cf-access-jwt-assertion':'owner-access'},
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
     assert.equal(response.status,200);
-    assert.equal((await response.json()).result.tools.length,37);
+    assert.equal((await response.json()).result.tools.length,38);
   }finally{await f.close()}
 });
 
@@ -362,7 +362,7 @@ test('every advertised tool returns object structuredContent, never a bare array
     liveRef:b.bare,liveBranch:'fix/old',pushRemoteFor:()=>b.url});
   try{
     const tools=await toolsListed(f.root);
-    assert.equal(tools.length,37);
+    assert.equal(tools.length,38);
     assert.equal(tools.some(t=>t.name==='github_dispatch_workflow'),false,'removed dispatch must stay unadvertised');
     const args={github_repo_info:{repo:REPO},github_get_rulesets:{repo:REPO},
       github_get_actions_permissions:{repo:REPO},github_get_branch_protection:{repo:REPO},
@@ -548,7 +548,7 @@ test('one configured GitHub PAT authorizes the gated write without a shared writ
    assert.deepEqual(f.authorizations,['Bearer single-pat','Bearer single-pat']);
  } finally { await f.close(); }
 });
-test('live MCP tools/list contains the exact BGH catalog and excludes review/merge',async()=>{
+test('live MCP tools/list contains the exact BGH catalog and excludes review submission',async()=>{
  const f=await fixture();
  try {
    const names=(await toolsListed(f.root)).map(t=>t.name).sort();
@@ -559,7 +559,7 @@ test('live MCP tools/list contains the exact BGH catalog and excludes review/mer
      'github_get_branch_protection','github_get_check_runs','github_get_deployment_statuses','github_get_deployments',
      'github_get_effective_main_rules','github_get_file','github_get_job_logs','github_get_pr_files','github_get_pr_reviews',
      'github_get_pull_request','github_get_rulesets','github_get_workflow_jobs','github_get_workflow_runs',
-     'github_list_branches','github_list_commits','github_list_environments','github_list_pull_requests','github_list_tree',
+     'github_list_branches','github_list_commits','github_list_environments','github_list_pull_requests','github_list_tree','github_merge_pull_request',
      'github_preview_branch_delete','github_repo_info','github_rerun_failed_jobs','github_search_code','github_update_pull_request'
    ].sort());
  } finally { await f.close(); }
@@ -601,7 +601,7 @@ test('one MCP exposes scoped upstream read tools and routes only allowlisted rep
    const tools=await toolsListed(f.root);
    assert.ok(tools.some(t=>t.name==='get_file_contents'));
    assert.ok(tools.some(t=>t.name==='github_repo_info'));
-   for(const name of ['github_submit_pr_review','github_merge_pull_request','github_mark_pr_ready_for_review'])
+   for(const name of ['github_submit_pr_review','github_mark_pr_ready_for_review'])
      assert.equal(tools.some(t=>t.name===name),false,name);
    const allowed=await f.request('get_file_contents',{owner:'jtrtdhrst',repo:'harness-zar-i-szlif',path:'README.md'});
    assert.equal(allowed.body.result.structuredContent.repository,REPO);

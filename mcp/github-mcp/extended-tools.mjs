@@ -57,10 +57,11 @@ export function createToolCatalog(REPOS,SHA){
         content:field('string',{maxLength:131072}),blob_sha:field('string',{pattern:SHA.source})
       },required:['path','action'],additionalProperties:false}})
     },['branch','expected_sha','commit_message','files']),
-    tool('github_create_pull_request','Open a draft PR against main from verified feature branch SHA; Multica owns ready/review/merge transitions (write gate)',{
+    tool('github_create_pull_request','Open a PR against main from a verified feature branch SHA; defaults to draft (write gate)',{
       head:field('string',{minLength:1,maxLength:121}),...exactHead,title:field('string',{minLength:1,maxLength:200}),
-      body:field('string',{maxLength:30000}),base:field('string',{maxLength:121})
+      body:field('string',{maxLength:30000}),base:field('string',{maxLength:121}),draft:field('boolean')
     },['head','expected_sha','title']),
+    tool('github_merge_pull_request','Squash a ready PR at an exact head after verifying native rules, reviews and checks (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
     tool('github_update_pull_request','Update only title/body on an exact-head open same-repository PR',{...prNumber,...exactHead,title:field('string',{minLength:1,maxLength:200}),body:field('string',{maxLength:30000})},['pr_number','expected_sha']),
     tool('github_close_pull_request','Close an exact-head open PR without merging; already-closed PR is idempotent (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
     tool('github_convert_pr_to_draft','Convert an exact-head open PR to draft; native HOLD (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha'])
@@ -70,7 +71,7 @@ export function createToolCatalog(REPOS,SHA){
   return TOOLS;
 }
 
-export const EXTENSION_TOOL_NAMES=new Set(['github_get_deployment_statuses', 'github_get_workflow_jobs', 'github_get_job_logs', 'github_list_commits', 'github_compare_refs', 'github_list_tree', 'github_search_code', 'github_rerun_failed_jobs', 'github_delete_file', 'github_commit_files', 'github_create_pull_request', 'github_close_pull_request', 'github_update_pull_request'] );
+export const EXTENSION_TOOL_NAMES=new Set(['github_get_deployment_statuses', 'github_get_workflow_jobs', 'github_get_job_logs', 'github_list_commits', 'github_compare_refs', 'github_list_tree', 'github_search_code', 'github_rerun_failed_jobs', 'github_delete_file', 'github_commit_files', 'github_create_pull_request', 'github_merge_pull_request', 'github_close_pull_request', 'github_update_pull_request'] );
 
 export async function executeExtension(name,p,d){
   const {repo,root,api,writerApi,fetchImpl,readGithubToken,ensureWrite,
@@ -332,12 +333,14 @@ export async function executeExtension(name,p,d){
     const title=assertMessage(p.title,'title',200);
     const body=p.body??'';
     if(typeof body!=='string'||body.length>30000)throw error('TEXT_INVALID','PR body too long');
-    const draft=true;
+    const draft=p.draft??true;
     ensureWrite();
     const b=await api('GET',`${root}/branches/${branchQ(head)}`);
     if(b.commit?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head branch moved');
     if((await listPulls(root,'open')).some(pr=>pr.head?.ref===head&&pr.head?.repo?.full_name===repo&&pr.base?.ref==='main'))
       throw error('PR_EXISTS','Existing open PR for this branch; reuse it');
+    if(!draft&&(await listPulls(root,'closed')).some(pr=>pr.head?.ref===head&&pr.head?.repo?.full_name===repo))
+      throw error('PR_HISTORY_HOLD','A previous PR exists for this branch; do not recreate it as ready');
     // GitHub PR creation binds to a branch name, not an immutable SHA. Validate
     // the new PR by readback and compensate by closing it if a race is found.
     const created=await writerApi('POST',`${root}/pulls`,{title,head,base:'main',body,draft});
@@ -358,6 +361,108 @@ export async function executeExtension(name,p,d){
       throw error('STALE_SHA','PR head changed during creation or readback failed; created PR closed');
     }
     return {created:true,repo,number:created.number,head,head_sha:sha,base:'main',draft,url:created.html_url};
+  }
+  if(name==='github_merge_pull_request'){
+    const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
+    ensureWrite();
+    const readPr=async()=>{
+      const pr=await api('GET',root+'/pulls/'+number);
+      if(pr.number!==number||pr.state!=='open'||pr.merged===true||pr.draft!==false||
+         pr.head?.sha?.toLowerCase()!==sha||pr.head?.repo?.full_name!==repo||
+         pr.base?.ref!=='main'||pr.base?.repo?.full_name!==repo||!SHA.test(pr.base?.sha||''))
+        throw error('PR_NOT_ELIGIBLE','Only the exact open, non-draft same-repository PR into main may be merged');
+      return pr;
+    };
+    const pr=await readPr();
+    const rules=await api('GET',root+'/rules/branches/main');
+    if(!Array.isArray(rules))throw error('RULES_UNVERIFIED','Cannot verify effective main rules');
+    const reviewRules=rules.filter(r=>r.type==='pull_request').map(r=>r.parameters);
+    const checkRules=rules.filter(r=>r.type==='required_status_checks').map(r=>r.parameters);
+    if(!reviewRules.length||reviewRules.some(r=>!r||!Number.isSafeInteger(r.required_approving_review_count)||r.required_approving_review_count<0)||
+       !checkRules.length||checkRules.some(r=>!Array.isArray(r?.required_status_checks)||!r.required_status_checks.length))
+      throw error('RULES_UNVERIFIED','Main must have verifiable pull-request and required-check rules');
+    const required=checkRules.flatMap(r=>r.required_status_checks);
+    if(required.some(r=>typeof r.context!=='string'||!r.context||
+      (r.integration_id!=null&&!Number.isSafeInteger(r.integration_id))))
+      throw error('RULES_UNVERIFIED','Required check identity is invalid');
+    const approvalCount=Math.max(...reviewRules.map(r=>Math.max(r.required_approving_review_count,
+      r.require_last_push_approval||r.require_code_owner_review||r.required_reviewers?.length?1:0)));
+    if(approvalCount){
+      const reviews=[];
+      for(let page=1;page<=20;page++){
+        const rows=await api('GET',root+'/pulls/'+number+'/reviews?per_page=100&page='+page);
+        if(!Array.isArray(rows))throw error('REVIEWS_UNVERIFIED','Invalid review evidence');
+        reviews.push(...rows);
+        if(rows.length<100)break;
+        if(page===20)throw error('REVIEWS_UNVERIFIED','Review history exceeds verification limit');
+      }
+      const latest=new Map();
+      for(const r of reviews){
+        if(!r.user?.login||!['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(r.state))continue;
+        const login=r.user.login.toLowerCase(),prior=latest.get(login);
+        if(!prior||Number(r.id)>Number(prior.id))latest.set(login,r);
+      }
+      const author=String(pr.user?.login||'').toLowerCase();
+      if(!author)throw error('REVIEWS_UNVERIFIED','PR author is unknown');
+      const approvals=[...latest.values()].filter(r=>r.state==='APPROVED'&&
+        r.commit_id?.toLowerCase()===sha&&r.user.login.toLowerCase()!==author);
+      if(approvals.length<approvalCount)throw error('REVIEW_REQUIRED','Independent approval of the current head is required');
+    }
+    const checks=[];
+    let total=null;
+    for(let page=1;page<=20;page++){
+      const rows=await api('GET',root+'/commits/'+sha+'/check-runs?filter=latest&per_page=100&page='+page);
+      if(!Array.isArray(rows?.check_runs)||!Number.isSafeInteger(rows.total_count))
+        throw error('CHECKS_UNVERIFIED','Invalid check-run evidence');
+      if(total===null)total=rows.total_count;
+      if(rows.total_count!==total)throw error('CHECKS_UNVERIFIED','Check-run set changed during verification');
+      checks.push(...rows.check_runs);
+      if(checks.length>=total)break;
+      if(rows.check_runs.length<100||page===20)throw error('CHECKS_UNVERIFIED','Incomplete check-run evidence');
+    }
+    const statuses=[];
+    for(let page=1;page<=20;page++){
+      const result=await api('GET',root+'/commits/'+sha+'/status?per_page=100&page='+page);
+      if(!Array.isArray(result?.statuses)||!Number.isSafeInteger(result.total_count))
+        throw error('CHECKS_UNVERIFIED','Invalid commit-status evidence');
+      statuses.push(...result.statuses);
+      if(statuses.length>=result.total_count)break;
+      if(result.statuses.length<100||page===20)throw error('CHECKS_UNVERIFIED','Incomplete commit-status evidence');
+    }
+    const passing=new Set(['success','neutral','skipped']);
+    for(const rule of required){
+      const app=rule.integration_id;
+      const matching=checks.filter(c=>c.name===rule.context&&(app==null||app===-1||c.app?.id===app));
+      if(matching.some(c=>c.status!=='completed'||!passing.has(c.conclusion)))
+        throw error('CHECKS_NOT_PASSING','A required check is not passing');
+      const status=statuses.find(x=>x.context===rule.context);
+      // GitHub requires both when a check run and a commit status share a name.
+      if(status&&status.state!=='success')throw error('CHECKS_NOT_PASSING','A required status is not passing');
+      if(!matching.length&&(app!=null&&app!==-1||!status))
+        throw error('CHECKS_NOT_PASSING','A required check or status from the configured source is missing');
+    }
+    const [owner,namePart]=repo.split('/');
+    const query='query BghMergeState($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){headRefOid baseRefOid isDraft state mergeable mergeStateStatus reviewDecision}}}';
+    const state=await writerGraphqlRequest(query,{owner,name:namePart,number},
+      {denied:'MERGE_STATE_DENIED',invalid:'MERGE_STATE_INVALID'});
+    const current=state?.data?.repository?.pullRequest;
+    if(state?.errors?.length||state?.data?.repository?.nameWithOwner!==repo||!current||
+       current.headRefOid?.toLowerCase()!==sha||current.baseRefOid?.toLowerCase()!==pr.base.sha.toLowerCase()||
+       current.isDraft!==false||current.state!=='OPEN'||current.mergeable!=='MERGEABLE'||
+       current.mergeStateStatus!=='CLEAN'||['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(current.reviewDecision)||
+       (approvalCount>0&&current.reviewDecision!=='APPROVED'))
+      throw error('MERGE_BLOCKED','GitHub does not report a clean, authorized merge for the exact head');
+    const final=await readPr();
+    if(final.base.sha.toLowerCase()!==pr.base.sha.toLowerCase())
+      throw error('STALE_BASE','Base branch moved during merge verification');
+    // GitHub checks the expected head atomically. No bypass or force option is sent.
+    const result=await writerApi('PUT',root+'/pulls/'+number+'/merge',{sha,merge_method:'squash'});
+    if(result?.merged!==true||!SHA.test(result.sha||''))throw error('MERGE_UNCONFIRMED','GitHub did not confirm the merge; inspect the PR before retrying');
+    const readback=await api('GET',root+'/pulls/'+number);
+    if(readback.merged!==true||readback.head?.sha?.toLowerCase()!==sha||
+       readback.merge_commit_sha?.toLowerCase()!==result.sha.toLowerCase())
+      throw error('MERGE_READBACK_MISMATCH','Merge readback differs; inspect GitHub before retrying');
+    return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,merge_method:'squash'};
   }
   if(name==='github_close_pull_request'){
     const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();ensureWrite();
