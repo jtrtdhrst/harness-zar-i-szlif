@@ -78,10 +78,10 @@ def check_manifest(path):
     if set(roles) != set(REPOWISE_SCOPES):
         raise RuntimeError("Unexpected Hermes role inventory")
     for profile, items in roles.items():
+        if isinstance(items, list) and any(str(item).startswith("repowise") for item in items):
+            raise RuntimeError("Retired RepoWise toolset in manifest for " + profile)
         if (not isinstance(items, list) or len(set(items)) != len(items) or not {"memory", "skills", "wiki_fs"}.issubset(set(items)) or not set(items).issubset(SAFE) or set(items).intersection(DENIED)):
             raise RuntimeError("Invalid API toolset for " + profile)
-        if any(str(item).startswith("repowise") for item in items):
-            raise RuntimeError("Retired RepoWise toolset in manifest for " + profile)
     return roles
 def migrate_record(profile, record, allow):
     if any(str(item).startswith("repowise") for item in allow):

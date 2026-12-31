@@ -17,7 +17,7 @@ SPEC.loader.exec_module(module)
 def record_for(role):
     record = {
         "model": "pinned-model",
-        "platform_toolsets": {"api_server": ["clarify", "memory", "skills", "wiki_fs"] + ([module.REPOWISE_SCOPES[role]] if module.REPOWISE_SCOPES[role] else [])},
+        "platform_toolsets": {"api_server": list(json.loads((ROLES / "gateway-api-toolsets.json").read_text())["profiles"][role]) + ([module.REPOWISE_SCOPES[role]] if module.REPOWISE_SCOPES[role] else [])},
         "mcp_servers": {
             "wiki_fs": {"enabled": True, "command": "/opt/hermes/.venv/bin/python", "args": ["/opt/data/mcp/wiki_scoped.py", "--profile", role]},
             "optional_custom": {"enabled": False, "url": "https://example.invalid/mcp"},
