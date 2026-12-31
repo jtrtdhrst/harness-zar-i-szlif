@@ -1,12 +1,11 @@
 import http from 'node:http';
-import { open as openFile } from 'node:fs/promises';
-import { constants as fsConstants } from 'node:fs';
 import { timingSafeEqual, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PAGE_META, createToolCatalog, EXTENSION_TOOL_NAMES, executeExtension } from './extended-tools.mjs';
+import { NativeGitHubMcpClient } from './native-mcp-client.mjs';
 
 const REPOS = new Set(['jtrtdhrst/harness-zar-i-szlif', 'jtrtdhrst/zar-i-szlif']);
 const SHA = /^[a-f0-9]{40}$/i;
@@ -185,6 +184,19 @@ function assertRepo(repo){
   if(!REPOS.has(canonical))throw error('REPO_DENIED','Repository is not explicitly allowlisted');
   return canonical;
 }
+const NATIVE_QUERY_TOOLS=new Set(['search_code','search_commits','search_issues','search_pull_requests']);
+function scopeNativeTool(tool){
+  if(!tool||typeof tool.name!=='string'||!tool.inputSchema||tool.annotations?.readOnlyHint!==true)return null;
+  // The upstream read-only catalog includes broad repository search. This MCP
+  // intentionally exposes only repository-bound GitHub operations.
+  if(tool.name==='search_repositories')return null;
+  const schema=structuredClone(tool.inputSchema);
+  if(schema.type!=='object'||!schema.properties)return null;
+  if(schema.properties.owner?.type==='string')schema.properties.owner={...schema.properties.owner,enum:['jtrtdhrst']};
+  if(schema.properties.repo?.type==='string')schema.properties.repo={...schema.properties.repo,enum:['harness-zar-i-szlif','zar-i-szlif']};
+  schema.additionalProperties=false;
+  return {...tool,inputSchema:schema};
+}
 function assertFilePath(path){
   if(typeof path!=='string' || !/^[A-Za-z0-9._-][A-Za-z0-9._\/-]{0,239}$/.test(path) ||
      path.includes('..') || path.includes('//') || path.endsWith('/') ||
@@ -209,56 +221,6 @@ function assertSHA(sha){if(typeof sha!=='string'||!SHA.test(sha))throw error('SH
 function assertBranch(branch){
   if(typeof branch!=='string'||!(/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,120}$/).test(branch) || branch.includes('..') || branch.includes('//') || branch.endsWith('.lock') || branch==='ZARI-155' || /(^|\/)(main|master|ci-approved|release|production|prod|hold|archive|staging|hotfix|deploy|operator)(\/|$)/i.test(branch))throw error('BRANCH_DENIED','Unsafe or protected branch name');
   return branch;
-}
-async function scopedTokenFromFile(path, expectedRole='github-ops-reader', {includeScope=false}={}){
-  try {
-    // Open with O_NOFOLLOW, then validate the very inode we read. This avoids
-    // a path-substitution race between a separate lstat() and readFile().
-    const file=await openFile(path,fsConstants.O_RDONLY|fsConstants.O_NOFOLLOW);
-    let v;
-    try {
-      const st=await file.stat();
-      // Group READ is necessary for the node:1000 process to consume a
-      // root:1000 mode 0640 projected grant; group write and all other
-      // non-owner bits remain forbidden.
-      if(!st.isFile() || st.uid!==0 || st.nlink!==1 || (st.mode & 0o037)!==0 ||
-         ((st.mode & 0o040)!==0 && st.gid!==process.getgid()))
-        throw error('AUTH_FILE_UNTRUSTED','GitHub credential file is not root-owned and private');
-      v=JSON.parse(await file.readFile({encoding:'utf8'}));
-    } finally {
-      await file.close();
-    }
-    if(!v || typeof v.token!=='string' || v.token.length<40 || /\s/.test(v.token))
-      throw error('AUTH_FILE_INVALID','GitHub installation token invalid');
-    if(!v.expires_at || !Number.isFinite(Date.parse(v.expires_at)) || Date.parse(v.expires_at)<=Date.now()+120000)
-      throw error('AUTH_FILE_EXPIRED','GitHub installation token expired');
-    const credentialRoles={
-      'github-ops-reader':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions:{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},legacy:{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'}},
-      'github-ops-reader-harness':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif'],permissions:{contents:'read',metadata:'read'}},
-      'github-ops-reader-image':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions:{actions:'read',administration:'read',contents:'read',deployments:'read',pull_requests:'read',metadata:'read'},legacy:{actions:'read',administration:'read',contents:'read',deployments:'read',metadata:'read'}},
-      'github-ops-writer':{app_id:5398752,installation_id:173456397,repositories:['jtrtdhrst/harness-zar-i-szlif','jtrtdhrst/zar-i-szlif'],permissions:{actions:'write',contents:'write',pull_requests:'write',metadata:'read'}},
-      'github-ops-reviewer-harness':{app_id:5774969,installation_id:182354529,repositories:['jtrtdhrst/harness-zar-i-szlif'],permissions:{checks:'read',contents:'read',metadata:'read',pull_requests:'write'}},
-    };
-    const role=credentialRoles[expectedRole];
-    if(!role || v.app_id!==role.app_id || v.installation_id!==role.installation_id || v.role!==expectedRole)
-      throw error('AUTH_SCOPE_INVALID','GitHub installation token identity invalid');
-    const expected=role.repositories;
-    if(!expected || !Array.isArray(v.repositories) || v.repositories.length!==expected.length ||
-       expected.some(r=>!v.repositories.includes(r)))
-      throw error('AUTH_SCOPE_INVALID','GitHub installation repository scope invalid');
-    const required=role.permissions;
-    const matches=permissions=>Boolean(permissions&&v.permissions&&
-      Object.keys(v.permissions).length===Object.keys(permissions).length&&
-      Object.entries(permissions).every(([k,x])=>v.permissions[k]===x));
-    if(!matches(required)&&!matches(role.legacy))
-      throw error('AUTH_SCOPE_INVALID','GitHub installation permission scope invalid');
-    return includeScope?{token:v.token,pr_provenance_reader_ready:Boolean(role.legacy&&matches(required))}:v.token;
-  } catch(e) {
-    if(e.code?.startsWith('AUTH_'))throw e;
-    if(e.code==='ELOOP')
-      throw error('AUTH_FILE_UNTRUSTED','GitHub credential file symlink is forbidden');
-    throw error('AUTH_NOT_CONFIGURED','GitHub installation credential file unavailable');
-  }
 }
 function githubClient({token,getToken,fetchImpl=fetch}){
   return async(method,path,body)=>{
@@ -292,22 +254,9 @@ function githubClient({token,getToken,fetchImpl=fetch}){
 export function makeServer(config={}) {
   const callerToken=config.callerToken??process.env.GITHUB_OPS_CALLER_TOKEN??'';
   const githubToken=config.githubToken??process.env.GITHUB_TOKEN??'';
-  const tokenFile=config.tokenFile??process.env.GITHUB_OPS_TOKEN_FILE??'';
-  const tokenFileRole=config.tokenFileRole??process.env.GITHUB_OPS_TOKEN_FILE_ROLE??'github-ops-reader';
-  if(!['github-ops-reader','github-ops-reader-harness','github-ops-reader-image'].includes(tokenFileRole))
-    throw error('AUTH_SCOPE_INVALID','Unsupported read-only GitHub App credential role');
-  const writerTokenFile=config.writerTokenFile??process.env.GITHUB_OPS_WRITER_TOKEN_FILE??'';
-  const reviewerTokenFile=config.reviewerTokenFile??process.env.GITHUB_OPS_REVIEWER_TOKEN_FILE??'';
   const writesEnabled=config.writesEnabled??(process.env.GITHUB_OPS_WRITES_ENABLED==='true');
-  if(['github-ops-reader-harness','github-ops-reader-image'].includes(tokenFileRole) && writesEnabled)
-    throw error('WRITE_DISABLED','Dedicated read-only reader role cannot enable writes');
-  const readerRepositories=tokenFileRole==='github-ops-reader-harness'
-    ? new Set(['jtrtdhrst/harness-zar-i-szlif']) : REPOS;
-  // Only explicit in-process test injection may use a static token. Production
-  // mutating calls resolve the short-lived GitHub App writer grant from a file.
-  const injectedPushToken=config.pushToken??'';
-  const injectedWriterToken=config.writerToken??'';
-  const injectedReviewerToken=config.reviewerToken??'';
+  const nativeClient=Object.hasOwn(config,'nativeClient')?config.nativeClient:
+    config.fetchImpl?null:new NativeGitHubMcpClient({token:githubToken});
   const pinnedBranches=new Set(config.pinnedBranches??(process.env.GITHUB_OPS_PINNED_BRANCHES??DEFAULT_PINNED_BRANCHES.join(',')).split(',').map(x=>x.trim()).filter(Boolean));
   const pushRemoteFor=config.pushRemoteFor??(repo=>`https://github.com/${repo}.git`);
   const gitBin=config.gitBin??'git';
@@ -315,31 +264,92 @@ export function makeServer(config={}) {
   const rerunWorkflows=new Set(config.rerunWorkflows??(process.env.GITHUB_OPS_RERUN_WORKFLOWS??'.github/workflows/github-ops-mcp-ci.yml').split(',').map(x=>x.trim()));
   const ensureWrite=()=>{
     if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
-    if(!writerTokenFile&&!injectedWriterToken)throw error('WRITE_CREDENTIAL_MISSING','Separate rotating writer grant required');
+    if(!githubToken)throw error('AUTH_NOT_CONFIGURED','GITHUB_TOKEN is required for GitHub writes');
   };
-  const hasWriterCredential=()=>Boolean(writerTokenFile||injectedPushToken||injectedWriterToken);
-  const hasReviewerCredential=()=>Boolean(reviewerTokenFile||injectedReviewerToken);
+  const hasWriterCredential=()=>Boolean(githubToken);
   const ensureBranchWritable=branch=>{
     const b=assertBranch(branch);
     if(pinnedBranches.has(b))throw error('BRANCH_PINNED','Deployed branch is read-only');
     return b;
   };
   const fetchImpl=config.fetchImpl??fetch;
-  const readGithubToken=async()=>tokenFile?scopedTokenFromFile(tokenFile,tokenFileRole):githubToken;
-  const api=githubClient({token:githubToken,getToken:tokenFile?readGithubToken:null,fetchImpl});
+  const readGithubToken=async()=>githubToken;
+  const api=githubClient({token:githubToken,fetchImpl});
+  const writerApi=api;
   const readWriterToken=async()=>{
-    if(writerTokenFile)return scopedTokenFromFile(writerTokenFile,'github-ops-writer');
-    if(injectedWriterToken)return injectedWriterToken;
-    if(injectedPushToken)return injectedPushToken;
-    throw error('WRITE_CREDENTIAL_MISSING','A dedicated short-lived GitHub App writer credential is required');
+    if(!githubToken)throw error('AUTH_NOT_CONFIGURED','GITHUB_TOKEN is required for GitHub writes');
+    return githubToken;
   };
-  const writerApi=githubClient({token:injectedWriterToken||injectedPushToken,getToken:readWriterToken,fetchImpl});
-  const readReviewerToken=async()=>{
-    if(reviewerTokenFile)return scopedTokenFromFile(reviewerTokenFile,'github-ops-reviewer-harness');
-    if(injectedReviewerToken)return injectedReviewerToken;
-    throw error('REVIEWER_CREDENTIAL_MISSING','Separate scoped reviewer App grant is required');
+  let nativeToolsPromise=null;
+  const getNativeTools=async()=>{
+    if(!nativeClient)return [];
+    if(!nativeToolsPromise){
+      nativeToolsPromise=nativeClient.listTools().then(rows=>{
+        if(!Array.isArray(rows))throw error('NATIVE_MCP_TOOLS_INVALID','Native GitHub MCP tool catalog is invalid');
+        const tools=rows.map(scopeNativeTool).filter(Boolean).filter(t=>!TOOLS.some(x=>x.name===t.name));
+        return tools;
+      }).catch(e=>{nativeToolsPromise=null;throw e;});
+    }
+    return nativeToolsPromise;
   };
-  const reviewerApi=githubClient({token:injectedReviewerToken,getToken:readReviewerToken,fetchImpl});
+  const scopeNativeArguments=(spec,args)=>{
+    if(!args||typeof args!=='object'||Array.isArray(args))throw error('ARGUMENT_INVALID','Native tool arguments must be an object');
+    for(const required of spec.inputSchema.required??[])
+      if(!Object.hasOwn(args,required))throw error('ARGUMENT_REQUIRED',`${required} is required`);
+    for(const key of Object.keys(args))
+      if(!Object.hasOwn(spec.inputSchema.properties,key))throw error('ARGUMENT_UNKNOWN',`Unexpected argument: ${key}`);
+    const scoped={...args},name=spec.name;
+    const hasOwner=typeof scoped.owner==='string'&&scoped.owner.length>0;
+    const hasRepo=typeof scoped.repo==='string'&&scoped.repo.length>0;
+    if((scoped.owner!==undefined)!==hasOwner||(scoped.repo!==undefined)!==hasRepo)
+      throw error('REPO_DENIED','Native GitHub repository scope is invalid');
+    if(name==='custom_properties_read'&&(scoped.level!=='repository'||scoped.enterprise||scoped.org||!hasOwner||!hasRepo))
+      throw error('REPO_DENIED','Only allowlisted repository custom properties may be read');
+    if(name==='repository_ruleset_read'&&(scoped.level!=='repository'||scoped.enterprise||scoped.org||!hasOwner||!hasRepo))
+      throw error('REPO_DENIED','Only allowlisted repository rulesets may be read');
+    if(hasRepo){
+      if(!hasOwner)throw error('REPO_DENIED','Native repository tool requires both owner and repo');
+      const canonical=assertRepo(`${scoped.owner}/${scoped.repo}`);
+      [scoped.owner,scoped.repo]=canonical.split('/');
+    }else if(hasOwner&&(!['list_issue_fields','list_issue_types'].includes(name)||scoped.owner!=='jtrtdhrst')){
+      throw error('REPO_DENIED','Native GitHub owner is not allowlisted');
+    }
+    if(NATIVE_QUERY_TOOLS.has(name)){
+      const query=String(scoped.query??'');
+      // Search-query Boolean syntax and any ambiguous repo qualifier boundary
+      // can weaken the repository filter added by the upstream search helper.
+      if(/\b(?:OR|NOT)\b|[()]/i.test(query))
+        throw error('REPO_DENIED','Native search does not allow Boolean query operators');
+      const qualifiers=[...query.matchAll(/repo\s*:/gi)];
+      if(qualifiers.length){
+        if(qualifiers.length!==1)throw error('REPO_DENIED','Native search must target exactly one repository');
+        const qualifier=qualifiers[0],index=qualifier.index;
+        const before=index===0?'':query[index-1];
+        if((before&&!/\s/.test(before))||qualifier[0].toLowerCase()!=='repo:')
+          throw error('REPO_DENIED','Native search repository filter has an ambiguous boundary');
+        const valueStart=index+qualifier[0].length;
+        const repoValue=query.slice(valueStart).split(/\s/,1)[0];
+        if(!repoValue)throw error('REPO_DENIED','Native search repository filter is empty');
+        const canonical=assertRepo(repoValue);
+        if(hasRepo&&canonical!==`${scoped.owner}/${scoped.repo}`)
+          throw error('REPO_DENIED','Native search query conflicts with the repository arguments');
+        scoped.query=query.slice(0,index)+`repo:${canonical}`+query.slice(valueStart+repoValue.length);
+      }else if(!hasRepo||name==='search_code'||name==='search_commits'){
+        throw error('REPO_DENIED','Native search must target an allowlisted repository');
+      }
+    }
+    const requiresRepo=(spec.inputSchema.required??[]).includes('repo');
+    if(requiresRepo&&!hasRepo)throw error('REPO_DENIED','Native GitHub tool requires an allowlisted repository');
+    return scoped;
+  };
+  const invokeNative=async(spec,args)=>{
+    const scoped=scopeNativeArguments(spec,args);
+    const result=await nativeClient.callTool(spec.name,scoped);
+    if(result?.isError)throw error('NATIVE_GITHUB_ERROR','Native GitHub tool call failed');
+    if(result?.structuredContent&&typeof result.structuredContent==='object'&&!Array.isArray(result.structuredContent))
+      return result.structuredContent;
+    return {content:Array.isArray(result?.content)?result.content:[]};
+  };
 
   // REST PATCH checks fast-forward ancestry only. GraphQL updateRefs.beforeOid
   // binds the ref to its exact previous SHA, even after an ancestor rewind.
@@ -364,10 +374,13 @@ export function makeServer(config={}) {
       throw error('CAS_UNCONFIRMED','GitHub did not confirm atomic expected-SHA update');
   };
 
+  const accessIssuer=config.accessIssuer??process.env.CF_ACCESS_ISSUER??'';
+  const accessAudience=config.accessAudience??process.env.CF_ACCESS_AUD??'';
+  const accessOwnerEmail=config.accessOwnerEmail??process.env.CF_ACCESS_OWNER_EMAIL??'';
+  const accessConfigured=Boolean(config.accessVerifier||(accessIssuer&&accessAudience&&accessOwnerEmail));
+  const ingressConfigured=Boolean(callerToken||accessConfigured);
   const access=config.accessVerifier??cloudflareJwtVerifier({
-    issuer:config.accessIssuer??process.env.CF_ACCESS_ISSUER??'',
-    audience:config.accessAudience??process.env.CF_ACCESS_AUD??'',
-    ownerEmail:config.accessOwnerEmail??process.env.CF_ACCESS_OWNER_EMAIL??'',
+    issuer:accessIssuer,audience:accessAudience,ownerEmail:accessOwnerEmail,
     fetchImpl:config.accessFetchImpl
   });
   const branchQ=branch=>branch.split('/').map(encodeURIComponent).join('/');
@@ -479,12 +492,39 @@ export function makeServer(config={}) {
     return {page,per_page:perPage,count,truncated:next!==null,next_page:next,
       full_page_without_next_link:count===perPage&&next===null};
   };
-  async function execute(name,p={},context={}){
+  async function execute(name,p={}){
     const repo=assertRepo(p.repo);
-    if(!readerRepositories.has(repo))
-      throw error('REPO_DENIED','Repository outside the configured reader role');
     const root=`/repos/${repo}`;
-    if(EXTENSION_TOOL_NAMES.has(name))return executeExtension(name,p,{repo,root,api,writerApi,reviewerApi,fetchImpl,readGithubToken,ensureWrite,ensureBranchWritable,assertSHA,assertPRNumber,assertFilePath,assertMessage,assertReadRef,writerGraphql,writerGraphqlRequest,hasReviewerCredential,writesEnabled,rerunWorkflows,accessAuthorized:context.accessAuthorized,listPulls});
+    if(name==='github_diagnose_access'){
+      const user=await api('GET','/user');
+      if(typeof user?.login!=='string'||!Number.isSafeInteger(user?.id))
+        throw error('GITHUB_IDENTITY_INVALID','GitHub /user returned an invalid identity');
+      const probes={
+        repository_metadata:`${root}`,
+        branch_protection:`${root}/branches/main/protection`,
+        rulesets:`${root}/rulesets?per_page=1`,
+        actions_permissions:`${root}/actions/permissions`,
+        workflow_artifacts:`${root}/actions/artifacts?per_page=1`,
+        deployment_environments:`${root}/environments?per_page=1`,
+        webhooks:`${root}/hooks?per_page=1`,
+        releases:`${root}/releases?per_page=1`,
+        tags:`${root}/tags?per_page=1`
+      };
+      const checks={};
+      for(const [name,path] of Object.entries(probes)){
+        try{await api('GET',path);checks[name]={status:'allowed',http_status:200};}
+        catch(e){
+          const status=e.status??null;
+          checks[name]={status:status===401?'invalid_or_expired':status===403?'denied_or_plan_restricted':
+            status===404&&name==='branch_protection'?'not_configured_or_hidden':status===404?'not_found_or_hidden':'error',
+            http_status:status};
+        }
+      }
+      return {identity:{login:user.login,id:user.id,type:user.type??null},repo,checks,
+        token_source:'GITHUB_TOKEN',token_value_exposed:false,writes_verified:false,
+        note:'HTTP reads verify only read access; write permissions are not claimed without a GitHub mutation.'};
+    }
+    if(EXTENSION_TOOL_NAMES.has(name))return executeExtension(name,p,{repo,root,api,writerApi,fetchImpl,readGithubToken,ensureWrite,ensureBranchWritable,assertSHA,assertPRNumber,assertFilePath,assertMessage,assertReadRef,writerGraphql,writerGraphqlRequest,writesEnabled,rerunWorkflows,listPulls});
     if(name==='github_repo_info'){
       const r=await api('GET',root);return {full_name:r.full_name,default_branch:r.default_branch,permissions:r.permissions,allow_auto_merge:r.allow_auto_merge,delete_branch_on_merge:Boolean(r.delete_branch_on_merge)};
     }
@@ -696,25 +736,6 @@ export function makeServer(config={}) {
         throw error('DRAFT_READBACK_MISMATCH','Draft readback does not match the exact head');
       return {repo,number,head_sha:sha,draft:true,changed:true};
     }
-    if(name==='github_merge_pull_request'){
-      const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
-      const method=p.merge_method??'squash';
-      if(!['squash','merge','rebase'].includes(method))throw error('MERGE_METHOD_INVALID','Unsupported merge method');
-      ensureWrite();
-      const pr=await api('GET',`${root}/pulls/${number}`);
-      if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha||
-         pr.head?.repo?.full_name!==repo)
-        throw error('STALE_SHA','PR missing or current head/base/repository has moved');
-      // A draft is the one-way structured HOLD projection. GitHub enforces
-      // reviews, required checks, rulesets and changes-requested natively.
-      if(pr.draft===true)throw error('MERGE_PR_DRAFT','Draft pull request is held; mark it ready only after the HOLD is cleared');
-      const result=await writerApi('PUT',`${root}/pulls/${number}/merge`,{sha,merge_method:method});
-      if(result.merged!==true||!SHA.test(result.sha||''))throw error('MERGE_UNCONFIRMED','GitHub did not confirm merge');
-      const readback=await api('GET',`${root}/pulls/${number}`);
-      if(!readback.merged||readback.merge_commit_sha?.toLowerCase()!==result.sha.toLowerCase())
-        throw error('MERGE_READBACK_MISMATCH','Merged PR readback does not match GitHub merge result');
-      return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,method};
-    }
     if(name==='github_preview_branch_delete'){
       // Preview abandoned, cancelled and merged refs with the same exact-SHA,
       // protection, no-open-PR and rules checks as github_delete_branch.
@@ -744,7 +765,7 @@ export function makeServer(config={}) {
       const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
       // Fail closed before any provider or git traffic.
       if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
-      if(!hasWriterCredential())throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
+      if(!hasWriterCredential())throw error('GITHUB_TOKEN_MISSING','GITHUB_TOKEN is required for GitHub writes');
       const pushToken=await readWriterToken();
       const {merged}=await branchDeleteEvidence(repo,root,branch,sha);
       const rules=await assertNoRules(repo,root,branch);
@@ -759,7 +780,7 @@ export function makeServer(config={}) {
     if(name==='github_delete_branch'){
       const branch=ensureBranchWritable(p.branch),sha=assertSHA(p.expected_sha).toLowerCase();
       if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
-      if(!hasWriterCredential())throw error('PUSH_CREDENTIAL_MISSING','A repo-scoped writer credential is required for CAS deletion');
+      if(!hasWriterCredential())throw error('GITHUB_TOKEN_MISSING','GITHUB_TOKEN is required for GitHub writes');
       const pushToken=await readWriterToken();
       const {rules}=await branchDeleteSafety(repo,root,branch,sha);
       const lease=await deleteRefWithLease({remote:pushRemoteFor(repo),branch,expectedSha:sha,pushToken,gitBin});
@@ -774,8 +795,7 @@ export function makeServer(config={}) {
     if(name==='github_cancel_workflow_run'){
       const sha=assertSHA(p.expected_sha),runid=p.run_id;
       if(!Number.isSafeInteger(runid)||runid<1)throw error('RUN_INVALID','Positive numeric run ID required');
-      if(!writesEnabled)throw error('WRITE_DISABLED','GitHub writes disabled by default');
-      if(!writerTokenFile&&!injectedWriterToken)throw error('WRITE_CREDENTIAL_MISSING','A scoped writer credential is required for cancelling runs');
+      ensureWrite();
       const run=await api('GET',`${root}/actions/runs/${runid}`);
       if(run.head_sha!==sha)throw error('STALE_SHA','Run SHA moved');
       const workflowName=run.path?.split('/').pop();
@@ -794,14 +814,14 @@ export function makeServer(config={}) {
     // Normalize path: clients may add a query string, trailing slash, or send DELETE on reconnect; strict req.url equality caused 404 session flapping.
     const urlPath=(()=>{try{return new URL(req.url,'http://internal').pathname.replace(/\/+$/,'')||'/';}catch{return req.url;}})();
     if(req.method==='GET'&&urlPath==='/health'){
-      const readerInfo=tokenFile?await scopedTokenFromFile(tokenFile,tokenFileRole,{includeScope:true}).catch(()=>null):null;
-      const configured=tokenFile?Boolean(readerInfo):Boolean(githubToken);
-      const writerConfigured=writerTokenFile?await scopedTokenFromFile(writerTokenFile,'github-ops-writer').then(()=>true,()=>false):false;
-      const reviewerConfigured=reviewerTokenFile?await scopedTokenFromFile(reviewerTokenFile,'github-ops-reviewer-harness').then(()=>true,()=>false):false;
-      return json(200,{alive:true,ready:Boolean(callerToken&&configured),writes_enabled:Boolean(writesEnabled),github_configured:configured,
-        pr_provenance_reader_ready:Boolean(readerInfo?.pr_provenance_reader_ready),writer_configured:writerConfigured,
-        write_ready:Boolean(writesEnabled&&writerConfigured),write_gate:!writesEnabled?'WRITE_DISABLED':!writerConfigured?'WRITER_CREDENTIAL_UNAVAILABLE':'WRITE_READY',
-        reviewer_configured:reviewerConfigured,review_ready:Boolean(writesEnabled&&reviewerConfigured)});
+      const configured=Boolean(githubToken);
+      const writesConfigured=Boolean(writesEnabled&&configured);
+      const ready=Boolean(ingressConfigured&&configured);
+      return json(ready?200:503,{alive:true,ready,github_configured:configured,
+        ingress_configured:ingressConfigured,writes_enabled:Boolean(writesEnabled),
+        write_configured:writesConfigured,write_ready:false,
+        write_gate:!writesEnabled?'WRITE_DISABLED':!configured?'GITHUB_TOKEN_MISSING':'PERMISSIONS_NOT_PROBED',
+        permission_probe:'github_diagnose_access'});
     }
     if(urlPath==='/mcp'&&req.method==='GET'){res.writeHead(405,{'allow':'POST','cache-control':'no-store'});return res.end();}
     if(urlPath==='/mcp'&&req.method==='DELETE'){res.writeHead(204,{'cache-control':'no-store'});return res.end();}
@@ -820,23 +840,30 @@ export function makeServer(config={}) {
       if(v.jsonrpc!=='2.0'||typeof v.method!=='string')throw error('INVALID_REQUEST','Invalid JSON-RPC');
       if(v.method==='notifications/initialized')return json(202,{});
       if(v.method==='initialize')return json(200,{jsonrpc:'2.0',id,result:{protocolVersion:'2025-03-26',capabilities:{tools:{listChanged:false}},serverInfo:{name:'github-ops-mcp',version:'1.2.0'}}});
-      if(v.method==='tools/list')return json(200,{jsonrpc:'2.0',id,result:{tools:TOOLS.map(({name,description,inputSchema})=>({name,description,
-        securitySchemes:[{type:'oauth2',scopes:[]}],_meta:{securitySchemes:[{type:'oauth2',scopes:[]}]},inputSchema}))}});
+      if(v.method==='tools/list'){
+        const all=[...TOOLS,...await getNativeTools()];
+        return json(200,{jsonrpc:'2.0',id,result:{tools:all.map(({name,description,inputSchema})=>({name,description,
+          securitySchemes:[{type:'oauth2',scopes:[]}],_meta:{securitySchemes:[{type:'oauth2',scopes:[]}]},inputSchema}))}});
+      }
       if(v.method==='tools/call'){
         const name=v.params?.name;
-        const spec=TOOLS.find(x=>x.name===name);
+        const nativeSpec=(await getNativeTools()).find(x=>x.name===name);
+        const spec=nativeSpec??TOOLS.find(x=>x.name===name);
         if(!spec)
           throw error('TOOL_UNKNOWN','Tool not registered; removed tools stay disabled. Re-initialize the client tool list to reconcile a stale tool cache');
         const args=v.params?.arguments??{};
-        validateToolInput(spec,args);
-        const answer=await execute(name,args,{accessAuthorized,bearerAuthorized});
-        // MCP requires structuredContent to be an object. A bare array (an empty GitHub list) is invalid.
+        const answer=nativeSpec?await invokeNative(nativeSpec,args):await (async()=>{
+          validateToolInput(spec,args);
+          return execute(name,args);
+        })();
+        // MCP requires structuredContent to be an object. A bare array is invalid.
         const structured=answer&&typeof answer==='object'&&!Array.isArray(answer)?answer:{result:answer??null};
         return json(200,{jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(structured)}],structuredContent:structured}});
       }
       return json(200,{jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}});
     }catch(e){return json(200,{jsonrpc:'2.0',id:messageId,result:{isError:true,content:[{type:'text',text:JSON.stringify({code:e.code??'BAD_REQUEST',message:e.message??'Request failed'})}]}});}
   });
+  server.on('close',()=>{void nativeClient?.close?.();});
   return server;
 }
 if(process.argv[1]&&import.meta.url.endsWith(process.argv[1])){

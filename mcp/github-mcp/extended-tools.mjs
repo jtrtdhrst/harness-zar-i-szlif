@@ -1,6 +1,5 @@
 export const PAGE_META=Symbol('github-pagination');
 const SHA=/^[a-f0-9]{40}$/i;
-const REVIEWER_LOGIN='multica-zar-i-szlif[bot]';
 const error=(code,message)=>Object.assign(new Error(message),{code});
 
 export function createToolCatalog(REPOS,SHA){
@@ -20,6 +19,7 @@ export function createToolCatalog(REPOS,SHA){
   const refFields={branch:field('string',{minLength:1,maxLength:121})};
   const TOOLS = [
     tool('github_repo_info','Read current GitHub repository metadata'),
+    tool('github_diagnose_access','Identify the GitHub token and probe effective read access without making writes'),
     tool('github_get_rulesets','Read rulesets; report GitHub plan/permission denials'),
     tool('github_get_effective_main_rules','Read effective GitHub rules for main; no policy changes'),
     tool('github_list_environments','Read deployment environment names and protection policies, never secrets'),
@@ -57,30 +57,26 @@ export function createToolCatalog(REPOS,SHA){
         content:field('string',{maxLength:131072}),blob_sha:field('string',{pattern:SHA.source})
       },required:['path','action'],additionalProperties:false}})
     },['branch','expected_sha','commit_message','files']),
-    tool('github_create_pull_request','Open a PR against main from verified feature branch SHA; draft defaults true (write gate)',{
+    tool('github_create_pull_request','Open a draft PR against main from verified feature branch SHA; Multica owns ready/review/merge transitions (write gate)',{
       head:field('string',{minLength:1,maxLength:121}),...exactHead,title:field('string',{minLength:1,maxLength:200}),
-      body:field('string',{maxLength:30000}),base:field('string',{maxLength:121}),draft:field('boolean')
+      body:field('string',{maxLength:30000}),base:field('string',{maxLength:121})
     },['head','expected_sha','title']),
     tool('github_update_pull_request','Update only title/body on an exact-head open same-repository PR',{...prNumber,...exactHead,title:field('string',{minLength:1,maxLength:200}),body:field('string',{maxLength:30000})},['pr_number','expected_sha']),
     tool('github_close_pull_request','Close an exact-head open PR without merging; already-closed PR is idempotent (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
-    tool('github_convert_pr_to_draft','Convert an exact-head open PR to draft; native HOLD (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
-    tool('github_mark_pr_ready_for_review','Owner-only explicit release of a draft PR at the expected head; GitHub still enforces review and checks (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
-    tool('github_submit_pr_review','Submit a formal review using the separately scoped reviewer App identity; approval cannot be self-authored',{...prNumber,...exactHead,event:field('string',{enum:['APPROVE','REQUEST_CHANGES','COMMENT']}),body:field('string',{maxLength:30000})},['pr_number','expected_sha','event']),
-    tool('github_merge_pull_request','Merge an exact-head PR via native GitHub API; GitHub enforces review, CI, rules and branch protection (write gate)',{...prNumber,...exactHead,merge_method:field('string',{enum:['squash','merge','rebase']})},['pr_number','expected_sha'])
+    tool('github_convert_pr_to_draft','Convert an exact-head open PR to draft; native HOLD (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha'])
   ];
 
 
   return TOOLS;
 }
 
-export const EXTENSION_TOOL_NAMES=new Set(['github_get_deployment_statuses', 'github_get_workflow_jobs', 'github_get_job_logs', 'github_list_commits', 'github_compare_refs', 'github_list_tree', 'github_search_code', 'github_rerun_failed_jobs', 'github_delete_file', 'github_commit_files', 'github_create_pull_request', 'github_close_pull_request', 'github_update_pull_request', 'github_mark_pr_ready_for_review', 'github_submit_pr_review'] );
+export const EXTENSION_TOOL_NAMES=new Set(['github_get_deployment_statuses', 'github_get_workflow_jobs', 'github_get_job_logs', 'github_list_commits', 'github_compare_refs', 'github_list_tree', 'github_search_code', 'github_rerun_failed_jobs', 'github_delete_file', 'github_commit_files', 'github_create_pull_request', 'github_close_pull_request', 'github_update_pull_request'] );
 
 export async function executeExtension(name,p,d){
-  const {repo,root,api,writerApi,reviewerApi,fetchImpl,readGithubToken,ensureWrite,
+  const {repo,root,api,writerApi,fetchImpl,readGithubToken,ensureWrite,
     ensureBranchWritable,assertSHA,assertPRNumber,assertFilePath,assertMessage,
-    assertReadRef,writerGraphql,writerGraphqlRequest,hasReviewerCredential,
-    writesEnabled,rerunWorkflows,accessAuthorized,listPulls}=d;
-  const context={accessAuthorized};
+    assertReadRef,writerGraphql,writerGraphqlRequest,
+    writesEnabled,rerunWorkflows,listPulls}=d;
   const branchQ=branch=>branch.split('/').map(encodeURIComponent).join('/');
   const pagination=(page=1,perPage=100)=>{
     if(!Number.isSafeInteger(page)||page<1||page>1000)throw Object.assign(new Error('Page must be an integer from 1 to 1000'),{code:'PAGE_INVALID'});
@@ -327,9 +323,7 @@ export async function executeExtension(name,p,d){
     const title=assertMessage(p.title,'title',200);
     const body=p.body??'';
     if(typeof body!=='string'||body.length>30000)throw error('TEXT_INVALID','PR body too long');
-    const draft=p.draft??true;
-    if(typeof draft!=='boolean')throw error('DRAFT_INVALID','draft must be a boolean');
-    if(!draft&&!context.accessAuthorized)throw error('OWNER_ACCESS_REQUIRED','Opening a ready PR requires a verified owner Cloudflare Access JWT');
+    const draft=true;
     ensureWrite();
     const b=await api('GET',`${root}/branches/${branchQ(head)}`);
     if(b.commit?.sha?.toLowerCase()!==sha)throw error('STALE_SHA','PR head branch moved');
@@ -385,71 +379,6 @@ export async function executeExtension(name,p,d){
        (patch.title!==undefined&&readback.title!==patch.title)||(patch.body!==undefined&&(readback.body??'')!==patch.body))
       throw error('PR_UPDATE_READBACK_MISMATCH','PR metadata update readback failed exact-head verification');
     return {updated:true,repo,number,head_sha:sha,title:readback.title,body:readback.body??'',draft:Boolean(readback.draft)};
-  }
-  if(name==='github_mark_pr_ready_for_review'){
-    const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();
-    if(!context.accessAuthorized)throw error('OWNER_ACCESS_REQUIRED','Clearing draft HOLD requires a verified owner Cloudflare Access JWT');
-    ensureWrite();
-    const pr=await api('GET',`${root}/pulls/${number}`);
-    if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha||pr.head?.repo?.full_name!==repo)
-      throw error('STALE_SHA','PR identity, base or head changed');
-    if(pr.draft!==true)return {repo,number,head_sha:sha,draft:false,changed:false};
-    if(typeof pr.node_id!=='string'||!/^[A-Za-z0-9_=-]{8,256}$/.test(pr.node_id))
-      throw error('PR_IDENTITY_INVALID','Cannot bind ready transition to a verified pull request');
-    const payload=await writerGraphqlRequest(
-      'mutation($input: MarkPullRequestReadyForReviewInput!) { markPullRequestReadyForReview(input: $input) { pullRequest { number isDraft } } }',
-      {input:{pullRequestId:pr.node_id}},
-      {denied:'READY_PROVIDER_DENIED',invalid:'READY_RESPONSE_INVALID'});
-    if(!payload||Array.isArray(payload.errors)&&payload.errors.length)throw error('READY_PROVIDER_DENIED','GitHub refused the ready transition');
-    const ready=payload.data?.markPullRequestReadyForReview?.pullRequest;
-    if(ready?.number!==number||ready?.isDraft!==false)throw error('READY_UNCONFIRMED','GitHub did not confirm the ready transition');
-    const readback=await api('GET',`${root}/pulls/${number}`);
-    if(readback.draft!==false||readback.head?.sha?.toLowerCase()!==sha||readback.head?.repo?.full_name!==repo){
-      if(readback.state==='open'&&readback.head?.repo?.full_name===repo&&readback.base?.ref==='main'&&readback.draft===false){
-        try{
-          const restored=await writerGraphqlRequest(
-            'mutation($input: ConvertPullRequestToDraftInput!) { convertPullRequestToDraft(input: $input) { pullRequest { number isDraft } } }',
-            {input:{pullRequestId:pr.node_id}},{denied:'READY_COMPENSATION_FAILED',invalid:'READY_COMPENSATION_FAILED'});
-          const held=restored?.data?.convertPullRequestToDraft?.pullRequest;
-          const final=await api('GET',`${root}/pulls/${number}`);
-          if(held?.number!==number||held?.isDraft!==true||final.draft!==true||final.head?.repo?.full_name!==repo)
-            throw error('READY_COMPENSATION_FAILED','Head moved during ready transition and draft HOLD could not be restored');
-        }catch(e){if(e.code==='READY_COMPENSATION_FAILED')throw e;throw error('READY_COMPENSATION_FAILED','Head moved during ready transition and draft HOLD could not be restored');}
-      }
-      throw error('READY_READBACK_MISMATCH','Expected head changed; draft HOLD was restored where possible');
-    }
-    return {repo,number,head_sha:sha,draft:false,changed:true,
-      note:'Ready transition is an explicit owner action; native GitHub required reviews, checks and branch protection remain in force.'};
-  }
-  if(name==='github_submit_pr_review'){
-    const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase(),event=p.event;
-    if(!context.accessAuthorized)throw error('OWNER_ACCESS_REQUIRED','Formal review submission requires a verified owner Cloudflare Access JWT');
-    if(repo!=='jtrtdhrst/harness-zar-i-szlif')throw error('REVIEWER_REPO_DENIED','Independent reviewer grant is scoped only to the Harness repository');
-    if(!['APPROVE','REQUEST_CHANGES','COMMENT'].includes(event))throw error('REVIEW_EVENT_INVALID','Unsupported formal review event');
-    if(event!=='APPROVE'&&(typeof p.body!=='string'||!p.body.trim()))throw error('REVIEW_BODY_REQUIRED','Comment and changes-requested reviews require a body');
-    if(p.body!==undefined&&p.body.length>30000)throw error('REVIEW_BODY_INVALID','Review body must be at most 30000 characters');
-    if(!hasReviewerCredential())throw error('REVIEWER_CREDENTIAL_MISSING','Separate scoped reviewer App grant is required');
-    if(!writesEnabled)throw error('WRITE_DISABLED','Formal reviews are disabled when GitHub writes are disabled');
-    const pr=await api('GET',`${root}/pulls/${number}`);
-    if(pr.state!=='open'||pr.base?.ref!=='main'||pr.head?.sha?.toLowerCase()!==sha||pr.head?.repo?.full_name!==repo)
-      throw error('STALE_SHA','PR identity, base or head changed');
-    if(pr.draft===true)throw error('PR_DRAFT','Formal review requires a ready-for-review PR');
-    const reviewerIdentity=await reviewerApi('POST','/graphql',{query:'query { viewer { login } }'});
-    const actualReviewer=reviewerIdentity?.data?.viewer?.login;
-    if(typeof actualReviewer!=='string'||actualReviewer.toLowerCase()!==REVIEWER_LOGIN.toLowerCase())
-      throw error('REVIEWER_IDENTITY_MISMATCH','Reviewer grant does not authenticate as the registered independent reviewer App');
-    if(typeof pr.user?.login!=='string'||pr.user.login.toLowerCase()===actualReviewer.toLowerCase())
-      throw error('REVIEW_SELF_APPROVAL','Independent reviewer App is the PR author');
-    const submitted=await reviewerApi('POST',`${root}/pulls/${number}/reviews`,{
-      commit_id:sha,event,body:p.body??''
-    });
-    const current=await api('GET',`${root}/pulls/${number}`);
-    const stateFor={APPROVE:'APPROVED',REQUEST_CHANGES:'CHANGES_REQUESTED',COMMENT:'COMMENTED'};
-    if(current.head?.sha?.toLowerCase()!==sha||submitted.commit_id?.toLowerCase()!==sha||
-       typeof submitted.user?.login!=='string'||submitted.user.login.toLowerCase()!==actualReviewer.toLowerCase()||submitted.state!==stateFor[event])
-      throw error('REVIEW_READBACK_MISMATCH','Submitted review identity, event or exact head could not be verified');
-    return {submitted:true,repo,number,review_id:submitted.id,reviewer:actualReviewer,
-      event:submitted.state,head_sha:sha,matches_head:true};
   }
   return undefined;
 }

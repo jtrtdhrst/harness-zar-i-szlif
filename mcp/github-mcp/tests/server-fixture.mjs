@@ -1,9 +1,10 @@
 import { makeServer } from '../server.mjs';
 export const REPO='jtrtdhrst/harness-zar-i-szlif', SHA='a'.repeat(40);
-export async function fixture({writesEnabled=false,allowDeletion=false, githubToken='x',writerToken='',callerToken='my-private-token',
+export async function fixture({writesEnabled=false,allowDeletion=false, githubToken='x',callerToken='my-private-token',
+  nativeClient,accessVerifier,
   branchSHA=SHA,ahead=0,protectedBranch=false,approved=true,merged=true,openPR=false,mergeReachable=true,defaultBranch='main',dispatchRunSHA=SHA,dispatchRunId=true,run404Count=0,
   deployments=[],rulesets=[],deploymentsInvalid=false,rulesetsInvalid=false,classicProtectionMissing=false,
-  rulesStatus=200,rulesList=[],rulesMessage='Forbidden',pushToken='',writerTokenFile,pinnedBranches,pushRemoteFor,gitBin,liveRef=null,liveBranch='fix/old',commitFeedMissing=false,closedFeedMissing=false,closedUnmerged=false,individualMerged=true,individualRepoChanged=false,individualMergeShaNull=false,associatedMergeShaNull=false,mergeEventMissing=false,mergeEventMismatch=false}={}){
+  rulesStatus=200,rulesList=[],rulesMessage='Forbidden',pinnedBranches,pushRemoteFor,gitBin,liveRef=null,liveBranch='fix/old',commitFeedMissing=false,closedFeedMissing=false,closedUnmerged=false,individualMerged=true,individualRepoChanged=false,individualMergeShaNull=false,associatedMergeShaNull=false,mergeEventMissing=false,mergeEventMismatch=false}={}){
   const calls=[];
   const authorizations=[];
   let branchDeleted=false;
@@ -75,8 +76,8 @@ export async function fixture({writesEnabled=false,allowDeletion=false, githubTo
     else if(u.pathname.endsWith('/pulls/987/reviews'))v=[{id:10,user:{login:'reviewer'},state:'APPROVED',commit_id:branchSHA,submitted_at:'2026-11-27T10:00:00Z'}];
     return new Response(opts.method==='POST'?null:JSON.stringify(v),{status:opts.method==='POST'?204:200,headers:{'content-type':'application/json'}});
   };
-  const s=makeServer({fetchImpl:fake,githubToken,writerToken,callerToken,writesEnabled,allowDeletion,
-    pushToken,writerTokenFile,pinnedBranches,pushRemoteFor,gitBin,
+  const s=makeServer({fetchImpl:fake,githubToken,callerToken,writesEnabled,allowDeletion,nativeClient:nativeClient??null,accessVerifier,
+    pushToken:githubToken,pinnedBranches,pushRemoteFor,gitBin,
     deletionAllowlist:approved?[`${REPO}:fix/old@${SHA}`,`${REPO}:fix/old@${branchSHA}`]:[],workflows:['release-lanes-policy.yml'],dispatchPollDelayMs:1});
   await new Promise(resolve=>s.listen(0,'127.0.0.1',resolve));
   const root=`http://127.0.0.1:${s.address().port}`;
