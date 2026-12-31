@@ -120,3 +120,8 @@ Source-only change. Review, protected merge, immutable image publication,
 deployment to the exact existing service, live positive/negative E2E and
 rollback remain separate gates owned by the current HOLDs, CHO review, COO
 release authorization and Production QA.
+
+
+## Agent-facing GitHub bypass isolation
+
+The `/github/mcp` and `/github-av/mcp` routes stay agent-facing. They preserve the upstream GitHub MCP catalog for normal protected merge calls, but remove the `use_repository_bypass` parameter from `github_merge_pull_request` in `tools/list` and reject any `tools/call` carrying that parameter (including `false`) with JSON-RPC `-32602` before upstream traffic. A malformed `tools/list` reply fails closed with `502` rather than leaking an unfiltered catalog. The trusted owner-facing GitHub Ops MCP keeps its direct bypass capability; no owner or BGH credential is added to this broker.
