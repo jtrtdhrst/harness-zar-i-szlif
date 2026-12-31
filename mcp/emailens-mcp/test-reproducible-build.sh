@@ -14,7 +14,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for service in emailens-mcp ubuntu-mcp; do
+requested_services="${REPRO_SERVICES:-emailens-mcp ubuntu-mcp}"
+for service in $requested_services; do
+  case "$service" in
+    emailens-mcp|ubuntu-mcp) ;;
+    *) echo "invalid reproducibility service: $service"; exit 1 ;;
+  esac
   root="mcp/$service"
   expected_id=
   expected_layers=
@@ -22,21 +27,15 @@ for service in emailens-mcp ubuntu-mcp; do
   for iteration in 1 2; do
     image="repro-$service:$iteration"
     # Per-run provenance timestamps change the image index, not the image content.
-    docker buildx build --pull --no-cache --provenance=false --build-arg "SOURCE_DATE_EPOCH=$source_epoch" \
-      --label "org.opencontainers.image.revision=$SOURCE_SHA" \
-      --file "$root/Dockerfile" \
-      --output "type=image,name=$image,push=false,rewrite-timestamp=true,unpack=false" "$root"
+    docker buildx build --pull --no-cache --provenance=false --build-arg "SOURCE_DATE_EPOCH=$source_epoch" --label "org.opencontainers.image.revision=$SOURCE_SHA" --file "$root/Dockerfile" --output "type=image,name=$image,push=false,rewrite-timestamp=true,unpack=false" "$root"
     actual_id=$(docker image inspect --format '{{.Id}}' "$image")
     actual_layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "$image")
-    actual_revision=$(docker image inspect \
-      --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+    actual_revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
     if [[ "$actual_revision" != "$SOURCE_SHA" ]]; then
-      printf 'FAIL: %s build %s revision label mismatch: expected %s, got %s\n' \
-        "$service" "$iteration" "$SOURCE_SHA" "${actual_revision:-<missing>}"
+      printf 'FAIL: %s build %s revision label mismatch: expected %s, got %s\n' "$service" "$iteration" "$SOURCE_SHA" "${actual_revision:-[missing]}"
       failed=1
     else
-      printf 'PASS: %s build %s carries org.opencontainers.image.revision=%s\n' \
-        "$service" "$iteration" "$actual_revision"
+      printf 'PASS: %s build %s carries org.opencontainers.image.revision=%s\n' "$service" "$iteration" "$actual_revision"
     fi
     if [[ "$iteration" == 1 ]]; then
       expected_id=$actual_id

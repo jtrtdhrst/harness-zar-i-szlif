@@ -4,13 +4,7 @@ name: Owned Harness runtime OCI images - two source roots
 # applications; explicit workflow_dispatch remains available for rollback
 # recovery. Main pushes do not publish automatically.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'integrations/hermes-paperclip/gateway/**'
-      - 'mcp/multica-mcp/**'
-      - 'ops/service-build-roots.json'
-      - '.github/workflows/owned-runtime-images-ghcr.yml'
+  workflow_call:
   workflow_dispatch:
     inputs:
       service:
@@ -25,8 +19,22 @@ permissions:
   contents: read
 
 jobs:
-  source-regressions:
-    if: github.event_name == 'pull_request'
+  check_hermes:
+    uses: ./.github/workflows/pr-check-service.yml
+    with:
+      service: hermes-gateway
+      shared: owned
+      extra_watch_paths: .github/workflows/owned-runtime-images-ghcr.yml
+  check_multica:
+    uses: ./.github/workflows/pr-check-service.yml
+    with:
+      service: multica-mcp
+      shared: mcp
+      extra_watch_paths: .github/workflows/owned-runtime-images-ghcr.yml
+
+  hermes-regressions:
+    needs: check_hermes
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.check_hermes.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -40,12 +48,17 @@ jobs:
       - name: Verify Hermes Gateway scoped MCP regressions inside patched runtime
         run: |
           set -euo pipefail
-          docker run --rm --network none --read-only \
-            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-            --mount "type=bind,src=$PWD/integrations/hermes-paperclip/gateway/tests,dst=/tests,readonly" \
-            -e PYTHONPATH=/opt/hermes:/opt/hermes/gateway \
-            -w /opt/hermes --entrypoint python3 hermes-gateway-owned-pr:${{ github.sha }} \
-            -m unittest discover -s /tests -p 'test_*.py' -v
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --mount "type=bind,src=$PWD/integrations/hermes-paperclip/gateway/tests,dst=/tests,readonly" -e PYTHONPATH=/opt/hermes:/opt/hermes/gateway -w /opt/hermes --entrypoint python3 hermes-gateway-owned-pr:${{ github.sha }} -m unittest discover -s /tests -p 'test_*.py' -v
+
+  multica-regressions:
+    needs: check_multica
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.check_multica.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Set up Node.js 24 for Multica MCP adapter
         uses: actions/setup-node@v4
         with:
@@ -56,13 +69,11 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/multica-v0.19.0"
           archive="$RUNNER_TEMP/multica-v0.19.0/multica-cli-linux-amd64.tar.gz"
-          curl --fail --location --silent --show-error \
-            https://github.com/multica-ai/multica/releases/download/v0.19.0/multica-cli-0.19.0-linux-amd64.tar.gz \
-            --output "$archive"
+          curl --fail --location --silent --show-error https://github.com/multica-ai/multica/releases/download/v0.19.0/multica-cli-0.19.0-linux-amd64.tar.gz --output "$archive"
           echo 'a15ba9d46ad681005b64e89d897d2938aaed67f02064ec327392e3cbb279b88f  '"$archive" | sha256sum --check --status
           tar -xzf "$archive" -C "$RUNNER_TEMP/multica-v0.19.0"
           cli="$RUNNER_TEMP/multica-v0.19.0/multica"
-          "$cli" --version | grep -E 'multica v?0\.19\.0 \(commit: f1decae6d'
+          "$cli" --version | grep -E 'multica v?0[.]19[.]0 [(]commit: f1decae6d'
           echo "MULTICA_CLI=$cli" | tee -a "$GITHUB_ENV"
       - name: Run Multica MCP protocol and auth tests
         run: npm --prefix mcp/multica-mcp test
@@ -160,7 +171,7 @@ jobs:
                   "subject": e["IMAGE"] + "@" + e["DIGEST"],
                   "release_authorized": False, "production_verified": False}
           pathlib.Path(e["RUNNER_TEMP"], "owned-release", "release.json").write_text(
-              json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
+              json.dumps(data, sort_keys=True) + chr(10), encoding="utf-8")
           '
           echo "image=$IMAGE" | tee -a "$GITHUB_OUTPUT"
           echo "digest=$DIGEST" | tee -a "$GITHUB_OUTPUT"

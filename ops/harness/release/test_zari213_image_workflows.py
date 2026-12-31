@@ -89,7 +89,7 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("workflow_call", on_section(recipe))
         self.assertIn("build-and-push", recipe["jobs"])
 
-    def test_required_baseline_depends_on_missing_active_builds_and_propagates_failure(self):
+    def test_required_baseline_depends_on_all_active_build_owners_and_propagates_failure(self):
         data = load("pr-merge-gate.yml")
         jobs = data["jobs"]
         self.assertEqual(jobs["checkout-verification"]["name"], "Verify GitHub PR and main checkout")
@@ -102,11 +102,25 @@ class ImageWorkflowPathTests(unittest.TestCase):
             self.assertIn(job_id, needs)
             self.assertEqual(jobs[job_id]["uses"], "./.github/workflows/pr-build-service.yml")
             self.assertEqual(jobs[job_id]["with"]["service"], service)
+        caller_jobs = {
+            "ci-github-ops-mcp": "./.github/workflows/github-ops-mcp-ci.yml",
+            "ci-coolify-mcp": "./.github/workflows/coolify-mcp-ci.yml",
+            "ci-native-coolify-health": "./.github/workflows/native-coolify-health-ci.yml",
+            "ci-playwright-mcp": "./.github/workflows/playwright-mcp-ci.yml",
+            "ci-owned-runtime": "./.github/workflows/owned-runtime-images-ghcr.yml",
+        }
+        for job_id, uses in caller_jobs.items():
+            self.assertIn(job_id, needs)
+            self.assertEqual(jobs[job_id]["uses"], uses)
+            self.assertIn("pull_request", jobs[job_id]["if"])
+            self.assertIn("pull_request_review", jobs[job_id]["if"])
         self.assertIn("always()", jobs["pr-baseline"]["if"])
         steps = jobs["pr-baseline"]["steps"]
         propagation = next(step for step in steps
                            if step.get("name") == "Propagate required native build job failures")
         self.assertIn("needs.*.result", propagation["if"])
+        self.assertIn("contains(needs.*.result, 'failure')", propagation["if"])
+        self.assertIn("contains(needs.*.result, 'cancelled')", propagation["if"])
         self.assertIn("exit 1", propagation["run"])
         names = [step.get("name") for step in steps]
         self.assertIn("Validate owner-local HOLD and rollback contract regressions", names)
@@ -123,21 +137,71 @@ class ImageWorkflowPathTests(unittest.TestCase):
         active = {row["id"] for row in catalog["resources"]
                   if row.get("source_build_ready") is True}
         data = load("pr-merge-gate.yml")
-        required_jobs = {job["with"]["service"] for name, job in data["jobs"].items()
-                         if name.startswith("build-") and "with" in job}
+        jobs = data["jobs"]
+        direct_jobs = {name: job for name, job in jobs.items()
+                       if name.startswith("build-") and job.get("uses") == "./.github/workflows/pr-build-service.yml"}
+        direct_services = {job["with"]["service"] for job in direct_jobs.values()}
+        self.assertEqual(direct_services, {"comfy-mcp", "hindsight-mcp", "mantic-mcp",
+                                           "multica-mcp", "opik-mcp", "plasmic-mcp", "supabase-mcp"})
+        shared_recipe_services = {"comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
+                                  "playwright-mcp", "opik-mcp", "hindsight-mcp",
+                                  "supabase-mcp", "ubuntu-mcp"}
+        for job in direct_jobs.values():
+            service = job["with"]["service"]
+            if service in shared_recipe_services:
+                self.assertEqual(job["with"].get("shared_recipe_file"),
+                                 ".github/workflows/mcp-images-build.yml")
+            else:
+                self.assertNotIn("shared_recipe_file", job["with"])
         existing = {
-            "github-ops-mcp": ("github-ops-mcp-ci.yml", "mcp/github-mcp"),
-            "coolify-mcp": ("coolify-mcp-ci.yml", "mcp/coolify-mcp"),
-            "emailens-mcp": ("native-coolify-health-ci.yml", "mcp/emailens-mcp"),
-            "ubuntu-mcp": ("native-coolify-health-ci.yml", "mcp/ubuntu-mcp"),
-            "playwright-mcp": ("playwright-mcp-ci.yml", "mcp/playwright-mcp"),
-            "hermes-gateway": ("owned-runtime-images-ghcr.yml", "integrations/hermes-paperclip/gateway"),
+            "github-ops-mcp-ci.yml": ("ci-github-ops-mcp", {"github-ops-mcp"}),
+            "coolify-mcp-ci.yml": ("ci-coolify-mcp", {"coolify-mcp"}),
+            "native-coolify-health-ci.yml": ("ci-native-coolify-health", {"emailens-mcp", "ubuntu-mcp"}),
+            "playwright-mcp-ci.yml": ("ci-playwright-mcp", {"playwright-mcp"}),
+            "owned-runtime-images-ghcr.yml": ("ci-owned-runtime", {"hermes-gateway", "multica-mcp"}),
         }
-        self.assertFalse(required_jobs & set(existing))
-        self.assertEqual(required_jobs | set(existing), active)
-        for service, (workflow, root) in existing.items():
-            paths = on_section(load(workflow))["pull_request"]["paths"]
-            self.assertIn(root + "/**", paths, service)
+        gate_needs = jobs["pr-baseline"]["needs"]
+        for workflow, (job_id, expected_checks) in existing.items():
+            self.assertIn(job_id, gate_needs)
+            self.assertEqual(jobs[job_id]["uses"], "./.github/workflows/" + workflow)
+            workflow_data = load(workflow)
+            triggers = on_section(workflow_data)
+            self.assertIn("workflow_call", triggers)
+            self.assertNotIn("pull_request", triggers)
+            check_jobs = [job for job in workflow_data["jobs"].values()
+                          if job.get("uses") == "./.github/workflows/pr-check-service.yml"]
+            self.assertEqual({job["with"]["service"] for job in check_jobs}, expected_checks)
+            for job in check_jobs:
+                service = job["with"]["service"]
+                if service in shared_recipe_services:
+                    self.assertEqual(job["with"].get("shared_recipe_file"),
+                                     ".github/workflows/mcp-images-build.yml")
+                    self.assertEqual(job["with"].get("shared_recipe_job"), "build-and-push")
+                else:
+                    self.assertNotIn("shared_recipe_file", job["with"])
+        gated = {
+            "github-ops-mcp-ci.yml": ("verify",),
+            "coolify-mcp-ci.yml": ("verify",),
+            "native-coolify-health-ci.yml": ("emailens-health", "ubuntu-health"),
+            "playwright-mcp-ci.yml": ("fixture-tests", "docker-browser-smoke"),
+            "owned-runtime-images-ghcr.yml": ("hermes-regressions", "multica-regressions"),
+        }
+        for workflow, job_names in gated.items():
+            workflow_data = load(workflow)
+            for job_name in job_names:
+                job = workflow_data["jobs"][job_name]
+                self.assertTrue(str(job.get("needs", "")).startswith("check"))
+                self.assertIn("outputs.build == 'true'", job.get("if", ""))
+        build_owners = direct_services | {"github-ops-mcp", "coolify-mcp", "emailens-mcp",
+                                         "ubuntu-mcp", "playwright-mcp", "hermes-gateway"}
+        self.assertEqual(build_owners, active)
+        self.assertFalse(direct_services & {"github-ops-mcp", "coolify-mcp", "emailens-mcp",
+                                           "ubuntu-mcp", "playwright-mcp", "hermes-gateway"})
+        owned = load("owned-runtime-images-ghcr.yml")
+        multica_steps = " ".join(str(step.get("run", ""))
+                                 for step in owned["jobs"]["multica-regressions"]["steps"])
+        self.assertNotIn("docker build", multica_steps)
+        self.assertIn("npm --prefix mcp/multica-mcp test", multica_steps)
 
     def test_service_build_workflow_compares_mapping_and_shared_recipe(self):
         data = load("pr-build-service.yml")
@@ -145,11 +209,15 @@ class ImageWorkflowPathTests(unittest.TestCase):
         inputs = on_section(data)["workflow_call"]["inputs"]
         for name in ("service", "shared", "shared_recipe_file", "shared_recipe_job"):
             self.assertIn(name, inputs)
-        self.assertIn("build", data["jobs"])
+        self.assertEqual(data["jobs"]["check"]["uses"], "./.github/workflows/pr-check-service.yml")
         self.assertEqual(data["jobs"]["build"]["if"], "needs.check.outputs.build == 'true'")
+        check = load("pr-check-service.yml")
+        check_inputs = on_section(check)["workflow_call"]["inputs"]
+        for name in ("service", "shared", "shared_recipe_file", "shared_recipe_job", "extra_watch_paths"):
+            self.assertIn(name, check_inputs)
         run_text = " ".join(
             str(step.get("run", ""))
-            for job in data["jobs"].values() for step in job.get("steps", []))
+            for job in check["jobs"].values() for step in job.get("steps", []))
         self.assertIn("ops/service-build-roots.json", run_text)
         self.assertIn("git show HEAD^1:ops/service-build-roots.json", run_text)
         self.assertIn("source_build_ready", run_text)
@@ -157,7 +225,8 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "$root"', run_text)
         self.assertIn('git diff --name-only HEAD^1 HEAD -- "$RECIPE_FILE"', run_text)
         self.assertIn("yaml.safe_load", run_text)
-        self.assertIn("shared_recipe_job", inputs)
+        self.assertIn("shared_recipe_job", check_inputs)
+        self.assertIn("EXTRA_WATCH_PATHS", run_text)
 
     def test_unregistered_mcp_root_guard_is_native_and_fail_closed(self):
         data = load("mcp-unregistered-root-guard.yml")
@@ -194,10 +263,11 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
             "SHARED": shared,
             "RECIPE_FILE": recipe_file,
             "RECIPE_JOB": recipe_job,
+            "EXTRA_WATCH_PATHS": "",
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_OUTPUT": str(output),
         })
-        workflow = load("pr-build-service.yml")
+        workflow = load("pr-check-service.yml")
         step = next(item for item in workflow["jobs"]["check"]["steps"]
                     if item.get("id") == "check")
         completed = subprocess.run(
@@ -257,17 +327,21 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
             self.assertEqual(outputs.get("build"), "true")
 
-    def test_selected_real_recipe_change_failure_propagates_to_required_baseline(self):
+    def test_affected_coolify_failure_propagates_to_required_baseline(self):
         gate = load("pr-merge-gate.yml")
         jobs = gate["jobs"]
         baseline = jobs["pr-baseline"]
         self.assertEqual(baseline["name"], "PR baseline")
         self.assertIn("build-hindsight-mcp", baseline["needs"])
-        self.assertEqual(jobs["build-hindsight-mcp"]["uses"],
-                         "./.github/workflows/pr-build-service.yml")
-        self.assertEqual(jobs["build-hindsight-mcp"]["with"]["service"], "hindsight-mcp")
-        self.assertEqual(jobs["build-hindsight-mcp"]["with"]["shared_recipe_file"],
-                         ".github/workflows/mcp-images-build.yml")
+        self.assertIn("ci-coolify-mcp", baseline["needs"])
+        self.assertEqual(jobs["ci-coolify-mcp"]["uses"],
+                         "./.github/workflows/coolify-mcp-ci.yml")
+        coolify = load("coolify-mcp-ci.yml")
+        self.assertIn("workflow_call", on_section(coolify))
+        self.assertNotIn("pull_request", on_section(coolify))
+        verify = coolify["jobs"]["verify"]
+        self.assertEqual(verify["needs"], "check")
+        self.assertIn("needs.check.outputs.build == 'true'", verify["if"])
         service = load("pr-build-service.yml")
         self.assertEqual(service["jobs"]["build"]["if"],
                          "needs.check.outputs.build == 'true'")

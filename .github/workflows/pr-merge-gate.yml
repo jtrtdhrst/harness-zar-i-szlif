@@ -76,6 +76,22 @@ jobs:
     uses: ./.github/workflows/pr-build-service.yml
     with: {service: supabase-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
 
+  ci-github-ops-mcp:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+    uses: ./.github/workflows/github-ops-mcp-ci.yml
+  ci-coolify-mcp:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+    uses: ./.github/workflows/coolify-mcp-ci.yml
+  ci-native-coolify-health:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+    uses: ./.github/workflows/native-coolify-health-ci.yml
+  ci-playwright-mcp:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+    uses: ./.github/workflows/playwright-mcp-ci.yml
+  ci-owned-runtime:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+    uses: ./.github/workflows/owned-runtime-images-ghcr.yml
+
   pr-baseline:
     name: PR baseline
     needs:
@@ -86,6 +102,11 @@ jobs:
       - build-opik-mcp
       - build-plasmic-mcp
       - build-supabase-mcp
+      - ci-github-ops-mcp
+      - ci-coolify-mcp
+      - ci-native-coolify-health
+      - ci-playwright-mcp
+      - ci-owned-runtime
     if: always() && (github.event_name != 'push' || (github.event.head_commit != null && (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml'))))
     runs-on: ubuntu-latest
     timeout-minutes: 35
