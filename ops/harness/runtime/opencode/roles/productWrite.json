@@ -167,6 +167,71 @@
     },
     {
       "action": "shell",
+      "resource": "ls",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "ls -la",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "ls -l",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git status",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git status --short",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git status --short --branch",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git diff",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git diff --stat",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git diff --name-only",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git log -5 --oneline",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git rev-parse HEAD",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git ls-files",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git show --stat HEAD",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
       "resource": "*>*",
       "effect": "deny"
     },
