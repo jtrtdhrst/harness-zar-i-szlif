@@ -657,3 +657,98 @@ test("GitHub GET is forwarded without a request body", async (t) => {
   assert.equal(call.method, "GET");
   assert.equal(call.body, "");
 });
+
+
+function githubSurfaceHandler({ res, call }) {
+  const message = call.message;
+  if (message?.method === 'tools/list') {
+    json(res, {
+      jsonrpc: '2.0',
+      id: message.id,
+      result: {
+        tools: [
+          {
+            name: 'github_merge_pull_request',
+            description: 'Squash an exact-head PR after verifying native rules and checks; optional verified Harness PR-only bypass',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                repo: { type: 'string' },
+                pr_number: { type: 'integer' },
+                expected_sha: { type: 'string' },
+                use_repository_bypass: { type: 'boolean' },
+              },
+              required: ['repo', 'pr_number', 'expected_sha'],
+              additionalProperties: false,
+            },
+          },
+          { name: 'github_repo_info', description: 'Read GitHub repository metadata', inputSchema: { type: 'object', properties: { repo: { type: 'string' } } } },
+        ],
+      },
+    });
+    return;
+  }
+  json(res, { jsonrpc: '2.0', id: message?.id ?? null, result: { content: [{ type: 'text', text: 'mock result' }] } });
+}
+
+test('GitHub routes remove repository bypass from the agent surface and reject bypass calls before upstream', async (t) => {
+  const f = await fixture({ github: githubSurfaceHandler });
+  t.after(() => f.cleanup());
+  for (const [localAddress, route] of [[HERMES_PEER, ROUTES.GITHUB_AV], [OTHER_PEER, ROUTES.GITHUB]]) {
+    const list = await rpc(f.port, localAddress, route, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.equal(list.status, 200, route);
+    const tools = parse(list).result.tools;
+    const merge = tools.find((tool) => tool.name === 'github_merge_pull_request');
+    assert.ok(merge, route);
+    assert.equal(Object.hasOwn(merge.inputSchema.properties, 'use_repository_bypass'), false, route);
+    assert.equal(merge.description.includes('bypass'), false, route);
+    assert.deepEqual(merge.inputSchema.required, ['repo', 'pr_number', 'expected_sha'], route);
+    assert.equal(f.github.calls.at(-1).headers.accept, 'application/json', route);
+    const before = f.github.calls.length;
+    for (const value of [true, false]) {
+      const denied = await rpc(f.port, localAddress, route, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'github_merge_pull_request',
+          arguments: {
+            repo: 'jtrtdhrst/harness-zar-i-szlif',
+            pr_number: 7,
+            expected_sha: 'a'.repeat(40),
+            use_repository_bypass: value,
+          },
+        },
+      });
+      assert.equal(denied.status, 200, route);
+      assert.equal(parse(denied).error.code, -32602, route);
+      assert.equal(f.github.calls.length, before, route);
+    }
+    const normal = await rpc(f.port, localAddress, route, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'github_merge_pull_request',
+        arguments: { repo: 'jtrtdhrst/harness-zar-i-szlif', pr_number: 7, expected_sha: 'a'.repeat(40) },
+      },
+    });
+    assert.equal(normal.status, 200, route);
+    assert.equal(f.github.calls.length, before + 1, route);
+    assert.equal(f.github.calls.at(-1).message.params.arguments.use_repository_bypass, undefined, route);
+  }
+});
+
+test('GitHub tools/list fails closed when the upstream reply cannot be filtered', async (t) => {
+  const f = await fixture({
+    github: ({ res, call }) => {
+      json(res, { jsonrpc: '2.0', id: call.message?.id ?? null, result: { tools: 'not-an-array' } });
+    },
+  });
+  t.after(() => f.cleanup());
+  for (const [localAddress, route] of [[HERMES_PEER, ROUTES.GITHUB_AV], [OTHER_PEER, ROUTES.GITHUB]]) {
+    const response = await rpc(f.port, localAddress, route, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.equal(response.status, 502, route);
+    assert.equal(parse(response).error.code, -32000, route);
+  }
+});
