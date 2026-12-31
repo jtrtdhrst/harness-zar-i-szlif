@@ -61,7 +61,7 @@ export function createToolCatalog(REPOS,SHA){
       head:field('string',{minLength:1,maxLength:121}),...exactHead,title:field('string',{minLength:1,maxLength:200}),
       body:field('string',{maxLength:30000}),base:field('string',{maxLength:121}),draft:field('boolean')
     },['head','expected_sha','title']),
-    tool('github_merge_pull_request','Squash a ready PR at an exact head after verifying native rules, reviews and checks (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
+    tool('github_merge_pull_request','Squash an exact-head PR after verifying native rules and checks; optional verified Harness PR-only bypass',{...prNumber,...exactHead,use_repository_bypass:field('boolean')},['pr_number','expected_sha']),
     tool('github_update_pull_request','Update only title/body on an exact-head open same-repository PR',{...prNumber,...exactHead,title:field('string',{minLength:1,maxLength:200}),body:field('string',{maxLength:30000})},['pr_number','expected_sha']),
     tool('github_close_pull_request','Close an exact-head open PR without merging; already-closed PR is idempotent (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha']),
     tool('github_convert_pr_to_draft','Convert an exact-head open PR to draft; native HOLD (write gate)',{...prNumber,...exactHead},['pr_number','expected_sha'])
@@ -387,7 +387,36 @@ export async function executeExtension(name,p,d){
       throw error('RULES_UNVERIFIED','Required check identity is invalid');
     const approvalCount=Math.max(...reviewRules.map(r=>Math.max(r.required_approving_review_count,
       r.require_last_push_approval||r.require_code_owner_review||r.required_reviewers?.length?1:0)));
-    if(approvalCount){
+    let bypass=false;
+    if(p.use_repository_bypass===true){
+      if(repo!=='jtrtdhrst/harness-zar-i-szlif')
+        throw error('BYPASS_DENIED','Repository bypass is limited to Harness');
+      // Bypass only the configured review requirement. Unknown rules or classic
+      // protection must be handled through the ordinary protected merge path.
+      const supported=new Set(['deletion','non_fast_forward','required_linear_history','pull_request','required_status_checks']);
+      const ids=new Set(rules.map(r=>r.ruleset_id));
+      if(ids.size!==1||rules.some(r=>!supported.has(r.type)||r.ruleset_source_type!=='Repository'||
+         r.ruleset_source!==repo)||!Number.isSafeInteger(rules[0]?.ruleset_id)||
+         reviewRules.some(r=>r.require_code_owner_review||r.required_reviewers?.length||
+           r.require_extra_approval_for_unattributed_changes||
+           (r.allowed_merge_methods?.length&&!r.allowed_merge_methods.includes('squash'))))
+        throw error('BYPASS_UNVERIFIED','Only the known repository review rule may be bypassed');
+      const ruleset=await api('GET',root+'/rulesets/'+rules[0].ruleset_id);
+      if(ruleset.id!==rules[0].ruleset_id||ruleset.source_type!=='Repository'||ruleset.source!==repo||
+         ruleset.enforcement!=='active'||ruleset.current_user_can_bypass!=='pull_requests_only')
+        throw error('BYPASS_DENIED','GitHub has not granted this identity pull-request-only bypass');
+      let classic=false;
+      try{await api('GET',root+'/branches/main/protection');classic=true;}
+      catch(e){if(e.code!=='GITHUB_HTTP_404')throw e;}
+      if(classic)throw error('BYPASS_UNVERIFIED','Classic branch protection requires the ordinary merge path');
+      if(checkRules.some(r=>r.strict_required_status_checks_policy)){
+        const comparison=await api('GET',root+'/compare/'+pr.base.sha+'...'+sha);
+        if(comparison.status!=='ahead'||comparison.merge_base_commit?.sha?.toLowerCase()!==pr.base.sha.toLowerCase())
+          throw error('STALE_BASE','The PR must contain the current base before using bypass');
+      }
+      bypass=true;
+    }
+    if(approvalCount&&!bypass){
       const reviews=[];
       for(let page=1;page<=20;page++){
         const rows=await api('GET',root+'/pulls/'+number+'/reviews?per_page=100&page='+page);
@@ -446,12 +475,32 @@ export async function executeExtension(name,p,d){
     const state=await writerGraphqlRequest(query,{owner,name:namePart,number},
       {denied:'MERGE_STATE_DENIED',invalid:'MERGE_STATE_INVALID'});
     const current=state?.data?.repository?.pullRequest;
+    const reviewBlocked=bypass&&current?.mergeStateStatus==='BLOCKED'&&current?.reviewDecision==='REVIEW_REQUIRED';
     if(state?.errors?.length||state?.data?.repository?.nameWithOwner!==repo||!current||
        current.headRefOid?.toLowerCase()!==sha||current.baseRefOid?.toLowerCase()!==pr.base.sha.toLowerCase()||
        current.isDraft!==false||current.state!=='OPEN'||current.mergeable!=='MERGEABLE'||
-       current.mergeStateStatus!=='CLEAN'||['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(current.reviewDecision)||
-       (approvalCount>0&&current.reviewDecision!=='APPROVED'))
-      throw error('MERGE_BLOCKED','GitHub does not report a clean, authorized merge for the exact head');
+       (current.mergeStateStatus!=='CLEAN'&&!reviewBlocked)||current.reviewDecision==='CHANGES_REQUESTED'||
+       (bypass&&approvalCount>0&&!['APPROVED','REVIEW_REQUIRED'].includes(current.reviewDecision))||
+       (!bypass&&(['REVIEW_REQUIRED'].includes(current.reviewDecision)||
+         (approvalCount>0&&current.reviewDecision!=='APPROVED'))))
+      throw error('MERGE_BLOCKED','GitHub does not report an eligible merge for the exact head');
+    if(bypass&&reviewRules.some(r=>r.required_review_thread_resolution)){
+      let cursor=null;
+      for(let page=1;page<=20;page++){
+        const threadQuery='query BghMergeThreads($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){headRefOid reviewThreads(first:100,after:$cursor){nodes{isResolved} pageInfo{hasNextPage endCursor}}}}}';
+        const response=await writerGraphqlRequest(threadQuery,{owner,name:namePart,number,cursor},
+          {denied:'MERGE_STATE_DENIED',invalid:'MERGE_STATE_INVALID'});
+        const pull=response?.data?.repository?.pullRequest,threads=pull?.reviewThreads;
+        if(response?.errors?.length||response?.data?.repository?.nameWithOwner!==repo||
+           pull?.headRefOid?.toLowerCase()!==sha||!Array.isArray(threads?.nodes)||
+           threads.nodes.some(t=>t?.isResolved!==true)||typeof threads.pageInfo?.hasNextPage!=='boolean')
+          throw error('REVIEW_THREADS_BLOCKED','Review threads must be resolved at the exact head');
+        if(!threads.pageInfo.hasNextPage)break;
+        if(page===20||typeof threads.pageInfo.endCursor!=='string'||threads.pageInfo.endCursor===cursor)
+          throw error('REVIEW_THREADS_BLOCKED','Cannot verify all review threads');
+        cursor=threads.pageInfo.endCursor;
+      }
+    }
     const final=await readPr();
     if(final.base.sha.toLowerCase()!==pr.base.sha.toLowerCase())
       throw error('STALE_BASE','Base branch moved during merge verification');
@@ -462,7 +511,7 @@ export async function executeExtension(name,p,d){
     if(readback.merged!==true||readback.head?.sha?.toLowerCase()!==sha||
        readback.merge_commit_sha?.toLowerCase()!==result.sha.toLowerCase())
       throw error('MERGE_READBACK_MISMATCH','Merge readback differs; inspect GitHub before retrying');
-    return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,merge_method:'squash'};
+    return {merged:true,repo,number,head_sha:sha,merge_sha:result.sha,merge_method:'squash',repository_bypass_used:bypass};
   }
   if(name==='github_close_pull_request'){
     const number=assertPRNumber(p.pr_number),sha=assertSHA(p.expected_sha).toLowerCase();ensureWrite();
