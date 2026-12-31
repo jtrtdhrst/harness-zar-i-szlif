@@ -673,7 +673,7 @@ class NonMcpBuildGuardTests(unittest.TestCase):
         for name in ("vendor-repowise-source.yml",
                      "repowise-native-sync-lifecycle-ci.yml"):
             self.assertFalse((WORKFLOWS / name).exists(),
-                             f"{name} must not re-enter the Multica pipeline")$'\n'
+                             f"{name} must not re-enter the Multica pipeline")
     def test_retired_paperclip_mcp_ci_stays_absent(self):
         self.assertFalse((WORKFLOWS / "paperclip-mcp-ci.yml").exists(),
                          "Paperclip MCP CI must not re-enter the Multica pipeline")
