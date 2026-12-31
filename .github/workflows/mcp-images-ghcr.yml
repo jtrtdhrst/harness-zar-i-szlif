@@ -1,10 +1,14 @@
 name: MCP OCI images - trusted source builds
 
 # Artifact build only; Coolify promotion still requires signed independent gates.
-# Explicit workflow_dispatch is the remaining recovery publisher after the
-# standalone scripts selectors were retired (ZARI-954). Main pushes do not
-# publish automatically because Coolify owns the active Git-backed builds.
+# Automatic main publication is restricted to the non-migrated hindsight-mcp
+# candidate root. The eight native-Git-migrated MCPs do not publish from main.
+# Explicit workflow_dispatch remains available for rollback recovery.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'mcp/hindsight-mcp/**'
   workflow_dispatch:
     inputs:
       service:
@@ -29,41 +33,75 @@ permissions:
 
 jobs:
   select:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.detect.outputs.matrix }}
     steps:
-      - name: Select requested source-owned MCP image
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # pinned v4
+        with:
+          persist-credentials: false
+      - name: Verify trusted commit and select source-owned MCP roots from catalog
         id: detect
-        shell: bash
         env:
           INPUT_SERVICE: ${{ inputs.service || 'all' }}
+        shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/main
-          test "$GITHUB_REPOSITORY" = jtrtdhrst/harness-zar-i-szlif
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          if [ "$INPUT_SERVICE" = "all" ]; then
-            matrix='[{"service":"comfy-mcp","directory":"mcp/comfy-mcp","dockerfile":"Dockerfile"},{"service":"emailens-mcp","directory":"mcp/emailens-mcp","dockerfile":"Dockerfile"},{"service":"mantic-mcp","directory":"mcp/mantic-mcp","dockerfile":"Dockerfile.http"},{"service":"plasmic-mcp","directory":"mcp/plasmic-mcp","dockerfile":"Dockerfile"},{"service":"playwright-mcp","directory":"mcp/playwright-mcp","dockerfile":"Dockerfile"},{"service":"opik-mcp","directory":"mcp/opik-mcp/backend","dockerfile":"Dockerfile"},{"service":"hindsight-mcp","directory":"mcp/hindsight-mcp","dockerfile":"Dockerfile"},{"service":"supabase-mcp","directory":"mcp/supabase-mcp","dockerfile":"Dockerfile"},{"service":"ubuntu-mcp","directory":"mcp/ubuntu-mcp","dockerfile":"Dockerfile"}]'
-          case "$INPUT_SERVICE" in
-            comfy-mcp) matrix='[{"service":"comfy-mcp","directory":"mcp/comfy-mcp","dockerfile":"Dockerfile"}]' ;;
-            emailens-mcp) matrix='[{"service":"emailens-mcp","directory":"mcp/emailens-mcp","dockerfile":"Dockerfile"}]' ;;
-            mantic-mcp) matrix='[{"service":"mantic-mcp","directory":"mcp/mantic-mcp","dockerfile":"Dockerfile.http"}]' ;;
-            plasmic-mcp) matrix='[{"service":"plasmic-mcp","directory":"mcp/plasmic-mcp","dockerfile":"Dockerfile"}]' ;;
-            playwright-mcp) matrix='[{"service":"playwright-mcp","directory":"mcp/playwright-mcp","dockerfile":"Dockerfile"}]' ;;
-            opik-mcp) matrix='[{"service":"opik-mcp","directory":"mcp/opik-mcp/backend","dockerfile":"Dockerfile"}]' ;;
-            hindsight-mcp) matrix='[{"service":"hindsight-mcp","directory":"mcp/hindsight-mcp","dockerfile":"Dockerfile"}]' ;;
-            supabase-mcp) matrix='[{"service":"supabase-mcp","directory":"mcp/supabase-mcp","dockerfile":"Dockerfile"}]' ;;
-            ubuntu-mcp) matrix='[{"service":"ubuntu-mcp","directory":"mcp/ubuntu-mcp","dockerfile":"Dockerfile"}]' ;;
-            *) matrix='[]' ;;
-          esac
-          echo "matrix=$matrix" | tee -a "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          expected_repo = "jtrtdhrst/harness-zar-i-szlif"
+          event = os.environ["GITHUB_EVENT_NAME"]
+          sha = os.environ["GITHUB_SHA"]
+          assert os.environ["GITHUB_REF"] == "refs/heads/main"
+          assert os.environ["GITHUB_REPOSITORY"] == expected_repo
+          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == sha
+          catalog = json.loads(Path("ops/service-build-roots.json").read_text(encoding="utf-8"))
+          roots = {row["id"]: row for row in catalog["resources"]
+                   if row.get("source_build_ready") is True
+                   and isinstance(row.get("source_root"), str)
+                   and isinstance(row.get("build_dockerfile"), str)}
+          manual_options = ("comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
+                            "playwright-mcp", "opik-mcp", "hindsight-mcp",
+                            "supabase-mcp", "ubuntu-mcp")
+          if event == "push":
+              selected = ["hindsight-mcp"]
+          elif event == "workflow_dispatch":
+              requested = os.environ.get("INPUT_SERVICE", "all")
+              if requested == "all":
+                  selected = list(manual_options)
+              elif requested in manual_options:
+                  selected = [requested]
+              else:
+                  raise SystemExit("invalid_manually_selected_service")
+          else:
+              raise SystemExit("untrusted_event")
+          matrix = []
+          for service in selected:
+              row = roots.get(service)
+              if row is None:
+                  raise SystemExit("missing_source_inventory:" + service)
+              root = row["source_root"]
+              full = row["build_dockerfile"]
+              if not root.startswith("mcp/") or root.count("/") != 1:
+                  raise SystemExit("invalid_source_root:" + service)
+              if not full.startswith(root + "/"):
+                  raise SystemExit("invalid_dockerfile_mapping:" + service)
+              relative = full[len(root) + 1:]
+              folder = Path(root)
+              if not folder.is_dir() or not (folder / relative).is_file():
+                  raise SystemExit("missing_dockerfile:" + service)
+              matrix.append({"service": service, "directory": root, "dockerfile": relative})
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("matrix=" + json.dumps(matrix, separators=(",", ":")) + "\n")
+          print(json.dumps({"source_sha": sha, "selected": matrix}, sort_keys=True))
+          PY
 
   build-and-push:
     needs: select
-    if: needs.select.outputs.matrix != '[]' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: needs.select.outputs.matrix != '[]' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     # Self-hosted local-build runner with rootless Buildah and the Coolify
     # local registry on loopback. No production Docker socket is used.
     runs-on: [self-hosted, linux, x64, local-build]

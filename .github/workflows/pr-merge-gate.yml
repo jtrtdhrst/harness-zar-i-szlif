@@ -4,20 +4,15 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  # Re-evaluate the required baseline when an approval, dismissal or edit
-  # changes the review evidence for the current head.
   pull_request_review:
     branches: [main]
     types: [submitted, dismissed, edited]
   workflow_dispatch:
-  # Every main push verifies the exact main checkout. The expensive PR
-  # baseline only reruns on main when this gate itself changed.
   push:
     branches: [main]
 
 permissions:
   contents: read
-  # Read-only provider evidence for exact-head review freshness.
   pull-requests: read
 
 jobs:
@@ -37,8 +32,6 @@ jobs:
           EXPECTED_REPO: jtrtdhrst/harness-zar-i-szlif
           EXPECTED_SHA: ${{ github.sha }}
           EVENT_NAME: ${{ github.event_name }}
-          # Set for pull_request and pull_request_review payloads; empty on
-          # push and workflow_dispatch, where the ref is asserted instead.
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           REF_NAME: ${{ github.ref }}
         run: |
@@ -52,7 +45,6 @@ jobs:
             workflow_dispatch) test "$REF_NAME" = refs/heads/main ;;
             *) echo "Unexpected event: $EVENT_NAME" ; exit 1 ;;
           esac
-          # No GitHub write credential may be persisted in the checkout.
           ! git config --local --get http.https://github.com/.extraheader
           test -f mcp/github-mcp/Dockerfile
       - name: Validate repository-specific source without network access
@@ -66,7 +58,7 @@ jobs:
     name: PR baseline
     if: github.event_name != 'push' || (github.event.head_commit != null && (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml')))
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - name: Checkout untrusted source without persisted credentials
         uses: actions/checkout@v4
@@ -98,6 +90,72 @@ jobs:
       - name: Validate owner-local HOLD and rollback contract regressions
         shell: bash
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
+      - name: Build changed owned Dockerfile contexts before merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          catalog = json.loads(Path("ops/service-build-roots.json").read_text(encoding="utf-8"))
+          roots = []
+          for row in catalog["resources"]:
+              if row.get("source_build_ready") is not True:
+                  continue
+              root = row.get("source_root")
+              dockerfile = row.get("build_dockerfile")
+              if not isinstance(root, str) or not isinstance(dockerfile, str):
+                  raise SystemExit("invalid_source_inventory_row:" + str(row.get("id")))
+              if not dockerfile.startswith(root + "/"):
+                  raise SystemExit("invalid_dockerfile_mapping:" + str(row.get("id")))
+              roots.append({"service": row["id"], "directory": root,
+                            "dockerfile": dockerfile[len(root) + 1:]})
+          raw = subprocess.check_output(
+              ["git", "diff", "--name-status", "--find-renames", "-z", "HEAD^1", "HEAD"])
+          parts = raw.split(b"\0")
+          changed = []
+          i = 0
+          while i < len(parts):
+              if not parts[i]:
+                  i += 1
+                  continue
+              status = parts[i].decode("utf-8")
+              i += 1
+              if status[:1] in ("R", "C"):
+                  old = parts[i].decode("utf-8")
+                  new = parts[i + 1].decode("utf-8")
+                  i += 2
+                  changed.extend([old, new])
+              else:
+                  changed.append(parts[i].decode("utf-8"))
+                  i += 1
+          selected = {}
+          for row in roots:
+              root = row["directory"].rstrip("/")
+              prefix = root + "/"
+              if any(path == root or path.startswith(prefix) for path in changed):
+                  folder = Path(root)
+                  source = folder / row["dockerfile"]
+                  if not folder.is_dir() or not source.is_file():
+                      raise SystemExit("changed_owned_root_missing_build_context:" + row["service"])
+                  selected[row["service"]] = row
+          ordered = [selected[name] for name in sorted(selected)]
+          out = Path(os.environ["RUNNER_TEMP"]) / "pr-build-matrix.txt"
+          out.write_text("".join("%s %s %s\n" % (row["service"], row["directory"], row["dockerfile"]) for row in ordered), encoding="utf-8")
+          if not ordered:
+              print("PASS: no source-owned runtime image requires a PR build")
+          PY
+          if [ ! -s "$RUNNER_TEMP/pr-build-matrix.txt" ]; then
+            exit 0
+          fi
+          while read -r service root dockerfile; do
+            tag="harness-reviewed-${service}:${GITHUB_SHA}"
+            echo "BUILD_PR_ROOT $service $root $dockerfile"
+            docker build --pull --label "org.opencontainers.image.revision=${GITHUB_SHA}" --file "$root/$dockerfile" --tag "$tag" "$root"
+            observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+            test "$observed" = "$GITHUB_SHA"
+            echo "PASS_PR_ROOT $service $GITHUB_SHA"
+          done < "$RUNNER_TEMP/pr-build-matrix.txt"
       - name: Verify standalone scripts directory is retired
         shell: bash
         run: |
