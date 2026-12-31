@@ -242,6 +242,11 @@
     },
     {
       "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/harness-zar-i-szlif/contents/* --method GET --jq .sha",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
       "resource": "*>*",
       "effect": "deny"
     },
