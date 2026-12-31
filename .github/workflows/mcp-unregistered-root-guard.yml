@@ -12,7 +12,6 @@ on:
       - '!mcp/coolify-mcp/**'
       - '!mcp/emailens-mcp/**'
       - '!mcp/github-mcp/**'
-      - '!mcp/harness-scoped-mcp/**'
       - '!mcp/hindsight-mcp/**'
       - '!mcp/mantic-mcp/**'
       - '!mcp/multica-mcp/**'
