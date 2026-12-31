@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { executeExtension } from '../extended-tools.mjs';
+import { makeServer } from '../server.mjs';
 
 const REPO='jtrtdhrst/harness-zar-i-szlif';
 const ROOT='/repos/'+REPO;
@@ -108,4 +109,53 @@ test('reports uncertain merge responses and mismatched readback',async()=>{
     await assert.rejects(f.run(),e=>e.code===code);
     assert.equal(f.calls.filter(c=>c.method==='PUT').length,1);
   }
+});
+
+test('the HTTP MCP routes protected merge and reads back the provider result',async()=>{
+  const requests=[];
+  let merged=false;
+  const fetchImpl=async(url,options)=>{
+    const path=new URL(url).pathname,method=options.method;
+    const body=options.body?JSON.parse(options.body):null;
+    requests.push({method,path,body});
+    let value;
+    if(method==='GET'&&path===ROOT+'/pulls/7'){
+      value={number:7,state:merged?'closed':'open',draft:false,merged,
+        merge_commit_sha:merged?MERGE:null,user:{login:'author'},
+        head:{sha:HEAD,repo:{full_name:REPO}},base:{ref:'main',sha:BASE,repo:{full_name:REPO}}};
+    }else if(method==='GET'&&path===ROOT+'/rules/branches/main'){
+      value=[{type:'pull_request',parameters:{required_approving_review_count:1,require_last_push_approval:true}},
+        {type:'required_status_checks',parameters:{required_status_checks:[{context:'CI',integration_id:15368}]}}];
+    }else if(method==='GET'&&path===ROOT+'/pulls/7/reviews'){
+      value=[{id:1,state:'APPROVED',commit_id:HEAD,user:{login:'reviewer'}}];
+    }else if(method==='GET'&&path===ROOT+'/commits/'+HEAD+'/check-runs'){
+      value={total_count:1,check_runs:[{name:'CI',status:'completed',conclusion:'success',app:{id:15368}}]};
+    }else if(method==='GET'&&path===ROOT+'/commits/'+HEAD+'/status'){
+      value={total_count:0,statuses:[]};
+    }else if(method==='POST'&&path==='/graphql'){
+      assert.match(body.query,/headRefOid baseRefOid/);
+      value={data:{repository:{nameWithOwner:REPO,pullRequest:{headRefOid:HEAD,baseRefOid:BASE,
+        isDraft:false,state:'OPEN',mergeable:'MERGEABLE',mergeStateStatus:'CLEAN',reviewDecision:'APPROVED'}}}};
+    }else if(method==='PUT'&&path===ROOT+'/pulls/7/merge'){
+      assert.deepEqual(body,{sha:HEAD,merge_method:'squash'});
+      merged=true;value={merged:true,sha:MERGE};
+    }else throw Error('Unexpected provider request '+method+' '+path);
+    return new Response(JSON.stringify(value),{status:200,headers:{'content-type':'application/json'}});
+  };
+  const server=makeServer({callerToken:'test-auth',githubToken:'test-github',writesEnabled:true,nativeClient:null,fetchImpl});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/mcp',{
+      method:'POST',headers:{authorization:'Bearer test-auth','content-type':'application/json'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+        params:{name:'github_merge_pull_request',arguments:{repo:REPO,pr_number:7,expected_sha:HEAD}}})
+    });
+    assert.equal(response.status,200);
+    const result=(await response.json()).result;
+    assert.equal(result.isError,undefined,JSON.stringify(result));
+    assert.equal(result.structuredContent.merged,true);
+    assert.equal(result.structuredContent.merge_sha,MERGE);
+    assert.equal(requests.filter(x=>x.method==='PUT').length,1);
+    assert.equal(requests.at(-1).path,ROOT+'/pulls/7');
+  }finally{await new Promise(resolve=>server.close(resolve));}
 });
