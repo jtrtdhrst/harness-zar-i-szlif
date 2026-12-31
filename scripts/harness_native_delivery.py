@@ -113,10 +113,6 @@ SERVICES = {
                     "image_prefix": "local/plasmic-mcp", "health_url": None},
     "supabase-mcp": {"folder": "supabase-mcp", "dockerfile": "Dockerfile",
                      "image_prefix": "selfhosted-supabase-mcp", "health_url": None},
-    "opik-run-enricher": {"folder": "opik-run-enricher", "dockerfile": "Dockerfile",
-                          "image_prefix": "local/opik-run-enricher", "health_url": None},
-    "paperclip-mcp": {"folder": "paperclip-mcp", "dockerfile": "Dockerfile",
-                      "image_prefix": "paperclip-mcp", "health_url": None},
     "ubuntu-mcp": {"folder": "ubuntu-mcp", "dockerfile": "Dockerfile",
                    "image_prefix": "local/ubuntu-mcp-bridge", "health_url": None},
     # Git-backed Coolify application, watch path mcp/github-mcp/**; the digest

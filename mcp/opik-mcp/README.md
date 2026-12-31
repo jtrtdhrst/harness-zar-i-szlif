@@ -4,7 +4,7 @@
 > Backend odtworzono w `backend/` z lokalnego obrazu używanego na produkcji; sam fakt istnienia źródła w Git nie dowodzi, że bieżący kontener jest z tego SHA. Aktualne produkcyjne obrazy należy odczytać i porównać osobno.
 
 
-To folder **serwera MCP przyjmującego żądania Opik**. Nie jest tym samym co `workers/opik-run-enricher/`: worker tylko wzbogaca zakończone ślady Opik o bezpieczne statystyki i nie wystawia narzędzi MCP. `ops/` przechowuje z kolei mapy infrastruktury, a nie kod Opik. Runtime data volumes are owned by the Coolify project; only `volumes/` markers are committed.
+To folder **serwera MCP przyjmującego żądania Opik**. Nie jest tym samym co `workers/opik-run-enricher/`: historyczny worker wzbogacał zakończone ślady Opik o bezpieczne statystyki i nie wystawiał narzędzi MCP; jego źródło zostało usunięte i nie jest bieżącym komponentem. `ops/` przechowuje z kolei mapy infrastruktury, a nie kod Opik. Runtime data volumes are owned by the Coolify project; only `volumes/` markers are committed.
 
 - Project metadata: `project.yml`
 - Source roots and production image inventory: see `ops/service-build-roots.json`, `ops/mcp-images/catalog.json` and `docs/REPOSITORY-ARCHITECTURE.md` (from repository root)
@@ -30,7 +30,7 @@ docker build -t local/opik-access-guard:test mcp/opik-mcp/access-guard
 - Unauthenticated public HTTPS MCP: 401 with a Bearer/OAuth challenge.
 - Unauthenticated local Nginx proxy, direct Caddy route, forged JWT: 403.
 - Docker `access-guard` and Nginx proxy: running/healthy; nginx config validation and reload PASS.
-- `opik-run-enricher` still reads Opik through its internal API and reads Hindsight bank stats, without external MCP OAuth.
+- Historical evidence from the removed `opik-run-enricher` described Opik and Hindsight reads without external MCP OAuth; it does not establish a current worker or live consumer.
 - Known genuine Paperclip issue run `20269f6a-ec02-426c-9921-c9afac2f8adb` resolves to an Opik trace with LLM/tool spans, `paperclip.run.audit_summary` and `hindsight.bank.stats_snapshot`. The latter is a bank diagnostic, **not proof of native Hindsight use in that run**.
 - **Outstanding mandatory positive gate:** reconnect the existing ChatGPT Opik plugin via the Access OAuth flow, then verify authorized MCP `tools/list` and `tools/call`. A failed tool after Access hardening is not a reason to reopen anonymous access.
 - Stock Opik MCP queries indexed Opik content; it is not a direct authorized PC/VAI/Ubuntu/Coolify administrative client. Future data enrichment must use least-privilege named adapters and sanitization. Do not claim full cross-system E2E without those readbacks.
