@@ -28,7 +28,6 @@ on:
       - 'ops/harness/credentials/github-app-capability-registry.json'
       - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
       - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
-      - 'ops/systemd/github-ops-reader-refresh.service'
       - '.github/workflows/github-ops-mcp-ci.yml'
   push:
     branches: [main]
@@ -55,7 +54,6 @@ on:
       - 'ops/harness/credentials/github-app-capability-registry.json'
       - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
       - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
-      - 'ops/systemd/github-ops-reader-refresh.service'
       - '.github/workflows/github-ops-mcp-ci.yml'
 
 permissions:
