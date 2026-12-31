@@ -2,8 +2,8 @@
 
 Source-only: no Coolify call, no credential and no deployment. It validates the
 Compose shape, the preserved Cloudflare Access/JWT origin boundary, candidate
-network isolation, Python-only health checks, exact changed-path selection and
-the held image-based rollback identity.
+network isolation, Python-only health checks, exact native workflow path
+selection and the held image-based rollback identity.
 
 Run from the repository root:
 
@@ -14,12 +14,12 @@ The Docker-backed proxy/auth integration also needs a Docker daemon:
     OPIK_MCP_DOCKER_TESTS=1 python3 -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
 """
 import difflib
+import fnmatch
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 
@@ -249,24 +249,35 @@ class NativeComposeContractTests(unittest.TestCase):
         self.assertFalse(row["release_ready"])
 
     def test_changed_and_unrelated_path_selection(self):
-        sys.path.insert(0, str(REPO_ROOT / "scripts"))
-        try:
-            from pr_build_root_selection import select_pr_build_roots
-        finally:
-            sys.path.pop(0)
+        workflows = (
+            REPO_ROOT / ".github" / "workflows" / "opik-mcp-access-guard.yml",
+            REPO_ROOT / ".github" / "workflows" / "owned-compose-candidates.yml",
+        )
 
-        def selected(paths):
-            return {row["service"] for row in select_pr_build_roots(paths)}
+        def native_paths(workflow):
+            data = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+            on = data.get("on") or data.get(True) or {}
+            patterns = []
+            for event in ("pull_request", "push"):
+                filters = (on.get(event) or {}).get("paths") or []
+                patterns.extend(str(pattern) for pattern in filters)
+            return patterns
 
-        for changed in ("mcp/opik-mcp/proxy/Dockerfile",
-                        "mcp/opik-mcp/compose.native.yml",
-                        "mcp/opik-mcp/tests/test_native_compose.py"):
-            with self.subTest(changed=changed):
-                self.assertIn("opik-mcp", selected({changed}))
-        for unrelated in ("mcp/comfy-mcp/Dockerfile", "docs/SOURCE-ONLY-AND-LOCAL-BUILDS.md",
-                          "ops/repowise/README.md"):
-            with self.subTest(unrelated=unrelated):
-                self.assertNotIn("opik-mcp", selected({unrelated}))
+        def selected(workflow, changed):
+            return any(fnmatch.fnmatchcase(changed, pattern)
+                       for pattern in native_paths(workflow))
+
+        for workflow in workflows:
+            for changed in ("mcp/opik-mcp/proxy/Dockerfile",
+                            "mcp/opik-mcp/compose.native.yml",
+                            "mcp/opik-mcp/tests/test_native_compose.py"):
+                with self.subTest(workflow=workflow.name, changed=changed):
+                    self.assertTrue(selected(workflow, changed))
+            for unrelated in ("mcp/comfy-mcp/Dockerfile",
+                              "docs/SOURCE-ONLY-AND-LOCAL-BUILDS.md",
+                              "ops/repowise/README.md"):
+                with self.subTest(workflow=workflow.name, unrelated=unrelated):
+                    self.assertFalse(selected(workflow, unrelated))
 
     @unittest.skipUnless(docker_available(), "docker compose unavailable")
     def test_compose_config_positive_and_missing_input_negative(self):
