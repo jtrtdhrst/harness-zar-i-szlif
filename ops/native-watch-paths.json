@@ -7,6 +7,11 @@
       "issue": "ZARI-599",
       "date": "2026-12-19",
       "change": "Reclassified mcp/coolify-mcp/config/machine-principal-scopes.json from proven non-input to runtime input: the coolify-mcp image now bundles config/ and applies the inventory at startup, so an inventory-only push must trigger its native build. The exclusion was removed from ops/release-lanes.json and a focused matcher regression added."
+    },
+    {
+      "issue": "ZARI-941",
+      "date": "2026-12-31",
+      "change": "Classified mcp/github-mcp/native-mcp-client.mjs and tests/native-catalog-smoke.mjs as build inputs after adding the pinned read-only native child and build smoke; kept the existing e2e exclusion consistent with live Coolify watch paths."
     }
   ],
   "purpose": "Per-application audit of native Coolify watch paths for the 12 owned Harness Git-backed applications. It classifies every tracked file under each application root as a real build/runtime/verification input or a proven non-input. The exact narrowed pattern list lives once in ops/release-lanes.json and is validated by scripts/native_watch_paths.py.",
@@ -71,8 +76,10 @@
       "inputs": [
         "Dockerfile",
         "extended-tools.mjs",
+        "native-mcp-client.mjs",
         "server.mjs",
         "tests/*.test.mjs",
+        "tests/native-catalog-smoke.mjs",
         "tests/server-fixture.mjs"
       ],
       "non_inputs": [
@@ -81,8 +88,8 @@
         "e2e/**"
       ],
       "evidence": [
-        "Dockerfile COPY: server.mjs, extended-tools.mjs and tests into the verify stage; runtime ships server.mjs and extended-tools.mjs.",
-        "node --test executes tests/*.test.mjs and imports tests/server-fixture.mjs; package.json is never copied and no dependency install runs, so it cannot change the image.",
+        "Dockerfile COPY: server.mjs, extended-tools.mjs, native-mcp-client.mjs and tests into the verify stage; runtime ships server.mjs, extended-tools.mjs and native-mcp-client.mjs.",
+        "node --test executes tests/*.test.mjs and imports tests/server-fixture.mjs; tests/native-catalog-smoke.mjs is executed by the verify build; package.json is never copied and no dependency install runs, so it cannot change the image.",
         "README.md, RELEASE-DIAGNOSTICS.md, BUILD_DELIVERY_E2E.md and e2e/*.md are documentation only."
       ]
     },

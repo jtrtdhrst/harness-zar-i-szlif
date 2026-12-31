@@ -118,3 +118,7 @@ jobs:
         run: docker build -t github-ops-mcp:ci ./mcp/github-mcp
       - name: Validate packaged server syntax
         run: docker run --rm --entrypoint node github-ops-mcp:ci --check /app/server.mjs
+      - name: Verify production runtime isolation
+        env:
+          GITHUB_MCP_RUNTIME_IMAGE: github-ops-mcp:ci
+        run: node --test mcp/github-mcp/tests/runtime-isolation-smoke.test.mjs

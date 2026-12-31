@@ -1,4 +1,4 @@
-# Product and Harness — single workspace, separate owners
+# Product and Harness - single workspace, separate owners
 
 | Domain | Repository owner | Verify against |
 | --- | --- | --- |
@@ -7,7 +7,7 @@
 | Shared API/provider-consumer contracts | `product` + `harness` | Code signatures, endpoint hosts, tests, actual runtime connections |
 | Agent orchestration, prompts, source-provider and memory integrations | `harness` | Current Multica/Hermes configuration, not archived Paperclip instructions |
 
-For every new task: Repowise `list_repos` → exact repository and SHA → `get_context` for affected files → cross-repo `get_blast_radius` → verify candidate edges against implementation and deployment → document tests/review/rollout/readback. 
+For every new task: inspect the exact repository and SHA through authorized native GitHub access, read affected files and contracts, verify cross-repo impact against current implementation/config/tests/deployment, then document tests, review, rollout and readback. Do not use retired RepoWise lookup tooling or archived Paperclip instructions as active policy.
 
 **Provenance**: Paperclip Wiki historical source is preserved but is NOT a real-time topology, and archived AGENTS.md is not current runtime policy.
 

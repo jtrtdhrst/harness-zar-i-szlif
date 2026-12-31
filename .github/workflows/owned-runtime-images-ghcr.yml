@@ -18,7 +18,6 @@ on:
     paths:
       - 'integrations/hermes-paperclip/gateway/**'
       - 'mcp/multica-mcp/**'
-      - 'ops/repowise/**'
       - 'ops/service-build-roots.json'
       - 'scripts/select_owned_runtime_builds.py'
       - 'scripts/test_select_owned_runtime_builds.py'
@@ -30,7 +29,6 @@ on:
       # Hermes Gateway is published automatically no more: its Coolify
       # application builds natively from Git. PR validation and explicit
       # workflow_dispatch recovery remain available.
-      - 'ops/repowise/**'
       - 'scripts/select_owned_runtime_builds.py'
       - '.github/workflows/owned-runtime-images-ghcr.yml'
   workflow_dispatch:
@@ -42,7 +40,6 @@ on:
         options:
           - all
           - hermes-gateway
-          - repowise-deployment-publisher-staging
 
 permissions:
   contents: read

@@ -1,16 +1,24 @@
-# GitHub Ops MCP — release diagnostics
+# Unified GitHub MCP — release diagnostics
 
-The existing PR #204 / ZARI-263 adds three read-only tools:
-- github_get_effective_main_rules: effective rules on main, not merely ruleset names.
-- github_list_environments: bounded deployment environment and protection policy metadata; no secrets.
-- github_get_pr_reviews: exact expected PR head SHA, bounded review evidence, stale-head refusal and post-read SHA recheck.
+This document supersedes the historic BGH token-file refresh instructions below. Do not install or enable `github-ops-reader-refresh.service` or `github-ops-reader-refresh.timer`, and do not project Multica credentials into a BGH volume.
 
-All three use the existing allowlisted repository reader. Provider permission errors remain errors; a truncated list or unknown policy is not proof of release readiness. These tools never approve, change policies, merge or deploy. Existing write gates and GitHub protections remain unchanged.
+## Intended runtime
 
-The Product release migration is tracked in ZARI-269 and Product PR #190. The GitHub Ops MCP source change requires independent review, CI and authorized deployment before claiming these tools are available in production. RepoWise indexes merged source, not an unmerged PR.
+- The BGH service reads one owner-provided `GITHUB_TOKEN` Coolify secret for its direct REST calls and the pinned official GitHub MCP read-only child.
+- Inbound MCP caller authentication remains separate (`GITHUB_OPS_CALLER_TOKEN` or current Cloudflare Access validation).
+- The service has no reader/writer/reviewer token files, no BGH token projector, and no BGH-specific systemd refresh.
+- Multica's own native GitHub agent credentials and refresh lifecycle remain owned by Multica; no BGH token is mounted or injected into agent environments.
+- BGH exposes no formal review-submission, ready-for-review, merge, or workflow-dispatch operation. Those steps remain in Multica's native flow.
 
-## Reader recovery — 2026-11-27
+## Pre-release checks
 
-Production BGH returned AUTH_FILE_EXPIRED after the legacy Multica-wide refresher was removed. The existing reviewed main reader mint and atomic projection functions restored live read-only GitHub calls, without renewing the writer grant. The branch-deletion preview still fails MERGE_NOT_VERIFIED on the old production implementation. The new explicit `--github-ops-reader-only` mode is a candidate for a single BGH-scoped systemd schedule, independent of Multica agent credentials; it does not activate or renew writer/runner/release grants. Do not install the legacy all-role service as a side effect. Before installation: independent exact-head review, approved source merge, verified service/volume ownership, CI and controlled rotation readback. No release or write authorization is implied.
+1. Read the exact source commit and the current Coolify application configuration.
+2. Build the pinned child image and run the Node suite plus the actual child initialize/tool-catalog smoke check.
+3. Keep `GITHUB_OPS_WRITES_ENABLED=false` until the owner enters a PAT in Coolify and `github_diagnose_access` returns the intended account and expected repository read access.
+4. Confirm no old BGH reader volume or `GITHUB_OPS_*_TOKEN_FILE` variable remains on the candidate service.
+5. Verify the actual consumer's `tools/list`, auth denial, and safe readback through the live MCP endpoint after an authorized deployment.
+6. Verify Multica's native GitHub agent flow independently; no BGH file, token, timer, reviewer identity, or merge orchestration may participate.
 
-The proposed native systemd schedule is `ops/systemd/github-ops-reader-refresh.service` and `ops/systemd/github-ops-reader-refresh.timer`. Install the exact reviewed main versions of the existing three credential helper files into the root-owned libexec directory before enabling the timer. Never enable the removed all-role timer. Keep the existing writer grant disabled/expired until independently authorized; this schedule does not issue it. Verify the timer's successful exit, expiry advancement over consecutive rotations, same-scope BGH calls and unauthorized write refusal. Record installation and rollback separately from the OCI image release.
+## Release boundary
+
+A source change, successful unit test, image build, or healthy container alone is not production E2E. Preserve ZARI-213's release HOLD and existing protected-branch/independent-review/release-authorization gates. Do not alter main protection or deploy without the separate release authorization. Record the previous image/configuration for rollback, and do not roll back Multica's native credentials as part of a BGH service rollback.

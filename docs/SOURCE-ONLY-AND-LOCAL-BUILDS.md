@@ -1,6 +1,6 @@
 # Source-only folders and production image builds
 
-Policy (2026-11-09): retain non-MCP sources in this repository for agent and RepoWise context. Source presence does **not** authorize a Docker build, deployment, or Cloudify/Coolify service creation.
+Policy (2026-11-09): retain non-MCP sources in this repository for agent context and historical reference. Source presence does **not** authorize a Docker build, deployment, or Cloudify/Coolify service creation.
 
 ## Two distinct operations
 
@@ -15,7 +15,7 @@ Source-only (no automatic image builds solely because they are in Git): `comfy/`
 
 Standalone MCP sources (`*-mcp/`) are independently eligible for narrowly scoped CI builds **only after** deployed-resource source binding and release policy verification. `integrations/hermes-paperclip/gateway/`, `integrations/*-overlay/`, `opik-run-enricher/` and `mcp-edge/` are explicit non-MCP or infrastructure exceptions: build only for a specifically approved active runtime, not on every repository push. Never classify by string matching alone when a manifest declares a special case.
 
-For Coolify Git-backed source references used only for RepoWise bootstrap, disable automatic deployment; they are not application release targets. Do not delete them or their source code during repository cleanup.
+Coolify Git-backed source references kept for bootstrap or navigation tooling are not application release targets; automatic deployment must be disabled for them. Retired RepoWise bootstrap references are not active policy and must not be reintroduced.
 
 ## Production acceptance criteria
 
@@ -309,4 +309,3 @@ The Harness delivery controller must not treat a merged pull request as permissi
 **Not claimed here:** nothing is deployed or installed by this change, and namespace-level network isolation for the test run is *not* implemented by these modules. The remaining owner/operator step is to install the modules above, the reviewed unit, the policy file and the attestation key on the approved host (stop timer → back up controller and unit → stage → verify digests → policy/key → install unit and `daemon-reload` → negative canaries → re-enable), then read back that a held lane produces no build and no deploy and that a forged attestation or a mismatched SHA is denied. Network isolation of the test runner, the checkout the timer builds from, and the exact policy contents are part of that audited host activation, not of this source change. Until it is installed and read back, the installed controller behaviour is unchanged and no hold is enforced at runtime.
 
 **Known same-defect sibling path (not owned by ZARI-240):** `paperclip-mcp/gitops/paperclip-mcp-auto-release.py` verifies merged PR, CI and native review but never consults `ops/release-lanes.json`, so it can auto-release `paperclip-mcp` while the manifest holds it. That path belongs to the `paperclip-mcp` owner and needs its own bounded change and review.
-

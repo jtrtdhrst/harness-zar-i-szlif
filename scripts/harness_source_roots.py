@@ -16,7 +16,6 @@ OTHER_ROOTS = {
     "mcp-edge": "gateways/mcp-edge",
     "plasmic": "apps/plasmic",
     "hermes-gateway": "integrations/hermes-paperclip/gateway",
-    "repowise-deployment-publisher-staging": "ops/repowise",
 }
 
 def source_path_prefix(service: str) -> str:

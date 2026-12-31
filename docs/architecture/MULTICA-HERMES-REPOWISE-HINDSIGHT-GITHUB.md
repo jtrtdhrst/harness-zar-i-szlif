@@ -1,3 +1,5 @@
+> **Historical archive (superseded).** RepoWise and the dedicated Vectorize Hindsight admin gateway have been retired. This document preserves pre-retirement architecture and evidence only; it is not active policy or a current deployment description. See `docs/native-multica-hermes-runtime.md` for the current runtime.
+
 # Żar i Szlif — Execution, Model Routing and Knowledge Architecture
 
 > Canonical source: harness Git repository; indexed by RepoWise. Updated: 2026-11-10.

@@ -147,76 +147,6 @@ class McpSourceBuildContract(unittest.TestCase):
                 self.assertIn("ghcr.io/", yaml)
                 self.assertIn("org.opencontainers.image.revision", yaml)
 
-    def assert_repowise_doc_parity(self, doc):
-        """Every active source-owned MCP must have one exact documented 5-column row."""
-        owned = owned_services()
-        self.assertIn("## Current source-owned MCPs", doc)
-        self.assertIn("Additional owned non-MCP runtime image roots", doc)
-        table = doc.split("## Current ", 1)[1].split(
-            "Additional owned non-MCP runtime image roots", 1
-        )[0]
-        lines = [line for line in table.splitlines() if line.startswith("| ")]
-        self.assertGreaterEqual(len(lines), 2)
-        self.assertEqual(lines[0].split("|")[1].strip(), "Coolify service")
-        self.assertEqual(len(lines) - 2, len(owned))
-        seen = set()
-        bt = chr(96)
-        for line in lines[2:]:
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            self.assertEqual(len(cells), 5, f"Malformed MCP source row: {line}")
-            name = cells[0]
-            self.assertNotIn(name, seen, f"Duplicate documented MCP: {name}")
-            self.assertIn(name, owned, f"Undeclared or retired MCP in source contract: {name}")
-            row = owned[name]
-            if name == "coolify-mcp":
-                publisher = COOLIFY_FLOW
-            elif name in GENERAL:
-                publisher = GENERAL_FLOW
-            elif name in RUNTIME:
-                publisher = RUNTIME_FLOW
-            else:
-                self.assertIn(name, NATIVE_GIT_APPS)
-                publisher = NATIVE_LANE
-            root = row["root"]
-            full_dockerfile = row["dockerfile"]
-            self.assertTrue(full_dockerfile.startswith(root + "/"))
-            expected = [
-                name,
-                f"{bt}{row['uuid']}{bt}",
-                f"{bt}{root}{bt}",
-                f"{bt}{full_dockerfile[len(root) + 1:]}{bt}",
-                f"{bt}{publisher}{bt}" if publisher.endswith(".yml") else publisher,
-            ]
-            self.assertEqual(cells, expected, f"Incorrect UUID/root/Dockerfile/publisher: {name}")
-            seen.add(name)
-        self.assertEqual(seen, set(owned))
-        self.assertNotIn("unregistered-fixture-mcp", doc)
-
-    def test_repowise_documented_mcp_table_matches_owned_source_registry(self):
-        """The indexed source-build knowledge must track all 5 registry fields."""
-        doc = (ROOT / "ops/repowise/MCP_SOURCE_BUILDS.md").read_text()
-        self.assert_repowise_doc_parity(doc)
-
-    def test_repowise_documented_mcp_table_rejects_mutations(self):
-        """Fail closed on incorrect values, duplicates, and malformed table rows."""
-        doc = (ROOT / "ops/repowise/MCP_SOURCE_BUILDS.md").read_text()
-        original = next(line for line in doc.splitlines() if line.startswith("| coolify-mcp |"))
-        bt = chr(96)
-        uuid = "f7smgdueq8frlex9lfhp9iji"
-        mutations = {
-            "wrong_uuid": original.replace(uuid, "unknownuuid"),
-            "wrong_context": original.replace("mcp/coolify-mcp", "mcp/unknown-mcp"),
-            "wrong_dockerfile": original.replace(f"{bt}Dockerfile{bt}", f"{bt}Missingfile{bt}"),
-            "wrong_publisher": original.replace("coolify-mcp-ci.yml", "mcp-images-ghcr.yml"),
-            "missing_backticks": original.replace(f"{bt}{uuid}{bt}", uuid),
-            "duplicate": original + "\n" + original,
-            "extra_malformed": original + "\n| ghost-mcp | missing | mcp/ghost | Dockerfile | publisher |",
-        }
-        for name, replacement in mutations.items():
-            with self.subTest(mutation=name):
-                self.assertNotEqual(replacement, original)
-                with self.assertRaises(AssertionError):
-                    self.assert_repowise_doc_parity(doc.replace(original, replacement, 1))
 
     def test_active_mcp_readme_cannot_list_retired_qdrant_mcp(self):
         """Retired source must not reappear as a live MCP in the operator inventory."""
@@ -325,7 +255,6 @@ class McpSourceBuildContract(unittest.TestCase):
         expected = {
             "cloudflared-mcp": "vendor-image",
             "mcp-activation": "vendor-image",
-            "repowise-mcp-runtime": "local-image-unknown-source",
             "zar-i-szlif-mcp-host": "other-repository",
             "zar-i-szlif-mcp-host-image": "other-repository",
         }
@@ -338,7 +267,7 @@ class McpSourceBuildContract(unittest.TestCase):
         flow = (WORKFLOWS / "pr-merge-gate.yml").read_text()
         self.assertIn("test_mcp_build_contract.py -v", flow)
         self.assertIn("test_service_build_roots.py -v", flow)
-        self.assertTrue((ROOT / "ops/repowise/MCP_SOURCE_BUILDS.md").is_file())
+        self.assertTrue((ROOT / "docs/history/repowise/MCP_SOURCE_BUILDS.md").is_file())
         self.assertFalse((WORKFLOWS / "source-build-roots-pr.yml").exists(),
                          "duplicate all-root PR build workflow must stay retired")
 

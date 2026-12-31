@@ -1,16 +1,9 @@
-# Repowise agent lookup contract
+# Agent lookup contract
 
-- Private endpoint: `http://repowise-mcp:7338/mcp` in the Coolify internal network; requires bearer authentication.
-- First call `list_repos`, confirm distinct aliases `product` and `harness` and indexed commit SHA.
-- Use `get_context`, `search_codebase`, `get_why` and `get_change_risk` for target code and decisions.
-- Use `get_blast_radius` and `get_architecture` for multi-repo impact, but inspect evidence; generic route matches `/health` or OAuth discovery **do not prove** a dependency.
-- Validate against actual GitHub, service configuration and Coolify readback; never assume an open PR is indexed `main`.
-- Only trust historical Paperclip pages as provenance, not active Multica role instructions.
+Repository code, service configuration and live runtime readback are the source of truth. Use the authorized native GitHub integration and current checked-out repository source for file inspection, review and evidence collection. Retired RepoWise lookup services and archived Paperclip instructions are not active policy or an authorized source of truth.
 
-## Backend architecture reference — authoritative dated snapshot
+## Backend architecture reference - historical snapshot
 
 - Historical dated snapshot (9 Nov 2026): `docs/architecture/BACKEND-ARCHITECTURE-2026-11-09.md` in `harness`. It covers the original backend, MCP, Multica and release design, but cannot prove the current implementation or production state. Use current code and exact runtime readback for any changed component.
-- Native RepoWise E2E retrieval: `list_repos` → `search_codebase(repo="harness",mode="path",query="BACKEND-ARCHITECTURE-2026-11-09.md")` → `get_context(repo="harness",targets=["docs/architecture/BACKEND-ARCHITECTURE-2026-11-09.md"])` → `get_symbol(repo="harness",symbol_id="docs/architecture/BACKEND-ARCHITECTURE-2026-11-09.md:1-80")`. Continue with subsequent line ranges for the relevant chapter; the source-range read is verified against the indexed live file.
-- If unscoped `get_answer` ranks unrelated code or claims that a source file is missing, **do not fabricate or repeat the answer**. Resolve exact path first with `search_codebase(mode="path")`, call `get_context(include=["skeleton+"])` and `get_symbol` for specific lines. For a source-owned question use `get_answer(repo="harness", scope="ops/repowise", question="one atomic question", include=["evidence","diagnostics"])`: the 21 Nov 2026 live A/B demonstrated this succeeds where an unscoped sync question returned unrelated release code. Treat `retrieval_quality=weak` as a routing failure, not absence of source. The exact authorized GitHub SHA remains the final code reference.
-- Observations are graded `LIVE`, `SOURCE`, `DOC`, `PARTIAL`, `OPEN`; historical documents and RepoWise decisions are **not release gates**. On 21 Nov 2026 the running RepoWise 0.60.1 MCP configured `REPOWISE_EMBEDDER=openai`, not the previously documented `mock`; this does not prove semantic retrieval quality. Inspect current `_meta.degraded` and source citation. The Harness index had 183 orphan search entries removed with an operator backup. Its 90 historical `tombstone` pages are intentionally excluded from both live indexes; a stock `doctor` coordinator-drift row can miscount these as missing vectors. Trust the SQL↔Vector and SQL↔FTS reconciliation only after verifying the actual fresh/tombstone counts and GitHub SHA. Do not delete tombstones or perform a paid reindex merely to green a percentage.
+- Verify any cross-repo claim against the exact authorized GitHub SHA, implementation, tests, service configuration and Coolify readback. Never assume an open PR equals indexed or deployed main.
 - Preserve repository boundaries: app code is owned by `product`, platform and infrastructure by `harness`; the central document lives in `harness` to avoid duplicating conflicting versions. Never use archived Paperclip instructions as active Multica policy.
