@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | [`mcp/`](mcp/) | **13 serwerów MCP**: kod, Dockerfile, testy, README | Oddzielny OCI obraz na serwer MCP lub jego backend |
 | [`gateways/`](gateways/) | Bramka edge dla tras MCP, autoryzacja, ruch HTTP/SSE | Osobne bramki, bez kopiowania kodu MCP |
-| [`workers/`](workers/) | Pracownicy asynchroniczni (Opik run enricher) | Worker, nie serwer MCP |
 | [`apps/`](apps/) | Plasmic WAB / Studio — aplikacja self-hosted | Wieloskładnikowa aplikacja, nie MCP |
 | [`integrations/`](integrations/) | Hermes–Paperclip, gateway, adaptery, testy E2E i historie integracji | Hermes Gateway i integracje agenta |
 | [`ops/`](ops/) | Mapa Coolify UUID, katalog obrazów, polityka wydań, systemd, kontrakty i dowody | Konfiguracja i system operacyjny, nie sama aplikacja |
@@ -20,7 +19,7 @@
 
 **Zacznij od [AGENTS.md](AGENTS.md).** Znajdziesz tam kanoniczne katalogi, zakres odpowiedzialności, sposób weryfikacji produkcji i regułę: kod w repo ≠ wdrożona wersja.
 
-- **Opik MCP** (`mcp/opik-mcp/`) przyjmuje autoryzowane żądania narzędzi Opik. **Opik run enricher** (`workers/opik-run-enricher/`) dopisuje bezpieczne metryki do zakończonych trace; to osobny worker, nie drugi serwer MCP.
+- **Opik MCP** (`mcp/opik-mcp/`) przyjmuje autoryzowane żądania narzędzi Opik. Historyczny `opik-run-enricher` został wycofany. Informacje o nim zachowano w historii Git.
 - **`ops/`** przechowuje mapowanie Coolify, kontrakty wydań i infrastrukturę; nie jest usługą ani katalogiem implementacji MCP. Pliki README i `project.yml` bez kodu nie świadczą o źródłach działającego kontenera.
 - **Ścieżki Coolify:** samo przeniesienie kodu do `mcp/` nie zmienia `base_directory` ani `watch_paths` produkcyjnej aplikacji. Agent ma sprawdzić je przed deploymentem, zwłaszcza dla `github-ops-mcp` i `multica-mcp`.
 

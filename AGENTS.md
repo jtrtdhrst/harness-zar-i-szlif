@@ -8,7 +8,6 @@ To repozytorium zawiera **kod własnych integracji MCP oraz konfigurację ich ur
 | --- | --- | --- |
 | `mcp/<usługa>/` | Jedyny kanoniczny kod serwera MCP, Dockerfile, zależności i testy | Jeden MCP = jeden folder; build context tego folderu |
 | `gateways/mcp-edge/` | Transport, proxy, routing i uwierzytelnienie edge | Nie duplikuj implementacji narzędzi MCP |
-| `workers/opik-run-enricher/` | Worker wzbogacający ukończone ślady Opik | Nie jest serwerem MCP ani drugim Opik |
 | `apps/plasmic/` | Osobna wielokomponentowa aplikacja Plasmic WAB | Nie przenoś jej do `mcp/` |
 | `integrations/hermes-paperclip/` | Gateway Hermes, adaptery Multica/Paperclip, testy integracyjne | Zachowaj task-scoped runtime i izolację |
 | `ops/` | UUID i mapy Coolify, kontrakty release, obrazy, systemd, dowody | **Konfiguracja operacyjna, nie kod kolejnego MCP** |
@@ -16,10 +15,10 @@ To repozytorium zawiera **kod własnych integracji MCP oraz konfigurację ich ur
 | `docs/` | Architektura, decyzje i instrukcje | Nie traktować starych runbooków jako żywego stanu |
 | `.github/workflows/` | Build i testy zależne od katalogów | Każdy selector musi odpowiadać kanonicznym ścieżkom |
 
-## Opik: dlaczego dwa katalogi
+## Opik
 
 - `mcp/opik-mcp/`: backend Opik MCP (`backend/`), kontrola dostępu JWT (`access-guard/`) i prywatny proxy (`proxy/`). **Przyjmuje** autoryzowane wywołania narzędzi Opik. Obecna produkcja jest usługą Coolify `egasedqaofxnzcqppuxi805h` z lokalnymi obrazami; kod odtworzony w repo nie oznacza automatycznego przestawienia obrazów.
-- `workers/opik-run-enricher/`: niezależny proces batch. **Wysyła** do istniejących trace w Opik dozwolone metryki/zliczenia z zakończonych przebiegów agentów oraz Hindsight, bez surowych logów, promptów i treści pamięci. Nie obsługuje `tools/list` ani `tools/call`. W odczytanej liście 38 zasobów Coolify (2026-11-23) nie ma osobnego zasobu o tej nazwie — nie zakładaj wdrożenia, sprawdź rzeczywistego operatora przed zmianą.
+- Dawny `workers/opik-run-enricher/` został wycofany. Jego źródło pozostaje w historii Git.
 - `ops/` to wspólna infrastruktura dla **wszystkich** integracji. Nie jest drugą implementacją Opik; `ops/mcp-images/catalog.json` przechowuje inwentaryzację obrazów, a nie skompilowany serwer.
 
 ## Procedura zmiany dla każdego agenta
@@ -37,6 +36,6 @@ To repozytorium zawiera **kod własnych integracji MCP oraz konfigurację ich ur
 - `ops/coolify-service-registry.json`: mapa 38 zasobów Coolify z inwentaryzacji 2026-11-23; weryfikuj ponownie przed akcją.
 - `ops/service-build-roots.json`: 16 katalogów własnego kodu i konfiguracja budowania.
 - `ops/mcp-images/catalog.json`: migawka obrazów, **nie atestacja** aktualnej produkcji.
-- `workers/opik-run-enricher/README.md` i `mcp/opik-mcp/README.md`: dwa niezależne procesy Opik.
+- `mcp/opik-mcp/README.md`: źródło i granice działania Opik MCP.
 
 Nigdy nie umieszczaj w repo tokenów, prawdziwych envów, bazy danych, zawartości wolumenów, prywatnych logów ani zrzutów sekretów. Nie usuwaj usług produkcyjnych jako skutku porządków struktury repo.
