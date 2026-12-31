@@ -9,11 +9,18 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   authorized,
+  hasDuplicateTokens,
   startupToken,
   productHostToken,
   resolveBinding,
   PRODUCT_HOST_ALLOWED_TOOLS,
   validateProductHostArgs,
+  mauticScopedToken,
+  MAUTIC_READ_ALLOWED_TOOLS,
+  MAUTIC_EDIT_ALLOWED_TOOLS,
+  MAUTIC_READ_ALLOWED_ARGS,
+  MAUTIC_EDIT_ALLOWED_ARGS,
+  validateMauticArgs,
 } from "./bridge-auth.mjs";
 
 // mantic-mcp (stdio) -> MCP Streamable HTTP bridge.
@@ -36,7 +43,15 @@ if (BRIDGE_TOKEN && RAW_PRODUCT_HOST_TOKEN && RAW_PRODUCT_HOST_TOKEN === BRIDGE_
   console.error("mantic-bridge refuses to start: PRODUCT_HOST_TOKEN must differ from BRIDGE_TOKEN");
   process.exit(1);
 }
+const RAW_MAUTIC_READ_TOKEN = startupToken(process.env.MAUTIC_READ_TOKEN);
+const RAW_MAUTIC_EDIT_TOKEN = startupToken(process.env.MAUTIC_EDIT_TOKEN);
+if (hasDuplicateTokens([BRIDGE_TOKEN, RAW_PRODUCT_HOST_TOKEN, RAW_MAUTIC_READ_TOKEN, RAW_MAUTIC_EDIT_TOKEN])) {
+  console.error("mantic-bridge refuses to start: configured bearer bindings must be unique");
+  process.exit(1);
+}
 const PRODUCT_HOST_TOKEN = productHostToken(RAW_PRODUCT_HOST_TOKEN, BRIDGE_TOKEN);
+const MAUTIC_READ_TOKEN = mauticScopedToken(process.env.MAUTIC_READ_TOKEN, [BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, process.env.MAUTIC_EDIT_TOKEN]);
+const MAUTIC_EDIT_TOKEN = mauticScopedToken(process.env.MAUTIC_EDIT_TOKEN, [BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, process.env.MAUTIC_READ_TOKEN]);
 const CHILD_PATH = process.env.MANTIC_ENTRYPOINT || "/app/build/index.js";
 const TOOL_CACHE_TTL_MS = 60_000;
 
@@ -52,6 +67,8 @@ function childEnv() {
   delete env.BRIDGE_TOKEN;
   delete env.PRODUCT_HOST_TOKEN;
   delete env.PRODUCT_HOST_BRIDGE_TOKEN;
+  delete env.MAUTIC_READ_TOKEN;
+  delete env.MAUTIC_EDIT_TOKEN;
   return env;
 }
 
@@ -120,19 +137,21 @@ async function forward(name, args) {
   return out;
 }
 
-async function callUpstreamTool(name, args) {
+async function callUpstreamTool(name, args, retry = true) {
   try {
     return await forward(name, args);
   } catch (error) {
-    // Child may have died: reconnect once and retry.
     dropUpstream();
+    if (!retry) throw new Error("Mautic write outcome is unknown. Verify the contact before retrying.");
     return await forward(name, args);
   }
 }
 
 function createFacade(scope = "bridge") {
   const productHost = scope === "product-host";
-  const allowedTools = productHost ? new Set(PRODUCT_HOST_ALLOWED_TOOLS) : null;
+  const mauticRead = scope === "mautic-read";
+  const mauticEdit = scope === "mautic-edit";
+  const allowedTools = productHost ? new Set(PRODUCT_HOST_ALLOWED_TOOLS) : mauticRead ? new Set(MAUTIC_READ_ALLOWED_TOOLS) : mauticEdit ? new Set(MAUTIC_READ_ALLOWED_TOOLS.concat(MAUTIC_EDIT_ALLOWED_TOOLS)) : null;
   const facade = new Server(
     { name: "mantic-bridge", version: "1.0.0" },
     { capabilities: { tools: {} } },
@@ -154,7 +173,7 @@ function createFacade(scope = "bridge") {
         content: [
           {
             type: "text",
-            text: `Tool not allowed for Product Host binding: ${toolName}`,
+            text: `Tool not allowed for ${scope} binding: ${toolName}`,
           },
         ],
         isError: true,
@@ -174,8 +193,14 @@ function createFacade(scope = "bridge") {
         };
       }
     }
+    if (mauticRead || mauticEdit) {
+      const allowedArgs = mauticRead ? MAUTIC_READ_ALLOWED_ARGS : Object.assign({}, MAUTIC_READ_ALLOWED_ARGS, MAUTIC_EDIT_ALLOWED_ARGS);
+      const argCheck = validateMauticArgs(allowedArgs, toolName, request.params.arguments);
+      if (!argCheck.ok) return { content: [{ type: "text", text: "Arguments not allowed for Mautic binding: " + toolName + " (" + argCheck.unknown.join(", ") + ")" }], isError: true };
+    }
     try {
-      return await callUpstreamTool(toolName, request.params.arguments);
+      const retry = !(mauticEdit && MAUTIC_EDIT_ALLOWED_TOOLS.includes(toolName));
+      return await callUpstreamTool(toolName, request.params.arguments, retry);
     } catch (error) {
       return {
         content: [
@@ -227,7 +252,9 @@ const httpServer = createServer((req, res) => {
       });
       return;
     }
-    if (url.pathname !== "/mcp") {
+    const scopedPath = url.pathname === "/mcp/mautic-read" ? "mautic-read"
+      : url.pathname === "/mcp/mautic-edit" ? "mautic-edit" : null;
+    if (url.pathname !== "/mcp" && !scopedPath) {
       sendJson(res, 404, { error: "Not found" });
       return;
     }
@@ -235,8 +262,10 @@ const httpServer = createServer((req, res) => {
       sendJson(res, 405, { error: "Method not allowed; use POST" }, { allow: "POST" });
       return;
     }
-    const binding = resolveBinding(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN);
-    if (!binding.authorized) {
+    const binding = resolveBinding(req, BRIDGE_TOKEN, PRODUCT_HOST_TOKEN, MAUTIC_READ_TOKEN, MAUTIC_EDIT_TOKEN);
+    const scopeMatchesPath = scopedPath ? binding.scope === scopedPath
+      : binding.scope !== "mautic-read" && binding.scope !== "mautic-edit";
+    if (!binding.authorized || !scopeMatchesPath) {
       sendJson(
         res,
         401,

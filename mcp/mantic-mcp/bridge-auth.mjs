@@ -75,14 +75,11 @@ export const productHostAuthorizedRequest = productHostAuthorized;
 
 // Resolve which binding a request satisfies. Returns a small descriptor so the
 // bridge can apply the correct tool filter and allowlist.
-export function resolveBinding(req, bridgeToken, productToken = null) {
-  if (authorized(req, bridgeToken)) {
-    return { scope: "bridge", authorized: true, productHost: false };
-  }
-  if (productToken && authorized(req, productToken)) {
-    return { scope: "product-host", authorized: true, productHost: true };
-  }
-  return { scope: null, authorized: false, productHost: false };
+export function resolveBinding(req, bridgeToken, productToken, mauticReadToken, mauticEditToken) {
+  if (authorized(req, bridgeToken)) return { scope: "bridge", authorized: true, productHost: false };
+  var matches = [["product-host", productToken], ["mautic-read", mauticReadToken], ["mautic-edit", mauticEditToken]].filter(function (entry) { return entry[1] && authorized(req, entry[1]); });
+  if (matches.length !== 1) return { scope: null, authorized: false, productHost: false };
+  return { scope: matches[0][0], authorized: true, productHost: matches[0][0] === "product-host" };
 }
 
 // Alias for the same resolver.
@@ -195,3 +192,31 @@ export function assertProductHostArgs(toolName, args) {
 // Alias names for callers/tests using either wording.
 export const productHostArgsValid = validateProductHostArgs;
 export const validateProductHostArguments = validateProductHostArgs;
+
+export const MAUTIC_READ_ALLOWED_TOOLS = Object.freeze(["get_contact", "search_contacts"]);
+export const MAUTIC_EDIT_ALLOWED_TOOLS = Object.freeze(["create_contact", "update_contact"]);
+export const MAUTIC_READ_ALLOWED_ARGS = Object.freeze({ get_contact: Object.freeze(["id", "email"]), search_contacts: Object.freeze(["search", "limit", "start", "orderBy", "orderByDir", "publishedOnly", "minimal"]) });
+export const MAUTIC_EDIT_ALLOWED_ARGS = Object.freeze({ create_contact: Object.freeze(["email", "firstName", "lastName", "phone", "company", "position"]), update_contact: Object.freeze(["id", "email", "firstName", "lastName", "phone", "company", "position"]) });
+export function mauticScopedToken(value, otherTokens) { var token = startupToken(value); return token && otherTokens.every(function (other) { return token !== startupToken(other); }) ? token : null; }
+export function hasDuplicateTokens(values) { var tokens = values.map(startupToken).filter(Boolean); return new Set(tokens).size !== tokens.length; }
+export function validateMauticArgs(allowedByTool, toolName, args) {
+  if (!Object.prototype.hasOwnProperty.call(allowedByTool, toolName)) return { ok: false, unknown: [] };
+  if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) return { ok: false, unknown: ["invalid"] };
+  const values = args || {};
+  const allowed = new Set(allowedByTool[toolName]);
+  const unknown = Object.keys(values).filter(function (key) {
+    const value = values[key];
+    if (!allowed.has(key) || (value !== null && typeof value === "object")) return true;
+    if (key === "id") return !Number.isSafeInteger(value) || value <= 0;
+    if (key === "limit") return !Number.isSafeInteger(value) || value <= 0 || value > 200;
+    if (key === "start") return !Number.isSafeInteger(value) || value < 0;
+    if (key === "publishedOnly" || key === "minimal") return typeof value !== "boolean";
+    if (key === "orderByDir") return value !== "ASC" && value !== "DESC";
+    return typeof value !== "string" || value.trim().length === 0;
+  });
+  if (toolName === "get_contact" && values.id === undefined && !values.email) unknown.push("id-or-email");
+  if (toolName === "update_contact" && values.id === undefined) unknown.push("id");
+  if (toolName === "update_contact" && !Object.keys(values).some(function (key) { return key !== "id"; })) unknown.push("field");
+  if (toolName === "create_contact" && !values.email) unknown.push("email");
+  return { ok: unknown.length === 0, unknown: unknown };
+}

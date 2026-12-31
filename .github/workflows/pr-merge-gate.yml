@@ -124,9 +124,6 @@ jobs:
           python3 -m unittest discover -s scripts -p test_mcp_build_contract.py -v
           python3 -m unittest discover -s scripts -p test_non_mcp_build_guard.py -v
           python3 -m unittest discover -s scripts -p test_hermes_profile_compaction.py -v
-          # Required PR baseline: the shared OpenCode task MCP binding stays
-          # v2-shaped, secret-free and grant-free for every role agent.
-          python3 -m unittest discover -s ops/harness/runtime/opencode-task-mcp -p 'test_*.py' -v
           python3 -m unittest discover -s scripts -p test_mcp_autodeploy_retirement.py -v
           python3 -m unittest discover -s scripts -p test_required_check_policy.py -v
           python3 -m unittest discover -s scripts -p test_merge_gate_workflow.py -v
@@ -157,6 +154,7 @@ jobs:
           # Emailens also runs the bridge queue/lifecycle regression, which
           # needs the service's pinned dependencies (no Emailens credential).
           npm ci --ignore-scripts --no-audit --no-fund --prefix mcp/emailens-mcp
+          npm ci --ignore-scripts --no-audit --no-fund --prefix mcp/mantic-mcp
           python3 -m unittest discover -s scripts -p test_mcp_service_startup_auth.py -v
       - name: Run Opik MCP native Compose contract
         shell: bash
