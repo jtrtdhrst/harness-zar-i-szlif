@@ -1,0 +1,179 @@
+{
+  "permissions": [
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "subagent",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "execute",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica issue *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "multica issue *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "\"$MULTICA_CLI_PATH\" issue *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "$MULTICA_CLI_PATH issue *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "printf *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "base64",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "base64 -d",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "base64 --decode",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "base64 -w 0",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "pwd",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "true",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif/*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif/* *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif/* --method GET",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "/srv/multica-zar/.local/bin/multica repo gh-proxy -- api repos/jtrtdhrst/zar-i-szlif/pulls/*/reviews --method POST *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "*>*",
+      "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*github.com*",
+      "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*githubusercontent.com*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "glob",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "grep",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.ssh/*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.pem",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.key",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.credentials.json",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.example",
+      "effect": "allow"
+    }
+  ]
+}
