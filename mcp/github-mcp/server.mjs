@@ -325,9 +325,14 @@ export function makeServer(config={}) {
     }
     if(NATIVE_QUERY_TOOLS.has(name)){
       const query=String(scoped.query??'');
+      const quote=String.fromCharCode(34),sentinel=String.fromCharCode(0);
+      const normalized=query.replace(/([-\w.]+:)"([^"]*)"/g,function(all,prefix,value){return prefix+sentinel+value+sentinel;})
+        .replaceAll(quote,"").replaceAll(sentinel,quote);
+      if(normalized!==query&&(/\b(?:AND|OR|NOT)\b|[()]/i.test(normalized)||/repo\s*:/i.test(normalized)))
+        throw error("REPO_DENIED","Native search query has ambiguous quote boundaries");
       // Search-query Boolean syntax and any ambiguous repo qualifier boundary
       // can weaken the repository filter added by the upstream search helper.
-      if(/\b(?:OR|NOT)\b|[()]/i.test(query))
+      if(/\b(?:AND|OR|NOT)\b|[()]/i.test(query))
         throw error('REPO_DENIED','Native search does not allow Boolean query operators');
       const qualifiers=[...query.matchAll(/repo\s*:/gi)];
       if(qualifiers.length){
@@ -879,3 +884,4 @@ if(process.argv[1]&&import.meta.url.endsWith(process.argv[1])){
   const port=Number(process.env.PORT??3000);
   makeServer().listen(port,'0.0.0.0',()=>console.log(`github-ops-mcp listening on port ${port}; credential values never logged`));
 }
+

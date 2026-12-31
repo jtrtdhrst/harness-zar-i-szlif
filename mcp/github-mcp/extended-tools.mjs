@@ -267,14 +267,23 @@ export async function executeExtension(name,p,d){
   }
   if(name==='github_search_code'){
     const query=assertMessage(p.query,'query',200);
-    if(/(?:^|\s)repo\s*:/i.test(query))throw error('SEARCH_SCOPE_DENIED','Repository qualifiers are server-controlled');
+    const normalized=query.replaceAll(String.fromCharCode(34),"").replaceAll(String.fromCharCode(39),"");
+    if(/repo\s*:/i.test(query)||/repo\s*:/i.test(normalized)||/\b(?:AND|OR|NOT)\b|[()]/i.test(query)||/\b(?:AND|OR|NOT)\b|[()]/i.test(normalized))
+      throw error("SEARCH_SCOPE_DENIED","Repository qualifiers and Boolean operators are server-controlled");
     const {page,perPage}=pagination(p.page??1,p.per_page??30);
     const response=await api('GET',`/search/code?q=${encodeURIComponent(`${query} repo:${repo}`)}&per_page=${perPage}&page=${page}`);
     if(!Array.isArray(response.items)||!Number.isSafeInteger(response.total_count))throw error('SEARCH_INVALID','GitHub code-search response is invalid');
-    return {repo,query,page,per_page:perPage,count:response.items.length,total_count:response.total_count,
+    const allowedRepo=repo.toLowerCase(),items=[];
+    for(const item of response.items){
+      const fullName=item?.repository?.full_name;
+      if(typeof fullName!=="string"||fullName.toLowerCase()!==allowedRepo)
+        throw error("SEARCH_SCOPE_DENIED","GitHub code-search result repository is outside the allowlist");
+      items.push(item);
+    }
+    return {repo,query,page,per_page:perPage,count:items.length,total_count:response.total_count,
       incomplete_results:Boolean(response.incomplete_results),truncated:page*perPage<Math.min(response.total_count,1000),
       next_page:page*perPage<Math.min(response.total_count,1000)?page+1:null,
-      results:response.items.map(i=>({name:i.name,path:i.path,sha:i.sha,html_url:i.html_url,repository:i.repository?.full_name??null}))};
+      results:items.map(i=>({name:i.name,path:i.path,sha:i.sha,html_url:i.html_url,repository:i.repository.full_name}))};
   }
   if(name==='github_rerun_failed_jobs'){
     const runId=p.run_id,sha=assertSHA(p.expected_sha).toLowerCase();
@@ -382,3 +391,6 @@ export async function executeExtension(name,p,d){
   }
   return undefined;
 }
+
+
+
