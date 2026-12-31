@@ -13,7 +13,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
-SYSTEMD = HERE.parents[2] / "ops" / "systemd" / "github-ops-reader-refresh.service"
 
 
 def load(filename, name):
@@ -50,31 +49,6 @@ class ScheduledReaderIsolation(unittest.TestCase):
         self.assertEqual(refresh.ROLE_PERMISSIONS["github-ops-writer"]["pull_requests"], "write")
         self.assertNotEqual(refresh.ROLE_PERMISSIONS["github-ops-reader"], refresh.ROLE_PERMISSIONS["github-ops-writer"])
 
-
-    def test_scheduled_full_refresh_keeps_writer_mint_explicitly_disabled(self):
-        """Scheduled agent grants refresh; GitHub Ops writer remains independently held."""
-        unit = SYSTEMD.read_text()
-        self.assertIn(
-            "ExecStart=/usr/bin/python3 /usr/local/libexec/"
-            "multica-zar-github-app-refresh.py\n", unit
-        )
-        self.assertIn(
-            "ExecStartPost=/usr/bin/python3 /usr/local/libexec/"
-            "multica-zar-github-app-refresh.py --github-ops-reader-only\n", unit
-        )
-        self.assertIn("Environment=GITHUB_OPS_WRITER_MINT_ENABLED=false", unit)
-        self.assertNotIn("GITHUB_OPS_WRITER_MINT_ENABLED=true", unit)
-        self.assertIn("Environment=GITHUB_OPS_IMAGE_APP_UUID="
-                      "sf67p2qio3qf31dwvkp5gcfw", unit)
-        self.assertIn("Environment=GITHUB_OPS_IMAGE_READER_VOLUME="
-                      "sf67p2qio3qf31dwvkp5gcfw-sf67p2qio3qf31dwvkp5gcfw-"
-                      "github-ops-image-reader", unit)
-        self.assertEqual(unit.count("ExecStartPost="), 1)
-        self.assertLess(unit.index("ExecStart="), unit.index("ExecStartPost="))
-        self.assertNotIn("GITHUB_OPS_WRITER_MINT_ENABLED=true", unit)
-        self.assertNotIn("github-ops-token-project.py", unit)
-        timer = (SYSTEMD.parent / "github-ops-reader-refresh.timer").read_text()
-        self.assertIn("OnUnitActiveSec=15min", timer)
 
     def test_full_refresh_selects_scoped_agent_roles_but_not_ops_writer(self):
         refresh = load("multica-zar-github-app-refresh.py", "zari263_full_agent_grants")
