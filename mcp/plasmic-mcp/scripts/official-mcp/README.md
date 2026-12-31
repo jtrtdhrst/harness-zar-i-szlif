@@ -11,7 +11,7 @@ The official Plasmic MCP is the `plasmic-designer` skill plus Chrome DevTools MC
 
 `chrome-devtools.mcp.json` is the native OpenCode MCP configuration equivalent to the official guide, pinned to the exact package version and matching the verified shared-runtime arguments: `--no-usage-statistics --no-performance-crux --headless --executablePath /opt/google/chrome/chrome --userDataDir /srv/multica-zar/.local/share/plasmic-studio-chrome`.
 
-The upstream skill was imported natively into Multica as `plasmic-designer-2` (`b9c24e98-3cba-4358-b9e6-a8d38a625443`) without overwriting the existing custom skill. Native agent binding is handled separately by the owner.
+The pinned upstream skill was imported natively into Multica as `plasmic-designer` (`b9c24e98-3cba-4358-b9e6-a8d38a625443`) without overwriting the existing custom skill (the legacy skill was renamed; native skill.get confirms this id is named `plasmic-designer`). Native agent binding is handled separately by the owner.
 
 ## Verification state
 

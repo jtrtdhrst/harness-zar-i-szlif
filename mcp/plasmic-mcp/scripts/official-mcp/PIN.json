@@ -6,7 +6,7 @@
     "repository": "https://github.com/plasmicapp/plasmic",
     "commit": "2ca77b0648168f791682bba30a919eb3a7918c2e",
     "skill_path": "ai/skills/plasmic-designer",
-    "license": "MIT, Copyright (c) 2021 Plasmic; upstream LICENSE.md at the pinned commit is preserved in official-mcp/LICENSE.md",
+    "license": "MIT, Copyright (c) 2021 Plasmic; upstream LICENSE.md at the pinned commit is preserved in scripts/official-mcp/LICENSE.md",
     "license_file": "LICENSE.md",
     "skill_files": {
       "SKILL.md": {"git_blob_sha": "ff05bbdc1d26d5f4a14243b2a0687dc18e933105", "size": 11176},
@@ -16,9 +16,9 @@
       "references/query-migration.md": {"git_blob_sha": "74524b37d3023018958625b2b534181d5b87f3e2", "size": 1797}
     },
     "multica_workspace_skill": {
-      "name": "plasmic-designer-2",
+      "name": "plasmic-designer",
       "id": "b9c24e98-3cba-4358-b9e6-a8d38a625443",
-      "note": "Imported from the pinned upstream path without overwriting the existing custom skill; native agent binding is tracked separately by the owner. Designer verification is tracked in ZARI-981."
+      "note": "Imported from the pinned upstream path without overwriting the existing custom skill (the legacy skill was renamed; native skill.get confirms this id is named plasmic-designer). Native agent binding is tracked separately by the owner. Designer verification is tracked in ZARI-981."
     }
   },
   "chrome_devtools_mcp": {
