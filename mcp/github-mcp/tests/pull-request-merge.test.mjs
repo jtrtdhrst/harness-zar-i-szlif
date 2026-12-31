@@ -202,3 +202,26 @@ test('bypass fails closed for Product, missing permission, other rules, stale ba
     assert.equal(f.calls.some(c=>c.method==='PUT'),false,JSON.stringify(options));
   }
 });
+
+
+test('normal protected merge remains blocked for stale, unapproved, check and review-thread failures',async()=>{
+ const threadRules=[
+  {type:'pull_request',parameters:{required_approving_review_count:1,required_review_thread_resolution:true}},
+  {type:'required_status_checks',parameters:{required_status_checks:[{context:'CI',integration_id:15368}]}}
+ ];
+ const cases=[
+  [{reviews:[]},'REVIEW_REQUIRED'],
+  [{reviews:[{id:1,state:'APPROVED',commit_id:OTHER,user:{login:'reviewer'}}]},'REVIEW_REQUIRED'],
+  [{head:OTHER},'PR_NOT_ELIGIBLE'],
+  [{baseRace:true},'STALE_BASE'],
+  [{checks:[{name:'CI',status:'completed',conclusion:'failure',app:{id:15368}}]},'CHECKS_NOT_PASSING'],
+  [{checks:[{name:'CI',status:'in_progress',conclusion:null,app:{id:15368}}]},'CHECKS_NOT_PASSING'],
+  [{rules:threadRules,graphql:{mergeStateStatus:'BLOCKED',reviewDecision:'APPROVED'}},'MERGE_BLOCKED'],
+  [{rules:[]},'RULES_UNVERIFIED']
+ ];
+ for(const [options,code] of cases){
+  const f=fixture(options);
+  await assert.rejects(f.run(false),e=>e.code===code,JSON.stringify(options));
+  assert.equal(f.calls.some(c=>c.method==='PUT'),false,JSON.stringify(options));
+ }
+});
