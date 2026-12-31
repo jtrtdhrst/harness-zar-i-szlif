@@ -20,9 +20,18 @@ function startupToken(value) {
   return token || null;
 }
 
-if (process.env.MAUTIC_MCP_TOKEN) {
-  process.env.MAUTIC_READ_TOKEN = process.env.MAUTIC_MCP_TOKEN;
-  process.env.MAUTIC_EDIT_TOKEN = process.env.MAUTIC_MCP_TOKEN;
+const canonicalToken = (process.env.MAUTIC_MCP_TOKEN || "").trim();
+const legacyConfigured = Boolean(process.env.MAUTIC_READ_TOKEN || process.env.MAUTIC_EDIT_TOKEN);
+if (!canonicalToken && legacyConfigured) {
+  console.error("mantic-bridge refuses to start: MAUTIC_MCP_TOKEN is required; legacy MAUTIC_READ_TOKEN and MAUTIC_EDIT_TOKEN are not accepted");
+  process.exit(1);
+}
+if (canonicalToken) {
+  process.env.MAUTIC_READ_TOKEN = canonicalToken;
+  process.env.MAUTIC_EDIT_TOKEN = canonicalToken;
+} else {
+  delete process.env.MAUTIC_READ_TOKEN;
+  delete process.env.MAUTIC_EDIT_TOKEN;
 }
 delete process.env.MAUTIC_MCP_TOKEN;
 
