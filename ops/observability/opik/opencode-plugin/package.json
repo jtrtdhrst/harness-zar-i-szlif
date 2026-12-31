@@ -1,0 +1,13 @@
+{
+  "name": "opik-multica-opencode",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.mjs",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.5.1"
+  }
+}
