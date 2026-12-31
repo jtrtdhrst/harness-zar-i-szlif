@@ -35,14 +35,14 @@ class ImageWorkflowPathTests(unittest.TestCase):
                           ".github/workflows/mcp-images-ghcr.yml", "docs/README.md"):
             self.assertFalse(any(fnmatch.fnmatchcase(unrelated, pattern) for pattern in paths))
 
-    def test_dispatch_checkout_precedes_sha_check_and_reads_catalog(self):
+    def test_dispatch_checkout_selects_catalog_roots_without_inline_python(self):
         data = load("mcp-images-ghcr.yml")
         steps = data["jobs"]["select"]["steps"]
         self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"))
         run_text = "\n".join(str(step.get("run", "")) for step in steps[1:])
-        self.assertIn("git", run_text)
-        self.assertIn("rev-parse", run_text)
+        self.assertNotIn("python3", run_text)
         self.assertIn("ops/service-build-roots.json", run_text)
+        self.assertIn("jq", run_text)
         self.assertIn("workflow_dispatch", on_section(data))
         self.assertIn("hindsight-mcp", on_section(data)["workflow_dispatch"]["inputs"]["service"]["options"])
         self.assertEqual(data["jobs"]["build-and-push"]["uses"], "./.github/workflows/mcp-images-build.yml")
@@ -50,32 +50,53 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("workflow_call", on_section(recipe))
         self.assertIn("build-and-push", recipe["jobs"])
 
-    def test_fixed_pr_build_workflows_use_native_path_filters(self):
-        expected = {
-            "hindsight-mcp": ("mcp/hindsight-mcp/Dockerfile", "mcp/hindsight-mcp"),
-            "mantic-mcp": ("mcp/mantic-mcp/Dockerfile.http", "mcp/mantic-mcp"),
-            "plasmic-mcp": ("mcp/plasmic-mcp/Dockerfile", "mcp/plasmic-mcp"),
-            "supabase-mcp": ("mcp/supabase-mcp/Dockerfile", "mcp/supabase-mcp"),
-            "comfy-mcp": ("mcp/comfy-mcp/Dockerfile", "mcp/comfy-mcp"),
-            "opik-mcp": ("mcp/opik-mcp/backend/Dockerfile", "mcp/opik-mcp"),
-        }
-        for service, (dockerfile, context) in expected.items():
-            with self.subTest(service=service):
-                data = load("pr-build-" + service + ".yml")
-                paths = on_section(data)["pull_request"]["paths"]
-                self.assertIn("mcp/" + service + "/**", paths)
-                self.assertIn("ops/service-build-roots.json", paths)
-                self.assertIn(".github/workflows/mcp-images-build.yml", paths)
-                self.assertNotIn(".github/workflows/mcp-images-ghcr.yml", paths)
-                run_text = "\n".join(
-                    str(step.get("run", ""))
-                    for step in data["jobs"]["build"]["steps"])
-                self.assertIn("--file " + dockerfile, run_text)
-                self.assertIn(" " + context + "\n", run_text + "\n")
-        for name, service in (("native-coolify-health-ci.yml", "emailens-mcp"),
-                              ("playwright-mcp-ci.yml", "playwright-mcp")):
-            paths = on_section(load(name))["pull_request"]["paths"]
-            self.assertIn(".github/workflows/mcp-images-build.yml", paths)
+    def test_required_baseline_depends_on_fixed_build_jobs_and_propagates_failure(self):
+        data = load("pr-merge-gate.yml")
+        jobs = data["jobs"]
+        self.assertEqual(jobs["checkout-verification"]["name"], "Verify GitHub PR and main checkout")
+        self.assertEqual(jobs["pr-baseline"]["name"], "PR baseline")
+        needs = jobs["pr-baseline"]["needs"]
+        expected_services = ("comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
+                             "playwright-mcp", "hindsight-mcp", "opik-mcp",
+                             "supabase-mcp", "ubuntu-mcp", "hermes-gateway")
+        for service in expected_services:
+            job_id = "build-" + service
+            self.assertIn(job_id, needs)
+            self.assertEqual(jobs[job_id]["uses"], "./.github/workflows/pr-build-service.yml")
+            self.assertEqual(jobs[job_id]["with"]["service"], service)
+        self.assertIn("always()", jobs["pr-baseline"]["if"])
+        steps = jobs["pr-baseline"]["steps"]
+        propagation = next(step for step in steps
+                           if step.get("name") == "Propagate required native build job failures")
+        self.assertIn("needs.*.result", propagation["if"])
+        self.assertIn("exit 1", propagation["run"])
+        names = [step.get("name") for step in steps]
+        self.assertIn("Validate owner-local HOLD and rollback contract regressions", names)
+        run_text = "\n".join(str(step.get("run", "")) for step in steps)
+        self.assertIn("ops/caddy", run_text)
+        self.assertIn("test_mautic_sablier_route.py", run_text)
+        self.assertIn("git diff --name-only -z", run_text)
+        self.assertIn("unregistered MCP source path", run_text)
+        for service in expected_services:
+            self.assertFalse((WF / ("pr-build-" + service + ".yml")).exists())
+
+    def test_service_build_workflow_compares_mapping_and_shared_recipe(self):
+        data = load("pr-build-service.yml")
+        self.assertIn("workflow_call", on_section(data))
+        inputs = on_section(data)["workflow_call"]["inputs"]
+        for name in ("service", "shared", "shared_recipe_file"):
+            self.assertIn(name, inputs)
+        self.assertIn("build", data["jobs"])
+        self.assertEqual(data["jobs"]["build"]["if"], "needs.check.outputs.build == 'true'")
+        run_text = "\n".join(
+            str(step.get("run", ""))
+            for job in data["jobs"].values() for step in job.get("steps", []))
+        self.assertIn("ops/service-build-roots.json", run_text)
+        self.assertIn("git show HEAD^1:ops/service-build-roots.json", run_text)
+        self.assertIn("source_build_ready", run_text)
+        self.assertIn("missing_registered_build_context", run_text)
+        self.assertIn("git diff --name-only --no-renames HEAD^1 HEAD -- \"$root\"", run_text)
+        self.assertIn("git diff --name-only HEAD^1 HEAD -- \"$RECIPE_FILE\"", run_text)
 
     def test_unregistered_mcp_root_guard_is_native_and_fail_closed(self):
         data = load("mcp-unregistered-root-guard.yml")
@@ -90,18 +111,6 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("!mcp/harness-scoped-mcp/**", paths)
         run_text = "".join(str(step.get("run", "")) for step in data["jobs"]["reject-unregistered-root"]["steps"])
         self.assertIn("exit 1", run_text)
-
-    def test_required_check_names_and_pr_baseline_regressions_are_preserved(self):
-        data = load("pr-merge-gate.yml")
-        jobs = data["jobs"]
-        self.assertEqual(jobs["checkout-verification"]["name"], "Verify GitHub PR and main checkout")
-        self.assertEqual(jobs["pr-baseline"]["name"], "PR baseline")
-        names = [step.get("name") for step in jobs["pr-baseline"]["steps"]]
-        self.assertIn("Validate owner-local HOLD and rollback contract regressions", names)
-        run_text = "\n".join(str(step.get("run", "")) for step in jobs["pr-baseline"]["steps"])
-        self.assertIn("ops/caddy", run_text)
-        self.assertIn("test_mautic_sablier_route.py", run_text)
-        self.assertIn("git diff --name-only -z", run_text)
 
 
 if __name__ == "__main__":

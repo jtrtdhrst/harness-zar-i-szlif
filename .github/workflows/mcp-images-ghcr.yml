@@ -48,59 +48,33 @@ jobs:
       - name: Verify trusted commit and select source-owned MCP roots from catalog
         id: detect
         env:
-          INPUT_SERVICE: ${{ inputs.service || 'all' }}
+          INPUT_SERVICE: ${{ inputs.service || 'hindsight-mcp' }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, os, subprocess
-          from pathlib import Path
-          expected_repo = "jtrtdhrst/harness-zar-i-szlif"
-          event = os.environ["GITHUB_EVENT_NAME"]
-          sha = os.environ["GITHUB_SHA"]
-          assert os.environ["GITHUB_REF"] == "refs/heads/main"
-          assert os.environ["GITHUB_REPOSITORY"] == expected_repo
-          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == sha
-          catalog = json.loads(Path("ops/service-build-roots.json").read_text(encoding="utf-8"))
-          roots = {row["id"]: row for row in catalog["resources"]
-                   if row.get("source_build_ready") is True
-                   and isinstance(row.get("source_root"), str)
-                   and isinstance(row.get("build_dockerfile"), str)}
-          manual_options = ("comfy-mcp", "emailens-mcp", "mantic-mcp", "plasmic-mcp",
-                            "playwright-mcp", "opik-mcp", "hindsight-mcp",
-                            "supabase-mcp", "ubuntu-mcp")
-          if event == "push":
-              selected = ["hindsight-mcp"]
-          elif event == "workflow_dispatch":
-              requested = os.environ.get("INPUT_SERVICE", "all")
-              if requested == "all":
-                  selected = list(manual_options)
-              elif requested in manual_options:
-                  selected = [requested]
-              else:
-                  raise SystemExit("invalid_manually_selected_service")
-          else:
-              raise SystemExit("untrusted_event")
-          matrix = []
-          for service in selected:
-              row = roots.get(service)
-              if row is None:
-                  raise SystemExit("missing_source_inventory:" + service)
-              root = row["source_root"]
-              full = row["build_dockerfile"]
-              if not root.startswith("mcp/") or root.count("/") != 1:
-                  raise SystemExit("invalid_source_root:" + service)
-              if not full.startswith(root + "/"):
-                  raise SystemExit("invalid_dockerfile_mapping:" + service)
-              relative = full[len(root) + 1:]
-              folder = Path(root)
-              if not folder.is_dir() or not (folder / relative).is_file():
-                  raise SystemExit("missing_dockerfile:" + service)
-              matrix.append({"service": service, "directory": root, "dockerfile": relative})
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write("matrix=" + json.dumps(matrix, separators=(",", ":")) + "\n")
-          print(json.dumps({"source_sha": sha, "selected": matrix}, sort_keys=True))
-          PY
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REPOSITORY" = jtrtdhrst/harness-zar-i-szlif
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            services='["hindsight-mcp"]'
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "$INPUT_SERVICE" = "all" ]; then
+              services='["comfy-mcp","emailens-mcp","mantic-mcp","plasmic-mcp","playwright-mcp","opik-mcp","hindsight-mcp","supabase-mcp","ubuntu-mcp"]'
+            else
+              case "$INPUT_SERVICE" in
+                comfy-mcp|emailens-mcp|mantic-mcp|plasmic-mcp|playwright-mcp|opik-mcp|hindsight-mcp|supabase-mcp|ubuntu-mcp)
+                  services="[\"$INPUT_SERVICE\"]" ;;
+                *) echo "invalid_manually_selected_service"; exit 1 ;;
+              esac
+            fi
+          else
+            echo "untrusted_event"; exit 1
+          fi
+          matrix="$(jq -c --argjson services "$services" '[.resources[] | select(.source_build_ready == true) | select(.id as $id | $services | index($id)) | . as $row | if ($row.build_dockerfile | startswith($row.source_root + "/")) then {service: $row.id, directory: $row.source_root, dockerfile: $row.build_dockerfile[($row.source_root | length) + 1:]} else error("invalid_dockerfile_mapping:" + $row.id) end]' ops/service-build-roots.json)"
+          test "$(printf '%s' "$matrix" | jq 'length')" -eq "$(printf '%s' "$services" | jq 'length')"
+          printf '%s' "$matrix" | jq -e 'all(.[]; (.service|type=="string") and (.directory|startswith("mcp/")) and (.dockerfile|type=="string"))'
+          echo "matrix=$matrix" | tee -a "$GITHUB_OUTPUT"
+          echo "selected=$matrix"
 
   build-and-push:
     needs: select

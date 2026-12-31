@@ -54,12 +54,60 @@ jobs:
           node --check mcp/github-mcp/server.mjs
           test -f mcp/github-mcp/tests/server.test.mjs
 
+  build-comfy-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: comfy-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-emailens-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: emailens-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-mantic-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: mantic-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-plasmic-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: plasmic-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-playwright-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: playwright-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-hindsight-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: hindsight-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-opik-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: opik-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-supabase-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: supabase-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-ubuntu-mcp:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: ubuntu-mcp, shared: mcp, shared_recipe_file: .github/workflows/mcp-images-build.yml}
+  build-hermes-gateway:
+    uses: ./.github/workflows/pr-build-service.yml
+    with: {service: hermes-gateway, shared: owned, shared_recipe_file: .github/workflows/owned-runtime-images-ghcr.yml}
+
   pr-baseline:
     name: PR baseline
-    if: github.event_name != 'push' || (github.event.head_commit != null && (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml')))
+    needs:
+      - build-comfy-mcp
+      - build-emailens-mcp
+      - build-mantic-mcp
+      - build-plasmic-mcp
+      - build-playwright-mcp
+      - build-hindsight-mcp
+      - build-opik-mcp
+      - build-supabase-mcp
+      - build-ubuntu-mcp
+      - build-hermes-gateway
+    if: always() && (github.event_name != 'push' || (github.event.head_commit != null && (contains(github.event.head_commit.modified, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.added, '.github/workflows/pr-merge-gate.yml') || contains(github.event.head_commit.removed, '.github/workflows/pr-merge-gate.yml'))))
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - name: Propagate required native build job failures
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        shell: bash
+        run: |
+          echo "One or more required native owned-service build jobs failed or were cancelled."
+          exit 1
       - name: Checkout untrusted source without persisted credentials
         uses: actions/checkout@v4
         with:
@@ -67,6 +115,31 @@ jobs:
           persist-credentials: false
       - name: Install pinned YAML parser
         run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+      - name: Validate active catalog build contexts
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS=$'\t' read -r service root dockerfile; do
+            test -n "$service"
+            if [ ! -d "$root" ] || [ ! -f "$dockerfile" ]; then
+              echo "missing_registered_build_context:$service:$root:$dockerfile"
+              exit 1
+            fi
+          done < <(jq -r '.resources[] | select(.source_build_ready == true) | [.id, .source_root, .build_dockerfile] | @tsv' ops/service-build-roots.json)
+      - name: Reject unregistered MCP source roots
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              mcp/README.md) ;;
+              mcp/comfy-mcp/*|mcp/coolify-mcp/*|mcp/emailens-mcp/*|mcp/github-mcp/*|mcp/harness-scoped-mcp/*|mcp/hindsight-mcp/*|mcp/mantic-mcp/*|mcp/multica-mcp/*|mcp/opik-mcp/*|mcp/plasmic-mcp/*|mcp/playwright-mcp/*|mcp/supabase-mcp/*|mcp/ubuntu-mcp/*) ;;
+              mcp/*)
+                echo "unregistered MCP source path: $file"
+                exit 1
+                ;;
+            esac
+          done < <(git diff --name-only -z --no-renames HEAD^1 HEAD -- mcp)
       - name: Check changed files on isolated hosted runner
         id: changed
         shell: bash
