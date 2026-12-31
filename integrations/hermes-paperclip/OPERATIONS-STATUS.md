@@ -5,6 +5,10 @@
 **Scope:** `jtrtdhrst/harness-zar-i-szlif`; Paperclip Hermes adapter; Hermes Gateway receiver (v1.0.3 candidate; v0.22.5 historical deployed baseline); native Named MCP; Hindsight; Opik; GitHub/Coolify.
 **Release verdict at baseline:** **NO-GO for production Hermes cutover**. Adapter security review has passed; the issuer-bound end-to-end run and deployment gates have not.
 
+## Retirement note — ZARI-1010
+
+On 2026-12-31 the unpromoted Paperclip Core image candidate and its vendor patch sources were retired from `main`: `integrations/hermes-paperclip/paperclip-core-overlay/` and `integrations/paperclip-core-review-recovery/` were removed. ZARI-961 established the two directories were coupled; the dedicated workflow was retired by ZARI-601, and no active Paperclip container, Coolify resource, build root or rollback consumer remains. The files remain recoverable from Git history as rollback and historical evidence. The Hermes gateway, profiles, skills, Cloudflare Paperclip routes, Multica adapter, AlphaVault and shared issuers are unchanged; all security HOLDs remain in force. Statements below describing these candidates are historical and are not current build or run instructions.
+
 ## 1. Truth sources and precedence
 
 1. **Paperclip first-class issue fields** decide status, dependencies and native CTO/CHO review. Comments are evidence, not native approval.
@@ -18,7 +22,7 @@ This runbook is the **single current integration-state entrypoint** (an evidence
 | --- | --- | --- |
 | **This `OPERATIONS-STATUS.md`** | Source map, identity/security contract, current evidence baseline, acceptance matrix, rollback and release procedure | Checklist only: requires native CTO/CHO decisions and live production evidence |
 | [`gateway/README.md`](gateway/README.md) | Version-pinned Hermes API receiver, private run-scoped session registry, implementation and test entrypoints | Component specification; never production approval |
-| [`paperclip-core-overlay/README.md`](paperclip-core-overlay/README.md) | Paperclip adapter patch for the pinned image, upstream/Core boundary, build and TypeScript/Vitest evidence | Component specification; never production approval |
+| Retired Paperclip adapter overlay (ZARI-1010) | Former `paperclip-core-overlay/` files (adapter patch, tests/routing patches, Dockerfile and README) were unpromoted and removed from `main`; evidence remains in Git history | Historical only; no active or rollback consumer; never production approval |
 | [`README.md`](README.md) | 2026-11-01–02 harness/pilot results and retired Hermes Test evidence | **Historical only**; its old checklist is superseded |
 | [`GATEWAY_PRODUCTION_READINESS_2026-11-02.md`](GATEWAY_PRODUCTION_READINESS_2026-11-02.md) | Earlier Gateway/profile operational baseline | **Historical only**; its readiness and PR references are dated |
 | Paperclip Wiki: `wiki/concepts/hermes-paperclip-run-scoped-e2e.md` | Discover this Git-tracked runbook through Paperclip Wiki/issue context | Discovery pointer; do not fork the runbook into Wiki |
@@ -32,11 +36,11 @@ The PR history is retained as evidence; obsolete local SHA snapshots are not the
 | Component | Exact source or path | Purpose |
 | --- | --- | --- |
 | Paperclip adapter worktree | Paperclip issue `KOMAA-1564`; branch `KOMAA-1564`; approved commit `792598741832c31d91d74c8de9e787639944d13e` | Implement in `packages/adapters/hermes/**` only; never push to `paperclipai/paperclip` main |
-| **Deployable Paperclip overlay** | `paperclip-core-overlay/overlay.patch` plus `adapter-runmcp-tests.patch` | Applies to pinned `ghcr.io/paperclipai/paperclip:2026.1023.0`, with independently merged native Core review recovery from PR #43 |
+| Retired deployable Paperclip overlay (ZARI-1010) | Former `paperclip-core-overlay/overlay.patch`, `adapter-runmcp-tests.patch` and routing patches | Unpromoted candidate removed from `main`; it targeted pinned `ghcr.io/paperclipai/paperclip:2026.1023.0` with independently merged native Core review recovery from PR #43; no active or rollback consumer remains; evidence in Git history |
 | Historical adapter candidate | `gateway/adapter-runmcp.patch` | Diff relative to earlier adapter source `4d90f3bc8`; **NOT applicable as the deploy patch against the pinned image** |
-| Image assembly | `paperclip-core-overlay/Dockerfile` (the former `.github/workflows/hermes-paperclip-adapter-overlay.yml` was retired by ZARI-601: no active or rollback image consumer remains) | Root-repository Docker build context, source hashes before/after both patches, focused tests/typechecks, compiled server runtime |
+| Retired image assembly (ZARI-1010) | Former `paperclip-core-overlay/Dockerfile` (the former `.github/workflows/hermes-paperclip-adapter-overlay.yml` was retired by ZARI-601) | Unpromoted candidate build recipe removed from `main`; no active or rollback image consumer remains; evidence in Git history |
 | Hermes receiver | `gateway/install_run_mcp.py`, `gateway/run_mcp.py`, `gateway/Dockerfile` | Version-pinned Hermes source, private run-scoped MCP receiver, admission/cleanup and profile-bound routing |
-| Native Core fix | `integrations/paperclip-core-review-recovery/overlay.patch` | Existing PR #43 (merged); preserve exactly; do not reimplement in the Hermes adapter |
+| Retired native Core review-recovery source (ZARI-1010) | Former `integrations/paperclip-core-review-recovery/` including `overlay.patch` | Unpromoted vendor patch source removed from `main`; existing PR #43 (merged) history and exact files remain in Git history; do not reimplement in the Hermes adapter |
 | Opik role segmentation | PR #39 (open at baseline) | Must be independently reviewed and verified before relying on its production claims |
 | Service promotion policy | PR #41 (merged at baseline) | Per-service explicit promotion; do **not** globally assume every merged `main` change automatically deploys |
 
@@ -196,20 +200,15 @@ pnpm --filter @paperclipai/hermes-paperclip-adapter typecheck
 sha256sum packages/adapters/hermes/src/gateway/server/execute.ts
 ```
 
-In the **harness repository root** use the *current checked-out PR revision*
-for the unified image. CI uses the root build context and file:
-
-```bash
-git rev-parse HEAD
-docker buildx build --load --progress=plain \
-  -f integrations/hermes-paperclip/paperclip-core-overlay/Dockerfile \
-  -t hermes-paperclip-reviewed-candidate:local .
-```
-
-The Dockerfile pins base/result bytes, applies PR #43 Core review recovery and
-the Hermes adapter once, runs focused tests and typechecks, and checks the
-compiled server runtime. A local build does **not** authorize promotion.
-No copies of real keys should be supplied to these test jobs.
+**Historical only — retired by ZARI-1010:** the former unified image recipe built
+`integrations/hermes-paperclip/paperclip-core-overlay/Dockerfile` from the root
+context. That source was unpromoted and is removed from current `main`; recover
+it from Git history only when auditing historical evidence. It is not a current
+check or promotion authority. The retired Dockerfile pinned base/result bytes,
+applied PR #43 Core review recovery and the Hermes adapter once, ran focused
+tests and typechecks, and checked the compiled server runtime. A local build
+does **not** authorize promotion. No copies of real keys should be supplied to
+these test jobs.
 
 For the receiver, build from the service's version-pinned `gateway/Dockerfile`,
 then run its Python unit/admission/registry tests with **synthetic credentials**,

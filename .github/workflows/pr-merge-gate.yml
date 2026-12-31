@@ -152,13 +152,13 @@ jobs:
           while IFS= read -r -d '' file; do
             case "$file" in
               mcp/README.md) ;;
-              mcp/comfy-mcp/*|mcp/coolify-mcp/*|mcp/emailens-mcp/*|mcp/github-mcp/*|mcp/harness-scoped-mcp/*|mcp/hindsight-mcp/*|mcp/mantic-mcp/*|mcp/multica-mcp/*|mcp/opik-mcp/*|mcp/plasmic-mcp/*|mcp/playwright-mcp/*|mcp/supabase-mcp/*|mcp/ubuntu-mcp/*) ;;
+              mcp/comfy-mcp/*|mcp/coolify-mcp/*|mcp/emailens-mcp/*|mcp/github-mcp/*|mcp/hindsight-mcp/*|mcp/mantic-mcp/*|mcp/multica-mcp/*|mcp/opik-mcp/*|mcp/plasmic-mcp/*|mcp/playwright-mcp/*|mcp/supabase-mcp/*|mcp/ubuntu-mcp/*) ;;
               mcp/*)
                 echo "unregistered MCP source path: $file"
                 exit 1
                 ;;
             esac
-          done < <(git diff --name-only -z --no-renames HEAD^1 HEAD -- mcp)
+          done < <(git diff --name-only -z --no-renames --diff-filter=ACMR HEAD^1 HEAD -- mcp)
       - name: Check changed files on isolated hosted runner
         id: changed
         shell: bash
