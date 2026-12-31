@@ -19,9 +19,9 @@ Each service owns its source, build context and tests under `mcp/<service>/`. Fo
 
 Opik also contains `access-guard/Dockerfile` and proxy configuration. Comfy includes separate Dockerfiles for the MCP and ComfyUI components. These components have distinct runtime boundaries.
 
-## Pending retirement
+## Retired components
 
-`harness-scoped-mcp/` contains the legacy operator helper. Its retirement is tracked in [PR #551](https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/551). Preserve its active consumers until the retirement and rollback checks are complete.
+The legacy `harness-scoped-mcp` helper was removed in [PR #558](https://github.com/jtrtdhrst/harness-zar-i-szlif/pull/558). Its source remains in Git history.
 
 ## Source and deployment
 

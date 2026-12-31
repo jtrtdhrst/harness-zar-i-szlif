@@ -26,37 +26,30 @@ Real production proof: Multica ZARI-214 run `01a228e2-33fb-7db5-8b1a-9c12d7b7c21
 - Each lifecycle trace is sourced from a native terminal run (idempotent ID = native run UUID) and carries `source_workspace_id`, `source_project_id`, `source_project_name`, `source_issue_id`, `source_run_id`, `agent_id`, `runtime_id`, `attempt`, usage and measured timing. `multica-project:<UUID>` tags and `metadata.source_project_id` give native Opik per-project filtering, without fragmenting the separate Hermes SDK span tree. `sdk_thread_id` is emitted only when verified in native result.
 - Same verified PR source, executed from an isolated temporary directory without modifying any running application, completed a real bounded production export: `DRY_RUN zar eligible 1286 planned_max 1`, then `EXPORT zar eligible 1286 created 1`. Real trace `01a228e8-1ac5-798c-8656-e592f48ec93c` (ZARI-355, CHO, Harness, cancelled) was read back and exactly filtered by project, issue and agent. Unknown token usage remains unavailable, not zero-billed. Six segmentation/privacy tests and other existing offline regressions PASS; PR CI for the updated head must be independently checked.
 - VPS currently has **no** `multica-opik-export.service` or `multica-opik-export.timer` installed (observed November 29). Historical success on November 19 is NOT current scheduling proof. The existing bounded exporter timer source is now tracked in this PR, but requires normal independently authorized main promotion and systemd installation before continuous telemetry is claimed.
-- For ZARI-825, do not change the exporter release or `/opt/operations/multica-opik/releases/current`; the fix changes only the installed readback entrypoints and versioned systemd service unit. Keep exporter release changes on their own reviewed task.
+- For ZARI-825, keep the exporter release and `/opt/operations/multica-opik/releases/current` unchanged. The versioned systemd service unit is the scoped change. Exporter release changes require their own review.
 
   The versioned `multica-opik-export.service` is the only systemd file changed. It refuses manual starts and writes a fixed info-priority marker from `ExecStartPre`; the existing timer schedule and `Unit=multica-opik-export.service` remain unchanged. From the authorized checkout at the merged SHA, set `SRC` to that checkout and `BACKUP` to a new root-only directory, then apply:
 
   ```sh
   sudo install -d -o root -g root -m 0700 "$BACKUP"
   sudo cp --preserve=mode,ownership /etc/systemd/system/multica-opik-export.service "$BACKUP/"
-  sudo cp --preserve=mode,ownership /usr/local/libexec/harness_scoped_mcp.py /usr/local/libexec/harness_exporter_readback.py /usr/local/libexec/harness_opik_trace_readback.py "$BACKUP/"
-  sudo python3 "$SRC/mcp/harness-scoped-mcp/install_harness_scoped_mcp.py" --check
-  sudo python3 "$SRC/mcp/harness-scoped-mcp/install_harness_scoped_mcp.py" --install
   sudo install -o root -g root -m 0644 "$SRC/ops/observability/opik/multica-opik-export.service" /etc/systemd/system/multica-opik-export.service
   sudo systemctl daemon-reload
   sudo systemctl enable --now multica-opik-export.timer
   sudo systemctl show multica-opik-export.service --property=RefuseManualStart,NeedDaemonReload
   sudo systemctl show multica-opik-export.timer --property=Triggers
-  sha256sum "$SRC/mcp/harness-scoped-mcp/harness_scoped_mcp.py" /usr/local/libexec/harness_scoped_mcp.py /usr/local/libexec/harness_exporter_readback.py /usr/local/libexec/harness_opik_trace_readback.py
   ```
 
-  Stop if the pre-install check reports an error. Do **not** run `systemctl start multica-opik-export.service`; wait for two separate timer invocations to complete. The readback is bounded to the newest 1,024 journal entries, requests only allowlisted fields, and keeps the 1 MiB output cap. Verify the installed readback source SHA, `RefuseManualStart=yes`, `NeedDaemonReload=no`, the timer's exact `Triggers` relationship, and two distinct successful cycles before relying on the result.
+  Do **not** run `systemctl start multica-opik-export.service`; wait for two separate timer invocations to complete. Read the bounded journal fields and verify `RefuseManualStart=yes`, `NeedDaemonReload=no`, the timer's exact `Triggers` relationship, and two distinct successful cycles.
 
   Roll back as one change:
 
   ```sh
-  sudo install -o root -g root -m 0755 "$BACKUP/harness_scoped_mcp.py" /usr/local/libexec/harness_scoped_mcp.py
-  sudo install -o root -g root -m 0755 "$BACKUP/harness_scoped_mcp.py" /usr/local/libexec/harness_exporter_readback.py
-  sudo install -o root -g root -m 0755 "$BACKUP/harness_scoped_mcp.py" /usr/local/libexec/harness_opik_trace_readback.py
   sudo install -o root -g root -m 0644 "$BACKUP/multica-opik-export.service" /etc/systemd/system/multica-opik-export.service
   sudo systemctl daemon-reload
   ```
 
-  Do not change or stop the existing timer. This restores the prior readback and service semantics and removes the info-marker evidence; keep the versioned exporter releases and their existing rollback references intact. There are no duplicate cron/watchdog jobs or local exporter-data backups; any durable data backup goes exclusively to Cloudflare R2. Never deploy directly from an unreviewed PR head or bypass production/security gates.
+  Do not change or stop the existing timer. This restores the prior service semantics. Keep the versioned exporter releases and their existing rollback references intact. Do not reinstall the retired root MCP helpers. Never deploy from an unreviewed PR head or bypass production and security gates.
 - ZARI-213 isolation scope is DONE with security_hold=false as of November 29; service-specific identity, protected PR review, main CI and release approval remain separate.
 
 Production target: Żar i Szlif VPS, `/opt/operations/multica-opik/`. Source tracked here; authenticated Multica CLI exports only metadata. No prompt, tool argument, tool output, secret or credential is exported.
