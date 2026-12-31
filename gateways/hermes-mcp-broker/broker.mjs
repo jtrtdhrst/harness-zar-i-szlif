@@ -7,6 +7,8 @@ import { loadConfig, normalizeIp, ROUTES } from "./config.mjs";
 const MAX_BODY_BYTES = 1024 * 1024;
 const GITHUB_TIMEOUT_MS = 120_000;
 const UPSTREAM_TIMEOUT_MS = 30_000;
+const REPOSITORY_BYPASS_PARAMETER = "use_repository_bypass";
+const REPOSITORY_BYPASS_DESCRIPTION = "; optional verified Harness PR-only bypass";
 
 function sendJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json" });
@@ -15,6 +17,37 @@ function sendJson(res, status, body) {
 
 function rpcError(id, code, message) {
   return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function agentSafeGitHubTool(tool) {
+  if (!tool || typeof tool !== "object" || Array.isArray(tool)) return tool;
+  const copy = structuredClone(tool);
+  if (copy.inputSchema && typeof copy.inputSchema === "object" && !Array.isArray(copy.inputSchema)) {
+    if (copy.inputSchema.properties && typeof copy.inputSchema.properties === "object" && !Array.isArray(copy.inputSchema.properties)) {
+      delete copy.inputSchema.properties[REPOSITORY_BYPASS_PARAMETER];
+    }
+    if (Array.isArray(copy.inputSchema.required)) {
+      copy.inputSchema.required = copy.inputSchema.required.filter((name) => name !== REPOSITORY_BYPASS_PARAMETER);
+    }
+  }
+  if (typeof copy.description === "string") {
+    copy.description = copy.description.replace(REPOSITORY_BYPASS_DESCRIPTION, "");
+  }
+  return copy;
+}
+
+function filterAgentGitHubToolsList(reply) {
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) return null;
+  if (!reply.result || typeof reply.result !== "object" || !Array.isArray(reply.result.tools)) return null;
+  reply.result.tools = reply.result.tools.map(agentSafeGitHubTool);
+  return reply;
+}
+
+function isRepositoryBypassRequest(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message) || message.method !== "tools/call") return false;
+  const args = message.params?.arguments;
+  return Boolean(args && typeof args === "object" && !Array.isArray(args) &&
+    Object.hasOwn(args, REPOSITORY_BYPASS_PARAMETER));
 }
 
 async function readBody(req) {
@@ -68,8 +101,23 @@ async function proxyGitHub(req, res, config, path) {
     }
   }
 
+  let message = null;
+  if (body) {
+    try {
+      message = JSON.parse(body.toString("utf8"));
+    } catch {
+      message = null;
+    }
+  }
+  if (isRepositoryBypassRequest(message)) {
+    sendJson(res, 200, rpcError(message?.id ?? null, -32602, "Repository bypass is not available to agents"));
+    return;
+  }
+  const toolsList = message?.method === "tools/list";
   const headers = {
-    accept: req.headers.accept || "application/json, text/event-stream",
+    accept: toolsList
+      ? "application/json"
+      : req.headers.accept || "application/json, text/event-stream",
     authorization: `Bearer ${token}`,
   };
   if (body) {
@@ -86,12 +134,27 @@ async function proxyGitHub(req, res, config, path) {
       body,
       signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
     });
-    const buffer = Buffer.from(await upstream.arrayBuffer());
+    let buffer = Buffer.from(await upstream.arrayBuffer());
     const out = {
       "content-type": upstream.headers.get("content-type") || "application/json",
     };
     const session = upstream.headers.get("mcp-session-id");
     if (session) out["mcp-session-id"] = session;
+    if (toolsList && upstream.ok) {
+      let reply;
+      try {
+        reply = JSON.parse(buffer.toString("utf8"));
+      } catch {
+        reply = null;
+      }
+      const filtered = filterAgentGitHubToolsList(reply);
+      if (!filtered) {
+        sendJson(res, 502, rpcError(message?.id ?? null, -32000, "Upstream MCP unavailable"));
+        return;
+      }
+      buffer = Buffer.from(JSON.stringify(filtered), "utf8");
+      out["content-type"] = "application/json";
+    }
     res.writeHead(upstream.status, out);
     res.end(buffer);
   } catch {
