@@ -2,9 +2,9 @@
 # (ZARI-721). This is a snippet, not a deployable Caddyfile: the Coolify operator
 # merges it into the existing Mautic site block of /data/caddy/Caddyfile.
 #
-# The group MUST equal the Sablier labels emitted by
-# scripts/mautic_sablier_activation.py (mautic-on-demand). A mismatch stops the
-# web container after the session and wakes a different group, leaving Mautic down.
+# The group MUST equal the Sablier labels on the Mautic web service
+# (mautic-on-demand). A mismatch stops the web container after the session and
+# wakes a different group, leaving Mautic down.
 #
 # Operator inputs, read from the live host - never guessed here:
 #   <sablier-upstream>  the live Sablier Docker upstream (the observed service is

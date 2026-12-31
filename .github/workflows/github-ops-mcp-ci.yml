@@ -3,35 +3,7 @@ name: GitHub Ops MCP CI
 # Source-only verification. Production releases remain governed by the existing
 # reviewed, SHA-bound Harness/Multica/Coolify release controls.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'mcp/github-mcp/**'
-      - 'ops/harness/credentials/multica-zar-github-app-refresh.py'
-      - 'ops/harness/credentials/github-ops-token-project.py'
-      - 'ops/harness/credentials/github-ops-image-reader-project.py'
-      - 'ops/harness/credentials/test_github_ops_image_reader_project.py'
-      - 'ops/harness/credentials/test_zari213_refresh_acl.py'
-      - 'ops/harness/landlock/zari213-hermes-task-landlock.py'
-      - 'ops/harness/landlock/test_zari213_vision_cache.py'
-      - 'ops/harness/release/multica_native_release_gate.py'
-      - 'ops/harness/release/test_zari213_release_gate.py'
-      - 'ops/harness/credentials/test_zari263_projector_scope.py'
-      - 'ops/harness/credentials/test_zari263_rotation_separation.py'
-      - 'ops/harness/credentials/test_zari330_agent_env_rotation.py'
-      - 'ops/harness/credentials/test_zari263_postissue_revocation.py'
-      - 'ops/harness/credentials/test_zari468_checks_publisher_role.py'
-      - 'ops/harness/credentials/test_zari481_independent_reviewer_issuer.py'
-      - 'ops/harness/credentials/test_zari482_coo_release_approval.py'
-      - 'ops/harness/credentials/test_zari381_mcp_role_scope.py'
-      - 'ops/harness/credentials/github_app_capability_registry.py'
-      - 'ops/harness/credentials/github-app-capability-registry.json'
-      - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
-      - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
-      - 'ops/systemd/github-ops-reader-refresh.service'
-      - 'scripts/service-coverage.json'
-      - 'scripts/check_service_coverage.py'
-      - '.github/workflows/github-ops-mcp-ci.yml'
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -57,17 +29,45 @@ on:
       - 'ops/harness/credentials/github-app-capability-registry.json'
       - 'ops/harness/credentials/test_zari263_runtime_preflight.py'
       - 'ops/harness/credentials/README-zari481-reviewer-issuer.md'
-      - 'ops/systemd/github-ops-reader-refresh.service'
-      - 'scripts/service-coverage.json'
-      - 'scripts/check_service_coverage.py'
       - '.github/workflows/github-ops-mcp-ci.yml'
 
 permissions:
   contents: read
 
 jobs:
+  check:
+    uses: ./.github/workflows/pr-check-service.yml
+    with:
+      service: github-ops-mcp
+      shared: mcp
+      extra_watch_paths: |
+        ops/harness/credentials/multica-zar-github-app-refresh.py
+        ops/harness/credentials/github-ops-token-project.py
+        ops/harness/credentials/github-ops-image-reader-project.py
+        ops/harness/credentials/test_github_ops_image_reader_project.py
+        ops/harness/credentials/test_zari213_refresh_acl.py
+        ops/harness/landlock/zari213-hermes-task-landlock.py
+        ops/harness/landlock/test_zari213_vision_cache.py
+        ops/harness/release/multica_native_release_gate.py
+        ops/harness/release/test_zari213_release_gate.py
+        ops/harness/credentials/test_zari263_projector_scope.py
+        ops/harness/credentials/test_zari263_rotation_separation.py
+        ops/harness/credentials/test_zari330_agent_env_rotation.py
+        ops/harness/credentials/test_zari263_postissue_revocation.py
+        ops/harness/credentials/test_zari468_checks_publisher_role.py
+        ops/harness/credentials/test_zari481_independent_reviewer_issuer.py
+        ops/harness/credentials/test_zari482_coo_release_approval.py
+        ops/harness/credentials/test_zari381_mcp_role_scope.py
+        ops/harness/credentials/github_app_capability_registry.py
+        ops/harness/credentials/github-app-capability-registry.json
+        ops/harness/credentials/test_zari263_runtime_preflight.py
+        ops/harness/credentials/README-zari481-reviewer-issuer.md
+        .github/workflows/github-ops-mcp-ci.yml
+
   verify:
     name: Test and build GitHub Ops MCP
+    needs: check
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_review' || needs.check.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -94,9 +94,8 @@ jobs:
         run: python3 -m unittest discover -s ops/harness/landlock -p 'test_zari213_*.py' -v
       - name: Verify native release gate owner, HOLD and SHA review restrictions
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
-      - name: Verify MCP root coverage and separate writer grant projection
+      - name: Verify separate writer grant projection
         run: |
-          python3 scripts/check_service_coverage.py
           python3 ops/harness/credentials/test_zari263_projector_scope.py -q
           python3 ops/harness/credentials/test_zari263_rotation_separation.py -q
           python3 ops/harness/credentials/test_zari330_agent_env_rotation.py -q

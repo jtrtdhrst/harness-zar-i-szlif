@@ -119,28 +119,10 @@ ACP client, so the agent waits with no message of its own.
 
 ## Isolated verification
 
-`scripts/opencode_persistence_fixture.py` reproduces both lost-result modes on
-disposable SQLite databases using OpenCode's pragmas (WAL,
-`synchronous=NORMAL`, `busy_timeout=5000`); `scripts/test_opencode_persistence_fixture.py`
-holds the regressions. Run:
-
-```
-python3 scripts/opencode_persistence_fixture.py
-python3 -m unittest scripts.test_opencode_persistence_fixture -v
-```
-
-- `SQLITE_FULL` via a bounded `max_page_count`: the large result write fails
-  immediately (`database or disk is full`, ~0.004 s), the result is absent, a
-  retry while the database is still full repeats the same error, a retry after
-  space is available succeeds, and `PRAGMA integrity_check` returns `ok`.
-- `SQLITE_BUSY` with a second WAL writer: the write fails after the hardcoded
-  5 s (`database is locked`, ~5.03 s), the result is absent, a retry after the
-  lock is released succeeds, and `integrity_check` returns `ok`.
-
-An idle failure cannot be reproduced deterministically in isolation without
-injecting a fault into the daemon/ACP stream, so its native behavior is
-verified from the recorded daemon log and the official documentation quoted
-above rather than re-simulated.
+The former synthetic persistence fixture and its regression test were retired
+with the top-level `scripts/` directory (ZARI-954). The SQLite failure modes
+above remain documented from the observed runtime evidence; no local fixture or
+command is required for the safe recovery procedure.
 
 ## Actionable owners
 
