@@ -81,6 +81,11 @@ jobs:
     uses: ./.github/workflows/github-ops-mcp-ci.yml
   ci-coolify-mcp:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/coolify-mcp-ci.yml
   ci-native-coolify-health:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
@@ -90,6 +95,11 @@ jobs:
     uses: ./.github/workflows/playwright-mcp-ci.yml
   ci-owned-runtime:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/owned-runtime-images-ghcr.yml
 
   pr-baseline:
