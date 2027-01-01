@@ -7,7 +7,7 @@ import { PlasmicClient, type BundleDoc } from "../libs/plasmic-client/client.ts"
 import { plasmicUiTools } from "../services/plasmic-mcp/ui-tools.ts";
 import { PRODUCT_CONTACT_ACTION_PATH } from "../services/plasmic-mcp/interaction-graph.ts";
 
-function fixture() {
+function fixture(): Record<string, Record<string, unknown> {
   return {
     root: {
       __type: "TplTag", tag: "div", name: "Root", children: [{ __ref: "button" }],
@@ -151,8 +151,9 @@ test("append_ui_tree dry-run is default; live interaction write saves one full r
     assert.ok(types.includes(expected));
   }
   const savedVs = saved.map.buttonVs!;
-  assert.deepEqual(savedVs.attrs.title, { __ref: "titleCode" });
-  const handlerRef = (savedVs.attrs.onClick as { __ref: string }).__ref;
+  const savedAttrs = savedVs.attrs as Record<string, unknown>;
+  assert.deepEqual(savedAttrs.title, { __ref: "titleCode" });
+  const handlerRef = (savedAttrs.onClick as { __ref: string }).__ref;
   assert.equal(saved.map[handlerRef]!.__type, "EventHandler");
   assert.deepEqual(collectDangling(saved.map), []);
   const replay = await tool.handler(liveInput) as Record<string, unknown>;
