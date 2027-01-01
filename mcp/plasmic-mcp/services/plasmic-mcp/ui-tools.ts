@@ -35,7 +35,7 @@ const TAGS = [
   "div", "main", "section", "article", "header", "footer", "nav", "aside",
   "h1", "h2", "h3", "h4", "p", "span", "strong", "em", "small", "ul", "ol", "li",
 ] as const;
-const nodeSchema: z.ZodTypeAny = z.lazy() => z.object({
+const nodeSchema: z.ZodTypeAny = z.lazy(() => z.object({
   tag: z.enum(TAGS),
   name: z.string().min(1).max(80).optional(),
   text: z.string().max(5000).optional(),
