@@ -221,7 +221,8 @@ class ImageWorkflowPathTests(unittest.TestCase):
         self.assertIn("git show HEAD^1:ops/service-build-roots.json", run_text)
         self.assertIn("source_build_ready", run_text)
         self.assertIn("missing_registered_build_context", run_text)
-        self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "${paths[@]}"', run_text)
+        self.assertIn('git diff --quiet --no-renames HEAD^1 HEAD -- "${paths[@]}"', run_text)
+        self.assertIn("source_diff_failed", run_text)
         self.assertIn('git diff --name-only --no-renames HEAD^1 HEAD -- "$RECIPE_FILE"', run_text)
         self.assertIn("yaml.safe_load", run_text)
         self.assertIn("RECIPE_JOB", run_text)
@@ -394,6 +395,17 @@ class SharedRecipeSelectionFixtureTests(unittest.TestCase):
         self.assertBuild(repo, True)
         self.git(repo, "mv", "mcp/hindsight-mcp/renamed.txt", "renamed-outside.txt")
         self.commit(repo, "rename out of root")
+        self.assertBuild(repo, True)
+        self.assertBuild(repo, False, service="comfy-mcp")
+
+    def test_large_changed_path_set_builds_affected_service(self):
+        repo = self.new_repo()
+        self.init_repo(repo)
+        generated = repo / "mcp" / "hindsight-mcp" / "generated"
+        generated.mkdir()
+        for index in range(20000):
+            (generated / f"file-{index:05d}.txt").write_text("x\n", encoding="utf-8")
+        self.commit(repo, "large changed path set")
         self.assertBuild(repo, True)
         self.assertBuild(repo, False, service="comfy-mcp")
 
