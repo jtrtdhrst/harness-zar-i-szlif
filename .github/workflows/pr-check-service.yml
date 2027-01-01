@@ -3,9 +3,9 @@ name: Native per-service PR affected check
 # GitHub Actions event path filters cannot distinguish executable YAML job
 # changes from metadata-only shared-recipe edits, so this minimal check keeps
 # the existing shared-recipe job-level comparison. Source root and explicit
-# watch paths use standard Git diff --no-renames. Reusable workflow_call
-# callers cannot use event path filters, and the required PR baseline gate
-# must report on every pull request.
+# watch paths use standard Git diff. Reusable workflow_call callers cannot use
+# event path filters, and the required PR baseline gate must report on every
+# pull request.
 
 on:
   workflow_call:
@@ -93,9 +93,15 @@ jobs:
           for path in $EXTRA_WATCH_PATHS; do
             paths+=("$path")
           done
-          if git diff --name-only --no-renames HEAD^1 HEAD -- "${paths[@]}" | grep -q .; then
-            build=true
-          fi
+          set +e
+          git diff --quiet --no-renames HEAD^1 HEAD -- "${paths[@]}"
+          diff_status=$?
+          set -e
+          case "$diff_status" in
+            0) ;;
+            1) build=true ;;
+            *) echo "source_diff_failed:$SERVICE:$diff_status"; exit 1 ;;
+          esac
           if [ -n "$RECIPE_FILE" ] && git diff --name-only --no-renames HEAD^1 HEAD -- "$RECIPE_FILE" | grep -q .; then
             if [ ! -f "$RECIPE_FILE" ]; then
               build=true
@@ -103,7 +109,7 @@ jobs:
               old_recipe="$RUNNER_TEMP/old-recipe.yml"
               new_recipe="$RUNNER_TEMP/new-recipe.yml"
               rm -f "$old_recipe"
-              git show "HEAD^1:$RECIPE_FILE" | tee "$old_recipe" | wc -c || rm -f "$old_recipe"
+              git show "HEAD^1:$RECIPE_FILE" > "$old_recipe" || rm -f "$old_recipe"
               cp "$RECIPE_FILE" "$new_recipe"
               if [ ! -f "$old_recipe" ]; then
                 build=true
