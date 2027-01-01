@@ -3,7 +3,7 @@ import test from "node:test";
 import { planNativeTree } from "../services/plasmic-mcp/ui-tools.ts";
 import { PRODUCT_CONTACT_ACTION_PATH } from "../services/plasmic-mcp/interaction-graph.ts";
 
-function fixture() {
+function fixture(): Record<string, Record<string, unknown> {
   return {
     root: {
       __type: "TplTag", tag: "div", name: "Root", children: [{ __ref: "button" }],
@@ -103,10 +103,12 @@ test("planner rejects malformed targets, shared variant settings, broken refs an
   sharedMap.copy = { ...sharedMap.root, uuid: "copy", children: [], vsettings: [{ __ref: "buttonVs" }] };
   assert.throws(() => planNativeTree(sharedMap, undefined, [], undefined, [{ elementId: "button", ...valid }]), /SHARED_VARIANT_SETTING/);
   const boundMap = fixture();
-  boundMap.buttonVs.attrs.onClick = { __ref: "existingHandler" };
+  const boundVs = boundMap.buttonVs!;
+  (boundVs.attrs as Record<string, unknown>).onClick = { __ref: "existingHandler" };
   assert.throws(() => planNativeTree(boundMap, undefined, [], undefined, [{ elementId: "button", ...valid }]), /INTERACTION_ALREADY_BOUND/);
   const brokenMap = fixture();
-  brokenMap.buttonVs.attrs.title = { __ref: "missingCode" };
+  const brokenVs = brokenMap.buttonVs!;
+  (brokenVs.attrs as Record<string, unknown>).title = { __ref: "missingCode" };
   assert.throws(() => planNativeTree(brokenMap, undefined, [], undefined, [{ elementId: "button", ...valid }]), /DANGLING_REFS/);
   const paged = fixture();
   paged.otherRoot = {
