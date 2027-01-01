@@ -173,7 +173,7 @@ export function planNativeTree(
     if (Object.prototype.hasOwnProperty.call(attrs, "onClick")) {
       throw new Error("INTERACTION_ALREADY_BOUND " + targetId);
     }
-    const graph = buildClickInteractionPatch(binding, id);
+    const graph = buildClickInteractionPatch(binding, id, { allowElementId: true });
     Object.assign(patch, graph.patch);
     created.push(...graph.created);
     interactionCount += 1;
