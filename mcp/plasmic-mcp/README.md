@@ -87,7 +87,7 @@ claiming 23/23 E2E.
 
 The MCP catalog has 46 tools. E2E branch cleanup is an opt-in support
 script: set `PLASMIC_ALLOW_E2E_BRANCH_DELETE=true` and
-`PLASMIC_E2E_PROJECT_ID`, then run `npm run cleanup:e2e-branch -- <branchId>\`.
+`PLASMIC_E2E_PROJECT_ID`, then run `npm run cleanup:e2e-branch -- <branchId>`.
 It deletes only an existing `mcp-e2e-` branch and verifies its removal; use a
 dedicated disposable project because deleting the branch also discards its
 unpublished page/component test changes.
