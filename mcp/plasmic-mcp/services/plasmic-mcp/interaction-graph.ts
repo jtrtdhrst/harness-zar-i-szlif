@@ -67,9 +67,13 @@ function hasControlChars(value: string): boolean {
  * other action names, external URLs and malformed tag or point values before
  * any WAB mutation is planned.
  */
-export function validateInteractionPayload(interaction: unknown): ProductContactActionPayload {
+export function validateInteractionPayload(
+  interaction: unknown,
+  opts: { allowElementId?: boolean } = {},
+): ProductContactActionPayload {
   if (!isObject(interaction)) throw new Error("INTERACTION_INVALID: expected an object");
   const allowed = new Set(["event", "actionName", "template", "tags", "points"]);
+  if (opts.allowElementId) allowed.add("elementId");
   for (const key of Object.keys(interaction)) {
     if (!allowed.has(key)) throw new Error("INTERACTION_FIELD_UNSUPPORTED: " + key);
   }
@@ -140,10 +144,11 @@ export function buildProductContactActionCode(payload: ProductContactActionPaylo
 }
 
 export function buildClickInteractionPatch(
-  interaction: UiInteraction,
+  interaction: UiInteraction | UiInteractionBinding,
   newId: () => string,
+  opts: { allowElementId?: boolean } = {},
 ): { patch: EntryMap; created: string[]; eventHandlerRef: Ref; interactionId: string } {
-  const payload = validateInteractionPayload(interaction);
+  const payload = validateInteractionPayload(interaction, opts);
   const eventHandlerId = newId();
   const interactionId = newId();
   const functionExprId = newId();
