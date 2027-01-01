@@ -1,0 +1,41 @@
+name: Plasmic MCP source CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mcp/plasmic-mcp/**"
+      - ".github/workflows/plasmic-mcp-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mcp/plasmic-mcp/**"
+      - ".github/workflows/plasmic-mcp-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test Plasmic MCP source
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: mcp/plasmic-mcp/package-lock.json
+      - name: Install dependencies
+        working-directory: mcp/plasmic-mcp
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run Plasmic MCP tests
+        working-directory: mcp/plasmic-mcp
+        run: npm test
+      - name: Typecheck Plasmic MCP
+        working-directory: mcp/plasmic-mcp
+        run: npm run typecheck
