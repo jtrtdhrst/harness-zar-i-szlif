@@ -63,7 +63,7 @@ test("planner emits one connected native interaction graph and preserves target 
   assert.ok(text.includes(`{"tags":["VIP"],"points":5}`));
   assert.ok(!text.includes("http://") && !text.includes("https://"));
   assert.deepEqual(vs.attrs, { title: { __ref: "titleCode" }, onClick: { __ref: handlerId } });
-  assert.equal(result.patch.buttonVs, undefined);
+  assert.deepEqual((map.buttonVs! as Record<string, unknown>).attrs, { title: { __ref: "titleCode" } });
   assert.ok(result.created.includes(handlerId));
 });
 
