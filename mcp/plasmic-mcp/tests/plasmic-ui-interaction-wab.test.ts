@@ -7,7 +7,7 @@ import { PlasmicClient, type BundleDoc } from "../libs/plasmic-client/client.ts"
 import { plasmicUiTools } from "../services/plasmic-mcp/ui-tools.ts";
 import { PRODUCT_CONTACT_ACTION_PATH } from "../services/plasmic-mcp/interaction-graph.ts";
 
-function fixture(): Record<string, Record<string, unknown> {
+function fixture(): Record<string, Record<string, unknown>> {
   return {
     root: {
       __type: "TplTag", tag: "div", name: "Root", children: [{ __ref: "button" }],
@@ -35,7 +35,7 @@ function fixture(): Record<string, Record<string, unknown> {
   };
 }
 
-function collectDangling(map: Record<string, Record<string, unknown>): string[] {
+function collectDangling(map: Record<string, Record<string, unknown>>): string[] {
   const known = new Set(Object.keys(map));
   const dangling = new Set<string>();
   const walk = (value: unknown): void => {
