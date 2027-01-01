@@ -87,7 +87,7 @@ claiming 23/23 E2E.
 
 The MCP catalog has 46 tools. E2E branch cleanup is an opt-in support
 script: set `PLASMIC_ALLOW_E2E_BRANCH_DELETE=true` and
-`PLASMIC_E2E_PROJECT_ID`, then run `npm run cleanup:e2e-branch -- <branchId>`.
+`PLASMIC_E2E_PROJECT_ID`, then run `npm run cleanup:e2e-branch -- <branchId'`>`.
 It deletes only an existing `mcp-e2e-` branch and verifies its removal; use a
 dedicated disposable project because deleting the branch also discards its
 unpublished page/component test changes.
@@ -135,7 +135,7 @@ Local fixture tests prove the contract (`tests/plasmic-catalog-compose.test.ts`)
 They do **not** prove a live WAB write: an authenticated disposable-project
 compose/readback/rollback canary is still required before claiming DOD-05.
 
-## HTTP data queries (`$q.<name>.data`) — capability-gated (DOD-08)
+## HTTP data queries (`$q.<name'`>`.data`) — capability-gated (DOD-08)
 
 Plasmic's project revision stores HTTP data queries in the native WAB model,
 not as a flat `DataSource` entry: a `Component.dataQueries` list holds
@@ -148,7 +148,7 @@ asks WAB for it with `POST /api/v1/data-source/sources/:dataSourceId/op-id`
 the operation locally.
 
 Fetched query results are exposed to native dynamic expressions as
-`$q.<name>.data` (for example, `$q.GetPosts.data`); `$queries` is the legacy
+`$q.<name'`>`.data` (for example, `$q.GetPosts.data`); `$queries` is the legacy
 reference and is not emitted by this adapter.
 
 The adapter exposes the native model only when the deployed build proves it
@@ -218,7 +218,7 @@ editor grant, and verified HTTPS synthetic endpoint remain unverified.
 
 ## Local checks
 
-From `mcp/plasmic`:
+From `mcp/plasmic-mcp`:
 
 ```bash
 npm ci --include=dev
@@ -237,12 +237,11 @@ runs as the unprivileged `mcp` user, and exposes 8091/8092.
 npm run preflight:release
 ```
 
-This checks the actual repository's GHCR workflow, canonical source path,
-Dockerfile, `main` push gate and immutable Compose `IMAGE_TAG`.
-The current `.github/workflows/opendesign-brand-mcp.yml` tests and builds
-`mcp/plasmic` with `mcp/plasmic-mcp/Dockerfile`; `RELEASE_PREFLIGHT_OK`
-confirms this mapping. Green PR CI validates source but does not publish
-or deploy an image.
+This checks the canonical source path `mcp/plasmic-mcp` and
+`mcp/plasmic-mcp/Dockerfile` against the native Coolify Git delivery mapping
+in `ops/`. The `mcp/plasmic-mcp/scripts/release-preflight.mjs` script emits
+`RELEASE_PREFLIGHT_OK` when that mapping matches. Green PR CI validates source
+but does not publish or deploy an image.
 
 **Authorized release steps** (independent CTO review and the existing
 host release lane remain required):
@@ -255,7 +254,7 @@ host release lane remain required):
 3. Publish a digest-verified image tagged by the **merge commit SHA on
    `main`**, not the feature-branch SHA; retain the previous deployed image.
 4. On the host, only an authorized operator can update Compose
-   `IMAGE_TAG=<verified-main-SHA>`, snapshot state, pull/recreate the service
+   `IMAGE_TAG=<verified-main-SHA'`>`, snapshot state, pull/recreate the service
    and confirm the resulting image digest. Cloudflare routing alone cannot
    deploy the container.
 5. Run authenticated `initialize`/`tools/list` for all 46 tools, WAB API
@@ -295,8 +294,8 @@ The MCP's \`MCP_AUTH_TOKEN\` secures the transport but does **not** authenticate
 They read the published loader API of the existing WAB host (\`PLASMIC_BASE_URL\`)
 for the fixed Product project \`uSQPKY9PsZvrZSxJGSdBbi\`:
 
-- only \`GET /api/v1/loader/repr-v3/published/<projectId>\` and
-  \`GET /api/v1/loader/html/published/<projectId>/<component>\` plus the
+- only \`GET /api/v1/loader/repr-v3/published/<projectId'`>\` and
+  \`GET /api/v1/loader/html/published/<projectId'`>/<component'`>\` plus the
   same-origin \`versioned\` redirects they return - no draft-revision route and
   no write route;
 - only the project public API token (\`PLASMIC_PUBLIC_API_TOKEN\`, sent as
@@ -367,7 +366,7 @@ first state write (`plasmic_get_changes` seen marker, audit log, project lock)
 then fails with `EACCES`.
 
 The `chown` must cover **every descendant**, not only the mount root. A legacy
-volume already holds `root`-owned children — `/state/seen/<project>__main.json`
+volume already holds `root`-owned children — `/state/seen/<project'`>__main.json`
 (seen markers), `/state/locks` (project locks) and `audit.jsonl` — and the MCP
 process needs write access to those files and directories, not merely to
 `/state`. `chown 10001:10001 /state` alone leaves them root-owned, so the same
@@ -387,9 +386,9 @@ the procedure **before** `chown` runs. Do not strip the guards to "get it done".
 set -euo pipefail
 
 # 0. resolve the exact container and the volume it really mounts at /state
-CONTAINER=<container id or name>        # find it: docker ps --filter name=plasmic-mcp
-STATE_VOLUME=<state volume name>
-BACKUP_DIR=<absolute host path with free space>
+CONTAINER=<container id or name'`>        # find it: docker ps --filter name=plasmic-mcp
+STATE_VOLUME=<state volume name'`>
+BACKUP_DIR=<absolute host path with free space'`>
 
 # 1. verify the binding before touching anything: the container must exist,
 #    must mount a volume at /state, and it must be THIS volume
@@ -448,10 +447,10 @@ with a Compose-scoped stop:
 ```bash
 set -euo pipefail
 
-COMPOSE_PROJECT=<compose project>       # docker compose ls
-COMPOSE_SERVICE=<service name>          # docker compose -p "$COMPOSE_PROJECT" config --services
-STATE_VOLUME=<state volume name>
-BACKUP_DIR=<absolute host path with free space>
+COMPOSE_PROJECT=<compose project'`>       # docker compose ls
+COMPOSE_SERVICE=<service name'`>          # docker compose -p "$COMPOSE_PROJECT" config --services
+STATE_VOLUME=<state volume name'`>
+BACKUP_DIR=<absolute host path with free space'`>
 
 # 1. binding check: find the container Compose actually runs for this service,
 #    and prove it mounts THIS volume at /state before anything is touched
@@ -532,5 +531,5 @@ first start that writes state.
 The server does not disable the seen marker or skip auditing on a read-only
 state dir. It logs `STATE_DIR not writable` at start, reports it as a failing
 check on `/ready`, and every state-writing tool fails with
-`STATE_DIR_UNWRITABLE (<tool>): EACCES: <path> must be owned by the container
+`STATE_DIR_UNWRITABLE (<tool'`>): EACCES: <path'`> must be owned by the container
 user (uid 10001 / mcp); ...` instead of a bare `EACCES`.
