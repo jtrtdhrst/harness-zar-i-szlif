@@ -1,6 +1,6 @@
 /**
  * Native, bounded Plasmic UI composition. Not HTML import or codegen.
- * Dry runs are the default. All live writes use WAB's revisioned mutate()
+ * Dry runs are the default. All live writes use WAB revisioned mutate()
  * and are audited + project-serialized by the existing adapter.
  */
 import { randomBytes } from "node:crypto";
@@ -11,6 +11,14 @@ import type { ToolDef } from "@design-stack/mcp-server";
 import type { BundleDoc } from "@design-stack/plasmic-client";
 import { writeOp, type PlasmicCtx } from "./tools.ts";
 import { assertPageAncestry } from "./page-ancestry.ts";
+import {
+  assertPatchRefsResolve,
+  buildClickInteractionPatch,
+  interactionBindingSchema,
+  interactionSchema,
+  type UiInteraction,
+  type UiInteractionBinding,
+} from "./interaction-graph.ts";
 
 type Entry = Record<string, unknown>;
 type EntryMap = Record<string, Entry>;
@@ -21,17 +29,19 @@ interface UiNode {
   text?: string;
   styles?: Record<string, string>;
   children?: UiNode[];
+  interaction?: UiInteraction;
 }
 const TAGS = [
   "div", "main", "section", "article", "header", "footer", "nav", "aside",
   "h1", "h2", "h3", "h4", "p", "span", "strong", "em", "small", "ul", "ol", "li",
 ] as const;
-const nodeSchema: z.ZodTypeAny = z.lazy(() => z.object({
+const nodeSchema: z.ZodTypeAny = z.lazy() => z.object({
   tag: z.enum(TAGS),
   name: z.string().min(1).max(80).optional(),
   text: z.string().max(5000).optional(),
   styles: z.record(z.string(), z.string()).optional(),
   children: z.array(nodeSchema).max(20).optional(),
+  interaction: interactionSchema.optional(),
 }).strict());
 const stylesSchema = z.record(z.string(), z.string());
 const id = () => "mcp" + randomBytes(10).toString("base64url");
@@ -42,7 +52,7 @@ const refId = (value: unknown): string | undefined =>
 const get = (map: EntryMap, iid: string | undefined): Entry | undefined =>
   iid ? map[iid] : undefined;
 const styleKey = /^[a-z][a-z0-9-]{0,48}$/;
-const forbiddenCss = /(?:expression\s*\(|@import|url\s*\(\s*["']?\s*(?:data|javascript):|[{};])/i;
+const forbiddenCss = /(?:expression\s*\(|@import|url\s*\(\s*["\x27]?\s*(?:data|javascript):|[{};])/i;
 export function validateUiStyles(styles: Record<string, string>): void {
   if (Object.keys(styles).length > 48) throw new Error("STYLE_LIMIT: max 48 properties per node");
   for (const [key, value] of Object.entries(styles)) {
@@ -73,48 +83,104 @@ function baseVariants(map: EntryMap, parent: Entry): Ref[] {
   return structuredClone(variants) as Ref[];
 }
 export function planNativeTree(
-  map: EntryMap, parentIid: string, nodes: UiNode[], pageId?: string,
-): { patch: EntryMap; created: string[] } {
-  const parent = map[parentIid];
-  if (!parent || parent.__type !== "TplTag") {
-    throw new Error("PARENT_NOT_TPLTAG: use the iid of an existing native TplTag");
-  }
-  assertPageAncestry(map, parentIid, pageId ? { pageId } : undefined);
-  const childRefs = parent.children;
-  if (!Array.isArray(childRefs)) throw new Error("PARENT_CHILDREN_INVALID");
-  const variants = baseVariants(map, parent);
-  const total = countNodes(nodes);
-  if (!total) throw new Error("EMPTY_TREE");
+  map: EntryMap,
+  parentIid: string | undefined,
+  nodes: UiNode[],
+  pageId?: string,
+  bindings?: UiInteractionBinding[],
+): { patch: EntryMap; created: string[]; interactionCount: number } {
   const patch: EntryMap = {};
   const created: string[] = [];
-  const build = (node: UiNode, parentId: string): string => {
-    const tagId = id(), variantId = id(), rulesId = id();
-    created.push(tagId);
-    const children = (node.children ?? []).map(child => ref(build(child, tagId)));
-    const textId = node.text !== undefined ? id() : undefined;
-    patch[tagId] = {
-      __type: "TplTag", tag: node.tag, name: node.name ?? null,
-      children, type: textId ? "text" : "other", codeGenType: null,
-      columnsSetting: null, uuid: id(), parent: ref(parentId),
-      locked: null, vsettings: [ref(variantId)],
-    };
-    patch[rulesId] = {
-      __type: "RuleSet", values: { ...(node.styles ?? {}) },
-      mixins: [], animations: null,
-    };
-    patch[variantId] = {
-      __type: "VariantSetting", variants: structuredClone(variants), args: [],
-      attrs: {}, rs: ref(rulesId), dataCond: null, dataRep: null,
-      text: textId ? ref(textId) : null, columnsConfig: null,
-    };
-    if (textId !== undefined) {
-      patch[textId] = { __type: "RawText", text: node.text ?? "", markers: [] };
+  const bindingList = bindings ?? [];
+  let interactionCount = 0;
+  const total = countNodes(nodes);
+  if (!total && bindingList.length === 0) throw new Error("EMPTY_TREE");
+  if (total > 0) {
+    if (!parentIid) throw new Error("PARENT_REQUIRED: parentElementId is required when appending nodes");
+    const parent = map[parentIid];
+    if (!parent || parent.__type !== "TplTag") {
+      throw new Error("PARENT_NOT_TPLTAG: use the iid of an existing native TplTag");
     }
-    return tagId;
-  };
-  const roots = nodes.map(node => ref(build(node, parentIid)));
-  patch[parentIid] = { ...parent, children: [...childRefs, ...roots] };
-  return { patch, created };
+    assertPageAncestry(map, parentIid, pageId ? { pageId } : undefined);
+    const childRefs = parent.children;
+    if (!Array.isArray(childRefs)) throw new Error("PARENT_CHILDREN_INVALID");
+    const variants = baseVariants(map, parent);
+    const build = (node: UiNode, parentId: string): string => {
+      const tagId = id(), variantId = id(), rulesId = id();
+      created.push(tagId);
+      const children = (node.children ?? []).map(child => ref(build(child, tagId)));
+      const textId = node.text !== undefined ? id() : undefined;
+      const attrs: Record<string, unknown> = {};
+      if (node.interaction) {
+        const graph = buildClickInteractionPatch(node.interaction, id);
+        Object.assign(patch, graph.patch);
+        created.push(...graph.created);
+        interactionCount += 1;
+        attrs[node.interaction.event] = graph.eventHandlerRef;
+      }
+      patch[tagId] = {
+        __type: "TplTag", tag: node.tag, name: node.name ?? null,
+        children, type: textId ? "text" : "other", codeGenType: null,
+        columnsSetting: null, uuid: id(), parent: ref(parentId),
+        locked: null, vsettings: [ref(variantId)],
+      };
+      patch[rulesId] = {
+        __type: "RuleSet", values: { ...(node.styles ?? {}) },
+        mixins: [], animations: null,
+      };
+      patch[variantId] = {
+        __type: "VariantSetting", variants: structuredClone(variants), args: [],
+        attrs, rs: ref(rulesId), dataCond: null, dataRep: null,
+        text: textId ? ref(textId) : null, columnsConfig: null,
+      };
+      if (textId !== undefined) {
+        patch[textId] = { __type: "RawText", text: node.text ?? "", markers: [] };
+      }
+      return tagId;
+    };
+    const roots = nodes.map(node => ref(build(node, parentIid)));
+    patch[parentIid] = { ...parent, children: [...childRefs, ...roots] };
+  }
+  const seenTargets = new Set<string>();
+  for (const binding of bindingList) {
+    const targetId = binding.elementId;
+    if (typeof targetId !== "string" || !targetId.trim()) throw new Error("INTERACTION_TARGET_INVALID");
+    if (seenTargets.has(targetId)) throw new Error("DUPLICATE_INTERACTION_TARGET " + targetId);
+    seenTargets.add(targetId);
+    const target = map[targetId];
+    if (!target) throw new Error("INTERACTION_TARGET_NOT_FOUND " + targetId);
+    if (target.__type !== "TplTag") throw new Error("INTERACTION_TARGET_NOT_TPLTAG " + targetId);
+    assertPageAncestry(map, targetId, pageId ? { pageId } : undefined);
+    const vsRefs = target.vsettings;
+    if (!Array.isArray(vsRefs) || vsRefs.length === 0) {
+      throw new Error("INTERACTION_TARGET_VARIANT_MISSING " + targetId);
+    }
+    const vsId = refId(vsRefs[0]);
+    const vs = vsId ? map[vsId] : undefined;
+    if (!vsId || !vs || vs.__type !== "VariantSetting") {
+      throw new Error("INTERACTION_TARGET_VARIANT_MISSING " + targetId);
+    }
+    const sharedOwners = Object.entries(map).filter(([iid, entry]) =>
+      iid !== targetId && (entry.__type === "TplTag" || entry.__type === "TplComponent") &&
+      Array.isArray(entry.vsettings) && entry.vsettings.some((r) => refId(r) === vsId));
+    if (sharedOwners.length > 0) throw new Error("SHARED_VARIANT_SETTING " + vsId);
+    if (binding.event !== "onClick") throw new Error("INTERACTION_EVENT_UNSUPPORTED: only onClick is supported");
+    const attrsRaw = vs.attrs;
+    if (attrsRaw !== undefined && attrsRaw !== null && (typeof attrsRaw !== "object" || Array.isArray(attrsRaw))) {
+      throw new Error("INTERACTION_TARGET_ATTRS_INVALID " + vsId);
+    }
+    const attrs = (attrsRaw && typeof attrsRaw === "object" ? attrsRaw : {}) as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(attrs, "onClick")) {
+      throw new Error("INTERACTION_ALREADY_BOUND " + targetId);
+    }
+    const graph = buildClickInteractionPatch(binding, id);
+    Object.assign(patch, graph.patch);
+    created.push(...graph.created);
+    interactionCount += 1;
+    patch[vsId] = { ...vs, attrs: { ...attrs, onClick: graph.eventHandlerRef } };
+  }
+  assertPatchRefsResolve(map, patch);
+  return { patch, created, interactionCount };
 }
 function sanitizeOutline(map: EntryMap, rootId: string, depthLimit: number, nodeLimit: number) {
   const seen = new Set<string>();
@@ -141,7 +207,7 @@ function sanitizeOutline(map: EntryMap, rootId: string, depthLimit: number, node
       iid, kind: "tag", tag: entry.tag, name: entry.name,
       text: raw?.__type === "RawText" ? String(raw.text ?? "").slice(0, 5000) : undefined,
       styles: rs?.__type === "RuleSet" ? rs.values : {},
-      children: depth < depthLimit ? children.map(child => walk(child, depth + 1)) : [],
+      children: depth > depthLimit ? [] : children.map(child => walk(child, depth + 1)),
       ...(depth >= depthLimit && children.length ? { moreChildren: children.length } : {}),
     };
   };
@@ -195,31 +261,43 @@ export function plasmicUiTools(ctx: PlasmicCtx): ToolDef[] {
     },
     {
       name: "plasmic_append_ui_tree",
-      description: "Append a semantically structured, editable native UI tree (text, typography, flex/grid CSS) to an existing TplTag, in one revisioned WAB mutation. Defaults to dryRun; no arbitrary HTML or JS.",
+      description: "Append a semantically structured, editable native UI tree and/or bind typed native onClick interactions to existing TplTag elements, in one revisioned WAB mutation. Defaults to dryRun; no arbitrary HTML, JS, external URL or credential. Product contact action uses only the fixed validated same-origin template.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       schema: {
-        projectId, branchId, parentElementId: z.string().min(1),
-        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, parent must belong to this Page"),
-        nodes: z.array(nodeSchema).min(1).max(20),
+        projectId, branchId, parentElementId: z.string().min(1).optional(),
+        pageId: z.string().min(1).optional().describe("Explicit selected Page component iid; when set, parent and targets must belong to this Page"),
+        nodes: z.array(nodeSchema).max(20),
+        interactions: z.array(interactionBindingSchema).max(20).optional(),
         dryRun, idempotencyKey: key,
       },
       handler: async a => {
         const nodes = a.nodes as UiNode[];
+        const bindings = (a.interactions as UiInteractionBinding[] | undefined) ?? [];
         countNodes(nodes);
+        if (nodes.length === 0 && bindings.length === 0) throw new Error("EMPTY_TREE");
+        if (nodes.length > 0 && !a.parentElementId) {
+          throw new Error("PARENT_REQUIRED: parentElementId is required when appending nodes");
+        }
         const preview = a.dryRun !== false;
         if (!preview && !a.idempotencyKey) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
+        const target = (a.parentElementId as string | undefined) ?? ("interactions:" + bindings.map((b) => b.elementId).join(","));
         return write("plasmic_append_ui_tree", a.projectId as string,
-          a.parentElementId as string, a.branchId as string | undefined,
-          nodes, a.idempotencyKey as string, preview, async () => {
+          target, a.branchId as string | undefined,
+          { parentElementId: a.parentElementId ?? null, pageId: a.pageId ?? null, nodes, interactions: bindings },
+          a.idempotencyKey as string, preview, async () => {
             let created: string[] = [];
+            let interactionCount = 0;
             const result = await c.mutate(a.projectId as string,
               a.branchId as string | undefined,
               (bundle: BundleDoc) => {
-                const plan = planNativeTree(bundle.map as EntryMap, a.parentElementId as string, nodes, a.pageId as string | undefined);
+                const plan = planNativeTree(bundle.map as EntryMap,
+                  a.parentElementId as string | undefined, nodes,
+                  a.pageId as string | undefined, bindings);
                 created = plan.created;
+                interactionCount = plan.interactionCount;
                 return { map: plan.patch };
               }, { dryRun: preview, saveMode: "full" });
-            return { ...result, created, nodeCount: created.length };
+            return { ...result, created, nodeCount: nodes.length, interactionCount };
           });
       },
     },
