@@ -1,16 +1,13 @@
-# OpenCode v2 run telemetry plugin
+# OpenCode Opik telemetry
 
-This directory contains the runtime plugin for allowlisted OpenCode session, message, and tool lifecycle metadata. It uses the existing local Multica Opik endpoint and the existing private project `multica-zar-i-szlif`. The source-managed exporter is retired; this plugin is the remaining source-managed passive Opik telemetry mechanism.
+This server plugin emits allowlisted session, message and tool lifecycle metadata to the existing private Opik project `multica-zar-i-szlif`. It never sends prompts, responses, tool arguments, errors or filesystem paths. The plugin checks the native Multica run identity and session location before writing. Missing identity, an unknown project or a trace ownership mismatch causes it to drop telemetry.
 
-## Install
+## Build and installation
 
-1. Install this package and its pinned `@opencode/plugin` dependency in the runtime image.
-2. Add this package directory to the runtime-level OpenCode v2 `plugins` configuration used by the OpenCode server. Keep the configuration in the managed runtime deployment; do not add task-local legacy MCP configuration.
-3. Restart one canary OpenCode server and verify its setup environment contains the current `MULTICA_TASK_ID`, `MULTICA_AGENT_ID`, `MULTICA_WORKSPACE_ID`, `MULTICA_TASK_CONFIG_ROOT`, and `MULTICA_RUN_SCOPE`. Confirm an event's fetched session `location.directory` equals the plugin's `ctx.location.directory`. Do not enable writes until both checks match the active native run.
-4. Run a native task and read back its trace in the existing Opik project. Confirm trace ownership, deterministic span IDs, and that only the intended run/location appears.
+The existing GitHub Actions workflow runs tests and builds an npm package on pull requests and pushes to main. Run `npm test` in this directory to reproduce the tests and package build. Run `npm run build` for packaging alone. The tarball is a CI build output; OpenCode installs the same JavaScript source through its native Git plugin loader.
 
-The plugin fails closed when identity is missing, an event session cannot be read, its `location.directory` differs, the project is unavailable, or trace ownership does not match. It exports IDs, event names, a hashed location fingerprint, and complete measured token counts only. `session.usage.updated` carries cumulative per-session totals, so the plugin exports only the increment since the last observed cumulative total for that session (zero baseline for the first observed update; a non-monotonic total exports no usage and re-baselines). It never exports prompts, responses, tool arguments/results, errors, or filesystem paths.
+Merge the `plugins` entry from [opencode.json](../opencode.json) into the existing Multica agent's `OPENCODE_CONFIG_CONTENT`. Preserve all other configuration and plugins. The fragment does not change agent settings by itself. OpenCode checks Git branch plugins at startup and periodically for updates. The entry follows protected `main`; use a full commit SHA instead of `main` to pin or roll back. Loading requires access to the repository and npm registry. The plugin creates no service or credential.
 
-## Rollback
+## Verification
 
-Remove this package from the runtime-level OpenCode v2 plugin configuration and roll back the runtime image to its prior revision. Restart the server and confirm plugin spans stop. The retired exporter and its timer are not present and must not be reintroduced for rollback. Verify two separate native runs in Opik; if either run is misattributed or missing, keep the plugin rolled back and investigate without restoring the retired exporter.
+After merging, enable the entry for one OpenCode-backed agent through native Multica configuration. Check a fresh task's trace and span ownership in Opik, and check that a session without the Multica identity produces no spans. Expand the configuration only after the canary passes. Roll back by removing the entry or pinning a known-good full commit, preserving other agent configuration.
