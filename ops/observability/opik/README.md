@@ -7,7 +7,7 @@ remain in `opencode-plugin/runtime.test.mjs` and
 
 The unattended `multica-opik-export` exporter subsystem is retired. Its
 scripts, systemd service and timer units, exporter-only tests, and the stale
-exporter runbook were service, timer,
+exporter runbook were removed from `main` because no live service, timer,
 cron entry, or `/opt/operations/multica-opik` installation exists on the
 Ubuntu host. The former files and operational history remain recoverable from
 Git history.
