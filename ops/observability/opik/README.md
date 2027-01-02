@@ -1,92 +1,24 @@
-# Multica ↔ Opik: verified telemetry and operator source
+# Opik telemetry plugin and retired exporter
 
-## Current 2026-12-22 evidence: freshness and SDK join
+This directory keeps the active OpenCode Opik telemetry plugin in
+`opencode-plugin/`. The plugin emits passive OpenCode traces and its tests
+remain in `opencode-plugin/runtime.test.mjs` and
+`opencode-plugin/telemetry.test.mjs`.
 
-- Bounded response decoding cause (ZARI-714): `api()` read at most 400,000 bytes and then parsed them, so a valid traces page larger than that failed as `JSONDecodeError` instead of being handled (the installed run's journal column 399914 matches the cap; an offline valid-JSON reproduction fails at char ~397k-399k). `api()` now reads `MAX_RESPONSE_BYTES+1`, never parses a truncated body, and raises explicit `ResponseTooLarge`/`ResponseMalformed`. The fresh index retries an oversized page with half the native page size at the exact already-fetched offset (100 -> 50 -> ... -> 1) and reports the index incomplete if even one record cannot fit, so selection falls back to the bounded per-run reads instead of treating absence as missing; other callers fail closed rather than using a partial body. Malformed CLI output is now distinct (`multica_cli_invalid_json`) from an API boundary failure. The rolled-back release `7b6bd401` has the same `api()` cap and the same `size=100` index, so its repeated `JSONDecodeError` after rollback is consistent with the same persisted, data-driven page size: retained source is not recovered telemetry, and two-cycle QA must observe successful service invocations. Offline regressions cover exact-bound valid JSON, a real over-bound page recovered through the actual `api()` read bound, overflow, malformed/invalid UTF-8, offset-preserving pagination, persistent overflow, and export fallback.
-- Freshness cause (verified on the production Opik project `multica-zar-i-szlif`, 44,315 traces): the timer rotation advanced by one whole batch per 5-minute tick over a backlog that changes size, so the newest completed runs were only revisited after a full cycle. A real 1-day scan produced 509 eligible runs, 70 completed within two hours; the plain rotation picked runs from ~20 hours earlier, while the prioritized batch picked the seven newest completed runs plus one rotating backfill run. `export.py` now orders the batch by native `completed_at` inside `--fresh-window-minutes` (default 120), keeps at least one backfill slot while a backlog remains, and falls back to the exact legacy rotation when no run is fresh.
-- Repeated fresh selection cause (ZARI-708 follow-up): the fresh ordering was stateless, so the same newest fresh runs refilled every fresh slot each tick while only the single backfill slot advanced (1,060 eligible, 70 fresh, limit 8 → `[0,1,2,3,4,5,6,576]` then `[0,1,2,3,4,5,6,577]`; 7 of 70 fresh ever selected). Selection now reads the destination back (`GET /traces/<run-id>`): missing traces first, then stale metadata or absent objective scores, and up-to-date traces are dropped so their slots return to the fair backfill rotation. Readbacks are bounded to 200 per tick and rotate by whole windows with the timer slot, so a >200 burst is fully verified within a bounded number of ticks instead of re-checking the same prefix; unchecked candidates are never assumed missing and stay covered by the fair backfill rotation. Conflicting trace identity fails closed. Offline regressions cover an unchanged fresh set over multiple ticks, mixed exported/missing/stale entries, a 500-fresh burst with only 207 current, a moving backlog, retries, restarts and destination conflicts.
-- Bounded selection tradeoff and improvement check (ZARI-708 follow-up): per-run rotation alone is selection-order dependent. With 500 fresh runs and 100 missing, a clustered layout can still leave a residual at 120 minutes while an interleaved layout leaves none, because windows with no missing run spend their slots on backfill. Checked existing native capability instead of a new scheduler: the authenticated Opik traces query already used for SDK evidence returns the exact fresh-window trace ID set in at most 10 pages of 100 per tick. When that index is complete, provably absent runs are dispatched exactly (the clustered 100-missing case completes within 15 ticks); when it is incomplete at the page cap, selection falls back to the rotating per-run reads and never treats absence as missing. Throughput stays `--max-items` per tick, so a 293-missing burst cannot finish in one 120-minute window (192 maximum): the regressions measure distinct exports, capacity and remaining work rather than claiming completion.
-- SDK join cause: Multica `run.result.session_id` on the OpenCode runtime is `ses_...`, but no Opik trace uses a `ses_...` thread (0 of 44,315). SDK span trees present are `codex-app-server` (thread = issue identifier, metadata `multica_task_id` = native run UUID), `hermes-otel-plugin` (thread = `local-<64 hex>` Hermes session), `mcp-python-sdk` and `acp.telemetry` (no thread or run identity). Sessions are heavily reused (25-issue sample: 260 session runs, 84 unique sessions, 225 runs sharing a session), so a session-only join is correctly ambiguous.
-- Exact native run identity does exist on codex SDK spans. Opik metadata filters (`{"field":"metadata","key":"multica_task_id",...}`) return 215 spans inside one real run interval, matching the native run UUID. The exporter records this bounded count (`sdk_native_task_id_state`, `sdk_native_task_id_trace_count`) and does not rewrite those SDK traces, so no partial span tree is mutated.
-- Join states are now explicit: `no_session_id`, `ambiguous_native_session`, `native_bounds_unavailable`, `sdk_thread_absent`, `too_many_or_truncated`, `outside_native_run_bounds`, `no_verified_sdk_integration`, `conflicting_prior_attribution`, `matched`. A zero result is recorded as absent, never as pending.
-- Pricing stays unavailable for the current models (`opencode-go/iceman-contributor-free`, `opencode-go/subq-savant-1.4-free`) and now carries `go_quota_pricing_reason` (`unknown_model`, `incomplete_usage`, `cache_write_unpriced`, `invalid_start_time`, `usage_unavailable`). Quota-equivalent estimates remain distinct from unknown provider charges.
-- Added segmentation: `export_schema_version`, `source_issue_status_snapshot`, `source_issue_stage_snapshot`, `run_kind`, `run_trigger_kind`, `run_attribution_source`, `priority`, `max_attempts`, validated `source_pr_url`, `usage_state`/`usage_entry_count`, `sdk_session_kind`, and fixed tool-category counts (calls, results, paired, truncated results, paired duration). Unknown is null/absent; measured zero stays zero. Issue status/stage are labeled snapshots read at export time, never the run's history: `source_run_stage` is null with `source_run_stage_state=unknown` because native run records carry no workflow stage (the native issue stage is a sub-issue ordering ordinal), and legacy unlabeled `source_issue_status`/`source_issue_stage` keys are removed when a trace is patched.
-- OpenCode per-run segments: `opencode_reader.py` opens the configured `OPENCODE_DB` read-only (`mode=ro` + `query_only`), falling back to a task-local `.opencode-runtime.db` only when the setting is absent. The exporter unit sets the verified global runtime DB path. Before reading message rows, the reader requires exactly one matching `session.id` whose `directory` resolves to the authenticated native run's contained `work_dir`; missing, foreign, or ambiguous session mappings fail closed. It selects rows only for that exact session and attributes messages only inside native run bounds. Reused sessions are reported, never equated with one run. Output is aggregate-only and allowlisted: per model/provider/variant message counts, token/cache/reasoning totals with measured/missing counts, TTFT and response-duration measured counts and sums (a measured zero stays 0, unknown is null), per tool category and status counts with measured/missing duration and wait, deterministic span keys and `parent_span_key`; no message text, arguments, results, tool names or paths. `opencode_enrichment_version` makes traces from an older enrichment stale for bounded backfill. Child spans are not emitted because no idempotent Opik span API is verified. Native usage comparison is explicit (`match`/`mismatch`/`partial`/`unavailable`); reasoning has no native counterpart.
-- Bounded native handoff evidence: for selected runs only, `export.py` reads `issue timeline --activity-only --action status_changed` once per issue and exports a handoff status only when exactly one same-agent/same-issue run window contains the event. Overlaps, manual changes and absent events stay `unknown`; only validated from/to status, event ID and basis leave the host. A handoff status is not QA success.
+The unattended `multica-opik-export` exporter subsystem is retired. Its
+scripts, systemd service and timer units, exporter-only tests, and the stale
+exporter runbook were service, timer,
+cron entry, or `/opt/operations/multica-opik` installation exists on the
+Ubuntu host. The former files and operational history remain recoverable from
+Git history.
 
-## Current 2026-11-29 production evidence and release gap
+Preserved and out of scope:
 
-### Hermes SDK cost attribution (verified November 29)
+- `opencode-plugin/` including its package manifest, runtime, telemetry, and
+  tests.
+- The separate Opik MCP server under `mcp/opik-mcp/` and its access-guard
+  workflow.
+- Host security controls, credentials, and shared HOLDs.
 
-The authenticated Multica `run.result.session_id` is only one join key for Hermes SDK traces. A session must be unique among scanned native runs **and** each finished SDK trace must have both timestamps strictly inside the source native run's authenticated `started_at`/`completed_at` interval. Never presume that a bounded scan contains all historical session reuses; traces from a reused session outside the current run interval remain unmodified. Missing run bounds or SDK end timestamps forbid attribution. The exporter retrieves Opik SDK traces by a bounded server-side `thread_id` filter; it validates project, source, integration and existing attribution, then re-reads each **full** canonical trace before PATCH to avoid overwriting truncated metadata. Only allowlisted IDs/names are added; original Hermes metadata and SDK model/provider/token/cost data remain unchanged. A conflicting prior attribution, reused Multica session, too many matches or unrelated integration is left unmodified and reported as a distinct unresolved state. Never attribute by nearby timestamps, infer absent model usage, or claim every SDK/MCP system trace belongs to an issue.
-
-Real production proof: Multica ZARI-214 run `01a228e2-33fb-7db5-8b1a-9c12d7b7c218` has unique SDK session `local-8c8bd1a2b8a2477f9750f8700cc0921c107dece07082b6f32dbb98a6fc44eeb5`. The isolated same-PR source correlated exactly three existing Hermes traces including agent trace `01a228e3-4a0c-7084-8395-7fcc2c78577d`; readback verified Harness project and CHO agent IDs and **bytewise stable canonical JSON hash of original input/output**, preserving the original provider and usage. Opik trace-cost dashboard grouped by `metadata.source_project_id` now shows a nonzero estimated Harness model cost. Historical uncorrelated traces remain explicitly unattributed. Reused ZARI-214 session `local-ac3f...` on two different days is an observed counterexample; no guessed one-to-one mapping is allowed.
-
-- The old `/opt/experiments/multica-poc/bin/multica` executable is gone. The authenticated native CLI is `/usr/local/bin/multica`; the `multica-zar` Unix user with `zar-prod` profile can read the real workspace and six native projects.
-- Each lifecycle trace is sourced from a native terminal run (idempotent ID = native run UUID) and carries `source_workspace_id`, `source_project_id`, `source_project_name`, `source_issue_id`, `source_run_id`, `agent_id`, `runtime_id`, `attempt`, usage and measured timing. `multica-project:<UUID>` tags and `metadata.source_project_id` give native Opik per-project filtering, without fragmenting the separate Hermes SDK span tree. `sdk_thread_id` is emitted only when verified in native result.
-- Same verified PR source, executed from an isolated temporary directory without modifying any running application, completed a real bounded production export: `DRY_RUN zar eligible 1286 planned_max 1`, then `EXPORT zar eligible 1286 created 1`. Real trace `01a228e8-1ac5-798c-8656-e592f48ec93c` (ZARI-355, CHO, Harness, cancelled) was read back and exactly filtered by project, issue and agent. Unknown token usage remains unavailable, not zero-billed. Six segmentation/privacy tests and other existing offline regressions PASS; PR CI for the updated head must be independently checked.
-- VPS currently has **no** `multica-opik-export.service` or `multica-opik-export.timer` installed (observed November 29). Historical success on November 19 is NOT current scheduling proof. The existing bounded exporter timer source is now tracked in this PR, but requires normal independently authorized main promotion and systemd installation before continuous telemetry is claimed.
-- For ZARI-825, keep the exporter release and `/opt/operations/multica-opik/releases/current` unchanged. The versioned systemd service unit is the scoped change. Exporter release changes require their own review.
-
-  The versioned `multica-opik-export.service` is the only systemd file changed. It refuses manual starts and writes a fixed info-priority marker from `ExecStartPre`; the existing timer schedule and `Unit=multica-opik-export.service` remain unchanged. From the authorized checkout at the merged SHA, set `SRC` to that checkout and `BACKUP` to a new root-only directory, then apply:
-
-  ```sh
-  sudo install -d -o root -g root -m 0700 "$BACKUP"
-  sudo cp --preserve=mode,ownership /etc/systemd/system/multica-opik-export.service "$BACKUP/"
-  sudo install -o root -g root -m 0644 "$SRC/ops/observability/opik/multica-opik-export.service" /etc/systemd/system/multica-opik-export.service
-  sudo systemctl daemon-reload
-  sudo systemctl enable --now multica-opik-export.timer
-  sudo systemctl show multica-opik-export.service --property=RefuseManualStart,NeedDaemonReload
-  sudo systemctl show multica-opik-export.timer --property=Triggers
-  ```
-
-  Do **not** run `systemctl start multica-opik-export.service`; wait for two separate timer invocations to complete. Read the bounded journal fields and verify `RefuseManualStart=yes`, `NeedDaemonReload=no`, the timer's exact `Triggers` relationship, and two distinct successful cycles.
-
-  Roll back as one change:
-
-  ```sh
-  sudo install -o root -g root -m 0644 "$BACKUP/multica-opik-export.service" /etc/systemd/system/multica-opik-export.service
-  sudo systemctl daemon-reload
-  ```
-
-  Do not change or stop the existing timer. This restores the prior service semantics. Keep the versioned exporter releases and their existing rollback references intact. Do not reinstall the retired root MCP helpers. Never deploy from an unreviewed PR head or bypass production and security gates.
-- ZARI-213 isolation scope is DONE with security_hold=false as of November 29; service-specific identity, protected PR review, main CI and release approval remain separate.
-
-Production target: Żar i Szlif VPS, `/opt/operations/multica-opik/`. Source tracked here; authenticated Multica CLI exports only metadata. No prompt, tool argument, tool output, secret or credential is exported.
-
-## Code and operational behavior
-
-- `export.py` — run lifecycle to self-hosted Opik, source-native issue/run/agent ID and session linking, idempotent metadata patch with explicit project ID, independently read-back scores; recent-issue incremental scan.
-- `value_metrics.py` — correctly distinguishes OpenCode Go quota-equivalent USD from actual billed charges. Computes known DeepSeek V4.1 Flash rates by weekday/time UTC, separate uncached input/output/cached reads, and rejects unknown models, missing usage, and cache-write pricing; cost absent rather than fabricated.
-- `execution_hygiene.py` — objective tool-call pairing, from native `call_id` only; 27/27 live pair evidence. No content stored.
-- `repair_plugin_profiles.py`, `fix_tool_span_types.py`, `fix_ttft.py` — private per-role plugin files, redacted tool typing, and removal of fake TTFT from total API duration in 14 role profiles.
-- `multica-opik-export.service` — oneshot service invoked by the existing systemd timer; manual starts are refused so the readback can treat info-level service start/finish records plus its fixed marker as timer-owned evidence. Last live run used `--max-items 40 --scan-window-days 3 --quality-items 10`. Missing scores are `unknown`, not fabricated. Full-scan backfill remains available when invoked without `--scan-window-days`.
-
-## Distinct metrics
-
-- `multica_run_completed`: 1 if native run ends completed, 0 if failed or cancelled; not test PASS, task correctness, production approval or release verification.
-- `multica_tool_pairing_ratio`: matched native `tool_use`/`tool_result` by `call_id` divided by the maximum number of calls/results, only when a valid series is available; not result quality.
-- `go_quota_usage_equivalent_usd`: estimate of OpenCode Go token quota usage from **published tariff**, not additional bill or actual provider invoice. Price source: https://docs.opencode.ai/docs/go/ (checked 2026-11-19). Approximate time tier uses UTC run start; API requests crossing a tier boundary are not individually priced.
-- The source does **not** claim model success when an issue is still blocked or no independent GitHub CI/live/E2E evidence exists. Actual output-quality judge remains uncalibrated and content capture remains disabled.
-
-## Live operator evidence — November 19, 2026
-
-- `multica-opik-export.service`: `Result=success`, `ExecMainStatus=0`, timer active. With 3-day incremental scan, batch 40 + quality audit of 10 took 32.619 seconds vs 150-second systemd limit.
-- A real native MCP Engineer run, `ZARI-33 / 01a1f496-a86d-717b-a2ca-0f8d40f760b4`: metadata contains `sdk_thread_id`, token/cache usage and model. Opik read-back shows `go_quota_usage_equivalent_usd=0.01357153`, `multica_run_completed=1` (off-peak).
-- Opik actual SDK trace `01a1f497-90ef-722d-acc8-89f5e86f8081`: 41 spans, including 23 tool and 15 LLM.
-- `multica_tool_pairing_ratio` automatically populated across recent run traces: ZARI-223 26/26, ZARI-261 7/7, ZARI-213 11/11, ZARI-240 12/12; independent readback via Opik MCP.
-- Rollback copies in `/opt/operations/multica-opik/backups/`. `python3 -m py_compile`, execution_hygiene and value_metrics pure tests passed on host.
-
-## SECURITY HOLD and native-agent Opik MCP
-
-**ZARI-213 is still blocked**; this draft PR must not be self-merged. The direct workspace `opik` MCP was discovered and temporarily bound to MCP Engineer; its external endpoint `https://mcp-opik.kompaszbiorek.pl/mcp` returned HTTP 401 `invalid_token` because Cloudflare Access origin guard verifies signed JWTs limited to approved human identity. The failed agent binding was disabled; ChatGPT Opik connector's auth may not be copied to the agent.
-
-To get a real authorized agent connection, use a **separately approved Cloudflare Service Auth policy** with a dedicated service principal and a pinned service identity at the origin. The current human-only guard must reject machine access until that new policy/identity is explicitly configured and independently reviewed. Do not bypass Cloudflare Access, disable the guard, share a human token or substitute an unauthenticated internal route.
-
-Machine-to-machine auth docs: https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/ . The current operator's Cloudflare administration credentials are not accessible in the tools; no policy/credential was created.
-
-## Regressions
-
-Pure Python CI in `.github/workflows/opik-telemetry-ci.yml` compiles source and runs offline tests without any secrets. Native E2E release validation is independent and still requires explicitly approved deployment and privilege-scoped review.
-
-Host-only readback: `python3 /opt/operations/multica-opik/export.py --profile zar --max-items 40 --scan-window-days 3 --quality-items 10 --dry-run`.
+CI for this directory is limited to the plugin syntax check and Node tests in
+`.github/workflows/opik-telemetry-ci.yml`. No secrets are required.
