@@ -13,3 +13,5 @@
 **Dla agentów:** `ops/` to inwentarz i kontrakty, nie dowód uruchomionego SHA. Sprawdź bieżące Coolify UUID, `base_directory`, `watch_paths` oraz działający obraz przed deploy. Nie przenoś `ops/` do `mcp/`, nie twórz pustych kopii katalogów obrazów vendor i nie kasuj wolumenów przy migracji źródeł. Zobacz `../AGENTS.md`.
 
 Danych runtime i tokenów nigdy nie zapisujemy w Git.
+
+- OpenCode Opik plugin source and its configuration live in `observability/opik/`; its existing GitHub Actions workflow tests and packages changes automatically.
