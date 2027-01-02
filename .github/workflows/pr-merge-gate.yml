@@ -177,7 +177,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s integrations/hermes-paperclip/roles/tests -p test_gateway_repowise_migration.py -v
           python3 -m unittest discover -s mcp/opik-mcp/tests -p 'test_native_compose.py' -v
           python3 -m unittest discover -s ops/caddy -p 'test_mautic_sablier_route.py' -v
       - name: Validate owner-local HOLD and rollback contract regressions

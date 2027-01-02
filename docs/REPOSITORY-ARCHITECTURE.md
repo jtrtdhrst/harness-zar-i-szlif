@@ -7,12 +7,14 @@ Historyczny korzeń repo zawierał 13 katalogów `*-mcp`, niezależne WAB, proxy
 1. `mcp/` — serwery i kod źródłowy; każdy ma UUID, Dockerfile, zależności, testy i README.
 2. `gateways/` — reverse proxy, worker edge, transport i autoryzacja. Nie implementują narzędzi providera.
 3. `apps/` — aplikacje (np. Plasmic WAB) z własnym cyklem wydawniczym i DB.
-4. `integrations/` — Hermes/Paperclip, adaptery i ich E2E, oddzielone od adapterów MCP.
+4. `integrations/` — Hermes Gateway z jego scoped wiki, adaptery i ich E2E, oddzielone od adapterów MCP.
 5. `ops/` — podpisane wydania, katalog obrazów, zmienne źródła, systemd. Testy i kontrolery wydań były historycznie w `scripts/`; ten katalog został wycofany przez ZARI-954.
 6. `ops/observability/opik/` contains the OpenCode telemetry plugin and its native Git plugin configuration. GitHub Actions tests and packages it automatically.
 7. `docs/` — instrukcje i historia; `.github/workflows/` — deklaracje CI.
 
 Dawny `workers/opik-run-enricher/` został wycofany. Jego źródło pozostaje w historii Git.
+
+Obsolete Hermes task-runtime launcher, role-profile installer and `.hermes` provider projector were retired by ZARI-1026; the native task runtime is OpenCode (see `docs/operations/opencode-task-recovery.md` and `docs/native-multica-hermes-runtime.md`). The active Hermes Gateway image and scoped Wiki remain under `integrations/hermes-paperclip/`.
 
 ## Źródła odzyskane z działającego Coolify
 - **Hindsight MCP:** domyślny `Caddyfile` identyczny bajtowo z /etc/caddy/Caddyfile działającego kontenera (ef90edbd744c6839416272652215130a79008729e1297746cb86b3b2994d34b8). Historyczny wariant 14-bankowy z PR #132 został wycofany i usunięty z repozytorium; aktywna pozostaje tylko domyślna konfiguracja.
