@@ -1,92 +1,43 @@
 # Mantic MCP (Mautic 7)
 
-> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `bioufw4uxwuhmr51ueyahf0u`; katalog `mcp/mantic-mcp/`; Dockerfile `mcp/mantic-mcp/Dockerfile.http`; implementacja: `bridge.mjs, src/`.
-> Kod jest w tym folderze; bieżąca produkcyjna wersja musi być potwierdzona digestem i pozytywnym E2E.
+MCP server for Mautic 7 marketing automation: campaigns, contacts, segments, emails, forms, projects and related tools over Mautic v1 and v2 APIs.
 
-
-MCP server for Mautic 7 marketing automation (Columba Edition): campaigns, contacts,
-segments, emails, forms, projects and business tools over Mautic v1 (FOSRestBundle)
-and v2 (API Platform) endpoints.
-
-Two images, one source tree:
+Two images share one source tree:
 
 | Image | Dockerfile | Transport | Purpose |
 |---|---|---|---|
-| `mantic-mcp` | `Dockerfile` | MCP stdio | CLI / agent clients (`docker run --rm -i`) |
-| `mantic-mcp-http` | `Dockerfile.http` | MCP Streamable HTTP | Paperclip "connect with a link", remote clients (port `8090`) |
+| `mantic-mcp` | `Dockerfile` | MCP stdio | CLI and agent clients |
+| `mantic-mcp-http` | `Dockerfile.http` | MCP Streamable HTTP | Remote MCP clients on port 8090 |
 
-The HTTP image is self-contained (it builds the stdio server and the bridge in one
-image) so each service can be built independently by Coolify.
+The HTTP image is self-contained: it builds the studio server and the bridge in one image.
 
 ## Build
 
 ```bash
-docker build -t mantic-mcp:local .            # stdio
+docker build -t mantic-mcp:local .
 docker build -f Dockerfile.http -t mantic-mcp-http:local .
 ```
 
 ## Run
 
 ```bash
-# stdio
 docker run --rm -i --env-file .env mantic-mcp:local
-
-# HTTP bridge (BRIDGE_TOKEN is required; the bridge refuses to start without it)
 docker run --rm -p 8090:8090 --env-file .env mantic-mcp-http:local
-curl -s http://127.0.0.1:8090/health   # public health probe
-curl -s -X POST http://127.0.0.1:8090/mcp \
-  -H "Authorization: Bearer $BRIDGE_TOKEN" -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+curl -s http://127.0.0.1:8090/health
 ```
 
-## Env
+## Environment
 
-See `.env.example`. `MAUTIC_BASE_URL`, `MAUTIC_CLIENT_ID`, `MAUTIC_CLIENT_SECRET`,
-`MAUTIC_TOKEN_ENDPOINT` are all required; the process exits immediately when any is
-missing.
+See `.env.example`. `MAUTIC_BASE_URL`, `MAUTIC_CLIENT_ID`, `MAUTIC_CLIENT_SECRET` and `MAUTIC_TOKEN_ENDPOINT` are required; the process exits when any is missing.
 
-`MAUTIC_REFRESH_TOKEN` is optional. The v1 API accepts `client_credentials` tokens,
-but on Mautic 7.2.x the v2 API (API Platform, used by the project tools) answers
-`401 Invalid credentials` to them (upstream mautic/mautic#17611). API v2 needs a
-user-bound OAuth token from the `authorization_code` grant for a Mautic user with
-project permissions: set `MAUTIC_REFRESH_TOKEN` from that flow. Without it the v2
-tools fail closed with that prerequisite instead of returning fabricated projects.
+`MAUTIC_REFRESH_TOKEN` is optional. The v1 API accepts `client_credentials` tokens, but on Mautic 7.2.x the v2 API answers `401 Invalid credentials` to them (upstream `mautic/mautic#17611`). API v2 needs a user-bound OAuth token from the `authorization_code` grant for a Mautic user with project permissions. Without it the v2 tools fail closed with that prerequisite instead of returning fabricated projects.
 
 ## Scoped HTTP endpoints
 
-The HTTP bridge exposes `/mcp/mautic-read` for contact reads and
-`/mcp/mautic-edit` for contact reads, creation and updates. Each endpoint
-requires its own bearer binding. A binding cannot be used on another endpoint
-or on the general `/mcp` route. Tool and argument allowlists are enforced
-before an upstream call. The existing Product Host binding remains on `/mcp`.
+The HTTP bridge exposes `/mcp/mautic-read` for contact, segment and identity reads, and `/mcp/mautic-edit` for those reads plus contact writes, tag operations and contact point additions. Both endpoints accept the single shared inbound bearer configured with `MAUTIC_MCP_TOKEN`; the shared key is not itself a read/write isolation boundary. Each endpoint enforces its server-side tool and argument allowlist before any upstream call. The shared key is rejected on `/mcp`, and `BRIDGE_TOKEN` and `PRODUCT_HOST_TOKEN` are rejected on the scoped Mautic endpoints. Assign each Multica binding natively to the intended endpoint; do not add agent-side routing or per-agent MCP copies.
 
-The service owner supplies distinct `MAUTIC_READ_TOKEN` and
-`MAUTIC_EDIT_TOKEN` values through the service's secret configuration. Missing
-bindings deny access and duplicate bindings prevent startup. Configure only
-the matching endpoint in each Multica MCP binding. Keep the general
-`BRIDGE_TOKEN` restricted to trusted operators. Verify allowed reads and
-denied writes before enabling an agent binding, and verify an authorized write
-in a controlled test environment before release.
+The read endpoint allows only `get_contact`, `search_contacts`, `get_instance_identity` and `list_segments`. The edit endpoint allows those read tools plus `create_contact`, `update_contact`, `list_tags`, `create_tag`, `add_contact_tags` and `add_contact_points`. The existing `create_contact` and `update_contact` argument allowlists are unchanged. Ambiguous provider writes (contact writes, tag changes and point additions) are not retried automatically; verify provider state before retrying.
 
-The bridge integration suite needs the pinned service dependencies installed
-with `npm ci --ignore-scripts --no-audit --no-fund` in this directory.
+Missing `MAUTIC_MCP_TOKEN` denies both Mautic endpoints. Configured bearer bindings must be unique across `BRIDGE_TOKEN`, `PRODUCT_HOST_TOKEN` and `MAUTIC_MCP_TOKEN`, and duplicate values prevent startup. Supply `MAUTIC_MCP_TOKEN` through the service secret configuration. Never reuse the general bridge or Product Host token.
 
-## Provenance
-
-Source of the running container (`mantic-mcp:latest` / `mantic-mcp-http:latest` on the
-production host). Upstream inspiration: `Cbrown35/mantic-MCP`. The copy in this folder
-is the deployed source of truth — upstream changes are applied here first.
-
-## Worker (Cloudflare)
-
-`worker/` = ten sam MCP jako Cloudflare Worker (`mantic-mcp.zariszlif.pl`):
-
-- protokół MCP (JSON-RPC) obsłużony **ręcznie** — bez `@modelcontextprotocol/sdk`
-  i bez `axios` (klient Mautic na `fetch`, `worker/src/mautic-client.ts`);
-- bundle **68 KiB** (gzip 10 KiB) zamiast 1245 KiB z SDK + axios;
-- narzędzia te same co w stdio (`src/tools/**`), błędy MCP przez `src/errors.ts`
-  (bez zoda w bundlu) — serwer stdio tłumaczy je na SDK-owy `McpError`;
-- deploy: `.github/workflows/mcp-workers.yml` (push do repo = build + `wrangler deploy`).
-
-Konfiguracja Workera: `MAUTIC_BASE_URL`, `MAUTIC_TOKEN_ENDPOINT` (vars) +
-`MAUTIC_CLIENT_ID`, `MAUTIC_CLIENT_SECRET`, `MCP_AUTH_TOKEN` (sekrety).
+The bridge integration suite needs the pinned service dependencies installed with `npm ci --ignore-scripts --no-audit --no-fund` in this directory.

@@ -11,7 +11,7 @@ on:
         type: string
       shared_recipe_file:
         required: false
-        default: ''
+        default: ""
         type: string
       shared_recipe_job:
         required: false
@@ -56,3 +56,11 @@ jobs:
           observed="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
           test "$observed" = "$GITHUB_SHA"
           echo "PASS_PR_ROOT $SERVICE $GITHUB_SHA"
+      - name: Run Mantic MCP mock contract tests
+        if: ${{ inputs.service == 'mantic-mcp' }}
+        shell: bash
+        working-directory: mcp/mantic-mcp
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
