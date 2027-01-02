@@ -1,0 +1,20 @@
+{
+  "name": "opik-multica-opencode",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.mjs",
+  "scripts": {
+    "test": "node --test && npm run build",
+    "build": "npm pack --ignore-scripts"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.5.1"
+  },
+  "files": [
+    "index.mjs",
+    "runtime.mjs",
+    "telemetry.mjs",
+    "README.md"
+  ]
+}
