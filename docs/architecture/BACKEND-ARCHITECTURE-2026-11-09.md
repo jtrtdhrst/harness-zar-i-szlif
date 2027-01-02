@@ -699,7 +699,6 @@ Ten format można utrzymać w dokumentacji/release ledger bez pisania nowego mik
 | `docs/decisions/0002-agent-knowledge-provenance.md` | ADR provenance/history/RepoWise |
 | `integrations/hermes-paperclip/gateway/run_mcp.py` | run-scoped grant enforcement |
 | `integrations/hermes-paperclip/gateway/Dockerfile` | Hermes pinned image + bridge |
-| `integrations/hermes-paperclip/verify_e2e.py` | testy i kryteria bridge |
 | `paperclip-mcp/src/index.ts` | MCP entrypoint |
 | `paperclip-mcp/src/execution-broker.ts` | registry capabilities i profile |
 | `paperclip-mcp/src/control-plane.ts` | kontrolne tools/operations |

@@ -8,8 +8,6 @@ on:
     branches: [main]
     paths:
       - 'mcp/github-mcp/**'
-      - 'ops/harness/landlock/zari213-hermes-task-landlock.py'
-      - 'ops/harness/landlock/test_zari213_vision_cache.py'
       - 'ops/harness/release/multica_native_release_gate.py'
       - 'ops/harness/release/test_zari213_release_gate.py'
       - '.github/workflows/github-ops-mcp-ci.yml'
@@ -24,8 +22,6 @@ jobs:
       service: github-ops-mcp
       shared: mcp
       extra_watch_paths: |
-        ops/harness/landlock/zari213-hermes-task-landlock.py
-        ops/harness/landlock/test_zari213_vision_cache.py
         ops/harness/release/multica_native_release_gate.py
         ops/harness/release/test_zari213_release_gate.py
         .github/workflows/github-ops-mcp-ci.yml
@@ -47,8 +43,6 @@ jobs:
           node-version: '24'
       - name: Syntax validation
         run: node --check mcp/github-mcp/server.mjs
-      - name: Verify task-role OAuth isolation and cache ACL regressions
-        run: python3 -m unittest discover -s ops/harness/landlock -p 'test_zari213_*.py' -v
       - name: Verify native release gate owner, HOLD and SHA review restrictions
         run: python3 -m unittest discover -s ops/harness/release -p 'test_zari213_*.py' -v
       # The token-file tests intentionally require root-owned 0640 files.

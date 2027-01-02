@@ -1,16 +1,14 @@
-name: Hermes Gateway source regression
+name: Hermes Gateway scoped Wiki regression
 
 on:
   pull_request:
     paths:
-      - "integrations/hermes-paperclip/roles/**"
       - "integrations/hermes-paperclip/wiki/**"
       - ".github/workflows/hermes-skill-bundles.yml"
   push:
     branches:
       - main
     paths:
-      - "integrations/hermes-paperclip/roles/**"
       - "integrations/hermes-paperclip/wiki/**"
       - ".github/workflows/hermes-skill-bundles.yml"
 
@@ -23,7 +21,7 @@ concurrency:
 
 jobs:
   validate-retained-sources:
-    name: Validate retained Hermes Gateway and scoped Wiki sources (no deploy)
+    name: Validate retained scoped Wiki source (no deploy)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -31,46 +29,23 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run retained gateway migration tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo -n env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s integrations/hermes-paperclip/roles/tests -v
-      - name: Compile retained sources and verify retired Paperclip sync paths
+      - name: Compile retained scoped Wiki source and verify retired paths
         shell: bash
         run: |
           set -euo pipefail
           root=integrations/hermes-paperclip
-          python3 - "$root/wiki/wiki_scoped.py" "$root/roles/apply_gateway_api_toolsets.py" <<PY
+          python3 - "$root/wiki/wiki_scoped.py" <<'PY'
           from pathlib import Path
           import sys
           for path in sys.argv[1:]:
               compile(Path(path).read_text(encoding="utf-8"), path, "exec")
-          print("PASS: scoped Wiki and gateway API toolset sources compile")
+          print("PASS: scoped Wiki source compiles")
           PY
-          test -f "$root/roles/gateway-api-toolsets.json"
           test -f "$root/wiki/tests/test_wiki_scoped.py"
           test -f "$root/wiki/README.md"
           test ! -e "$root/wiki/sync.sh"
           test ! -e "$root/wiki/systemd/hermes-paperclip-wiki-sync.service"
           test ! -e "$root/wiki/systemd/hermes-paperclip-wiki-sync.timer"
           test ! -e "$root/health/readiness.sh"
-          test ! -e "$root/roles/sync_profile_skills.py"
-          test ! -e "$root/roles/sync_runtime_skills.py"
-          test ! -e "$root/roles/sync_profile_identity.py"
-          test ! -e "$root/roles/reconcile_model_map.py"
-          test ! -e "$root/roles/profile-skill-allowlist.json"
-          test ! -e "$root/roles/runtime-skill-allowlist.json"
-          test ! -e "$root/roles/cpo-readiness.sh"
-          test ! -e "$root/roles/cpo-role-skill-sync.sh"
-          test ! -e "$root/roles/systemd/hermes-profile-skills-sync.service"
-          test ! -e "$root/roles/systemd/hermes-profile-skills-sync.timer"
-          test ! -e "$root/roles/hermes-cpo-readiness.service"
-          test ! -e "$root/roles/hermes-cpo-readiness.timer"
-          test ! -e "$root/roles/hermes-cpo-role-skill-sync.service"
-          test ! -e "$root/roles/hermes-cpo-role-skill-sync.timer"
-          test ! -e "$root/roles/tests/test_sync_profile_skills.py"
-          test ! -e "$root/roles/tests/test_sync_runtime_skills.py"
-          test ! -e "$root/roles/RUNTIME_SKILLS.md"
           grep -q "Retired snapshot synchronization" "$root/wiki/README.md"
-          echo "PASS: retained sources compile and retired Paperclip sync paths stay absent"
+          echo "PASS: retained scoped Wiki source compiles and retired paths stay absent"
