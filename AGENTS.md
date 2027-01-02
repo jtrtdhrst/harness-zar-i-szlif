@@ -31,7 +31,7 @@ To repozytorium zawiera **kod własnych integracji MCP oraz konfigurację ich ur
 ## Szybkie źródła prawdy
 
 - `README.md` oraz `docs/REPOSITORY-ARCHITECTURE.md`: mapa architektury.
-- `mcp/README.md`: lista i przeznaczenie 12 aktywnych serwerów MCP.
+- `mcp/README.md`: lista i przeznaczenie serwerów MCP oraz stan wycofywanych komponentów.
 - `ops/coolify-service-registry.json`: mapa 38 zasobów Coolify z inwentaryzacji 2026-11-23; weryfikuj ponownie przed akcją.
 - `ops/service-build-roots.json`: 16 katalogów własnego kodu i konfiguracja budowania.
 - `ops/mcp-images/catalog.json`: migawka obrazów, **nie atestacja** aktualnej produkcji.

@@ -1,6 +1,6 @@
 # Multica MCP control plane
 
-> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `5o4edyfjo0wftfg08mtkknir`; katalog `multica-mcp/`; Dockerfile `multica-mcp/Dockerfile`; implementacja: `server.mjs, catalog.mjs`.
+> **Źródło tej usługi Coolify:** repo `jtrtdhrst/harness-zar-i-szlif`, UUID `5o4edyfjo0wftfg08mtkknir`; katalog `mcp/multica-mcp/`; Dockerfile `mcp/multica-mcp/Dockerfile`; implementacja: `server.mjs, catalog.mjs`.
 > Kod jest w tym folderze; bieżąca produkcyjna wersja musi być potwierdzona digestem i pozytywnym E2E.
 
 
@@ -92,7 +92,7 @@ Keep the adapter in this repository and commit every release. To upgrade, pin th
 - The Paperclip 200-tool inventory is a read-only differential baseline, not a promise to implement Paperclip behavior in Multica.
 - This adapter does not implement Core scheduling, queueing, workflow, permissions, PR completion, or task cancellation; these remain native Multica behavior. Synthetic issue lifecycle, role-specific at-most-once recovery, private/workspace ACL, and production deployment smoke tests require a real isolated test workspace and are not proven by local mock tests alone.
 
-GitOps: every push to `main` under `multica-mcp/` triggers a Coolify rebuild of the application; the container is not built on the host.
+GitOps: every push to `main` under `mcp/multica-mcp/` triggers a Coolify rebuild of the application; the container is not built on the host.
 
 
 ## Production release and rollback evidence

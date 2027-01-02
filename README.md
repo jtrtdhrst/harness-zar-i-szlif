@@ -6,7 +6,7 @@
 
 | Katalog | Co zawiera | Co się tam buduje |
 | --- | --- | --- |
-| [`mcp/`](mcp/) | **13 serwerów MCP**: kod, Dockerfile, testy, README | Oddzielny OCI obraz na serwer MCP lub jego backend |
+| [`mcp/`](mcp/) | **serwery MCP**: kod, Dockerfile, testy, README | Oddzielny OCI obraz na serwer MCP lub jego backend |
 | [`gateways/`](gateways/) | Bramka edge dla tras MCP, autoryzacja, ruch HTTP/SSE | Osobne bramki, bez kopiowania kodu MCP |
 | [`apps/`](apps/) | Plasmic WAB / Studio — aplikacja self-hosted | Wieloskładnikowa aplikacja, nie MCP |
 | [`integrations/`](integrations/) | Hermes–Paperclip, gateway, adaptery, testy E2E i historie integracji | Hermes Gateway i integracje agenta |
