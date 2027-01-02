@@ -1,6 +1,6 @@
 # OpenCode v2 run telemetry plugin
 
-This directory contains the runtime plugin for allowlisted OpenCode session, message, and tool lifecycle metadata. It uses the existing local Multica Opik endpoint and the existing private project `multica-zar-i-szlif`. It does not replace or disable the source-managed exporter.
+This directory contains the runtime plugin for allowlisted OpenCode session, message, and tool lifecycle metadata. It uses the existing local Multica Opik endpoint and the existing private project `multica-zar-i-szlif`. The source-managed exporter is retired; this plugin is the remaining source-managed passive Opik telemetry mechanism.
 
 ## Install
 
@@ -13,4 +13,4 @@ The plugin fails closed when identity is missing, an event session cannot be rea
 
 ## Rollback
 
-Remove this package from the runtime-level OpenCode v2 plugin configuration and roll back the runtime image to its prior revision. Restart the server and confirm plugin spans stop. Keep the existing exporter and its timer unchanged until two separate native runs have been verified in Opik and rollback has been exercised. If either run is misattributed or missing, roll back the plugin and retain the exporter.
+Remove this package from the runtime-level OpenCode v2 plugin configuration and roll back the runtime image to its prior revision. Restart the server and confirm plugin spans stop. The retired exporter and its timer are not present and must not be reintroduced for rollback. Verify two separate native runs in Opik; if either run is misattributed or missing, keep the plugin rolled back and investigate without restoring the retired exporter.

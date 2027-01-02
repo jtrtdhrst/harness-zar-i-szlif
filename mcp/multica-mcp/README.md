@@ -33,7 +33,7 @@ The complete machine-readable catalog is available as the MCP resource `multica:
 - `PASS_EXTERNAL_INTEGRATION`: none claimed.
 - `FAIL`: none silently converted into success; runtime errors return MCP `isError: true`.
 
-The read-only Paperclip snapshot in `docs/paperclip-tool-baseline.json` contains all 200 observed Paperclip tool names. Its parity matrix labels every direct Paperclip operation `ARCHITECTURALLY_INCOMPATIBLE`: this service is for Multica and never calls or modifies Paperclip. Conceptual similarities are not represented as semantic parity.
+The read-only Paperclip snapshot in `docs/paperclip-tool-baseline.json` contains all 200 observed Paperclip tool names and is exposed as the `multica://capabilities/paperclip-baseline.json` resource. Its direct target-compatibility entries keep every Paperclip-named operation `ARCHITECTURALLY_INCOMPATIBLE`: this service is for Multica and never calls or modifies Paperclip. Conceptual similarities are not represented as semantic parity; the generated `docs/paperclip-parity-matrix.json` artifact was retired because no live consumer reads it.
 
 Destructive, mutating, and run-creating native commands require `confirm: true` in the MCP call in addition to Multica’s own permission checks. This includes dispatch-sensitive operations such as `issue.update`, `issue.assign`, `issue.status`, `issue.comment.add`, `issue.wakeup.create`, and `issue.wakeup.update`; no confirmation is forwarded to the CLI. Host-local file/path flags are not exposed. The process is bounded to 120 seconds and 2 MiB of output.
 
