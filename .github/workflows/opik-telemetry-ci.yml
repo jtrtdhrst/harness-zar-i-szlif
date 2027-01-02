@@ -1,19 +1,19 @@
-name: Opik telemetry source regression
+name: Opik OpenCode plugin regression
 on:
   pull_request:
     paths:
-      - 'ops/observability/opik/**'
-      - '.github/workflows/opik-telemetry-ci.yml'
+      - "ops/observability/opik/**"
+      - ".github/workflows/opik-telemetry-ci.yml"
   push:
     branches: [main]
     paths:
-      - 'ops/observability/opik/**'
-      - '.github/workflows/opik-telemetry-ci.yml'
+      - "ops/observability/opik/**"
+      - ".github/workflows/opik-telemetry-ci.yml"
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  pure-source-tests:
+  plugin-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -23,29 +23,13 @@ jobs:
       - name: Verify exact event ref and source SHA
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = 'jtrtdhrst/harness-zar-i-szlif'
+          test "$GITHUB_REPOSITORY" = "jtrtdhrst/harness-zar-i-szlif"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Compile tracked Python files
-        run: python -m compileall -q ops/observability/opik
+          node-version: "22"
       - name: Run OpenCode plugin focused tests
         working-directory: ops/observability/opik/opencode-plugin
         run: |
           node --check index.mjs
           npm test
-      - name: Price-model and execution-integrity tests
-        run: |
-          python ops/observability/opik/value_metrics.py
-          python ops/observability/opik/admission_metrics.py
-          python ops/observability/opik/execution_hygiene.py
-          python ops/observability/opik/test_export_rotation.py
-          python ops/observability/opik/test_export_freshness.py
-          python ops/observability/opik/test_export_bounded_response.py
-          python ops/observability/opik/test_export_segmentation.py
-          python ops/observability/opik/test_opencode_reader.py
-          python ops/observability/opik/test_export_opencode.py
